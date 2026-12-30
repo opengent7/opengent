@@ -985,7 +985,7 @@ func TestMigrationControlEmptyInstanceIDNeverWedges(t *testing.T) {
 		a.enqueueMigrationControl(ctx, "", "", 0, migrationTaskNonCritical, func(context.Context, context.Context) error {
 			ran.Add(1)
 			return nil
-		})
+		}, nil)
 	}
 	a.Wait()
 	if ran.Load() != 3 {
@@ -2215,6 +2215,415 @@ func TestPendingRevokeOverflowRecoveryBoundaryMatrix(t *testing.T) {
 		a.SetStateDir(dir)
 		if got := a.pendingRevokeFence("ins_disk_2", "nml_d2b"); got != 0 {
 			t.Fatalf("SetStateDir did not clear multi-spill after disk WAL persisted all revokes: got %d", got)
+		}
+	})
+}
+
+type panicableNodeMigrationWAL struct {
+	mu        sync.Mutex
+	panicSave atomic.Bool
+	snap      MigrationLeaseWALSnapshot
+}
+
+func (w *panicableNodeMigrationWAL) Load(context.Context) (MigrationLeaseWALSnapshot, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := MigrationLeaseWALSnapshot{
+		Version:               1,
+		ActiveMigrationLeases: map[string]map[string]*MigrationLeaseRecord{},
+		RevokedFences:         map[string]map[string]uint64{},
+	}
+	for instID, byLease := range w.snap.ActiveMigrationLeases {
+		inner := make(map[string]*MigrationLeaseRecord, len(byLease))
+		for lid, rec := range byLease {
+			cp := *rec
+			inner[lid] = &cp
+		}
+		out.ActiveMigrationLeases[instID] = inner
+	}
+	for instID, byRev := range w.snap.RevokedFences {
+		inner := make(map[string]uint64, len(byRev))
+		for lid, f := range byRev {
+			inner[lid] = f
+		}
+		out.RevokedFences[instID] = inner
+	}
+	return out, nil
+}
+
+func (w *panicableNodeMigrationWAL) Save(_ context.Context, snap MigrationLeaseWALSnapshot) error {
+	if w.panicSave.Load() {
+		panic("simulated WAL Save panic")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.snap = snap
+	return nil
+}
+
+type panicOnceNodeProber struct {
+	shouldPanic atomic.Bool
+	calls       atomic.Int64
+}
+
+func (p *panicOnceNodeProber) InspectInstanceResourcesReadOnly(_ context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) (*tunnelv1.ProbeInstanceStorageSealResponse, error) {
+	p.calls.Add(1)
+	if p.shouldPanic.CompareAndSwap(true, false) {
+		panic("simulated prober panic")
+	}
+	return &tunnelv1.ProbeInstanceStorageSealResponse{
+		RequestId:       req.GetRequestId(),
+		Ok:              true,
+		StorageSealMode: nodeStorageSealMode,
+	}, nil
+}
+
+type panicOnceNodeSealer struct {
+	shouldPanic atomic.Bool
+	calls       atomic.Int64
+}
+
+func (s *panicOnceNodeSealer) AcquireSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	s.calls.Add(1)
+	if s.shouldPanic.CompareAndSwap(true, false) {
+		panic("simulated sealer panic")
+	}
+	return SourceVolumeSealReport{
+		VolumeTreeDigest: "sha256:ok",
+		ReadOnlySealed:   true,
+		AllVolumesUnmod:  true,
+	}, nil
+}
+
+func (s *panicOnceNodeSealer) VerifyDigest(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	return s.AcquireSeal(ctx, req)
+}
+
+func (s *panicOnceNodeSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+	s.calls.Add(1)
+	if s.shouldPanic.CompareAndSwap(true, false) {
+		panic("simulated sealer release panic")
+	}
+	return nil
+}
+
+func TestMigrationControlPanicRecoveryBoundaryMatrix(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	findOpResult := func(sender *captureSender, opID string) *tunnelv1.OperationResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetResult(); r != nil && r.GetOperationId() == opID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	findSyncResult := func(sender *captureSender, reqID string) *tunnelv1.SyncMigrationLeaseResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetSyncMigrationLeaseResult(); r != nil && r.GetRequestId() == reqID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	findProbeResult := func(sender *captureSender, reqID string) *tunnelv1.ProbeInstanceStorageSealResponse {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetProbeInstanceStorageSealResult(); r != nil && r.GetRequestId() == reqID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	syncMsg := func(reqID, instID, leaseID string, fence uint64, revoke bool) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          reqID,
+					InstanceId:         instID,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  fence,
+					Revoke:             revoke,
+				},
+			},
+		}
+	}
+
+	delMsg := func(opID, instID, leaseID string, opFence, migFence uint64) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Delete{
+				Delete: &tunnelv1.DeleteInstance{
+					OperationId:        opID,
+					InstanceId:         instID,
+					FenceSeq:           opFence,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  migFence,
+				},
+			},
+		}
+	}
+
+	sealMsg := func(opID, instID, leaseID string, fence uint64) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        opID,
+					InstanceId:         instID,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  fence,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST,
+				},
+			},
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		wrapWAL        bool
+		recoverByGrant bool
+	}{
+		{name: "wrapped_wal_revoke_panic_recovers_by_covering_revoke", wrapWAL: true, recoverByGrant: false},
+		{name: "wrapped_wal_revoke_panic_recovers_by_superseding_grant", wrapWAL: true, recoverByGrant: true},
+		{name: "unwrapped_wal_revoke_panic_recovers_by_covering_revoke", wrapWAL: false, recoverByGrant: false},
+		{name: "unwrapped_wal_revoke_panic_recovers_by_superseding_grant", wrapWAL: false, recoverByGrant: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wal := &panicableNodeMigrationWAL{}
+			prov := &countingDeleteNodeProvider{fakeProvider: newFake()}
+			a := New(prov, "", logger)
+			if tc.wrapWAL {
+				if err := a.SetMigrationLeaseStore(ctx, wal); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := a.ensureMigrationLeases().LoadFromStore(ctx, wal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := &captureSender{}
+			sealer := &fakeSealer{acquireDigest: "sha256:x", verifyDigest: "sha256:x"}
+			prober := &blockingNodeProber{entered: make(chan struct{}), release: make(chan struct{})}
+			a.SetSender(sender)
+			a.SetMigrationHandlers(prober, sealer)
+
+			a.HandleControl(ctx, syncMsg("init-5", "ins_p", "nml_p", 5, false))
+			a.Wait()
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+					ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+						RequestId:  "gate-probe",
+						InstanceId: "ins_p",
+					},
+				},
+			})
+			<-prober.entered
+
+			wal.panicSave.Store(true)
+			a.HandleControl(ctx, syncMsg("rev-panic-6", "ins_p", "nml_p", 6, true))
+			barrier := a.migrationBarrier("ins_p")
+			a.HandleControl(ctx, delMsg("del-queued-behind-panic.1", "ins_p", "nml_p", 5, 5))
+
+			close(prober.release)
+			a.Wait()
+
+			if len(barrier.leaseSyncs) != 1 || !errors.Is(barrier.leaseSyncs[0].err, errMigrationTaskPanicked) {
+				t.Fatalf("expected barrier err errMigrationTaskPanicked, got %+v", barrier.leaseSyncs)
+			}
+			if r := findSyncResult(sender, "rev-panic-6"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected MIGRATION_LEASE_SYNC_FAILED reply for panicked revoke, got %+v", r)
+			}
+			if r := findOpResult(sender, "del-queued-behind-panic.1"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected queued delete behind panicked revoke to fail closed, got %+v", r)
+			}
+			if got := a.pendingRevokeFence("ins_p", "nml_p"); got != 6 {
+				t.Fatalf("expected pendingRevokeFence=6 retained after revoke panic, got %d", got)
+			}
+
+			wal.panicSave.Store(false)
+
+			a.HandleControl(ctx, delMsg("del-post-panic.1", "ins_p", "nml_p", 6, 5))
+			a.HandleControl(ctx, sealMsg("seal-post-panic.1", "ins_p", "nml_p", 5))
+			a.HandleControl(ctx, syncMsg("sync-nonrev-5", "ins_p", "nml_p", 5, false))
+			a.HandleControl(ctx, syncMsg("sync-nonrev-6", "ins_p", "nml_p", 6, false))
+			a.Wait()
+
+			if prov.deletes.Load() != 0 || sealer.verifyCalls != 0 {
+				t.Fatalf("post-panic ops bypassed fail-closed watermark: deletes=%d sealVerify=%d", prov.deletes.Load(), sealer.verifyCalls)
+			}
+			if r := findOpResult(sender, "del-post-panic.1"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected post-panic Delete fail closed, got %+v", r)
+			}
+			if r := findOpResult(sender, "seal-post-panic.1"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected post-panic Seal fail closed, got %+v", r)
+			}
+			if r := findSyncResult(sender, "sync-nonrev-5"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected post-panic non-revoke sync(5) fail closed, got %+v", r)
+			}
+			if r := findSyncResult(sender, "sync-nonrev-6"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected post-panic non-revoke sync(6) fail closed, got %+v", r)
+			}
+
+			if tc.recoverByGrant {
+				a.HandleControl(ctx, syncMsg("recover-grant-7", "ins_p", "nml_p", 7, false))
+				a.Wait()
+				if r := findSyncResult(sender, "recover-grant-7"); r == nil || !r.GetOk() {
+					t.Fatalf("expected superseding grant(7) ok, got %+v", r)
+				}
+				if got := a.pendingRevokeFence("ins_p", "nml_p"); got != 0 {
+					t.Fatalf("superseding grant did not clear watermark: got %d", got)
+				}
+				a.HandleControl(ctx, delMsg("del-recovered.1", "ins_p", "nml_p", 100, 7))
+				a.Wait()
+				if r := findOpResult(sender, "del-recovered.1"); r == nil || !r.GetOk() || prov.deletes.Load() != 1 {
+					t.Fatalf("expected recovered superseding Delete ok, res=%+v deletes=%d", r, prov.deletes.Load())
+				}
+			} else {
+				a.HandleControl(ctx, syncMsg("recover-rev-6", "ins_p", "nml_p", 6, true))
+				a.Wait()
+				if r := findSyncResult(sender, "recover-rev-6"); r == nil || !r.GetOk() {
+					t.Fatalf("expected covering revoke(6) ok, got %+v", r)
+				}
+				if got := a.pendingRevokeFence("ins_p", "nml_p"); got != 0 {
+					t.Fatalf("covering revoke did not clear watermark: got %d", got)
+				}
+				a.HandleControl(ctx, syncMsg("fresh-lease-1", "ins_p", "nml_fresh", 1, false))
+				a.HandleControl(ctx, delMsg("del-recovered.1", "ins_p", "nml_fresh", 100, 1))
+				a.Wait()
+				if r := findOpResult(sender, "del-recovered.1"); r == nil || !r.GetOk() || prov.deletes.Load() != 1 {
+					t.Fatalf("expected fresh lease Delete ok after covering revoke, res=%+v deletes=%d", r, prov.deletes.Load())
+				}
+			}
+
+			a.mu.Lock()
+			remQueues, remWorkers, remQueued := len(a.migQueues), a.migWorkers, a.migQueuedTotal
+			a.mu.Unlock()
+			if remQueues != 0 || remWorkers != 0 || remQueued != 0 {
+				t.Fatalf("expected clean worker/queue state after panic recovery, queues=%d workers=%d queued=%d", remQueues, remWorkers, remQueued)
+			}
+		})
+	}
+
+	t.Run("non_revoke_task_panics_recover_and_queue_continues_without_leak", func(t *testing.T) {
+		for _, kind := range []string{"grant_wrapped_wal", "grant_unwrapped_wal", "verify_seal", "probe"} {
+			t.Run(kind, func(t *testing.T) {
+				beforeG := goruntime.NumGoroutine()
+				wal := &panicableNodeMigrationWAL{}
+				a := New(newFake(), "", logger)
+				a.migControlLimit = 1
+				if kind == "grant_unwrapped_wal" {
+					if err := a.ensureMigrationLeases().LoadFromStore(ctx, wal); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := a.SetMigrationLeaseStore(ctx, wal); err != nil {
+						t.Fatal(err)
+					}
+				}
+				sender := &captureSender{}
+				prober := &panicOnceNodeProber{}
+				sealer := &panicOnceNodeSealer{}
+				a.SetSender(sender)
+				a.SetMigrationHandlers(prober, sealer)
+
+				if kind == "verify_seal" {
+					a.HandleControl(ctx, syncMsg("seed-seal", "ins_np", "nml_np", 5, false))
+					a.Wait()
+				}
+
+				switch kind {
+				case "grant_wrapped_wal", "grant_unwrapped_wal":
+					wal.panicSave.Store(true)
+					a.HandleControl(ctx, syncMsg("panic-grant", "ins_np", "nml_np", 6, false))
+					a.HandleControl(ctx, &tunnelv1.ControlMessage{
+						Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+							ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+								RequestId:  "followup-probe",
+								InstanceId: "ins_np",
+							},
+						},
+					})
+					a.Wait()
+					wal.panicSave.Store(false)
+					if r := findSyncResult(sender, "panic-grant"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+						t.Fatalf("expected MIGRATION_LEASE_SYNC_FAILED for panicked grant, got %+v", r)
+					}
+					if kind == "grant_wrapped_wal" {
+						if _, active := a.ensureMigrationLeases().Get("ins_np", "nml_np"); active {
+							t.Fatal("wrapped WAL panic must roll back unpersisted grant")
+						}
+					}
+				case "verify_seal":
+					sealer.shouldPanic.Store(true)
+					a.HandleControl(ctx, sealMsg("panic-seal.1", "ins_np", "nml_np", 5))
+					a.HandleControl(ctx, &tunnelv1.ControlMessage{
+						Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+							ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+								RequestId:  "followup-probe",
+								InstanceId: "ins_np",
+							},
+						},
+					})
+					a.Wait()
+					if r := findOpResult(sender, "panic-seal.1"); r == nil || r.GetOk() || r.GetErrorCode() != "SOURCE_SEAL_ERROR" {
+						t.Fatalf("expected SOURCE_SEAL_ERROR for panicked seal, got %+v", r)
+					}
+				case "probe":
+					prober.shouldPanic.Store(true)
+					a.HandleControl(ctx, &tunnelv1.ControlMessage{
+						Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+							ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+								RequestId:  "panic-probe",
+								InstanceId: "ins_np",
+							},
+						},
+					})
+					a.HandleControl(ctx, &tunnelv1.ControlMessage{
+						Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+							ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+								RequestId:  "followup-probe",
+								InstanceId: "ins_np",
+							},
+						},
+					})
+					a.Wait()
+					if r := findProbeResult(sender, "panic-probe"); r == nil || r.GetOk() || !strings.HasPrefix(r.GetErrorCode(), "PROBE_FAILED:") {
+						t.Fatalf("expected PROBE_FAILED for panicked probe, got %+v", r)
+					}
+				}
+
+				if r := findProbeResult(sender, "followup-probe"); r == nil || !r.GetOk() {
+					t.Fatalf("followup task for same instance failed or wedged after %s panic: %+v", kind, r)
+				}
+				a.mu.Lock()
+				remQueues, remWorkers, remQueued := len(a.migQueues), a.migWorkers, a.migQueuedTotal
+				a.mu.Unlock()
+				if remQueues != 0 || remWorkers != 0 || remQueued != 0 {
+					t.Fatalf("expected clean worker/queue state after %s panic, queues=%d workers=%d queued=%d", kind, remQueues, remWorkers, remQueued)
+				}
+				deadline := time.Now().Add(500 * time.Millisecond)
+				for time.Now().Before(deadline) && goruntime.NumGoroutine() > beforeG+2 {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if afterG := goruntime.NumGoroutine(); afterG > beforeG+2 {
+					t.Fatalf("possible goroutine leak after %s panic: before=%d after=%d", kind, beforeG, afterG)
+				}
+			})
 		}
 	})
 }

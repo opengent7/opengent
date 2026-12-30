@@ -116,6 +116,7 @@ type migrationControlTask struct {
 	leaseID  string
 	fenceSeq uint64
 	run      func() error
+	onPanic  func()
 	barrier  *migrationBarrierHandle
 }
 
@@ -696,11 +697,19 @@ func (a *Agent) runMigrationRejectWorker() {
 			a.migRejectHead = 0
 		}
 		a.mu.Unlock()
-		fn()
+		func() {
+			defer func() {
+				if r := recover(); r != nil && a.logger != nil {
+					a.logger.ErrorContext(context.Background(), "migration control reject task panicked",
+						"panic_type", fmt.Sprintf("%T", r))
+				}
+			}()
+			fn()
+		}()
 	}
 }
 
-func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error) bool {
+func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error, panicReply *tunnelv1.AgentMessage) bool {
 	if sessionCtx == nil {
 		sessionCtx = context.Background()
 	}
@@ -708,11 +717,18 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, 
 		return true
 	}
 	barrier := &migrationBarrierHandle{leaseID: leaseID, done: make(chan struct{})}
+	var onPanic func()
+	if panicReply != nil {
+		onPanic = func() {
+			a.sendMigrationMsg(sessionCtx, panicReply)
+		}
+	}
 	task := &migrationControlTask{
 		kind:     kind,
 		leaseID:  leaseID,
 		fenceSeq: fenceSeq,
 		barrier:  barrier,
+		onPanic:  onPanic,
 		run: func() error {
 			if kind == migrationTaskNonCritical {
 				if err := sessionCtx.Err(); err != nil {
@@ -875,14 +891,41 @@ func (a *Agent) runMigrationControlWorker() {
 		a.mu.Unlock()
 
 		runErr := errMigrationTaskPanicked
+		panicked := false
 		func() {
 			defer func() {
+				if r := recover(); r != nil {
+					panicked = true
+					runErr = errMigrationTaskPanicked
+					if a.logger != nil {
+						a.logger.ErrorContext(context.Background(), "migration control task panicked",
+							"instance_id", instanceID,
+							"lease_id", task.leaseID,
+							"fence_seq", task.fenceSeq,
+							"panic_type", fmt.Sprintf("%T", r))
+					}
+					if task.kind == migrationTaskLeaseRevoke {
+						a.recordPendingRevoke(instanceID, task.leaseID, task.fenceSeq)
+					}
+				}
 				task.barrier.err = runErr
 				close(task.barrier.done)
 			}()
 			runErr = task.run()
 		}()
 		prevErr = runErr
+		if panicked && task.onPanic != nil {
+			func() {
+				defer func() {
+					if r := recover(); r != nil && a.logger != nil {
+						a.logger.ErrorContext(context.Background(), "migration control panic reply failed",
+							"instance_id", instanceID,
+							"panic_type", fmt.Sprintf("%T", r))
+					}
+				}()
+				task.onPanic()
+			}()
+		}
 	}
 }
 
@@ -1067,9 +1110,19 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if req.GetRevoke() {
 			taskKind = migrationTaskLeaseRevoke
 		}
+		panicSyncReply := &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
+				SyncMigrationLeaseResult: &tunnelv1.SyncMigrationLeaseResult{
+					RequestId: req.GetRequestId(),
+					Ok:        false,
+					ErrorCode: "MIGRATION_LEASE_SYNC_FAILED",
+					Message:   errMigrationTaskPanicked.Error(),
+				},
+			},
+		}
 		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), taskKind, func(syncCtx, replyCtx context.Context) error {
 			return a.handleSyncMigrationLease(syncCtx, replyCtx, req)
-		}) {
+		}, panicSyncReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
 					SyncMigrationLeaseResult: &tunnelv1.SyncMigrationLeaseResult{
@@ -1099,10 +1152,19 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			})
 			return
 		}
+		panicProbeReply := &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
+				ProbeInstanceStorageSealResult: &tunnelv1.ProbeInstanceStorageSealResponse{
+					RequestId: req.GetRequestId(),
+					Ok:        false,
+					ErrorCode: "PROBE_FAILED: " + errMigrationTaskPanicked.Error(),
+				},
+			},
+		}
 		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), "", 0, migrationTaskNonCritical, func(ctx, _ context.Context) error {
 			a.handleProbeInstanceStorageSeal(ctx, req)
 			return nil
-		}) {
+		}, panicProbeReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
 					ProbeInstanceStorageSealResult: &tunnelv1.ProbeInstanceStorageSealResponse{
@@ -1135,10 +1197,23 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			})
 			return
 		}
+		panicSealReply := &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_Result{
+				Result: &tunnelv1.OperationResult{
+					OperationId:        req.GetOperationId(),
+					MigrationId:        req.GetMigrationId(),
+					MigrationLeaseRole: req.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  req.GetMigrationFenceSeq(),
+					Ok:                 false,
+					ErrorCode:          "SOURCE_SEAL_ERROR",
+					Message:            errMigrationTaskPanicked.Error(),
+				},
+			},
+		}
 		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
 			a.handleVerifySourceVolumeSeal(ctx, req)
 			return nil
-		}) {
+		}, panicSealReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_Result{
 					Result: &tunnelv1.OperationResult{

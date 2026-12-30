@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -279,6 +280,7 @@ func (a *Agent) sendMigrationMsg(ctx context.Context, msg *tunnelv1.AgentMessage
 type walLoadObserver struct {
 	MigrationLeaseWALStore
 	onLoad func(MigrationLeaseWALSnapshot)
+	logger *slog.Logger
 }
 
 func (w *walLoadObserver) Load(ctx context.Context) (MigrationLeaseWALSnapshot, error) {
@@ -289,8 +291,24 @@ func (w *walLoadObserver) Load(ctx context.Context) (MigrationLeaseWALSnapshot, 
 	return snap, err
 }
 
-func wrapMigrationWALObserver(wal MigrationLeaseWALStore, onLoad func(MigrationLeaseWALSnapshot)) MigrationLeaseWALStore {
-	obs := &walLoadObserver{MigrationLeaseWALStore: wal, onLoad: onLoad}
+func (w *walLoadObserver) Save(ctx context.Context, snap MigrationLeaseWALSnapshot) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if w.logger != nil {
+				logCtx := ctx
+				if logCtx == nil {
+					logCtx = context.Background()
+				}
+				w.logger.ErrorContext(logCtx, "migration lease WAL save panicked", "panic_type", fmt.Sprintf("%T", r))
+			}
+			err = errMigrationTaskPanicked
+		}
+	}()
+	return w.MigrationLeaseWALStore.Save(ctx, snap)
+}
+
+func wrapMigrationWALObserver(wal MigrationLeaseWALStore, logger *slog.Logger, onLoad func(MigrationLeaseWALSnapshot)) MigrationLeaseWALStore {
+	obs := &walLoadObserver{MigrationLeaseWALStore: wal, onLoad: onLoad, logger: logger}
 	borrowed, isBorrowed := wal.(migrationlease.BorrowedSnapshotWAL)
 	verifier, isVerifier := wal.(migrationlease.NoOpPersistVerifier)
 	switch {
@@ -358,7 +376,7 @@ func (a *Agent) SetMigrationLeaseStore(ctx context.Context, wal MigrationLeaseWA
 		return store.LoadFromStore(ctx, nil)
 	}
 	var summary walLoadedSummary
-	wrapped := wrapMigrationWALObserver(wal, func(snap MigrationLeaseWALSnapshot) {
+	wrapped := wrapMigrationWALObserver(wal, a.logger, func(snap MigrationLeaseWALSnapshot) {
 		summary = summarizeLoadedWALSnapshot(snap)
 	})
 	if err := store.LoadFromStore(ctx, wrapped); err != nil {
