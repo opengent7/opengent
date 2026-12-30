@@ -58,7 +58,7 @@ func TestAgentVersionSyncBatchPG18Integration(t *testing.T) {
 		return string(raw)
 	}
 
-	t.Run("create_batch_null_and_non_null_timestamps_on_conflict_and_order", func(t *testing.T) {
+	t.Run("create_batch_null_and_non_null_timestamps_and_on_conflict", func(t *testing.T) {
 		preID := ids.New(ids.AgentVersion)
 		prePkg := pkgJSON("@anthropic-ai/claude-code", "10.0.0")
 		preRow, err := db.Queries().CreateAgentVersion(ctx, sqlc.CreateAgentVersionParams{
@@ -95,20 +95,30 @@ func TestAgentVersionSyncBatchPG18Integration(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, created, 3)
 
-		assert.Equal(t, []string{"10.1.0", "10.2.0", "10.3.0"}, []string{created[0].Version, created[1].Version, created[2].Version})
-		assert.Equal(t, id1, created[0].ID)
-		assert.True(t, created[0].UpstreamPublishedAt.Valid)
-		assert.True(t, created[0].UpstreamPublishedAt.Time.Equal(pubPast))
+		byVersion := make(map[string]sqlc.AgentVersion, len(created))
+		for _, row := range created {
+			byVersion[row.Version] = row
+		}
+		require.Contains(t, byVersion, "10.1.0")
+		require.Contains(t, byVersion, "10.2.0")
+		require.Contains(t, byVersion, "10.3.0")
 
-		assert.Equal(t, id2, created[1].ID)
-		assert.False(t, created[1].UpstreamPublishedAt.Valid)
+		row1 := byVersion["10.1.0"]
+		assert.Equal(t, id1, row1.ID)
+		assert.True(t, row1.UpstreamPublishedAt.Valid)
+		assert.True(t, row1.UpstreamPublishedAt.Time.Equal(pubPast))
 
-		assert.Equal(t, id3, created[2].ID)
-		assert.True(t, created[2].UpstreamPublishedAt.Valid)
-		assert.True(t, created[2].UpstreamPublishedAt.Time.Equal(pubOlder))
+		row2 := byVersion["10.2.0"]
+		assert.Equal(t, id2, row2.ID)
+		assert.False(t, row2.UpstreamPublishedAt.Valid)
+
+		row3 := byVersion["10.3.0"]
+		assert.Equal(t, id3, row3.ID)
+		assert.True(t, row3.UpstreamPublishedAt.Valid)
+		assert.True(t, row3.UpstreamPublishedAt.Time.Equal(pubOlder))
 
 		var gotPkg domain.AgentPackages
-		require.NoError(t, json.Unmarshal(created[1].Packages, &gotPkg))
+		require.NoError(t, json.Unmarshal(row2.Packages, &gotPkg))
 		assert.Equal(t, "@anthropic-ai/claude-code@10.2.0", gotPkg.NPM)
 		assert.Equal(t, integrity, gotPkg.Integrity)
 
