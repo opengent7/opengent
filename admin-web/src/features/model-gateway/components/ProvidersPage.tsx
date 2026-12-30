@@ -33,6 +33,7 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
+import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
 import {
   allGatewayProvidersQuery,
   type GatewayProvider,
@@ -139,7 +140,7 @@ function ProvidersTable({
   externalRequest: { pluginKey: ExternalPluginKey; nonce: number } | null;
   onClearExternalRequest: () => void;
 }) {
-  const { t } = useTranslation(["modelGateway", "common", "config"]);
+  const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
@@ -183,7 +184,6 @@ function ProvidersTable({
   });
   const activeEditing = externalRequest ? "new" : editing;
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
-  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const sourceItems = needle ? (allProvidersQuery.data ?? query.data?.items) : query.data?.items;
   const filteredItems = sourceItems
     ? needle
@@ -271,18 +271,12 @@ function ProvidersTable({
       id: "projects",
       header: t("modelGateway:providers.fields.projects"),
       meta: { label: t("modelGateway:providers.fields.projects") },
-      cell: ({ row }) =>
-        row.original.allowed_project_ids.length === 0 ? (
-          <span className="text-muted-foreground">{t("config:allProjects")}</span>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {row.original.allowed_project_ids.map((id) => (
-              <Badge key={id} variant="outline">
-                {projectName(id)}
-              </Badge>
-            ))}
-          </div>
-        ),
+      cell: ({ row }) => (
+        <AllowedProjectsCell
+          projectIds={row.original.allowed_project_ids}
+          projectsById={projectNameById}
+        />
+      ),
     },
     {
       id: "status",

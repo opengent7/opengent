@@ -17,7 +17,7 @@ import {
   TerminalIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
@@ -75,7 +75,10 @@ import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images
 import { STANDARD_IMAGE_VALUE } from "~/features/instances/constants";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const CUSTOM_IMAGE_CARD_BATCH_SIZE = 24;
 
 type CustomImagesPageProps = {
   tenant: string;
@@ -121,13 +124,20 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const [policyDirty, setPolicyDirty] = useState(false);
   const [defaultDirty, setDefaultDirty] = useState(false);
   const [inspectedPreset, setInspectedPreset] = useState<TemplatePreset | null>(null);
+  const [visibleCardLimit, setVisibleCardLimit] = useState(CUSTOM_IMAGE_CARD_BATCH_SIZE);
+  const [prevCardsScopeKey, setPrevCardsScopeKey] = useState("");
   const canCreate = useCanCreateImage();
   const canApprove = useCanApproveImages();
-  const awaiting = (query.data?.items ?? []).filter((img) => img.pending_revisions > 0);
+  let awaitingCount = 0;
+  for (const img of query.data?.items ?? []) {
+    if (img.pending_revisions > 0) awaitingCount += 1;
+  }
   const catalog: TemplateCatalogFilter = filters.catalog ?? "all";
   const view: TemplateViewMode = filters.view ?? "cards";
   const set = (patch: Partial<CustomImageFilters>) =>
     onFiltersChange(patchTemplateCatalogFilters(filters, patch));
+  const qFilter = useSyncedDebouncedFilter(filters.q, (q) => set({ q }));
+  const deferredQ = useDeferredValue(filters.q);
   const policyGuard = useDirtyGuard({
     dirty: policyDirty || defaultDirty,
     onClose: () => set({ tab: "images" }),
@@ -139,12 +149,24 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
       (!filters.scope || img.scope === filters.scope) &&
       (!filters.status || img.status === filters.status) &&
       (!filters.approval || img.pending_revisions > 0) &&
-      matches(img, filters.q),
+      matches(img, deferredQ),
   );
   const customOnlyFilters = hasCustomOnlyFilters(filters);
-  const filtered = Boolean(filters.q || customOnlyFilters);
+  const filtered = Boolean(qFilter.text.trim() || filters.q || customOnlyFilters);
 
-  const normalizedSearch = filters.q?.trim().toLowerCase() ?? "";
+  const normalizedSearch = deferredQ?.trim().toLowerCase() ?? "";
+  const urgentSearch = filters.q?.trim().toLowerCase() ?? "";
+  const cardsScopeKey = `${tenant}\0${filters.project ?? ""}\0${filters.scope ?? ""}\0${filters.status ?? ""}\0${filters.approval ?? ""}\0${urgentSearch}`;
+  if (prevCardsScopeKey !== cardsScopeKey) {
+    setPrevCardsScopeKey(cardsScopeKey);
+    if (visibleCardLimit !== CUSTOM_IMAGE_CARD_BATCH_SIZE) {
+      setVisibleCardLimit(CUSTOM_IMAGE_CARD_BATCH_SIZE);
+    }
+  }
+  const effectiveCardLimit =
+    prevCardsScopeKey === cardsScopeKey ? visibleCardLimit : CUSTOM_IMAGE_CARD_BATCH_SIZE;
+  const visibleCardRows = rows ? rows.slice(0, effectiveCardLimit) : undefined;
+  const hasMoreCards = Boolean(rows && visibleCardRows && rows.length > visibleCardRows.length);
   const visiblePresets = TEMPLATE_PRESETS.filter((preset) => {
     if (!normalizedSearch) return true;
     const name = String(
@@ -266,18 +288,18 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
         <InputGroupInput
           placeholder={t("customImages:search")}
           aria-label={t("customImages:search")}
-          value={filters.q ?? ""}
-          onChange={(e) => set({ q: e.target.value || undefined })}
+          value={qFilter.text}
+          onChange={(e) => qFilter.onChange(e.target.value)}
         />
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
-        {filters.q ? (
+        {qFilter.text ? (
           <InputGroupAddon align="inline-end">
             <InputGroupButton
               size="icon-xs"
               aria-label={t("common:actions.clear")}
-              onClick={() => set({ q: undefined })}
+              onClick={qFilter.clear}
             >
               <XIcon />
             </InputGroupButton>
@@ -342,7 +364,8 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
         <Button
           variant="ghost"
           size="sm"
-          onClick={() =>
+          onClick={() => {
+            qFilter.resetDraft();
             onFiltersChange({
               ...filters,
               q: undefined,
@@ -350,8 +373,8 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
               scope: undefined,
               status: undefined,
               approval: undefined,
-            })
-          }
+            });
+          }}
         >
           <XIcon data-icon="inline-start" />
           {t("customImages:filters.clear")}
@@ -426,100 +449,122 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
           ) : null}
         </Empty>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {rows.map((img) => {
-            const canLaunch =
-              canViewInstances && img.status === "active" && Boolean(img.published_revision);
-            return (
-              <div
-                key={img.id}
-                className="flex flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-muted/30"
-              >
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <Link
-                      to="/t/$tenantSlug/config/custom-images/$imageId"
-                      params={{ tenantSlug: tenant, imageId: img.id }}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-foreground hover:underline"
-                    >
-                      <ContainerIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{img.name}</span>
-                    </Link>
-                    {img.status !== "active" ? (
-                      <StatusBadge kind="customImage" status={img.status} />
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="font-mono">{img.key}</span>
-                    <span>
-                      {img.scope === "project"
-                        ? t("customImages:scope.projectOf", {
-                            name: projectName(img.project_id),
-                          })
-                        : t("customImages:scope.tenant")}
-                    </span>
-                  </div>
-                  {img.description ? (
-                    <p className="line-clamp-2 text-xs text-muted-foreground">{img.description}</p>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
-                    <span>
-                      {img.published_revision
-                        ? t("customImages:revisionPublished", { n: img.published_revision })
-                        : t("customImages:unpublished")}
-                    </span>
-                    {img.pending_revisions > 0 ? (
+        <div className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {(visibleCardRows ?? []).map((img) => {
+              const canLaunch =
+                canViewInstances && img.status === "active" && Boolean(img.published_revision);
+              return (
+                <div
+                  key={img.id}
+                  className="flex flex-col justify-between gap-3 rounded-lg border bg-card p-4 transition-colors hover:bg-muted/30"
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
                       <Link
                         to="/t/$tenantSlug/config/custom-images/$imageId"
                         params={{ tenantSlug: tenant, imageId: img.id }}
-                        search={{ tab: "revisions" }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-foreground hover:underline"
                       >
-                        <Badge variant="outline" className="hover:bg-accent">
-                          {t("customImages:pendingCount", { count: img.pending_revisions })}
-                        </Badge>
+                        <ContainerIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{img.name}</span>
                       </Link>
+                      {img.status !== "active" ? (
+                        <StatusBadge kind="customImage" status={img.status} />
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span className="font-mono">{img.key}</span>
+                      <span>
+                        {img.scope === "project"
+                          ? t("customImages:scope.projectOf", {
+                              name: projectName(img.project_id),
+                            })
+                          : t("customImages:scope.tenant")}
+                      </span>
+                    </div>
+                    {img.description ? (
+                      <p className="line-clamp-2 text-xs text-muted-foreground">
+                        {img.description}
+                      </p>
                     ) : null}
                   </div>
-                  {canLaunch ? (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      nativeButton={false}
-                      render={
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-muted-foreground tabular-nums">
+                      <span>
+                        {img.published_revision
+                          ? t("customImages:revisionPublished", { n: img.published_revision })
+                          : t("customImages:unpublished")}
+                      </span>
+                      {img.pending_revisions > 0 ? (
                         <Link
-                          to="/t/$tenantSlug/instances"
-                          params={{ tenantSlug: tenant }}
-                          search={{
-                            create: true,
-                            template: img.id,
-                            ...(img.scope === "project" && img.project_id
-                              ? { project: img.project_id }
-                              : filters.project
-                                ? { project: filters.project }
-                                : {}),
-                          }}
-                        />
-                      }
-                    >
-                      {t("customImages:catalog.createInstance")}
-                      <ChevronRightIcon data-icon="inline-end" />
-                    </Button>
-                  ) : (
-                    <Link
-                      to="/t/$tenantSlug/config/custom-images/$imageId"
-                      params={{ tenantSlug: tenant, imageId: img.id }}
-                      className="text-muted-foreground hover:text-foreground hover:underline"
-                    >
-                      {t("customImages:view")}
-                    </Link>
-                  )}
+                          to="/t/$tenantSlug/config/custom-images/$imageId"
+                          params={{ tenantSlug: tenant, imageId: img.id }}
+                          search={{ tab: "revisions" }}
+                        >
+                          <Badge variant="outline" className="hover:bg-accent">
+                            {t("customImages:pendingCount", { count: img.pending_revisions })}
+                          </Badge>
+                        </Link>
+                      ) : null}
+                    </div>
+                    {canLaunch ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        nativeButton={false}
+                        render={
+                          <Link
+                            to="/t/$tenantSlug/instances"
+                            params={{ tenantSlug: tenant }}
+                            search={{
+                              create: true,
+                              template: img.id,
+                              ...(img.scope === "project" && img.project_id
+                                ? { project: img.project_id }
+                                : filters.project
+                                  ? { project: filters.project }
+                                  : {}),
+                            }}
+                          />
+                        }
+                      >
+                        {t("customImages:catalog.createInstance")}
+                        <ChevronRightIcon data-icon="inline-end" />
+                      </Button>
+                    ) : (
+                      <Link
+                        to="/t/$tenantSlug/config/custom-images/$imageId"
+                        params={{ tenantSlug: tenant, imageId: img.id }}
+                        className="text-muted-foreground hover:text-foreground hover:underline"
+                      >
+                        {t("customImages:view")}
+                      </Link>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          {hasMoreCards && visibleCardRows ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("common:table.showingOf", {
+                  shown: visibleCardRows.length,
+                  total: rows.length,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleCardLimit((prev) => prev + CUSTOM_IMAGE_CARD_BATCH_SIZE)}
+              >
+                {t("common:actions.showMore")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </section>
@@ -693,11 +738,11 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
 
       <div className="flex flex-col gap-6">
         <ImageReadOnlyNote />
-        {canApprove && awaiting.length > 0 && !filters.approval ? (
+        {canApprove && awaitingCount > 0 && !filters.approval ? (
           <Alert>
             <ClipboardCheckIcon />
             <AlertTitle>
-              {t("customImages:approvalTodo.title", { count: awaiting.length })}
+              {t("customImages:approvalTodo.title", { count: awaitingCount })}
             </AlertTitle>
             <AlertDescription>{t("customImages:approvalTodo.description")}</AlertDescription>
             <AlertAction>

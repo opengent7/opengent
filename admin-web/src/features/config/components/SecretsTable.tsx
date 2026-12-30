@@ -27,6 +27,7 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(secretsQuery(tenant, { scope, project_id: projectId }));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectsById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const [editing, setEditing] = useState<Secret | "new" | null>(null);
   const [deleting, setDeleting] = useState<Secret | null>(null);
   const [searchText, setSearchText] = useState("");
@@ -110,7 +111,7 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
             cell: ({ row }) => (
               <AllowedProjectsCell
                 projectIds={row.original.allowed_project_ids}
-                projects={projects.data}
+                projectsById={projectsById}
               />
             ),
           } satisfies ColumnDef<Secret>,

@@ -34,6 +34,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const currentTenant = useCurrentTenant();
   const query = useQuery(instanceClassesQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectsById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const [editing, setEditing] = useState<InstanceClass | "new" | null>(null);
   const [confirmingDefault, setConfirmingDefault] = useState<InstanceClass | null>(null);
   const [deleting, setDeleting] = useState<InstanceClass | null>(null);
@@ -130,7 +131,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
       cell: ({ row }) => (
         <AllowedProjectsCell
           projectIds={row.original.allowed_project_ids}
-          projects={projects.data}
+          projectsById={projectsById}
         />
       ),
     },
