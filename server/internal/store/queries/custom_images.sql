@@ -628,6 +628,6 @@ LIMIT sqlc.arg('page_limit');
 -- name: ListWhenIdleImageInstances :many
 -- scope: platform 周期任务跨租户扫描待空闲生效的自定义镜像实例。
 SELECT i.* FROM agent_instances i
-WHERE (i.tenant_id = sqlc.arg('tenant_id') OR app_platform_scope()) AND i.state = 'running'
+WHERE (i.tenant_id = sqlc.arg('tenant_id') OR (SELECT app_platform_scope())) AND i.state = 'running'
   AND i.pending_image IS NOT NULL AND (i.pending_image ->> 'when_idle')::boolean IS TRUE
   AND i.id > sqlc.arg('after_id') ORDER BY i.id LIMIT sqlc.arg('max_rows');

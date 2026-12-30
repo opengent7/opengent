@@ -58,7 +58,7 @@ WITH stale AS (
     JOIN runtime_rollout_instances ri ON ri.tenant_id = i.tenant_id AND ri.instance_id = i.id
       AND ri.rollout_id = i.last_runtime_rollout_id AND ri.applied_mutation_seq = i.runtime_version_mutation_seq
     JOIN runtime_rollouts r ON r.id = ri.rollout_id
-    WHERE (i.tenant_id = $1 OR app_platform_scope()) AND i.pending_runtime_version_id IS NOT NULL
+    WHERE (i.tenant_id = $1 OR (SELECT app_platform_scope())) AND i.pending_runtime_version_id IS NOT NULL
       AND ((r.rollback_status = '' AND r.status IN ('completed', 'active', 'paused') AND ri.status = 'failed'
             AND i.pending_runtime_version_id = r.runtime_version_id AND i.pending_image IS NULL)
         OR (ri.rollback_state = 'failed' AND r.rollback_status IN ('rolling_back','rolled_back')
@@ -310,7 +310,7 @@ SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
        count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
        count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed
-FROM runtime_rollout_instances WHERE (tenant_id = $1 OR app_platform_scope()) AND rollout_id = $2
+FROM runtime_rollout_instances WHERE (tenant_id = $1 OR (SELECT app_platform_scope())) AND rollout_id = $2
 `
 
 type GetRuntimeRolloutProgressParams struct {
@@ -374,7 +374,7 @@ func (q *Queries) IsCancelledRolloutPending(ctx context.Context, arg IsCancelled
 
 const listBlockedRuntimeInstances = `-- name: ListBlockedRuntimeInstances :many
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified, i.tunnel_cert_v1_serial, i.active_migration_id, i.pending_clear_rollback_migration_id, i.winning_create_attempt_seq, i.creation_closed, i.clean_freeze_active, i.clean_freeze_fence_seq, i.last_authorized_run_fence_seq, i.last_allocated_data_generation, i.preallocated_generation, i.fresh_create_allowed_generation, i.fresh_create_prior_target_id, i.fresh_create_prior_generation, i.reconciled_awaiting_fresh_generation, i.dirty_since_verified_snapshot, i.verified_clean_snapshot_id, i.verified_clean_data_generation, i.verified_clean_at, i.verified_clean_boot_marker, i.verified_clean_origin_migration_id FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
-WHERE (i.tenant_id = $1 OR app_platform_scope()) AND v.status = 'blocked'
+WHERE (i.tenant_id = $1 OR (SELECT app_platform_scope())) AND v.status = 'blocked'
   AND i.state IN ('running', 'hibernated', 'stopped')
   AND i.id > $2 ORDER BY i.id LIMIT $3
 `
@@ -526,7 +526,7 @@ SELECT ri.tenant_id, ri.rollout_id, ri.instance_id, ri.operation_id, ri.status, 
 JOIN runtime_rollouts r ON r.id = ri.rollout_id
 JOIN runtime_versions v ON v.id = r.runtime_version_id
 JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
-WHERE (ri.tenant_id = $1 OR app_platform_scope())
+WHERE (ri.tenant_id = $1 OR (SELECT app_platform_scope()))
   AND r.status = 'cancelled' AND r.rollback_status = '' AND ri.rollback_state = ''
   AND (ri.status = 'upgrading'
        OR (ri.status = 'waiting_image' AND (i.state = 'purged' OR i.last_runtime_rollout_id <> r.id
@@ -656,7 +656,7 @@ func (q *Queries) ListCancelledRolloutPendingInstances(ctx context.Context, arg 
 const listForwardRolloutChanges = `-- name: ListForwardRolloutChanges :many
 SELECT ri.tenant_id, ri.rollout_id, ri.instance_id, ri.operation_id, ri.status, ri.created_at, ri.updated_at, ri.previous_runtime_version_id, ri.previous_image, ri.previous_custom_image_id, ri.previous_custom_image_build_id, ri.applied_mutation_seq, ri.rollback_state, ri.rollback_operation_id, ri.rollback_reason FROM runtime_rollout_instances ri
 JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
-WHERE (ri.tenant_id = $1 OR app_platform_scope())
+WHERE (ri.tenant_id = $1 OR (SELECT app_platform_scope()))
   AND ri.rollout_id = $2 AND ri.rollback_state = ''
   AND ((ri.status = 'failed' AND $3::boolean
         AND i.last_runtime_rollout_id = ri.rollout_id AND i.runtime_version_mutation_seq = ri.applied_mutation_seq
@@ -764,7 +764,7 @@ func (q *Queries) ListRollingBackRuntimeRollouts(ctx context.Context) ([]Runtime
 
 const listRuntimeRolloutCandidates = `-- name: ListRuntimeRolloutCandidates :many
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified, i.tunnel_cert_v1_serial, i.active_migration_id, i.pending_clear_rollback_migration_id, i.winning_create_attempt_seq, i.creation_closed, i.clean_freeze_active, i.clean_freeze_fence_seq, i.last_authorized_run_fence_seq, i.last_allocated_data_generation, i.preallocated_generation, i.fresh_create_allowed_generation, i.fresh_create_prior_target_id, i.fresh_create_prior_generation, i.reconciled_awaiting_fresh_generation, i.dirty_since_verified_snapshot, i.verified_clean_snapshot_id, i.verified_clean_data_generation, i.verified_clean_at, i.verified_clean_boot_marker, i.verified_clean_origin_migration_id FROM agent_instances i
-WHERE (i.tenant_id = $1 OR app_platform_scope())
+WHERE (i.tenant_id = $1 OR (SELECT app_platform_scope()))
   AND i.runtime_version_id <> $2
   AND (i.state IN ('running', 'hibernated', 'stopped')
        OR (i.pending_runtime_version_id IS NOT NULL AND i.last_runtime_rollout_id <> ''
@@ -772,7 +772,8 @@ WHERE (i.tenant_id = $1 OR app_platform_scope())
                 AND o.instance_id = i.id AND o.status IN ('pending', 'running'))))
   AND NOT EXISTS (
     SELECT 1 FROM runtime_verifications rv
-    WHERE rv.instance_id = i.id
+    WHERE rv.tenant_id = i.tenant_id
+      AND rv.instance_id = i.id
   )
   AND i.id > $3 ORDER BY i.id LIMIT $4
 `
@@ -927,7 +928,7 @@ func (q *Queries) ListRuntimeRolloutCandidates(ctx context.Context, arg ListRunt
 
 const listRuntimeRolloutInstancesForRollout = `-- name: ListRuntimeRolloutInstancesForRollout :many
 SELECT tenant_id, rollout_id, instance_id, operation_id, status, created_at, updated_at, previous_runtime_version_id, previous_image, previous_custom_image_id, previous_custom_image_build_id, applied_mutation_seq, rollback_state, rollback_operation_id, rollback_reason FROM runtime_rollout_instances
-WHERE (tenant_id = $1 OR app_platform_scope())
+WHERE (tenant_id = $1 OR (SELECT app_platform_scope()))
   AND rollout_id = $2
 ORDER BY instance_id
 `
