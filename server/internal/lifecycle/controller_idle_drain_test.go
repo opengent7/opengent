@@ -461,6 +461,73 @@ func TestIdleHibernateDrainBeforeStopAbortsWhenBusyAndPersistsWakeWhenIdle(t *te
 		}
 	})
 
+	t.Run("recent last_active_at or policy raise aborts hibernate without touching activity", func(t *testing.T) {
+		recentInst := inst
+		recentInst.LastActiveAt = pgtype.Timestamptz{Time: now.Add(-30 * time.Minute), Valid: true}
+		st := newIdleDrainStore(recentInst, op)
+		st.holders["idle:op_4"] = sqlc.CapabilityDrainHolder{
+			Holder: "idle:op_4", TenantID: "tnt_1", InstanceID: "ins_hib", RunOpID: "op_run1", RestartOpID: op.ID,
+		}
+		undrained := false
+		c := newIdleDrainController(t, st, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/drain":
+				_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/activity":
+				_ = json.NewEncoder(w).Encode(runtimeagent.Activity{Known: true})
+			case r.Method == http.MethodDelete && r.URL.Path == "/v1/drain":
+				undrained = true
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		if _, err := c.drainBeforeStop(context.Background(), op, recentInst); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.phases) != 0 {
+			t.Fatalf("aborted hibernate must not advance to phaseStop, phases=%v", st.phases)
+		}
+		if st.inst.State != string(domain.StateRunning) || st.finishedCode != ReasonIdleHibernateDeferred || !undrained {
+			t.Fatalf("state=%q code=%q undrained=%v", st.inst.State, st.finishedCode, undrained)
+		}
+		if len(st.touchedAt) != 0 {
+			t.Fatalf("touchedAt = %v, want empty", st.touchedAt)
+		}
+	})
+
+	t.Run("keep_awake_until within idle timeout aborts hibernate", func(t *testing.T) {
+		awakeInst := inst
+		awakeInst.KeepAwakeUntil = pgtype.Timestamptz{Time: now.Add(-15 * time.Minute), Valid: true}
+		st := newIdleDrainStore(awakeInst, op)
+		st.holders["idle:op_5"] = sqlc.CapabilityDrainHolder{
+			Holder: "idle:op_5", TenantID: "tnt_1", InstanceID: "ins_hib", RunOpID: "op_run1", RestartOpID: op.ID,
+		}
+		undrained := false
+		c := newIdleDrainController(t, st, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/drain":
+				_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+			case r.Method == http.MethodGet && r.URL.Path == "/v1/activity":
+				_ = json.NewEncoder(w).Encode(runtimeagent.Activity{Known: true})
+			case r.Method == http.MethodDelete && r.URL.Path == "/v1/drain":
+				undrained = true
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		if _, err := c.drainBeforeStop(context.Background(), op, awakeInst); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.phases) != 0 {
+			t.Fatalf("aborted hibernate must not advance to phaseStop, phases=%v", st.phases)
+		}
+		if st.inst.State != string(domain.StateRunning) || st.finishedCode != ReasonIdleHibernateDeferred || !undrained {
+			t.Fatalf("state=%q code=%q undrained=%v", st.inst.State, st.finishedCode, undrained)
+		}
+	})
+
 	t.Run("policy switched to never hibernate aborts before stop", func(t *testing.T) {
 		st := newIdleDrainStore(inst, op)
 		st.holders["idle:op_4"] = sqlc.CapabilityDrainHolder{

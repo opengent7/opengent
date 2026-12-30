@@ -249,14 +249,24 @@ func (c *Controller) idleHibernateActivityClear(ctx context.Context, inst sqlc.A
 	if policy.IdleTimeoutMinutes == domain.NeverHibernate {
 		return act, false, time.Time{}, "never_hibernate"
 	}
+	idleTimeout := time.Duration(policy.IdleTimeoutMinutes) * time.Minute
+	if inst.KeepAwakeUntil.Valid && inst.KeepAwakeUntil.Time.UTC().Add(idleTimeout).After(now) {
+		return act, false, time.Time{}, "keep_awake"
+	}
+	if inst.LastActiveAt.Valid && inst.LastActiveAt.Time.UTC().Add(idleTimeout).After(now) {
+		return act, false, time.Time{}, "recent_activity"
+	}
 	if busy, busyReason := IdleHibernateBusy(act, nil, policy, now); busy {
 		return act, false, now, busyReason
 	}
 	if act.LastWorkEndedAt != nil {
 		ended := clampActivityTime(act.LastWorkEndedAt.UTC(), now)
-		if (!inst.LastActiveAt.Valid || ended.After(inst.LastActiveAt.Time)) &&
-			ended.Add(time.Duration(policy.IdleTimeoutMinutes)*time.Minute).After(now) {
-			return act, false, ended, "recent_work_ended"
+		if ended.Add(idleTimeout).After(now) {
+			var touch time.Time
+			if !inst.LastActiveAt.Valid || ended.After(inst.LastActiveAt.Time) {
+				touch = ended
+			}
+			return act, false, touch, "recent_work_ended"
 		}
 	}
 	return act, true, time.Time{}, ""
