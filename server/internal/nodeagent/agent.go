@@ -112,12 +112,13 @@ type migrationOpBarrier struct {
 }
 
 type migrationControlTask struct {
-	kind     migrationTaskKind
-	leaseID  string
-	fenceSeq uint64
-	run      func() error
-	onPanic  func()
-	barrier  *migrationBarrierHandle
+	kind       migrationTaskKind
+	leaseID    string
+	fenceSeq   uint64
+	run        func() (*tunnelv1.AgentMessage, error)
+	sendReply  func(*tunnelv1.AgentMessage)
+	panicReply *tunnelv1.AgentMessage
+	barrier    *migrationBarrierHandle
 }
 
 type migrationInstanceQueue struct {
@@ -589,6 +590,40 @@ func (a *Agent) logMigrationRejectDrop(ctx context.Context, reason string) {
 	}
 }
 
+func (a *Agent) sendToSenderSafe(ctx context.Context, s Sender, msg *tunnelv1.AgentMessage) (panicked bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = true
+			err = errMigrationTaskPanicked
+			if a.logger != nil {
+				logCtx := ctx
+				if logCtx == nil {
+					logCtx = context.Background()
+				}
+				a.logger.ErrorContext(logCtx, "migration control sender panicked", "panic_type", fmt.Sprintf("%T", r))
+			}
+		}
+	}()
+	return false, s.Send(ctx, msg)
+}
+
+func (a *Agent) reconnectSenderSafe(ctx context.Context, s Sender) {
+	rc, ok := s.(sessionReconnector)
+	if !ok {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil && a.logger != nil {
+			logCtx := ctx
+			if logCtx == nil {
+				logCtx = context.Background()
+			}
+			a.logger.ErrorContext(logCtx, "migration control sender reconnect panicked", "panic_type", fmt.Sprintf("%T", r))
+		}
+	}()
+	rc.Reconnect()
+}
+
 func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv1.AgentMessage) {
 	if msg == nil {
 		return
@@ -619,9 +654,12 @@ func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv
 			return
 		}
 		if !wedged {
-			fctx, fcancel := context.WithTimeout(sessionCtx, fallbackTimeout)
-			err := s.Send(fctx, msg)
-			fcancel()
+			err := func() error {
+				fctx, fcancel := context.WithTimeout(sessionCtx, fallbackTimeout)
+				defer fcancel()
+				_, sendErr := a.sendToSenderSafe(fctx, s, msg)
+				return sendErr
+			}()
 			if err == nil {
 				return
 			}
@@ -632,16 +670,12 @@ func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv
 			a.mu.Unlock()
 			a.migRejectDrops.Add(1)
 			a.logMigrationRejectDrop(sessionCtx, err.Error())
-			if rc, ok := s.(sessionReconnector); ok {
-				rc.Reconnect()
-			}
+			a.reconnectSenderSafe(sessionCtx, s)
 			return
 		}
 		a.migRejectDrops.Add(1)
 		a.logMigrationRejectDrop(sessionCtx, "sender wedged while reject queue saturated")
-		if rc, ok := s.(sessionReconnector); ok {
-			rc.Reconnect()
-		}
+		a.reconnectSenderSafe(sessionCtx, s)
 		return
 	}
 	a.migRejectQueue = append(a.migRejectQueue, func() {
@@ -709,7 +743,7 @@ func (a *Agent) runMigrationRejectWorker() {
 	}
 }
 
-func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error, panicReply *tunnelv1.AgentMessage) bool {
+func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx context.Context) (*tunnelv1.AgentMessage, error), panicReply *tunnelv1.AgentMessage) bool {
 	if sessionCtx == nil {
 		sessionCtx = context.Background()
 	}
@@ -717,26 +751,23 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, 
 		return true
 	}
 	barrier := &migrationBarrierHandle{leaseID: leaseID, done: make(chan struct{})}
-	var onPanic func()
-	if panicReply != nil {
-		onPanic = func() {
-			a.sendMigrationMsg(sessionCtx, panicReply)
-		}
-	}
 	task := &migrationControlTask{
-		kind:     kind,
-		leaseID:  leaseID,
-		fenceSeq: fenceSeq,
-		barrier:  barrier,
-		onPanic:  onPanic,
-		run: func() error {
+		kind:       kind,
+		leaseID:    leaseID,
+		fenceSeq:   fenceSeq,
+		barrier:    barrier,
+		panicReply: panicReply,
+		sendReply: func(reply *tunnelv1.AgentMessage) {
+			a.sendMigrationMsg(sessionCtx, reply)
+		},
+		run: func() (*tunnelv1.AgentMessage, error) {
 			if kind == migrationTaskNonCritical {
 				if err := sessionCtx.Err(); err != nil {
-					return err
+					return nil, err
 				}
-				return fn(sessionCtx, sessionCtx)
+				return fn(sessionCtx)
 			}
-			return fn(context.WithoutCancel(sessionCtx), sessionCtx)
+			return fn(context.WithoutCancel(sessionCtx))
 		},
 	}
 	a.wgMu.Lock()
@@ -890,8 +921,11 @@ func (a *Agent) runMigrationControlWorker() {
 		prevErr = errMigrationTaskPanicked
 		a.mu.Unlock()
 
-		runErr := errMigrationTaskPanicked
-		panicked := false
+		var (
+			runErr   = errMigrationTaskPanicked
+			replyMsg *tunnelv1.AgentMessage
+			panicked bool
+		)
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -911,20 +945,14 @@ func (a *Agent) runMigrationControlWorker() {
 				task.barrier.err = runErr
 				close(task.barrier.done)
 			}()
-			runErr = task.run()
+			replyMsg, runErr = task.run()
 		}()
 		prevErr = runErr
-		if panicked && task.onPanic != nil {
-			func() {
-				defer func() {
-					if r := recover(); r != nil && a.logger != nil {
-						a.logger.ErrorContext(context.Background(), "migration control panic reply failed",
-							"instance_id", instanceID,
-							"panic_type", fmt.Sprintf("%T", r))
-					}
-				}()
-				task.onPanic()
-			}()
+		if panicked {
+			replyMsg = task.panicReply
+		}
+		if replyMsg != nil && task.sendReply != nil {
+			task.sendReply(replyMsg)
 		}
 	}
 }
@@ -1120,8 +1148,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				},
 			},
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), taskKind, func(syncCtx, replyCtx context.Context) error {
-			return a.handleSyncMigrationLease(syncCtx, replyCtx, req)
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), taskKind, func(syncCtx context.Context) (*tunnelv1.AgentMessage, error) {
+			return a.handleSyncMigrationLease(syncCtx, req)
 		}, panicSyncReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
@@ -1161,9 +1189,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				},
 			},
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), "", 0, migrationTaskNonCritical, func(ctx, _ context.Context) error {
-			a.handleProbeInstanceStorageSeal(ctx, req)
-			return nil
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), "", 0, migrationTaskNonCritical, func(ctx context.Context) (*tunnelv1.AgentMessage, error) {
+			return a.handleProbeInstanceStorageSeal(ctx, req), nil
 		}, panicProbeReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
@@ -1210,9 +1237,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				},
 			},
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
-			a.handleVerifySourceVolumeSeal(ctx, req)
-			return nil
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), migrationTaskNonCritical, func(ctx context.Context) (*tunnelv1.AgentMessage, error) {
+			return a.handleVerifySourceVolumeSeal(ctx, req), nil
 		}, panicSealReply) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_Result{
