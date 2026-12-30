@@ -820,8 +820,11 @@ func TestSyncEgressBatchNodeInstances100NodesTXReduction(t *testing.T) {
 			t.Fatalf("SyncEgress: %v", err)
 		}
 
-		if got := afterStore.batchTxCount.Load(); got != 2 {
-			t.Fatalf("listing batch TX count = %d, want 2", got)
+		if got := afterStore.batchTxCount.Load(); got != 13 {
+			t.Fatalf("batch TX count = %d, want 13 (2 listing + 1 platform preload + 5 tenants x 2 staged preset batches)", got)
+		}
+		if got := afterStore.withScopeCount.Load(); got != 100 {
+			t.Fatalf("withScopeCount = %d, want 100 (only node hash writes; zero unbatched read TXs)", got)
 		}
 		if got := afterDB.listQueryReads.Load(); got != 3 {
 			t.Fatalf("listing query count = %d, want 3", got)
@@ -917,8 +920,11 @@ func TestSyncEgressBatchNodeInstancesEdgeCases(t *testing.T) {
 		if err := svc.SyncEgress(t.Context(), now); err != nil {
 			t.Fatalf("SyncEgress: %v", err)
 		}
-		if got := st.batchTxCount.Load(); got != 1 {
-			t.Fatalf("batchTxCount = %d, want 1", got)
+		if got := st.batchTxCount.Load(); got != 4 {
+			t.Fatalf("batchTxCount = %d, want 4 (1 listing + 1 platform preload + 2 staged tenant batches)", got)
+		}
+		if got := st.withScopeCount.Load(); got != 0 {
+			t.Fatalf("withScopeCount = %d, want 0", got)
 		}
 		if len(db.nodeBatchSizes) != 0 {
 			t.Fatalf("expected 0 ListNodesEgressInstances calls, got %v", db.nodeBatchSizes)
@@ -961,8 +967,12 @@ func TestSyncEgressBatchNodeInstancesEdgeCases(t *testing.T) {
 				if !slices.Equal(gotChunks, tc.wantChunks) {
 					t.Fatalf("chunk sizes = %v, want %v", gotChunks, tc.wantChunks)
 				}
-				if got := st.batchTxCount.Load(); got != int64(1+len(tc.wantChunks)) {
-					t.Fatalf("batchTxCount = %d, want %d", got, 1+len(tc.wantChunks))
+				if got := st.batchTxCount.Load(); got != int64(4+len(tc.wantChunks)) {
+					t.Fatalf("batchTxCount = %d, want %d (1 listing + %d node chunks + 1 platform preload + 2 staged tenant batches)",
+						got, 4+len(tc.wantChunks), len(tc.wantChunks))
+				}
+				if got := st.withScopeCount.Load(); got != int64(tc.numNodes) {
+					t.Fatalf("withScopeCount = %d, want %d (node hash writes only)", got, tc.numNodes)
 				}
 				if got := sender.sendCount.Load(); got != int64(tc.numNodes) {
 					t.Fatalf("sendCount = %d, want %d", got, tc.numNodes)
