@@ -174,7 +174,9 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [qText, setQText] = useState("");
   const [page, setPage] = useState(0);
-  const needle = qText.trim().toLowerCase();
+  const debouncedQ = useDebouncedValue(qText.trim(), 250);
+  const needle = debouncedQ.toLowerCase();
+  const filtered = Boolean(qText.trim() || debouncedQ);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const active = (projects.data ?? []).filter((p) => p.status === "active");
   const visible = needle
@@ -258,7 +260,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                   </InputGroupAddon>
                 ) : null}
               </InputGroup>
-              {needle ? (
+              {filtered ? (
                 <Button variant="ghost" size="sm" onClick={reset}>
                   <RotateCcwIcon data-icon="inline-start" />
                   {t("common:actions.resetFilters")}

@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -27,7 +27,7 @@ import {
   parseCommandArgs,
 } from "~/features/agent-eval/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { instanceSnapshotsQuery, instancesQuery } from "~/features/instances/api";
+import { instancesQuery, useInstanceSnapshots } from "~/features/instances/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
@@ -62,8 +62,7 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
     enabled: seedKind === "fork_snapshot_ro" && Boolean(projectId),
     retry: false,
   });
-  const instanceSnapshots = useInfiniteQuery({
-    ...instanceSnapshotsQuery(tenant, snapshotInstanceId),
+  const instanceSnapshots = useInstanceSnapshots(tenant, snapshotInstanceId, {
     enabled: seedKind === "fork_snapshot_ro" && Boolean(snapshotInstanceId),
     retry: false,
   });
@@ -261,8 +260,10 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
                         variant="ghost"
                         size="sm"
                         className="self-start"
-                        disabled={instanceSnapshots.isFetchingNextPage}
-                        onClick={() => void instanceSnapshots.fetchNextPage()}
+                        disabled={instanceSnapshots.isFetching}
+                        onClick={() =>
+                          void instanceSnapshots.fetchNextPage({ cancelRefetch: false })
+                        }
                       >
                         {t("instances:activity.more")}
                       </Button>

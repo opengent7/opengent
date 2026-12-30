@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { EgressPage, type EgressSearch } from "~/features/config/components/EgressPage";
@@ -27,6 +27,15 @@ const PENDING = {
   created_at: "2026-10-10T00:00:00Z",
 };
 
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
 beforeEach(() => {
   vi.spyOn(api.egress, "listRuleRequests").mockImplementation((async (args: {
     query?: { status?: string };
@@ -46,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   mockNavigateImpl = undefined;
 });
@@ -100,5 +110,74 @@ describe("EgressPage", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("does not fetch or poll instances on Blocks tab until the instance picker opens", async () => {
+    vi.useFakeTimers();
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [{ id: "ins_1", name: "dev-box", state: "starting" }],
+    } as never);
+
+    setup({ tab: "blocks", status: "pending" });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listInstances).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "实例" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listInstances).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listInstances).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves the selected URL instance display name via instances.get while keeping instances.list at 0 calls when picker is closed", async () => {
+    vi.useFakeTimers();
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
+    const getInstance = vi.spyOn(api.instances, "get").mockResolvedValue({
+      id: "ins_1",
+      name: "payments-worker",
+      state: "starting",
+    } as never);
+
+    setup({ tab: "blocks", status: "pending", instance: "ins_1" });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listInstances).not.toHaveBeenCalled();
+    expect(getInstance).toHaveBeenCalledTimes(1);
+    expect(getInstance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { instance: "ins_1" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
+    expect(screen.getByRole("combobox", { name: /payments-worker \(ins_1\)/ })).toHaveTextContent(
+      "payments-worker (ins_1)",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(getInstance).toHaveBeenCalledTimes(1);
+    expect(listInstances).not.toHaveBeenCalled();
+  });
+
+  it("falls back to raw instance id without retrying when instances.get rejects", async () => {
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
+    const getInstance = vi.spyOn(api.instances, "get").mockRejectedValue(new Error("404"));
+
+    setup({ tab: "blocks", status: "pending", instance: "ins_missing" });
+
+    await waitFor(() => expect(getInstance).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("combobox", { name: /ins_missing/ })).toHaveTextContent("ins_missing");
+    expect(listInstances).not.toHaveBeenCalled();
   });
 });

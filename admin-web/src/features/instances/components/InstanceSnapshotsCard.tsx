@@ -1,6 +1,6 @@
 import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
-import { type QueryClient, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,7 +30,7 @@ import {
 } from "~/components/ui/table";
 import { toast } from "~/components/ui/toast";
 import { canRun } from "~/features/instances/actions";
-import { instanceSnapshotsQuery } from "~/features/instances/api";
+import { useInstanceSnapshots } from "~/features/instances/api";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
@@ -77,7 +77,7 @@ export function InstanceSnapshotsCard({
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
-  const query = useInfiniteQuery(instanceSnapshotsQuery(tenant, instance.id));
+  const query = useInstanceSnapshots(tenant, instance.id);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const {
     range: rows,
@@ -206,8 +206,8 @@ export function InstanceSnapshotsCard({
             <Button
               variant="ghost"
               size="sm"
-              disabled={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
+              disabled={query.isFetching}
+              onClick={() => void query.fetchNextPage({ cancelRefetch: false })}
             >
               {t("instances:activity.more")}
             </Button>

@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
 import {
+  type InvalidateQueryFilters,
   queryOptions,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ export const machineKeys = {
   target: (tenant: string, id: string) => [...machineKeys.targets(tenant), "detail", id] as const,
   nodes: (tenant: string, target: string) =>
     [...machineKeys.targets(tenant), "nodes", target] as const,
+  allNodes: (tenant: string) => [...machineKeys.targets(tenant), "all-nodes"] as const,
   sshInstall: (tenant: string, target: string, install: string | undefined) =>
     [...machineKeys.target(tenant, target), "ssh-installs", install ?? ""] as const,
   sandboxDrivers: (tenant: string) => [...machineKeys.targets(tenant), "sandbox-drivers"] as const,
@@ -32,8 +33,9 @@ export const machineKeys = {
     [...machineKeys.target(tenant, target), "reclaimable"] as const,
 };
 
-export const nodeMutationFilters = (tenant: string, id: string) => [
+export const nodeMutationFilters = (tenant: string, id: string): InvalidateQueryFilters[] => [
   { queryKey: machineKeys.nodes(tenant, id) },
+  { queryKey: machineKeys.allNodes(tenant) },
   { queryKey: machineKeys.targetLists(tenant) },
   { queryKey: machineKeys.target(tenant, id), exact: true },
 ];
@@ -226,6 +228,7 @@ export function useSSHInstall(tenant: string, target: string, installId: string 
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, target), exact: true }),
       queryClient.invalidateQueries({ queryKey: machineKeys.nodes(tenant, target), exact: true }),
+      queryClient.invalidateQueries({ queryKey: machineKeys.allNodes(tenant) }),
       queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) }),
     ]);
   }, [installId, queryClient, status, target, tenant]);
@@ -233,24 +236,100 @@ export function useSSHInstall(tenant: string, target: string, installId: string 
   return query;
 }
 
+export const ALL_NODES_CONCURRENCY = 6;
+export const ALL_NODES_POLL_INTERVAL_MS = 60_000;
+
+export type UseAllNodesOptions = {
+  poll?: boolean;
+};
+
+type AllNodesFetchResult = {
+  byTarget: Record<string, components["schemas"]["Node"][]>;
+  firstError: unknown;
+  failedCount: number;
+};
+
+async function fetchNodesForTargets(
+  tenant: string,
+  targetIds: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<AllNodesFetchResult> {
+  const byTarget: Record<string, components["schemas"]["Node"][]> = {};
+  if (targetIds.length === 0) return { byTarget, firstError: null, failedCount: 0 };
+  let nextIndex = 0;
+  let firstError: unknown = null;
+  let hasError = false;
+  let failedCount = 0;
+  const workerCount = Math.min(ALL_NODES_CONCURRENCY, targetIds.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        if (signal?.aborted) return;
+        const index = nextIndex;
+        if (index >= targetIds.length) return;
+        nextIndex += 1;
+        const targetId = targetIds[index]!;
+        try {
+          const res = await api.targets.listNodes({
+            path: { target: targetId },
+            headers: tenantHeaders(tenant),
+            signal,
+          });
+          byTarget[targetId] = res.items;
+        } catch (err) {
+          if (signal?.aborted) return;
+          failedCount += 1;
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+        }
+      }
+    }),
+  );
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  if (failedCount === targetIds.length) {
+    throw firstError;
+  }
+  return { byTarget, firstError, failedCount };
+}
+
 export function useAllNodes(
   tenant: string,
   targets:
     | { id: string; name: string; type?: string; capabilities?: { nodes?: boolean } }[]
     | undefined,
+  options?: UseAllNodesOptions,
 ) {
   const nodeTargets = (targets ?? []).filter(
     (t) => t.capabilities?.nodes !== false && t.type !== "sandbox",
   );
-  return useQueries({
-    queries: nodeTargets.map((t) => nodesQuery(tenant, t.id)),
-    combine: (results) => ({
-      isPending: targets === undefined || results.some((r) => r.isPending),
-      error: results.find((r) => r.error)?.error ?? null,
-      refetch: () => results.forEach((r) => void r.refetch()),
-      nodes: results.flatMap((r, i) =>
-        (r.data?.items ?? []).map((n) => ({ ...n, target: nodeTargets[i]! })),
-      ),
-    }),
+  const sortedTargetIds = nodeTargets.map((t) => t.id).toSorted();
+  const poll = options?.poll ?? false;
+  const enabled = targets !== undefined && sortedTargetIds.length > 0;
+  const query = useQuery({
+    queryKey: [...machineKeys.allNodes(tenant), sortedTargetIds] as const,
+    queryFn: ({ signal }) => fetchNodesForTargets(tenant, sortedTargetIds, signal),
+    enabled,
+    refetchInterval: poll ? (q) => backoffPollInterval(ALL_NODES_POLL_INTERVAL_MS, q) : false,
   });
+  const nodesByTarget = query.data?.byTarget;
+  const nodes =
+    enabled && nodesByTarget
+      ? nodeTargets.flatMap((target) =>
+          (nodesByTarget[target.id] ?? []).map((n) => ({ ...n, target })),
+        )
+      : [];
+  const error = enabled ? (query.error ?? query.data?.firstError ?? null) : null;
+  return {
+    isPending: targets === undefined || (enabled && query.isPending),
+    isError: Boolean(error),
+    error,
+    refetch: () => {
+      if (enabled) void query.refetch();
+    },
+    nodes,
+  };
 }

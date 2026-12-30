@@ -39,7 +39,7 @@ import {
   subagentsQuery,
 } from "~/features/capabilities/api";
 import { tenantQuotaQuery } from "~/features/config/api";
-import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
+import { type Alert, CAPACITY_ALERT, targetUtilization } from "~/features/dashboard/alerts";
 import {
   dashboardInstanceStatsQuery,
   dashboardSystemStatusQuery,
@@ -153,7 +153,31 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const today = dailyItems.at(-1);
   const { wakeRate, avgWakeSeconds } = summarizeWakeStats(dailyItems);
 
-  const alerts = targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState) : null;
+  const utilization = targetUtilization(nodes.nodes);
+  const failedCount = (byState.failed ?? 0) + (byState.unavailable ?? 0);
+  let alerts: Alert[] | null = null;
+  if (targets.data && instances.data) {
+    const out: Alert[] = [];
+    for (const n of nodes.nodes) {
+      if (n.status === "not_ready") {
+        out.push({ kind: "nodeOffline", target: n.target.name, node: n.hostname || n.id });
+      }
+    }
+    for (const u of utilization) {
+      const p = Math.max(u.cpu, u.memory);
+      if (p > CAPACITY_ALERT) {
+        out.push({ kind: "capacity", target: u.target.name, percent: Math.round(p * 100) });
+      }
+    }
+    if (failedCount > 0) out.push({ kind: "failedInstances", count: failedCount });
+    const deleting = byState.delete_pending ?? 0;
+    if (deleting > 0) out.push({ kind: "pendingDeletion", count: deleting });
+    alerts = out;
+  }
+  const targetByName = new Map<string, (typeof items)[number]>();
+  for (const item of items) {
+    if (!targetByName.has(item.name)) targetByName.set(item.name, item);
+  }
   const alertsError = targets.error ?? instances.error ?? null;
   const pendingActionItems = [
     {
@@ -181,13 +205,12 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const totalPending = pending.total;
   const pendingLoading = pending.isPending;
   const pendingError = pending.error;
-  const capacity = targetUtilization(nodes.nodes).map((u) => ({
+  const capacity = utilization.map((u) => ({
     name: u.target.name,
     cpu: Math.round(u.cpu * 100),
     memory: Math.round(u.memory * 100),
   }));
 
-  const failedCount = (byState.failed ?? 0) + (byState.unavailable ?? 0);
   const instanceStateItems = buildInstanceStateItems(byState, instances.data?.total ?? 0);
 
   const capacityConfig = {
@@ -455,7 +478,7 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
                     const text = t(`dashboard:alerts.${a.kind}`, { ...a });
                     const targetMatch =
                       a.kind === "nodeOffline" || a.kind === "capacity"
-                        ? items.find((x) => x.name === a.target)
+                        ? targetByName.get(a.target)
                         : undefined;
                     const content =
                       a.kind === "nodeOffline" ? (

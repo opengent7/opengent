@@ -107,9 +107,10 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     ...llmUsageReportQuery(access.tenant.id, { from, to, tz }, "project"),
     enabled: valid && isAuditorOnly && llmView !== "backend_costs",
   });
+  const managedProjectIdSet = allProjects ? null : new Set(access.managedProjectIds);
   const projectOptionMap = new Map<string, string>();
   for (const p of projects.data ?? []) {
-    if (allProjects || access.managedProjectIds.includes(p.id)) {
+    if (managedProjectIdSet === null || managedProjectIdSet.has(p.id)) {
       projectOptionMap.set(p.id, p.name);
     }
   }

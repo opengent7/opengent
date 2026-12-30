@@ -227,7 +227,11 @@ export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCr
         headers: tenantHeaders(tenant),
         body: k8sCredentialBody(value),
       }),
-    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
+    invalidate: [
+      machineKeys.target(tenant, targetId),
+      machineKeys.targetLists(tenant),
+      machineKeys.allNodes(tenant),
+    ],
     onSuccess: (c) => {
       setResult(c);
       setValue((prev) => ({ ...prev, token: "", kubeconfig: "" }));

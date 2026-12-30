@@ -10,7 +10,12 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
+import {
+  activeRolloutsPollQuery,
+  isRolloutActive,
+  rolloutsQuery,
+  useRolloutMutations,
+} from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -65,6 +70,20 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
   const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(rolloutsQuery());
+  const baseActiveRollouts = (query.data ?? []).filter(isRolloutActive);
+  const activeRolloutIds = baseActiveRollouts.map((r) => r.id).toSorted();
+  const activePoll = useQuery(
+    activeRolloutsPollQuery(activeRolloutIds, baseActiveRollouts, query.dataUpdatedAt),
+  );
+  const polledById =
+    activePoll.data && activePoll.dataUpdatedAt > query.dataUpdatedAt
+      ? new Map(activePoll.data.map((r) => [r.id, r]))
+      : null;
+  const rollouts = query.data
+    ? polledById
+      ? query.data.map((r) => polledById.get(r.id) ?? r)
+      : query.data
+    : undefined;
   const mutations = useRolloutMutations();
   const [creating, setCreating] = useState(false);
   const [promoting, setPromoting] = useState<Rollout | null>(null);
@@ -240,11 +259,7 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
     version: currentDefault?.version ?? "—",
   });
   const hasPublished = versions.some((rt) => rt.status === "published");
-  const hasActiveRollout = Boolean(
-    query.data?.some(
-      (r) => r.status === "active" || r.status === "paused" || r.rollback_status === "rolling_back",
-    ),
-  );
+  const hasActiveRollout = Boolean(rollouts?.some(isRolloutActive));
   const createDisabled = !query.isSuccess || !hasPublished || hasActiveRollout;
   const createDisabledReason = !hasPublished
     ? t("platform:rollouts.disabledNoPublished")
@@ -282,7 +297,7 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
       </div>
       <DataTable
         columns={columns}
-        data={query.data}
+        data={rollouts}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}

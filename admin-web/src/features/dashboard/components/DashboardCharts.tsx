@@ -35,6 +35,20 @@ function selectCapacityPercentTicks(containerWidth: number): number[] {
 export type TrendPoint = { day: string; hours: number };
 export type CapacityPoint = { name: string; cpu: number; memory: number };
 
+export const CAPACITY_MAX_TARGETS = 20;
+
+export function selectTopCapacityTargets(
+  data: readonly CapacityPoint[],
+  limit = CAPACITY_MAX_TARGETS,
+): CapacityPoint[] {
+  if (data.length <= limit) return [...data];
+  return data
+    .map((point, index) => ({ point, index, peak: Math.max(point.cpu, point.memory) }))
+    .sort((a, b) => b.peak - a.peak || a.index - b.index)
+    .slice(0, limit)
+    .map((entry) => entry.point);
+}
+
 export function DashboardTrendChart({
   data,
   config,
@@ -110,9 +124,10 @@ export function DashboardCapacityChart({
   ariaLabel: string;
 }) {
   const [containerWidth, setContainerWidth] = useState(0);
-  const indexedData = data.map((point, idx) => ({ ...point, idx }));
+  const visibleData = selectTopCapacityTargets(data);
+  const indexedData = visibleData.map((point, idx) => ({ ...point, idx }));
   const xAxisTicks = selectCapacityPercentTicks(containerWidth);
-  const yAxisTicks = sampleAxisTickIndices(data.length, CAPACITY_Y_AXIS_MAX_TICKS);
+  const yAxisTicks = sampleAxisTickIndices(visibleData.length, CAPACITY_Y_AXIS_MAX_TICKS);
   const animationActive = data.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
 
   return (
@@ -142,7 +157,7 @@ export function DashboardCapacityChart({
           dataKey="idx"
           ticks={yAxisTicks}
           interval={0}
-          tickFormatter={(idx) => data[Number(idx)]?.name ?? ""}
+          tickFormatter={(idx) => visibleData[Number(idx)]?.name ?? ""}
           tickLine={false}
           axisLine={false}
           width={CAPACITY_Y_AXIS_WIDTH}

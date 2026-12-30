@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { machineKeys } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCheckResult } from "~/features/machines/components/K8sCredentialForm";
 import { i18n } from "~/i18n";
@@ -815,4 +816,84 @@ it("asks before discarding a typed configure step and keeps it when the user bac
   await user.click(screen.getByRole("button", { name: "关闭" }));
   await user.click(await screen.findByRole("button", { name: "放弃修改" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+});
+
+it("invalidates machineKeys.allNodes when a node connects on an existing target and when closing", async () => {
+  const existing: Target = {
+    id: "tgt_existing",
+    name: "existing-docker",
+    type: "docker",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 1,
+    nodes_ready: 1,
+    pool: false,
+    created_at: "2026-10-19T08:00:00Z",
+  };
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  vi.spyOn(api.targets, "createRegistrationToken").mockResolvedValue({
+    token: "reg-tok",
+    expires_at: "2026-10-19T09:00:00Z",
+    install_command: INSTALL_COMMAND,
+  } as never);
+  vi.spyOn(api.targets, "listNodes").mockResolvedValue({
+    items: [
+      {
+        id: "nod_new",
+        target_id: "tgt_existing",
+        hostname: "worker-new",
+        status: "ready",
+        cordoned: false,
+        draining: false,
+        agent_version: "0.4.0",
+        cpu_millis_total: 4000,
+        cpu_millis_used: 0,
+        memory_bytes_total: 8_000_000_000,
+        memory_bytes_used: 0,
+        instances_running: 0,
+        created_at: "2026-10-19T08:00:00Z",
+      },
+    ],
+  } as never);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const allNodesKey = [...machineKeys.allNodes("acme"), ["tgt_existing"]];
+  client.setQueryData(allNodesKey, {
+    byTarget: { tgt_existing: [] },
+    firstError: null,
+    failedCount: 0,
+  });
+  const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+
+  render(
+    <QueryClientProvider client={client}>
+      <ConnectTargetWizard tenant="acme" open existing={existing} onOpenChange={onOpenChange} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "生成安装命令" }));
+
+  await waitFor(() =>
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: machineKeys.allNodes("acme") }),
+  );
+  expect(client.getQueryState(allNodesKey)?.isInvalidated).toBe(true);
+
+  invalidateSpy.mockClear();
+  await user.click(screen.getByRole("button", { name: "完成" }));
+  await waitFor(() =>
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: machineKeys.allNodes("acme") }),
+  );
+  client.clear();
 });

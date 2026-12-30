@@ -25,6 +25,8 @@ export const platformKeys = {
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
+  rolloutsActive: (ids: readonly string[]) =>
+    [...platformKeys.rollouts(), "active", ids.join(",")] as const,
   cliOverrides: () => [...platformKeys.all, "runtime-cli-overrides"] as const,
   runtimes: () => runtimeCatalogKey,
   runtimeRegistrationSettings: () =>
@@ -223,17 +225,38 @@ export const signupRequestsQuery = (
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
+export const runtimeVerificationsPageQuery = (version: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.verifications(version), "page", cursor ?? ""] as const,
+    queryFn: ({ signal }) =>
+      api.runtimes.listVerifications({
+        path: { runtime_version: version },
+        query: { page_size: 100, ...(cursor ? { page_token: cursor } : {}) },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+    gcTime: LIST_QUERY_GC_TIME_MS,
+    refetchInterval: (q) =>
+      backoffPollInterval(
+        cursor === undefined &&
+          q.state.data?.items.some((v) => v.status === "pending" || v.status === "running")
+          ? 15_000
+          : false,
+        q,
+      ),
+  });
+
 export const runtimeVerificationsQuery = (version: string) =>
   queryOptions({
     queryKey: platformKeys.verifications(version),
-    queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.runtimes.listVerifications({
-          path: { runtime_version: version },
-          query: { page_size: 100, page_token },
-          signal,
-        }),
-      ),
+    queryFn: async ({ signal }) => {
+      const page = await api.runtimes.listVerifications({
+        path: { runtime_version: version },
+        query: { page_size: 100 },
+        signal,
+      });
+      return page.items;
+    },
     refetchInterval: (q) =>
       backoffPollInterval(
         q.state.data?.some((v) => v.status === "pending" || v.status === "running")
@@ -370,6 +393,16 @@ export const multiCloudRolloutQuery = () =>
     queryFn: ({ signal }) => api.platform.getMultiCloudRollout({ signal }),
   });
 
+export const ROLLOUT_POLL_INTERVAL_MS = 15_000;
+
+export function isRolloutActive(rollout: components["schemas"]["RuntimeRollout"]): boolean {
+  return (
+    rollout.status === "active" ||
+    rollout.status === "paused" ||
+    rollout.rollback_status === "rolling_back"
+  );
+}
+
 export const rolloutsQuery = () =>
   queryOptions({
     queryKey: platformKeys.rollouts(),
@@ -377,13 +410,33 @@ export const rolloutsQuery = () =>
       collect((page_token) =>
         api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
       ),
-    refetchInterval: (q) =>
-      backoffPollInterval(
-        q.state.data?.some((r) => r.status === "active" || r.rollback_status === "rolling_back")
-          ? 15_000
-          : false,
+    refetchInterval: false,
+  });
+
+export const activeRolloutsPollQuery = (
+  ids: readonly string[],
+  initialData?: readonly components["schemas"]["RuntimeRollout"][],
+  initialDataUpdatedAt?: number,
+) =>
+  queryOptions({
+    queryKey: platformKeys.rolloutsActive(ids),
+    queryFn: ({ signal }) =>
+      Promise.all(ids.map((rollout) => api.runtimes.getRollout({ path: { rollout }, signal }))),
+    enabled: ids.length > 0,
+    initialData: initialData && initialData.length > 0 ? [...initialData] : undefined,
+    initialDataUpdatedAt: initialData && initialData.length > 0 ? initialDataUpdatedAt : undefined,
+    staleTime: ROLLOUT_POLL_INTERVAL_MS,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => {
+      const latest =
+        q.state.data && q.state.dataUpdatedAt > (initialDataUpdatedAt ?? 0)
+          ? q.state.data
+          : initialData;
+      return backoffPollInterval(
+        latest?.some(isRolloutActive) ? ROLLOUT_POLL_INTERVAL_MS : false,
         q,
-      ),
+      );
+    },
   });
 
 export function useRolloutMutations() {

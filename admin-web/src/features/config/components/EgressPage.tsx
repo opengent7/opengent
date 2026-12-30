@@ -53,7 +53,7 @@ import {
 import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { EgressRulesTable } from "~/features/config/components/EgressRulesTable";
 import { classifyTarget } from "~/features/config/egress";
-import { instancesQuery } from "~/features/instances/api";
+import { instanceQuery, instancesQuery } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
@@ -238,11 +238,24 @@ function Blocks({ tenant, search, set }: BlocksProps) {
     ports?: string;
     projectId?: string;
   } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [instanceSearch, setInstanceSearch] = useState("");
   const debouncedInstanceSearch = useDebouncedValue(instanceSearch.trim(), 250);
-  const instances = useQuery(instancesQuery(tenant, { q: debouncedInstanceSearch || undefined }));
+  const instances = useQuery({
+    ...instancesQuery(tenant, { q: debouncedInstanceSearch || undefined }),
+    enabled: pickerOpen,
+    refetchInterval: false,
+  });
   const instanceItems = instances.data?.items ?? [];
   const instanceById = new Map(instanceItems.map((inst) => [inst.id, inst]));
+  const selectedFromList = search.instance ? instanceById.get(search.instance) : undefined;
+  const selectedInstanceQuery = useQuery({
+    ...instanceQuery(tenant, search.instance ?? ""),
+    enabled: Boolean(search.instance) && !selectedFromList,
+    refetchInterval: false,
+    retry: false,
+  });
+  const selectedInstance = selectedFromList ?? selectedInstanceQuery.data;
   const ALL_INSTANCES = "__all__";
   const instanceNeedle = instanceSearch.trim();
   const instanceOptions: SearchPickerOption[] = [
@@ -261,9 +274,7 @@ function Blocks({ tenant, search, set }: BlocksProps) {
   const selectedInstanceOption: SearchPickerOption | null = search.instance
     ? {
         value: search.instance,
-        label: instanceById.get(search.instance)
-          ? `${instanceById.get(search.instance)!.name} (${search.instance})`
-          : search.instance,
+        label: selectedInstance ? `${selectedInstance.name} (${search.instance})` : search.instance,
       }
     : null;
   const hostFilter = useSyncedDebouncedFilter(search.host, (v) =>
@@ -393,6 +404,7 @@ function Blocks({ tenant, search, set }: BlocksProps) {
                 options={instanceOptions}
                 search={instanceSearch}
                 onSearchChange={setInstanceSearch}
+                onOpenChange={setPickerOpen}
                 onChange={(o) => {
                   setInstanceSearch("");
                   set({

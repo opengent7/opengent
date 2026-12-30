@@ -63,6 +63,7 @@ import {
   catalogKeys,
   platformKeys,
   runtimesQuery,
+  runtimeVerificationsPageQuery,
   tenantPageQuery,
 } from "~/features/platform/api";
 import { relayKeys } from "~/features/platform/relay";
@@ -152,6 +153,7 @@ describe("createQueryClient bounded inactive query cache", () => {
     expect(membersPageQuery("acme", "c1", "alice").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(projectMembersQuery("acme", "prj_1", "c1").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(tenantPageQuery("c1", "acme").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
+    expect(runtimeVerificationsPageQuery("1.0.0", "c1").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
   });
 });
 
@@ -679,6 +681,7 @@ describe("eviction bypass & timeout boundary matrix", () => {
       ["catalogKeys.resolutionPreviewAll", catalogKeys.resolutionPreviewAll("codex")],
       ["catalogKeys.resolutionPreview", catalogKeys.resolutionPreview("codex", "^1.0.0")],
       ["platformKeys.verifications", platformKeys.verifications("1.0.0")],
+      ["runtimeVerificationsPageQuery", runtimeVerificationsPageQuery("1.0.0", "c1").queryKey],
       ["catalog unknown 2-part", ["catalog", "unknown-dynamic"]],
       ["public unknown 2-part", ["public", "unknown-dynamic"]],
       ["projectKeys.detail", projectKeys.detail("acme", "prj_1")],
@@ -920,6 +923,7 @@ const ALLOWED_PUBLIC_KEYS = new Set(["branding", "signup-options"]);
 const ALLOWED_CATALOG_SINGLETONS = new Set(["agents", "providers", "runtimes"]);
 const ALLOWED_CATALOG_DEEP_PATTERNS: ReadonlyArray<readonly SegmentPattern[]> = [
   ["catalog", "runtimes", "*", "verifications"],
+  ["catalog", "runtimes", "*", "verifications", "page", "*"],
   ["catalog", "agents", "*", "versions"],
   ["catalog", "agents", "*", "resolution-preview"],
   ["catalog", "agents", "*", "resolution-preview", "*"],

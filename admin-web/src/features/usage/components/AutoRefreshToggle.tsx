@@ -26,8 +26,23 @@ export function AutoRefreshToggle({
 
   useEffect(() => {
     if (!autoRefresh) return;
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    let id: number | null = null;
+    const isHidden = () =>
+      typeof document !== "undefined" &&
+      (document.hidden === true || document.visibilityState === "hidden");
+
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+
+    const tick = () => {
+      if (isHidden()) {
+        stop();
+        return;
+      }
       const query = queryClient
         .getQueryCache()
         .find({ queryKey: queryKeyRef.current, exact: true });
@@ -46,8 +61,31 @@ export function AutoRefreshToggle({
         },
         { cancelRefetch: false },
       );
-    }, intervalMs);
-    return () => window.clearInterval(id);
+    };
+
+    const start = () => {
+      if (id !== null || isHidden()) return;
+      id = window.setInterval(tick, intervalMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stop();
+      } else {
+        start();
+      }
+    };
+
+    start();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [autoRefresh, intervalMs, queryClient]);
 
   return (

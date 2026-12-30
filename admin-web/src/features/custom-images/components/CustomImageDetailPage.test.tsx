@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -76,7 +76,10 @@ beforeEach(() => {
   vi.spyOn(api.customImages, "listBuilds").mockResolvedValue({ items: [] } as never);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 function setup(image: CustomImage = PUBLISHED_IMAGE) {
   vi.spyOn(api.customImages, "get").mockResolvedValue(image);
@@ -174,5 +177,113 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     setup();
     expect(await screen.findByRole("link", { name: "创建实例" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "复制为新镜像" })).toBeNull();
+  });
+
+  it("stops 3s recent-builds polling off-tab (spec/revisions) and polls only while on the builds tab", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api.customImages, "get").mockResolvedValue(PUBLISHED_IMAGE);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const listBuilds = vi.spyOn(api.customImages, "listBuilds").mockResolvedValue({
+      items: [
+        {
+          id: "cib_live",
+          custom_image_id: PUBLISHED_IMAGE.id,
+          revision: 2,
+          runtime_version_id: "rtv_1",
+          base_image_ref: "reg/rt:1",
+          platform: "linux/amd64",
+          trigger: "manual",
+          status: "building",
+          error_code: "",
+          error: "",
+          image_ref: "",
+          added_bytes: 0,
+          log_bytes: 0,
+          scan_status: "pending",
+          verification_status: "pending",
+          scan_summary: {},
+          stripped_files: [],
+          log_truncated: false,
+          created_by: "usr_1",
+          created_at: "2026-10-20T00:00:00Z",
+          updated_at: "2026-10-20T00:00:00Z",
+        },
+      ],
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender, unmount } = render(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={PUBLISHED_IMAGE.id}
+          tab="spec"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={PUBLISHED_IMAGE.id}
+          tab="revisions"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    const countOnRevisions = listBuilds.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(countOnRevisions);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={PUBLISHED_IMAGE.id}
+          tab="builds"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_500);
+    });
+    expect(listBuilds.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+    const countBeforeLeaving = listBuilds.mock.calls.length;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={PUBLISHED_IMAGE.id}
+          tab="settings"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(countBeforeLeaving);
+
+    unmount();
+    client.clear();
   });
 });

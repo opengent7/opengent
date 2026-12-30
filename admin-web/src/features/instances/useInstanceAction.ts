@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
+import { getSessionEpoch } from "~/features/auth/session";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys, instanceSummaryFilters } from "~/features/instances/api";
@@ -246,17 +247,79 @@ function registerPoller(
   };
 }
 
+const SNAPSHOT_AFFECTING_ACTIONS = new Set<InstanceAction>([
+  "snapshot",
+  "rebuild",
+  "restore",
+  "archive",
+  "delete",
+  "forceDelete",
+]);
+const AGENT_VERSION_AFFECTING_ACTIONS = new Set<InstanceAction>(["upgrade", "rebuild"]);
+const INFINITE_DETAIL_FEEDS = new Set(["snapshots", "operations", "events"]);
+
+export type InvalidateInstanceViewsOptions = {
+  action?: InstanceAction;
+};
+
+type InfinitePagesShape = {
+  pages: readonly unknown[];
+  pageParams: readonly unknown[];
+};
+
+function isMultiPageInfiniteData(data: unknown): data is InfinitePagesShape {
+  if (!data || typeof data !== "object") return false;
+  const candidate = data as Partial<InfinitePagesShape>;
+  return (
+    Array.isArray(candidate.pages) &&
+    Array.isArray(candidate.pageParams) &&
+    candidate.pages.length > 1
+  );
+}
+
 export async function invalidateInstanceViews(
   queryClient: QueryClient,
   tenant: string,
   ids: readonly string[] = [],
+  options?: InvalidateInstanceViewsOptions,
 ): Promise<void> {
   const affected = new Set(ids);
+  const includeSnapshots = !options?.action || SNAPSHOT_AFFECTING_ACTIONS.has(options.action);
+  const includeAgentVersions =
+    options?.action !== undefined && AGENT_VERSION_AFFECTING_ACTIONS.has(options.action);
+  const allowedDetailSubkeys = new Set<string>(["operations", "events"]);
+  if (includeSnapshots) allowedDetailSubkeys.add("snapshots");
+  if (includeAgentVersions) allowedDetailSubkeys.add("agent-versions");
+
+  if (affected.size > 0 && typeof queryClient.setQueriesData === "function") {
+    queryClient.setQueriesData(
+      {
+        queryKey: [...instanceKeys.all(tenant), "detail"],
+        predicate: ({ queryKey }) =>
+          affected.has(String(queryKey[4])) &&
+          typeof queryKey[5] === "string" &&
+          INFINITE_DETAIL_FEEDS.has(queryKey[5]) &&
+          allowedDetailSubkeys.has(queryKey[5]),
+      },
+      (old: unknown) =>
+        isMultiPageInfiniteData(old)
+          ? {
+              pages: old.pages.slice(0, 1),
+              pageParams: old.pageParams.slice(0, 1),
+            }
+          : old,
+    );
+  }
+
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: instanceKeys.lists(tenant) }),
     queryClient.invalidateQueries({
       queryKey: [...instanceKeys.all(tenant), "detail"],
-      predicate: ({ queryKey }) => affected.has(String(queryKey[4])),
+      predicate: ({ queryKey }) => {
+        if (!affected.has(String(queryKey[4]))) return false;
+        if (queryKey.length === 5) return true;
+        return typeof queryKey[5] === "string" && allowedDetailSubkeys.has(queryKey[5]);
+      },
     }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.operationsAll(tenant) }),
@@ -353,16 +416,19 @@ async function executeInstanceAction(args: {
   controllersByTenant: Map<string, Set<AbortController>>;
 }): Promise<void> {
   const { tenant, action, inst, opts, t, i18n, queryClient, router, controllersByTenant } = args;
+  const refreshSummary = () =>
+    Promise.all(
+      instanceSummaryFilters(tenant, inst.id).map((filter) =>
+        queryClient.invalidateQueries(filter),
+      ),
+    );
   const refresh = () => {
     if (action === "pin" || action === "unpin") {
-      return Promise.all(
-        instanceSummaryFilters(tenant, inst.id).map((filter) =>
-          queryClient.invalidateQueries(filter),
-        ),
-      );
+      return refreshSummary();
     }
-    return invalidateInstanceViews(queryClient, tenant, [inst.id]);
+    return invalidateInstanceViews(queryClient, tenant, [inst.id], { action });
   };
+  const sessionEpoch = getSessionEpoch();
   const { ac, release } = registerPoller(tenant, controllersByTenant);
   let result: unknown;
   try {
@@ -383,15 +449,18 @@ async function executeInstanceAction(args: {
   }
   if (ac.signal.aborted) {
     release();
+    if (getSessionEpoch() === sessionEpoch && action !== "pin" && action !== "unpin") {
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
+    }
     return;
   }
-  void refresh();
   const res = result as
     | { operation?: { id: string; status: string }; waiting_image?: boolean }
     | undefined;
   const op = res?.operation;
   if (action === "upgrade" && res?.waiting_image) {
     release();
+    void refresh();
     toast.add({
       type: "info",
       title: t("upgrade.waitingImage"),
@@ -401,6 +470,7 @@ async function executeInstanceAction(args: {
   }
   if (!op || op.status === "succeeded") {
     release();
+    void refresh();
     toast.add({
       type: "success",
       title:
@@ -410,6 +480,7 @@ async function executeInstanceAction(args: {
     });
     return;
   }
+  void refreshSummary();
   const progress = toast.add({
     type: "loading",
     title: t(`actions.${action}.running`, { name: inst.name }),
@@ -478,6 +549,8 @@ async function executeInstanceAction(args: {
       release();
       if (!ac.signal.aborted) {
         void refresh();
+      } else if (getSessionEpoch() === sessionEpoch && action !== "pin" && action !== "unpin") {
+        void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
       }
     }
   })();
@@ -538,10 +611,12 @@ async function executeBulkInstanceAction(args: {
     title: t("bulk.running", { action: actionLabel, count: targets.length }),
     timeout: 0,
   });
+  const sessionEpoch = getSessionEpoch();
   const { ac, release } = registerPoller(tenant, controllersByTenant);
   const failures: string[] = [];
   const unknown: string[] = [];
   let succeeded = 0;
+  let dispatched = false;
   try {
     const outcomes = new Array<BulkTargetOutcome | undefined>(targets.length);
     const pendingOps: PendingBulkOp[] = [];
@@ -558,6 +633,7 @@ async function executeBulkInstanceAction(args: {
             const result = (await callInstanceAction(tenant, action, inst, {})) as
               | { operation?: { id: string; status: string } }
               | undefined;
+            dispatched = true;
             if (ac.signal.aborted) return;
             const op = result?.operation;
             if (op && op.status !== "succeeded") {
@@ -694,7 +770,15 @@ async function executeBulkInstanceAction(args: {
         queryClient,
         tenant,
         targets.map((target) => target.id),
+        { action },
       );
+    } else if (
+      dispatched &&
+      getSessionEpoch() === sessionEpoch &&
+      action !== "pin" &&
+      action !== "unpin"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
     }
   }
   if (failures.length === 0 && unknown.length === 0) {

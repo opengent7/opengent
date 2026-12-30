@@ -1,9 +1,10 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { ROLLOUT_POLL_INTERVAL_MS } from "~/features/platform/api";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
@@ -47,12 +48,25 @@ const ACTIVE_ROLLOUT: Rollout = {
   },
 };
 
-afterEach(() => vi.restoreAllMocks());
+const COMPLETED_ROLLOUT: Rollout = {
+  ...ACTIVE_ROLLOUT,
+  id: "rrl_2",
+  strategy: "on_next_start",
+  canary_percent: 100,
+  status: "completed",
+  created_at: "2026-10-19T08:00:00Z",
+  updated_at: "2026-10-19T09:00:00Z",
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("RuntimeRolloutsSection rollback", () => {
   it("opens confirmation dialog with optional reason and calls rollbackRuntimeRollout", async () => {
     vi.spyOn(api.runtimes, "listRollouts").mockResolvedValue({ items: [ACTIVE_ROLLOUT] });
-    const rollback = vi.spyOn(api.runtimes, "rollbackRollout").mockResolvedValue({
+    const rolledBack: Rollout = {
       ...ACTIVE_ROLLOUT,
       status: "paused",
       pause_reason: "rollback: target runtime regression",
@@ -68,7 +82,9 @@ describe("RuntimeRolloutsSection rollback", () => {
         skipped_not_applied: 1,
         waiting_active_op: 0,
       },
-    });
+    };
+    const rollback = vi.spyOn(api.runtimes, "rollbackRollout").mockResolvedValue(rolledBack);
+    vi.spyOn(api.runtimes, "getRollout").mockResolvedValue(rolledBack);
     const user = userEvent.setup();
     renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
 
@@ -98,5 +114,83 @@ describe("RuntimeRolloutsSection rollback", () => {
         body: { reason: "target runtime regression" },
       }),
     );
+  });
+
+  it("loads full ASC multi-page history once and polls only active rollout IDs via getRollout until terminal", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const page1Completed: Rollout[] = Array.from({ length: 5 }, (_, idx) => ({
+      ...COMPLETED_ROLLOUT,
+      id: `rrl_old_${idx + 1}`,
+    }));
+    const activeOnPage2: Rollout = {
+      ...ACTIVE_ROLLOUT,
+      id: "rrl_active_201",
+    };
+    const listRollouts = vi
+      .spyOn(api.runtimes, "listRollouts")
+      .mockImplementation(async (args) =>
+        args?.query?.page_token === "p2"
+          ? { items: [activeOnPage2] }
+          : { items: page1Completed, next_page_token: "p2" },
+      );
+
+    let pollCount = 0;
+    const getRollout = vi.spyOn(api.runtimes, "getRollout").mockImplementation(async () => {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return {
+          ...activeOnPage2,
+          progress: { ...activeOnPage2.progress, applied: 9 },
+        };
+      }
+      return {
+        ...activeOnPage2,
+        status: "completed",
+        progress: { ...activeOnPage2.progress, pending: 0, upgrading: 0, applied: 10 },
+      };
+    });
+
+    renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
+
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(i18n.t("platform:rollouts.strategies.canary"))).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
+    expect(getRollout).not.toHaveBeenCalled();
+
+    listRollouts.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROLLOUT_POLL_INTERVAL_MS + 200);
+    });
+    await waitFor(() => expect(getRollout).toHaveBeenCalledTimes(1));
+    expect(getRollout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: { rollout: "rrl_active_201" },
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(listRollouts).not.toHaveBeenCalled();
+    const canaryRow = screen
+      .getByText(i18n.t("platform:rollouts.strategies.canary"))
+      .closest("tr")!;
+    await waitFor(() => expect(within(canaryRow).getByText("9")).toBeVisible());
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROLLOUT_POLL_INTERVAL_MS + 200);
+    });
+    await waitFor(() => expect(getRollout).toHaveBeenCalledTimes(2));
+    expect(listRollouts).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(within(canaryRow).getByText(i18n.t("status:runtimeRollout.completed"))).toBeVisible(),
+    );
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeEnabled();
+
+    getRollout.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROLLOUT_POLL_INTERVAL_MS * 3);
+    });
+    expect(getRollout).not.toHaveBeenCalled();
+    expect(listRollouts).not.toHaveBeenCalled();
   });
 });
