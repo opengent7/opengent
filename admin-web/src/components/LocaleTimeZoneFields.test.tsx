@@ -73,4 +73,38 @@ describe("LocaleTimeZoneFields", () => {
     expect(batch2Option.textContent).toMatch(/GMT/);
     expect(batch2Option.textContent).not.toBe(batch2Zone);
   });
+
+  it("caps synchronous Intl.DateTimeFormat calls on cold open and single-character search", async () => {
+    const user = userEvent.setup();
+    const origRic = window.requestIdleCallback;
+    const origCic = window.cancelIdleCallback;
+    window.requestIdleCallback = (() => 1) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = (() => {}) as typeof window.cancelIdleCallback;
+    try {
+      const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+      render(
+        <LocaleTimeZoneFields
+          locale="en-US"
+          onLocaleChange={vi.fn()}
+          timeZone="UTC"
+          onTimeZoneChange={vi.fn()}
+        />,
+      );
+
+      dtfSpy.mockClear();
+      const tzTrigger = screen.getByRole("combobox", { name: /UTC/ });
+      await user.click(tzTrigger);
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
+
+      const searchInput = await screen.findByPlaceholderText(
+        i18n.t("common:search.placeholderTimeZone"),
+      );
+      dtfSpy.mockClear();
+      await user.type(searchInput, "a");
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
+    } finally {
+      window.requestIdleCallback = origRic;
+      window.cancelIdleCallback = origCic;
+    }
+  });
 });

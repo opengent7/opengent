@@ -1,10 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { requireCan } from "~/features/access/guard";
+import { secretsQuery } from "~/features/config/api";
 import { SecretsPage } from "~/features/config/components/SecretsPage";
+import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/secrets")({
   beforeLoad: requireCan("config.view"),
+  loader: ({ context, params }) => {
+    const { queryClient } = context;
+    const { tenantSlug } = params;
+    void queryClient.prefetchQuery(secretsQuery(tenantSlug, { scope: "tenant" }));
+    void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
+  },
   component: SecretsRoute,
 });
 

@@ -29,6 +29,7 @@ import { getBrowserTimeZone, getTimeZonesWithExtra } from "~/lib/timezones";
 const FOLLOW_DEFAULT = "__default__";
 const EMPTY_ZONES: readonly string[] = [];
 const INITIAL_VISIBLE_ZONES = 60;
+const INITIAL_EAGER_ZONES = 16;
 
 type TimeZoneDialogProps = {
   open: boolean;
@@ -43,18 +44,19 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const current = me.user.timezone ?? FOLLOW_DEFAULT;
   const [zone, setZone] = useState(current);
   const [zoneSearch, setZoneSearch] = useState("");
-  const [tzLoaded, setTzLoaded] = useState(false);
+  const [tzOpen, setTzOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const zoneLabel = useTimeZoneLabel();
-  const loadZones = open && tzLoaded;
+  const loadZones = open && tzOpen;
   const needle = zoneSearch.trim().toLowerCase();
   const zones = loadZones
     ? getTimeZonesWithExtra(zone !== FOLLOW_DEFAULT ? zone : undefined)
     : EMPTY_ZONES;
   const zoneOptions = useTimeZoneOptions(zones, {
     enabled: loadZones,
-    eagerLimit: needle ? undefined : visibleLimit,
+    eagerLimit: visibleLimit > INITIAL_VISIBLE_ZONES ? visibleLimit : INITIAL_EAGER_ZONES,
     selectedValue: zone !== FOLLOW_DEFAULT ? zone : undefined,
+    search: zoneSearch,
   });
   const inheritedZone = open ? (tenant?.default_timezone ?? getBrowserTimeZone()) : "";
   const inheritLabel = !open
@@ -62,14 +64,14 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     : tenant
       ? t("shell:timeZone.followTenant", { timeZone: zoneLabel(inheritedZone) })
       : t("shell:timeZone.followBrowser", { timeZone: zoneLabel(inheritedZone) });
-  const allOptions: SearchPickerOption[] = loadZones
-    ? [{ value: FOLLOW_DEFAULT, label: inheritLabel }, ...zoneOptions]
+  const includeFollowDefault =
+    loadZones &&
+    (!needle || inheritLabel.toLowerCase().includes(needle) || FOLLOW_DEFAULT.includes(needle));
+  const filteredOptions: SearchPickerOption[] = loadZones
+    ? includeFollowDefault
+      ? [{ value: FOLLOW_DEFAULT, label: inheritLabel }, ...zoneOptions]
+      : zoneOptions
     : [];
-  const filteredOptions = needle
-    ? allOptions.filter(
-        (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
-      )
-    : allOptions;
   const selectedOption: SearchPickerOption | null = !open
     ? null
     : zone === FOLLOW_DEFAULT
@@ -95,6 +97,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     save.reset();
     setZone(current);
     setZoneSearch("");
+    setTzOpen(false);
     setVisibleLimit(INITIAL_VISIBLE_ZONES);
     onOpenChange(false);
   };
@@ -129,9 +132,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
               setZoneSearch("");
               setZone(o.value);
             }}
-            onOpenChange={(next) => {
-              if (next) setTzLoaded(true);
-            }}
+            onOpenChange={setTzOpen}
             onVisibleLimitChange={setVisibleLimit}
             emptyText={t("common:search.noTimeZones")}
           />
