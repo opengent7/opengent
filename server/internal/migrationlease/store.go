@@ -3,6 +3,7 @@ package migrationlease
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -10,6 +11,16 @@ import (
 )
 
 const WALFileName = "migration-leases.json"
+
+var ErrStaleFence = errors.New("STALE_MIGRATION_FENCE_SEQ")
+
+type BorrowedSnapshotWAL interface {
+	BorrowedSnapshotWAL()
+}
+
+type NoOpPersistVerifier interface {
+	VerifyNoOpPersisted(ctx context.Context) (bool, error)
+}
 
 type Record struct {
 	LeaseID                string                      `json:"lease_id"`
@@ -53,13 +64,19 @@ func WithTrackK8sUIDs() StoreOption {
 	return func(s *Store) { s.trackK8sUIDs = true }
 }
 
+type instanceOpLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Store struct {
 	mu            sync.RWMutex
 	opMu          sync.Mutex
-	opLocks       map[string]*sync.Mutex
+	opLocks       map[string]*instanceOpLock
 	subject       string
 	trackK8sUIDs  bool
 	wal           WALStore
+	walLoadErr    error
 	leases        map[string]map[string]*Record
 	revokedFences map[string]map[string]uint64
 }
@@ -67,7 +84,7 @@ type Store struct {
 func NewStore(subject string, opts ...StoreOption) *Store {
 	s := &Store{
 		subject:       subject,
-		opLocks:       map[string]*sync.Mutex{},
+		opLocks:       map[string]*instanceOpLock{},
 		leases:        map[string]map[string]*Record{},
 		revokedFences: map[string]map[string]uint64{},
 	}
@@ -82,16 +99,25 @@ func NewStore(subject string, opts ...StoreOption) *Store {
 func (s *Store) LockInstanceOp(instID string) func() {
 	s.opMu.Lock()
 	if s.opLocks == nil {
-		s.opLocks = map[string]*sync.Mutex{}
+		s.opLocks = map[string]*instanceOpLock{}
 	}
-	m := s.opLocks[instID]
-	if m == nil {
-		m = &sync.Mutex{}
-		s.opLocks[instID] = m
+	l := s.opLocks[instID]
+	if l == nil {
+		l = &instanceOpLock{}
+		s.opLocks[instID] = l
 	}
+	l.refs++
 	s.opMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.opMu.Lock()
+		l.refs--
+		if l.refs == 0 && s.opLocks[instID] == l {
+			delete(s.opLocks, instID)
+		}
+		s.opMu.Unlock()
+	}
 }
 
 func (s *Store) authorizeActiveLocked(instID, migrationID, leaseID string, role tunnelv1.MigrationLeaseRole, fenceSeq uint64) (*Record, string, error) {
@@ -149,23 +175,49 @@ func (s *Store) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal) (Record, str
 	return *rec, "", nil
 }
 
+func ValidateWALSnapshot(snap WALSnapshot) error {
+	for instID, byLease := range snap.ActiveMigrationLeases {
+		for leaseID, rec := range byLease {
+			if rec == nil {
+				return fmt.Errorf("invalid migration lease WAL snapshot: nil record for instance %q lease %q", instID, leaseID)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.wal = wal
 	if wal == nil {
+		s.wal = nil
+		s.walLoadErr = nil
 		return nil
 	}
 	snap, err := wal.Load(ctx)
+	if err == nil {
+		err = ValidateWALSnapshot(snap)
+	}
 	if err != nil {
+		if s.wal == nil {
+			s.wal = wal
+			s.walLoadErr = fmt.Errorf("migration lease wal unavailable: %w", err)
+		}
 		return err
 	}
+	_, borrowed := wal.(BorrowedSnapshotWAL)
 	if snap.ActiveMigrationLeases == nil {
 		snap.ActiveMigrationLeases = map[string]map[string]*Record{}
+	} else if !borrowed {
+		snap.ActiveMigrationLeases = cloneLeaseMap(snap.ActiveMigrationLeases)
 	}
 	if snap.RevokedFences == nil {
 		snap.RevokedFences = map[string]map[string]uint64{}
+	} else if !borrowed {
+		snap.RevokedFences = cloneRevokedMap(snap.RevokedFences)
 	}
+	s.wal = wal
+	s.walLoadErr = nil
 	s.leases = snap.ActiveMigrationLeases
 	s.revokedFences = snap.RevokedFences
 	return nil
@@ -174,8 +226,16 @@ func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 func cloneLeaseMap(in map[string]map[string]*Record) map[string]map[string]*Record {
 	out := make(map[string]map[string]*Record, len(in))
 	for k, v := range in {
+		if v == nil {
+			out[k] = nil
+			continue
+		}
 		inner := make(map[string]*Record, len(v))
 		for lk, lv := range v {
+			if lv == nil {
+				inner[lk] = nil
+				continue
+			}
 			cp := *lv
 			inner[lk] = &cp
 		}
@@ -187,6 +247,10 @@ func cloneLeaseMap(in map[string]map[string]*Record) map[string]map[string]*Reco
 func cloneRevokedMap(in map[string]map[string]uint64) map[string]map[string]uint64 {
 	out := make(map[string]map[string]uint64, len(in))
 	for k, v := range in {
+		if v == nil {
+			out[k] = nil
+			continue
+		}
 		inner := make(map[string]uint64, len(v))
 		for lk, lv := range v {
 			inner[lk] = lv
@@ -194,6 +258,106 @@ func cloneRevokedMap(in map[string]map[string]uint64) map[string]map[string]uint
 		out[k] = inner
 	}
 	return out
+}
+
+func (s *Store) snapshotForWALLocked() WALSnapshot {
+	if _, borrowed := s.wal.(BorrowedSnapshotWAL); borrowed {
+		return WALSnapshot{
+			Version:               1,
+			ActiveMigrationLeases: s.leases,
+			RevokedFences:         s.revokedFences,
+		}
+	}
+	return WALSnapshot{
+		Version:               1,
+		ActiveMigrationLeases: cloneLeaseMap(s.leases),
+		RevokedFences:         cloneRevokedMap(s.revokedFences),
+	}
+}
+
+func (s *Store) persistLocked(ctx context.Context) error {
+	if s.wal == nil {
+		return nil
+	}
+	return s.wal.Save(ctx, s.snapshotForWALLocked())
+}
+
+func (s *Store) matchesSync(rec *Record, req *tunnelv1.SyncMigrationLease) bool {
+	if rec == nil ||
+		rec.LeaseID != req.GetMigrationLeaseId() ||
+		rec.InstanceID != req.GetInstanceId() ||
+		rec.FenceSeq != req.GetMigrationFenceSeq() ||
+		rec.MigrationID != req.GetMigrationId() ||
+		rec.Role != req.GetMigrationLeaseRole() ||
+		rec.ExpectedDataGeneration != req.GetExpectedDataGeneration() ||
+		rec.ExpectedDataOwnerOpID != req.GetExpectedDataOwnerOpId() {
+		return false
+	}
+	if s.trackK8sUIDs {
+		return rec.ExpectedCRUID == req.GetExpectedCrUid() &&
+			rec.ExpectedPVCUID == req.GetExpectedPvcUid() &&
+			rec.ExpectedPodUID == req.GetExpectedPodUid()
+	}
+	return true
+}
+
+func (s *Store) verifyOrPersistNoOpLocked(ctx context.Context) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if s.wal == nil {
+		return nil
+	}
+	if verifier, ok := s.wal.(NoOpPersistVerifier); ok {
+		persisted, err := verifier.VerifyNoOpPersisted(ctx)
+		if err != nil {
+			return err
+		}
+		if persisted {
+			return nil
+		}
+	}
+	return s.persistLocked(ctx)
+}
+
+func (s *Store) restoreLeaseEntryLocked(instID, leaseID string, hadLeasesMap, hadLeaseBucket bool, prevLeaseBucket map[string]*Record, hadExisting bool, existing *Record) {
+	if !hadLeasesMap {
+		s.leases = nil
+		return
+	}
+	if !hadLeaseBucket {
+		delete(s.leases, instID)
+		return
+	}
+	if prevLeaseBucket != nil {
+		if hadExisting {
+			prevLeaseBucket[leaseID] = existing
+		} else {
+			delete(prevLeaseBucket, leaseID)
+		}
+	}
+	s.leases[instID] = prevLeaseBucket
+}
+
+func (s *Store) restoreRevokedEntryLocked(instID, leaseID string, hadRevokedMap, hadRevokedBucket bool, prevRevokedBucket map[string]uint64, hasRevoked bool, revokedFence uint64) {
+	if !hadRevokedMap {
+		s.revokedFences = nil
+		return
+	}
+	if !hadRevokedBucket {
+		delete(s.revokedFences, instID)
+		return
+	}
+	if prevRevokedBucket != nil {
+		if hasRevoked {
+			prevRevokedBucket[leaseID] = revokedFence
+		} else {
+			delete(prevRevokedBucket, leaseID)
+		}
+	}
+	s.revokedFences[instID] = prevRevokedBucket
 }
 
 func (s *Store) Sync(req *tunnelv1.SyncMigrationLease) error {
@@ -208,67 +372,99 @@ func (s *Store) SyncContext(ctx context.Context, req *tunnelv1.SyncMigrationLeas
 	defer unlockOp()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
-	var existingFence uint64
-	if byLease := s.leases[instID]; byLease != nil && byLease[leaseID] != nil {
-		existingFence = byLease[leaseID].FenceSeq
+	if s.walLoadErr != nil {
+		return s.walLoadErr
 	}
-	var revokedFence uint64
-	if byRev := s.revokedFences[instID]; byRev != nil {
-		revokedFence = byRev[leaseID]
+	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
+
+	hadLeasesMap := s.leases != nil
+	prevLeaseBucket, hadLeaseBucket := s.leases[instID]
+	var (
+		existing      *Record
+		hadExisting   bool
+		existingFence uint64
+	)
+	if prevLeaseBucket != nil {
+		existing, hadExisting = prevLeaseBucket[leaseID]
+		if existing != nil {
+			existingFence = existing.FenceSeq
+		}
 	}
 
-	nextLeases := cloneLeaseMap(s.leases)
-	nextRevoked := cloneRevokedMap(s.revokedFences)
+	hadRevokedMap := s.revokedFences != nil
+	prevRevokedBucket, hadRevokedBucket := s.revokedFences[instID]
+	var (
+		revokedFence uint64
+		hasRevoked   bool
+	)
+	if prevRevokedBucket != nil {
+		revokedFence, hasRevoked = prevRevokedBucket[leaseID]
+	}
+
 	if req.GetRevoke() {
 		if fenceSeq < existingFence || fenceSeq < revokedFence {
-			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+			return ErrStaleFence
 		}
-		if byLease := nextLeases[instID]; byLease != nil {
-			delete(byLease, leaseID)
-			if len(byLease) == 0 {
-				delete(nextLeases, instID)
+		if existing == nil && hasRevoked && revokedFence == fenceSeq {
+			return s.verifyOrPersistNoOpLocked(ctx)
+		}
+		if prevLeaseBucket != nil {
+			delete(prevLeaseBucket, leaseID)
+			if len(prevLeaseBucket) == 0 {
+				delete(s.leases, instID)
 			}
 		}
-		if nextRevoked[instID] == nil {
-			nextRevoked[instID] = map[string]uint64{}
+		if s.revokedFences == nil {
+			s.revokedFences = map[string]map[string]uint64{}
 		}
-		nextRevoked[instID][leaseID] = fenceSeq
-	} else {
-		if fenceSeq < existingFence || fenceSeq <= revokedFence {
-			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		revBucket := s.revokedFences[instID]
+		if revBucket == nil {
+			revBucket = map[string]uint64{}
+			s.revokedFences[instID] = revBucket
 		}
-		if nextLeases[instID] == nil {
-			nextLeases[instID] = map[string]*Record{}
-		}
-		rec := &Record{
-			LeaseID:                leaseID,
-			MigrationID:            req.GetMigrationId(),
-			InstanceID:             instID,
-			Role:                   req.GetMigrationLeaseRole(),
-			FenceSeq:               fenceSeq,
-			ExpectedDataGeneration: req.GetExpectedDataGeneration(),
-			ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
-			UpdatedAt:              time.Now().UTC(),
-		}
-		if s.trackK8sUIDs {
-			rec.ExpectedCRUID = req.GetExpectedCrUid()
-			rec.ExpectedPVCUID = req.GetExpectedPvcUid()
-			rec.ExpectedPodUID = req.GetExpectedPodUid()
-		}
-		nextLeases[instID][leaseID] = rec
-	}
-	if s.wal != nil {
-		if err := s.wal.Save(ctx, WALSnapshot{
-			Version:               1,
-			ActiveMigrationLeases: nextLeases,
-			RevokedFences:         nextRevoked,
-		}); err != nil {
+		revBucket[leaseID] = fenceSeq
+		if err := s.persistLocked(ctx); err != nil {
+			s.restoreLeaseEntryLocked(instID, leaseID, hadLeasesMap, hadLeaseBucket, prevLeaseBucket, hadExisting, existing)
+			s.restoreRevokedEntryLocked(instID, leaseID, hadRevokedMap, hadRevokedBucket, prevRevokedBucket, hasRevoked, revokedFence)
 			return err
 		}
+		return nil
 	}
-	s.leases = nextLeases
-	s.revokedFences = nextRevoked
+
+	if fenceSeq < existingFence || fenceSeq <= revokedFence {
+		return ErrStaleFence
+	}
+	if s.matchesSync(existing, req) {
+		return s.verifyOrPersistNoOpLocked(ctx)
+	}
+	if s.leases == nil {
+		s.leases = map[string]map[string]*Record{}
+	}
+	leaseBucket := s.leases[instID]
+	if leaseBucket == nil {
+		leaseBucket = map[string]*Record{}
+		s.leases[instID] = leaseBucket
+	}
+	rec := &Record{
+		LeaseID:                leaseID,
+		MigrationID:            req.GetMigrationId(),
+		InstanceID:             instID,
+		Role:                   req.GetMigrationLeaseRole(),
+		FenceSeq:               fenceSeq,
+		ExpectedDataGeneration: req.GetExpectedDataGeneration(),
+		ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
+		UpdatedAt:              time.Now().UTC(),
+	}
+	if s.trackK8sUIDs {
+		rec.ExpectedCRUID = req.GetExpectedCrUid()
+		rec.ExpectedPVCUID = req.GetExpectedPvcUid()
+		rec.ExpectedPodUID = req.GetExpectedPodUid()
+	}
+	leaseBucket[leaseID] = rec
+	if err := s.persistLocked(ctx); err != nil {
+		s.restoreLeaseEntryLocked(instID, leaseID, hadLeasesMap, hadLeaseBucket, prevLeaseBucket, hadExisting, existing)
+		return err
+	}
 	return nil
 }
 

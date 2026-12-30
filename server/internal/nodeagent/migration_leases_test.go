@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -758,5 +759,385 @@ func TestNodeAgentAsyncStopReconciliationPreservesMigrationMetadata(t *testing.T
 		completed.GetMigrationLeaseRole() != role ||
 		completed.GetMigrationFenceSeq() != 8 {
 		t.Fatalf("persisted WAL completed stop lost migration metadata: %+v", completed)
+	}
+}
+
+func TestFileMigrationLeaseWALDirRecreationAndNoOpSkip(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "leases")
+	s := NewMigrationLeaseStore()
+	if err := s.LoadFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	req := &tunnelv1.SyncMigrationLease{
+		InstanceId:             "ins_disk",
+		MigrationId:            "mig_disk",
+		MigrationLeaseId:       "nml_disk",
+		MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+		MigrationFenceSeq:      5,
+		ExpectedDataGeneration: 3,
+		ExpectedDataOwnerOpId:  "op_disk",
+	}
+	if err := s.Sync(req); err != nil {
+		t.Fatalf("initial disk sync: %v", err)
+	}
+	walPath := filepath.Join(dir, migrationlease.WALFileName)
+	rawBefore, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read WAL: %v", err)
+	}
+	if err := s.Sync(req); err != nil {
+		t.Fatalf("noop disk resync: %v", err)
+	}
+	rawAfterNoOp, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read WAL after noop: %v", err)
+	}
+	if string(rawAfterNoOp) != string(rawBefore) {
+		t.Fatalf("noop resync unexpectedly rewrote WAL bytes")
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	req2 := &tunnelv1.SyncMigrationLease{
+		InstanceId:             "ins_disk",
+		MigrationId:            "mig_disk",
+		MigrationLeaseId:       "nml_disk",
+		MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+		MigrationFenceSeq:      6,
+		ExpectedDataGeneration: 3,
+		ExpectedDataOwnerOpId:  "op_disk",
+	}
+	if err := s.Sync(req2); err != nil {
+		t.Fatalf("sync after directory removal must recreate dir: %v", err)
+	}
+	reloaded := NewMigrationLeaseStore()
+	if err := reloaded.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after dir recreation: %v", err)
+	}
+	rec, ok := reloaded.Get("ins_disk", "nml_disk")
+	if !ok || rec.FenceSeq != 6 || rec.ExpectedDataGeneration != 3 || rec.ExpectedDataOwnerOpID != "op_disk" {
+		t.Fatalf("reloaded lease mismatch: ok=%v rec=%+v", ok, rec)
+	}
+
+	if err := os.Remove(walPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(req2); err != nil {
+		t.Fatalf("noop resync after WAL file deletion must recreate WAL: %v", err)
+	}
+	reloadedAfterFileDel := NewMigrationLeaseStore()
+	if err := reloadedAfterFileDel.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after file-delete noop resync: %v", err)
+	}
+	if r, ok := reloadedAfterFileDel.Get("ins_disk", "nml_disk"); !ok || r.FenceSeq != 6 {
+		t.Fatalf("expected recreated active lease after file-delete noop resync, got ok=%v rec=%+v", ok, r)
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(req2); err != nil {
+		t.Fatalf("noop resync after WAL dir deletion must recreate dir and WAL: %v", err)
+	}
+	reloadedAfterDirDel := NewMigrationLeaseStore()
+	if err := reloadedAfterDirDel.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after dir-delete noop resync: %v", err)
+	}
+	if r, ok := reloadedAfterDirDel.Get("ins_disk", "nml_disk"); !ok || r.FenceSeq != 6 {
+		t.Fatalf("expected recreated active lease after dir-delete noop resync, got ok=%v rec=%+v", ok, r)
+	}
+
+	if err := os.WriteFile(walPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(req2); err != nil {
+		t.Fatalf("noop resync after zero-byte WAL truncation must rewrite WAL: %v", err)
+	}
+	reloadedAfterTrunc := NewMigrationLeaseStore()
+	if err := reloadedAfterTrunc.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after truncation noop resync: %v", err)
+	}
+	if r, ok := reloadedAfterTrunc.Get("ins_disk", "nml_disk"); !ok || r.FenceSeq != 6 {
+		t.Fatalf("expected healed active lease after truncation noop resync, got ok=%v rec=%+v", ok, r)
+	}
+
+	revokeReq := &tunnelv1.SyncMigrationLease{
+		InstanceId:        "ins_disk",
+		MigrationId:       "mig_disk",
+		MigrationLeaseId:  "nml_disk",
+		MigrationFenceSeq: 7,
+		Revoke:            true,
+	}
+	if err := s.Sync(revokeReq); err != nil {
+		t.Fatalf("revoke sync: %v", err)
+	}
+
+	for _, removeStep := range []struct {
+		name string
+		fn   func() error
+	}{
+		{"wal_file_deleted", func() error { return os.Remove(walPath) }},
+		{"wal_dir_deleted", func() error { return os.RemoveAll(dir) }},
+	} {
+		if err := removeStep.fn(); err != nil {
+			t.Fatalf("%s remove: %v", removeStep.name, err)
+		}
+		if err := s.Sync(revokeReq); err != nil {
+			t.Fatalf("noop revoke after %s must recreate WAL: %v", removeStep.name, err)
+		}
+		reloadedRev := NewMigrationLeaseStore()
+		if err := reloadedRev.LoadFromDir(dir); err != nil {
+			t.Fatalf("reload after %s noop revoke: %v", removeStep.name, err)
+		}
+		err := reloadedRev.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_disk",
+			MigrationId:       "mig_disk",
+			MigrationLeaseId:  "nml_disk",
+			MigrationFenceSeq: 7,
+		})
+		if !errors.Is(err, migrationlease.ErrStaleFence) {
+			t.Fatalf("%s: expected ErrStaleFence after reload, got %v", removeStep.name, err)
+		}
+	}
+
+	if err := os.Remove(walPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(walPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(revokeReq); err == nil {
+		t.Fatal("expected error when WAL path is a directory on noop revoke")
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(revokeReq); err == nil {
+		t.Fatal("expected stat error when WAL parent dir is a regular file on noop revoke")
+	}
+
+	resyncDir := filepath.Join(t.TempDir(), "resync-parent")
+	sResync := NewMigrationLeaseStore()
+	if err := sResync.LoadFromDir(resyncDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := sResync.Sync(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(resyncDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(resyncDir, []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sResync.Sync(req); err == nil {
+		t.Fatal("expected stat error when WAL parent dir is a regular file on noop resync")
+	}
+
+	nullDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nullDir, migrationlease.WALFileName), []byte(`{"version":1,"active_migration_leases":{"ins_null":{"nml_null":null}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nullStore := NewMigrationLeaseStore()
+	if err := nullStore.LoadFromDir(nullDir); err == nil {
+		t.Fatal("expected LoadFromDir to reject JSON null lease record")
+	}
+	if err := nullStore.Sync(req); err == nil {
+		t.Fatal("expected Sync to fail closed after initial LoadFromDir rejected null record")
+	}
+}
+
+func TestNodeAgentSetStateDirBadDirFailsClosedOnMigrationLeaseSync(t *testing.T) {
+	badDir := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(badDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := New(newFake(), "", logger)
+	a.SetStateDir(badDir)
+	sender := &captureSender{}
+	a.SetSender(sender)
+
+	ctx := context.Background()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "req-bad-dir-sync",
+				InstanceId:         "ins_bad_dir",
+				MigrationId:        "mig_bad_dir",
+				MigrationLeaseId:   "nml_bad_dir",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  1,
+			},
+		},
+	})
+	if len(sender.msgs) != 1 {
+		t.Fatalf("expected 1 sync result message, got %d", len(sender.msgs))
+	}
+	res := sender.msgs[0].GetSyncMigrationLeaseResult()
+	if res == nil || res.GetOk() || res.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+		t.Fatalf("expected MIGRATION_LEASE_SYNC_FAILED on bad state dir, got %+v", res)
+	}
+}
+
+func TestFileMigrationLeaseWALExternalReplacementAndPartialTruncation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "leases")
+	walPath := filepath.Join(dir, migrationlease.WALFileName)
+
+	s := NewMigrationLeaseStore()
+	if err := s.LoadFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	fence6Req := &tunnelv1.SyncMigrationLease{
+		InstanceId:             "ins_tamper",
+		MigrationId:            "mig_tamper",
+		MigrationLeaseId:       "nml_tamper",
+		MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+		MigrationFenceSeq:      6,
+		ExpectedDataGeneration: 4,
+		ExpectedDataOwnerOpId:  "op_tamper",
+	}
+	if err := s.Sync(fence6Req); err != nil {
+		t.Fatalf("fence 6 active sync: %v", err)
+	}
+	fence6Bytes, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read fence 6 WAL: %v", err)
+	}
+
+	if err := os.Truncate(walPath, 12); err != nil {
+		t.Fatalf("partial truncate active WAL: %v", err)
+	}
+	if err := s.Sync(fence6Req); err != nil {
+		t.Fatalf("noop active resync after partial truncation must rewrite WAL: %v", err)
+	}
+	reloadedActive := NewMigrationLeaseStore()
+	if err := reloadedActive.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after partial truncation active resync: %v", err)
+	}
+	if rec, ok := reloadedActive.Get("ins_tamper", "nml_tamper"); !ok || rec.FenceSeq != 6 {
+		t.Fatalf("reloaded active lease mismatch: ok=%v rec=%+v", ok, rec)
+	}
+
+	fence7Revoke := &tunnelv1.SyncMigrationLease{
+		InstanceId:        "ins_tamper",
+		MigrationId:       "mig_tamper",
+		MigrationLeaseId:  "nml_tamper",
+		MigrationFenceSeq: 7,
+		Revoke:            true,
+	}
+	if err := s.Sync(fence7Revoke); err != nil {
+		t.Fatalf("fence 7 revoke: %v", err)
+	}
+
+	assertFence6RejectedAfterReload := func(t *testing.T, label string) {
+		t.Helper()
+		reloaded := NewMigrationLeaseStore()
+		if err := reloaded.LoadFromDir(dir); err != nil {
+			t.Fatalf("%s: reload WAL: %v", label, err)
+		}
+		if _, ok := reloaded.Get("ins_tamper", "nml_tamper"); ok {
+			t.Fatalf("%s: revoked lease resurrected after reload", label)
+		}
+		if err := reloaded.Sync(fence6Req); !errors.Is(err, migrationlease.ErrStaleFence) {
+			t.Fatalf("%s: expected ErrStaleFence for fence 6 after reload, got %v", label, err)
+		}
+	}
+
+	staleTmp := filepath.Join(dir, "stale-fence6.json")
+	if err := os.WriteFile(staleTmp, fence6Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staleTmp, walPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(fence7Revoke); err != nil {
+		t.Fatalf("noop revoke after os.Rename replacement: %v", err)
+	}
+	assertFence6RejectedAfterReload(t, "rename_replacement")
+
+	if err := os.WriteFile(walPath, fence6Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * time.Second)
+	if err := os.Chtimes(walPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(fence7Revoke); err != nil {
+		t.Fatalf("noop revoke after in-place overwrite: %v", err)
+	}
+	assertFence6RejectedAfterReload(t, "inplace_overwrite")
+
+	if err := os.Truncate(walPath, 10); err != nil {
+		t.Fatalf("partial truncate revoked WAL: %v", err)
+	}
+	if err := s.Sync(fence7Revoke); err != nil {
+		t.Fatalf("noop revoke after partial truncation: %v", err)
+	}
+	assertFence6RejectedAfterReload(t, "partial_truncation_revoke")
+
+	reloadedForLoadCache := NewMigrationLeaseStore()
+	if err := reloadedForLoadCache.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload for load-cache check: %v", err)
+	}
+	stBefore, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reloadedForLoadCache.Sync(fence7Revoke); err != nil {
+		t.Fatalf("noop revoke right after LoadFromDir: %v", err)
+	}
+	stAfter, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(stBefore, stAfter) {
+		t.Fatalf("noop revoke right after LoadFromDir unexpectedly rewrote untouched WAL")
+	}
+	if err := os.WriteFile(staleTmp, fence6Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staleTmp, walPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := reloadedForLoadCache.Sync(fence7Revoke); err != nil {
+		t.Fatalf("noop revoke after LoadFromDir + rename replacement: %v", err)
+	}
+	assertFence6RejectedAfterReload(t, "after_load_rename_replacement")
+
+	sameWALDir := t.TempDir()
+	sameWALPath := filepath.Join(sameWALDir, migrationlease.WALFileName)
+	sameWAL := NewFileMigrationLeaseWALStore(sameWALDir)
+	sameStore := NewMigrationLeaseStore()
+	if err := sameStore.LoadFromStore(context.Background(), sameWAL); err != nil {
+		t.Fatalf("initial LoadFromStore(sameWAL): %v", err)
+	}
+	if err := sameStore.Sync(fence6Req); err != nil {
+		t.Fatalf("sameStore active sync: %v", err)
+	}
+	if err := sameStore.Sync(fence7Revoke); err != nil {
+		t.Fatalf("sameStore revoke sync: %v", err)
+	}
+	nullRecordJSON := []byte(`{"version":1,"active_migration_leases":{"ins_tamper":{"nml_tamper":null}}}`)
+	if err := os.WriteFile(sameWALPath, nullRecordJSON, 0o600); err != nil {
+		t.Fatalf("write null-record WAL: %v", err)
+	}
+	if err := sameStore.LoadFromStore(context.Background(), sameWAL); err == nil {
+		t.Fatal("expected reload of null-record WAL via sameWAL to fail")
+	}
+	if err := sameStore.Sync(fence7Revoke); err != nil {
+		t.Fatalf("retry fence7Revoke after failed sameWAL reload: %v", err)
+	}
+	reloadedSame := NewMigrationLeaseStore()
+	if err := reloadedSame.LoadFromDir(sameWALDir); err != nil {
+		t.Fatalf("fresh LoadFromDir after sameWAL recovery failed: %v", err)
+	}
+	if err := reloadedSame.Sync(fence6Req); err == nil || !errors.Is(err, migrationlease.ErrStaleFence) {
+		t.Fatalf("expected stale fence rejection after sameWAL recovery, got %v", err)
 	}
 }

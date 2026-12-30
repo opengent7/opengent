@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -42,8 +45,52 @@ type (
 	StorageSealProber         = migrationlease.StorageSealProber
 )
 
+type walFileFingerprint struct {
+	info    os.FileInfo
+	size    int64
+	modTime time.Time
+}
+
 type FileMigrationLeaseWALStore struct {
-	dir string
+	dir        string
+	dirCreated atomic.Bool
+	lastStat   atomic.Pointer[walFileFingerprint]
+}
+
+func (*FileMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
+
+func (f *FileMigrationLeaseWALStore) VerifyNoOpPersisted(ctx context.Context) (bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
+	if f == nil || f.dir == "" {
+		return true, nil
+	}
+	cur, err := os.Stat(filepath.Join(f.dir, migrationlease.WALFileName))
+	if err != nil {
+		f.lastStat.Store(nil)
+		if errors.Is(err, os.ErrNotExist) {
+			f.dirCreated.Store(false)
+			return false, nil
+		}
+		return false, err
+	}
+	if !cur.Mode().IsRegular() {
+		f.lastStat.Store(nil)
+		return false, errors.New("migration lease wal path is not a regular file")
+	}
+	cached := f.lastStat.Load()
+	if cached == nil ||
+		cur.Size() <= 0 ||
+		!os.SameFile(cached.info, cur) ||
+		cur.Size() != cached.size ||
+		!cur.ModTime().Equal(cached.modTime) {
+		f.lastStat.Store(nil)
+		return false, nil
+	}
+	return true, nil
 }
 
 func NewFileMigrationLeaseWALStore(dir string) *FileMigrationLeaseWALStore {
@@ -54,16 +101,37 @@ func (f *FileMigrationLeaseWALStore) Load(_ context.Context) (MigrationLeaseWALS
 	if f == nil || f.dir == "" {
 		return MigrationLeaseWALSnapshot{}, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(f.dir, migrationlease.WALFileName)) //nolint:gosec // state dir configured by operator
+	f.dirCreated.Store(false)
+	f.lastStat.Store(nil)
+	file, err := os.Open(filepath.Join(f.dir, migrationlease.WALFileName)) //nolint:gosec // state dir configured by operator
 	if errors.Is(err, os.ErrNotExist) {
 		return MigrationLeaseWALSnapshot{}, nil
 	}
 	if err != nil {
 		return MigrationLeaseWALSnapshot{}, err
 	}
+	defer func() { _ = file.Close() }()
+	st, err := file.Stat()
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
 	var snap MigrationLeaseWALSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return MigrationLeaseWALSnapshot{}, err
+	}
+	if err := migrationlease.ValidateWALSnapshot(snap); err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	if st.Mode().IsRegular() && st.Size() > 0 && int64(len(raw)) == st.Size() {
+		f.lastStat.Store(&walFileFingerprint{
+			info:    st,
+			size:    st.Size(),
+			modTime: st.ModTime(),
+		})
 	}
 	return snap, nil
 }
@@ -72,17 +140,28 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 	if f == nil || f.dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return err
+	f.lastStat.Store(nil)
+	if !f.dirCreated.Load() {
+		if err := os.MkdirAll(f.dir, 0o700); err != nil {
+			return err
+		}
 	}
-	data, err := json.MarshalIndent(snap, "", "  ")
+	data, err := json.Marshal(snap)
 	if err != nil {
 		return err
 	}
 	target := filepath.Join(f.dir, migrationlease.WALFileName)
 	tmp := target + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // state dir path
+	if err != nil && f.dirCreated.Load() && errors.Is(err, os.ErrNotExist) {
+		f.dirCreated.Store(false)
+		if mkErr := os.MkdirAll(f.dir, 0o700); mkErr != nil {
+			return mkErr
+		}
+		file, err = os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // state dir path
+	}
 	if err != nil {
+		f.dirCreated.Store(false)
 		return err
 	}
 	if _, err := file.Write(data); err != nil {
@@ -95,11 +174,27 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		_ = os.Remove(tmp)
 		return err
 	}
+	st, statErr := file.Stat()
 	if err := file.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, target)
+	if err := os.Rename(tmp, target); err != nil {
+		f.dirCreated.Store(false)
+		_ = os.Remove(tmp)
+		return err
+	}
+	f.dirCreated.Store(true)
+	if statErr == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) && st.Size() > 0 {
+		f.lastStat.Store(&walFileFingerprint{
+			info:    st,
+			size:    st.Size(),
+			modTime: st.ModTime(),
+		})
+	} else {
+		f.lastStat.Store(nil)
+	}
+	return nil
 }
 
 type MigrationLeaseStore struct {
