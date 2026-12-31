@@ -636,7 +636,8 @@ func waitForAdvisoryWaiters(ctx context.Context, t *testing.T, classID, objectID
 	for {
 		var waiting int
 		if err := db.DB().QueryRowContext(ctx, `SELECT count(*) FROM pg_locks
-			WHERE locktype = 'advisory' AND NOT granted AND classid = $1 AND objid = $2`, classID, objectID).Scan(&waiting); err != nil {
+			WHERE locktype = 'advisory' AND NOT granted AND classid = $1 AND objid = $2
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`, classID, objectID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting >= want {
