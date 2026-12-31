@@ -734,10 +734,16 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
 			t.Fatalf("images.yml invalid YAML: %v", err)
 		}
-		for _, name := range []string{"plan", "publish", "runtime"} {
+		for _, name := range []string{"plan", "publish-prepare", "publish-build", "publish", "runtime-build", "runtime"} {
 			if _, ok := doc.Jobs[name]; !ok {
 				t.Errorf("images.yml missing job %q", name)
 			}
+		}
+		if !strings.Contains(doc.Jobs["publish-prepare"].If, "needs.plan.outputs.run_publish == 'true'") {
+			t.Errorf("images.yml publish-prepare job must be gated on plan.outputs.run_publish, got %q", doc.Jobs["publish-prepare"].If)
+		}
+		if !strings.Contains(doc.Jobs["publish-build"].If, "needs.publish-prepare.outputs.build_targets_json != '[]'") {
+			t.Errorf("images.yml publish-build job must be gated on non-empty build_targets_json, got %q", doc.Jobs["publish-build"].If)
 		}
 		if !strings.Contains(doc.Jobs["publish"].If, "needs.plan.outputs.run_publish == 'true'") {
 			t.Errorf("images.yml publish job must be gated on plan.outputs.run_publish, got %q", doc.Jobs["publish"].If)
@@ -750,11 +756,17 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 			"key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}",
 			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
 			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
+			"key: t3-archive-v1-${{ steps.t3-archive-key.outputs.rev }}-${{ steps.t3-archive-key.outputs.recipe }}",
+			`web_dist="web-prebuilt"`,
+			"scope=platform-${TARGET}",
 			"inspect_dir=$(mktemp -d)",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("images.yml missing expected compute optimization marker %q", want)
 			}
+		}
+		if strings.Contains(text, "scope=platform-images") {
+			t.Error("images.yml must not share a single scope=platform-images cache across unrelated targets")
 		}
 		if strings.Contains(text, "go-build-int-") {
 			t.Error("images.yml must not restore incompatible CGO_ENABLED=1 go-build-int- cache")
@@ -1057,14 +1069,14 @@ func TestImagesWorkflowResolveParallelInspectStrictDigest(t *testing.T) {
 		t.Fatalf("unmarshal images.yml: %v", err)
 	}
 	var resolveScript string
-	for _, s := range wf.Jobs["publish"].Steps {
+	for _, s := range wf.Jobs["publish-prepare"].Steps {
 		if s.ID == "resolve" {
 			resolveScript = s.Run
 			break
 		}
 	}
 	if resolveScript == "" {
-		t.Fatalf("resolve step not found in images.yml publish job")
+		t.Fatalf("resolve step not found in images.yml publish-prepare job")
 	}
 
 	dir := t.TempDir()
@@ -1157,5 +1169,16 @@ esac
 	wantBuild := "gateway fail-partial fail-full malformed-short malformed-upper malformed-multiline malformed-unclosed"
 	if outputs["build_targets"] != wantBuild {
 		t.Fatalf("build_targets = %q, want %q", outputs["build_targets"], wantBuild)
+	}
+	if outputs["primary_build_target"] != "gateway" {
+		t.Fatalf("primary_build_target = %q, want %q", outputs["primary_build_target"], "gateway")
+	}
+	var gotJSON []string
+	if err := json.Unmarshal([]byte(outputs["build_targets_json"]), &gotJSON); err != nil {
+		t.Fatalf("unmarshal build_targets_json %q: %v", outputs["build_targets_json"], err)
+	}
+	wantSlice := strings.Fields(wantBuild)
+	if !slices.Equal(gotJSON, wantSlice) {
+		t.Fatalf("build_targets_json = %v, want %v", gotJSON, wantSlice)
 	}
 }
