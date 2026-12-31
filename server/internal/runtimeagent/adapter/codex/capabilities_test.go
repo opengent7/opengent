@@ -110,7 +110,7 @@ enabled = true
 		t.Fatalf("top-level keys: %v", cfg)
 	}
 	provider := cfg["model_providers"].(map[string]any)["opengent"].(map[string]any)
-	if provider["base_url"] != "https://llm.example.com/v1" || provider["env_key"] != "OPENAI_API_KEY" || provider["wire_api"] != "responses" {
+	if provider["base_url"] != "https://llm.example.com/v1" || provider["env_key"] != "OPENAI_API_KEY" || provider["wire_api"] != "responses" || provider["requires_openai_auth"] != false {
 		t.Fatalf("provider must be replaced (platform-owned): %v", provider)
 	}
 	servers := cfg["mcp_servers"].(map[string]any)

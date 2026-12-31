@@ -76,6 +76,9 @@ func TestManagedProjectionCommitsOnlyForObservedProcess(t *testing.T) {
 	if r := s.Handle(ctx, req); !r.OK || s.latestRevision != 7 || !projectionMatches(r.PolicyReceipt, req.ManagedProjection) {
 		t.Fatal("same generation retry did not commit")
 	}
+	if len(a.reloads) != 1 || a.reloads[0] != 7 {
+		t.Fatalf("expected post-boot capability sync to signal reload revision 7 once, got %v", a.reloads)
+	}
 }
 
 func (a *observingProjectionAgent) readManagedProjection(_ context.Context, p *domain.ManagedProjection) (*domain.PolicyReceipt, error) {

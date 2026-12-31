@@ -72,7 +72,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		}
 		m.Top["model_provider"] = ProviderName
 		m.Sections["model_providers"][ProviderName] = map[string]any{
-			"name": "OpenGent", "base_url": cp.BaseURL, "env_key": cp.EnvKey, "wire_api": "responses",
+			"name": "OpenGent", "base_url": cp.BaseURL, "env_key": cp.EnvKey, "wire_api": "responses", "requires_openai_auth": false,
 		}
 	}
 	for _, s := range capsync.AdapterMCP(e.Report, p.MCP, Agent) {
