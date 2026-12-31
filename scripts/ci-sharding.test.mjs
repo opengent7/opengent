@@ -1076,6 +1076,19 @@ if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
   exit 0
 fi
 if [ "$1" = "test" ]; then
+  if [ "$2" = "-tags=integration" ] && [ "$3" = "-c" ] && [ "$4" = "-o" ]; then
+    bin_path="$5"
+    printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLogPath)}
+    cat >"$bin_path" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'DB=%s CWD=%s BIN_ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$(pwd)" "$*" >> ${JSON.stringify(envLogPath)}
+echo "--- PASS: TestSubBatchOk (0.01s)"
+exit 0
+STUB
+    chmod +x "$bin_path"
+    exit 0
+  fi
   printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLogPath)}
 ${ruleChecks}
   echo "--- PASS: TestOk (0.01s)"
@@ -1243,7 +1256,8 @@ echo "$2" >> ${JSON.stringify(cCreateLog)}
       `${prefixA}_svc`,
       `${prefixA}_lc`,
       `${prefixA}_store`,
-      `${prefixA}_test`,
+      `${prefixA}_test_0`,
+      `${prefixA}_test_1`,
       `${prefixA}_pkg_handler`,
       `${prefixA}_pkg_eval`,
       `${prefixA}_pkg_replay`,
@@ -1288,8 +1302,16 @@ echo "$2" >> ${JSON.stringify(cCreateLog)}
       `store phase must receive ${prefixA}_store URL: ${runA.envLines.join("\n")}`,
     );
     assert.ok(
-      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_test?sslmode=disable`) && l.includes("./test")),
-      `server/test phase must receive ${prefixA}_test URL: ${runA.envLines.join("\n")}`,
+      runA.envLines.some((l) => l.includes("-tags=integration -c -o") && l.includes("./test")),
+      `server/test multi-batch phase must precompile ./test once via go test -c: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_test_0?sslmode=disable`) && l.includes(`CWD=${join(repoRoot, "server/test")}`) && l.includes("BIN_ARGS=")),
+      `server/test sub-batch 0 must receive ${prefixA}_test_0 URL and server/test cwd: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_test_1?sslmode=disable`) && l.includes(`CWD=${join(repoRoot, "server/test")}`) && l.includes("BIN_ARGS=")),
+      `server/test sub-batch 1 must receive ${prefixA}_test_1 URL and server/test cwd: ${runA.envLines.join("\n")}`,
     );
 
     // 3) B1 failure-injection matrix: failures in first, middle, final, and multiple dedicated packages must NEVER be swallowed
@@ -1582,6 +1604,211 @@ exit 99
       encoding: "utf8",
     });
     assert.equal(failRes.status, 11, `expected factoryctl phase exit code 11, got ${failRes.status}: ${failRes.stderr}`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("go-test-shard.sh server/test intra-shard sub-batching pins runtime-image Docker tests to sub-batch 0, handles single/all-pinned collapse and invalid GO_TEST_SUB_BATCHES, and propagates compile and sub-batch failures", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-ci-subbatch-"));
+  try {
+    const baseURL = "postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable";
+
+    // 1) Invalid GO_TEST_SUB_BATCHES must fail closed with exit 2.
+    for (const badVal of ["0", "-1", "abc"]) {
+      const rBad = await spawnAsync("bash", [testShardScript, "1", "0"], {
+        cwd: repoRoot,
+        env: { ...process.env, GO_TEST_SUB_BATCHES: badVal, GO_SHARD_DRY_RUN: "1" },
+        encoding: "utf8",
+      });
+      assert.equal(rBad.status, 2, `GO_TEST_SUB_BATCHES=${badVal} must fail with exit 2, got ${rBad.status}`);
+    }
+
+    const svcDir = join(work, "svc");
+    mkdirSync(svcDir, { recursive: true });
+    writeFileSync(join(svcDir, "s_test.go"), 'package service\nimport "testing"\nfunc TestSvc(t *testing.T) {}\n');
+
+    const runScenario = async (name, testSrc, { subBatches = "3", compileFail = 0, failMatch = "", failCode = 0, unsetDB = false } = {}) => {
+      const dir = join(work, name);
+      const tDir = join(dir, "test");
+      mkdirSync(tDir, { recursive: true });
+      writeFileSync(join(tDir, "t_test.go"), testSrc);
+      const envLog = join(dir, "env.log");
+      const createLog = join(dir, "created.log");
+      const dropLog = join(dir, "dropped.log");
+      writeFileSync(envLog, "");
+      writeFileSync(createLog, "");
+      writeFileSync(dropLog, "");
+
+      const createBin = makeFakeGo(dir, "create-db", `echo "$2" >> ${JSON.stringify(createLog)}`);
+      const dropBin = makeFakeGo(dir, "drop-db", `shift; for d in "$@"; do echo "$d" >> ${JSON.stringify(dropLog)}; done`);
+      const fakeGo = makeFakeGo(
+        dir,
+        "fake-go",
+        `
+if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\n' ${JSON.stringify(tDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\n' ${JSON.stringify(svcDir)}
+  exit 0
+fi
+if [ "$1" = "test" ]; then
+  printf 'GO_TEST DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLog)}
+  if [ "$2" = "-tags=integration" ] && [ "$3" = "-c" ] && [ "$4" = "-o" ]; then
+    if [ "${compileFail}" -ne 0 ]; then
+      echo "simulated compile failure" >&2
+      exit ${compileFail}
+    fi
+    bin_path="$5"
+    cat >"$bin_path" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'SUB_BIN DB=%s CWD=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$(pwd)" "$*" >> ${JSON.stringify(envLog)}
+if [ -n ${JSON.stringify(failMatch)} ] && [[ "$*" == *${JSON.stringify(failMatch)}* ]]; then
+  echo "--- FAIL: ${failMatch} (0.05s)"
+  exit ${failCode}
+fi
+echo "--- PASS: TestBatchPass (0.01s)"
+exit 0
+STUB
+    chmod +x "$bin_path"
+    exit 0
+  fi
+  echo "--- PASS: TestSinglePass (0.01s)"
+  exit 0
+fi
+exit 99
+`,
+      );
+      const env = {
+        ...process.env,
+        GO_BIN: fakeGo,
+        GO_TEST_SUB_BATCHES: subBatches,
+        PG_CREATE_DB_CMD: createBin,
+        PG_DROP_DB_CMD: dropBin,
+      };
+      if (unsetDB) {
+        delete env.OPENGENT_TEST_DATABASE_URL;
+      } else {
+        env.OPENGENT_TEST_DATABASE_URL = baseURL;
+      }
+      const res = await spawnAsync("bash", [testShardScript, "1", "0"], { cwd: repoRoot, env, encoding: "utf8" });
+      return {
+        res,
+        envLines: readFileSync(envLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+        created: readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+        dropped: readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+      };
+    };
+
+    // 2) Mixed pinned Docker-image tests + ordinary tests: all pinned tests stay in sub-batch 0, zero drops/dups across 3 batches.
+    const mixedSrc = `package test
+import "testing"
+func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {}
+func TestInstanceLifecycleOnDocker(t *testing.T) {}
+func TestRuntimeProcessesInHardenedContainer(t *testing.T) {}
+func TestAlpha(t *testing.T) {}
+func TestBeta(t *testing.T) {}
+func TestGamma(t *testing.T) {}
+func TestDelta(t *testing.T) {}
+`;
+    const mixed = await runScenario("mixed", mixedSrc);
+    assert.equal(mixed.res.status, 0, `mixed sub-batch failed: ${mixed.res.stderr}\n${mixed.res.stdout}`);
+    const compileCalls = mixed.envLines.filter((l) => l.includes("GO_TEST") && l.includes("-c -o"));
+    assert.equal(compileCalls.length, 1, `expected exactly 1 go test -c compile call, got ${compileCalls.length}`);
+    const subBinLines = mixed.envLines.filter((l) => l.startsWith("SUB_BIN "));
+    assert.equal(subBinLines.length, 3, `expected 3 sub-batch invocations, got ${subBinLines.length}`);
+    const sub0Line = subBinLines.find((l) => l.includes("_test_0?"));
+    assert.ok(sub0Line, "missing sub-batch 0 invocation");
+    for (const pinned of [
+      "TestInstanceSnapshotAndRebuildOnDocker",
+      "TestInstanceLifecycleOnDocker",
+      "TestRuntimeProcessesInHardenedContainer",
+    ]) {
+      assert.ok(sub0Line.includes(pinned), `pinned Docker test ${pinned} must run in sub-batch 0: ${sub0Line}`);
+      for (const other of subBinLines.filter((l) => l !== sub0Line)) {
+        assert.ok(!other.includes(pinned), `pinned Docker test ${pinned} must not appear in another sub-batch: ${other}`);
+      }
+    }
+    const allDispatched = subBinLines
+      .flatMap((l) => {
+        const m = l.match(/-test\.run=\^\(([^)]+)\)\$/);
+        return m ? m[1].split("|") : [];
+      })
+      .sort();
+    assert.deepEqual(allDispatched, [
+      "TestAlpha",
+      "TestBeta",
+      "TestDelta",
+      "TestGamma",
+      "TestInstanceLifecycleOnDocker",
+      "TestInstanceSnapshotAndRebuildOnDocker",
+      "TestRuntimeProcessesInHardenedContainer",
+    ]);
+    assert.deepEqual([...mixed.dropped].sort(), [...mixed.created].sort(), "all created DBs must be dropped");
+
+    // 3) All-pinned shard collapses cleanly to 1 batch (no empty _test_1 DB, no go test -c).
+    const allPinnedSrc = `package test
+import "testing"
+func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {}
+func TestInstanceLifecycleOnDocker(t *testing.T) {}
+`;
+    const allPinned = await runScenario("all-pinned", allPinnedSrc);
+    assert.equal(allPinned.res.status, 0, `all-pinned collapse failed: ${allPinned.res.stderr}`);
+    assert.equal(allPinned.envLines.filter((l) => l.includes("-c -o")).length, 0, "collapsed single batch must not use -c");
+    assert.ok(allPinned.created.some((d) => d.endsWith("_test")), `expected single _test DB, got ${JSON.stringify(allPinned.created)}`);
+    assert.ok(!allPinned.created.some((d) => /_test_\d+$/.test(d)), `unexpected multi-batch DB in ${JSON.stringify(allPinned.created)}`);
+
+    // 4) GO_TEST_SUB_BATCHES=1 disables splitting.
+    const singleBatch = await runScenario("sub-1", mixedSrc, { subBatches: "1" });
+    assert.equal(singleBatch.res.status, 0);
+    assert.equal(singleBatch.envLines.filter((l) => l.includes("-c -o")).length, 0);
+    assert.ok(singleBatch.created.some((d) => d.endsWith("_test")));
+
+    // 5) Unset OPENGENT_TEST_DATABASE_URL disables splitting.
+    const noDb = await runScenario("no-db", mixedSrc, { unsetDB: true });
+    assert.equal(noDb.res.status, 0);
+    assert.equal(noDb.envLines.filter((l) => l.includes("-c -o")).length, 0);
+    assert.deepEqual(noDb.created, []);
+
+    // 6) Compile failure propagates exact exit code, runs 0 sub-batches, and still drops DBs.
+    const compFail = await runScenario("compile-fail", mixedSrc, { compileFail: 19 });
+    assert.equal(compFail.res.status, 19, `expected compile exit code 19, got ${compFail.res.status}`);
+    assert.equal(compFail.envLines.filter((l) => l.startsWith("SUB_BIN ")).length, 0, "must not launch sub-batches on compile failure");
+    assert.deepEqual([...compFail.dropped].sort(), [...compFail.created].sort());
+
+    // 7) Sub-batch failure propagates exact exit code, awaits remaining sub-batches, preserves output, and cleans DBs.
+    const subFail = await runScenario("sub-fail", mixedSrc, { failMatch: "TestGamma", failCode: 21 });
+    assert.equal(subFail.res.status, 21, `expected sub-batch exit code 21, got ${subFail.res.status}`);
+    assert.equal(subFail.envLines.filter((l) => l.startsWith("SUB_BIN ")).length, 3, "all sub-batches must complete even when one fails");
+    assert.ok(subFail.res.stdout.includes("--- FAIL: TestGamma"), "failing sub-batch output must be preserved");
+    assert.deepEqual([...subFail.dropped].sort(), [...subFail.created].sort());
+
+    // 8) Drift guard: every real server/test function that calls buildRuntimeTestImage must be pinned in go-test-shard.sh.
+    const shardSrc = readFileSync(testShardScript, "utf8");
+    const pinnedInScript = new Set([...shardSrc.matchAll(/pinned\["([^"]+)"\]\s*=\s*1/g)].map((m) => m[1]));
+    const realTestDir = join(repoRoot, "server/test");
+    const realCallers = [];
+    for (const file of readdirSync(realTestDir).filter((f) => f.endsWith("_test.go"))) {
+      const src = readFileSync(join(realTestDir, file), "utf8");
+      if (!src.includes("buildRuntimeTestImage(")) continue;
+      // Find each top-level Test* function body containing buildRuntimeTestImage(
+      const fnMatches = [...src.matchAll(/^func (Test\w+)\s*\(/gm)];
+      for (let i = 0; i < fnMatches.length; i++) {
+        const start = fnMatches[i].index;
+        const end = i + 1 < fnMatches.length ? fnMatches[i + 1].index : src.length;
+        const slice = src.slice(start, end);
+        if (slice.includes("buildRuntimeTestImage(")) {
+          realCallers.push(fnMatches[i][1]);
+        }
+      }
+    }
+    assert.ok(realCallers.length >= 8, `expected >= 8 real buildRuntimeTestImage callers in server/test, found ${realCallers.length}`);
+    for (const fnName of realCallers) {
+      assert.ok(
+        pinnedInScript.has(fnName),
+        `server/test function ${fnName} calls buildRuntimeTestImage() and must be pinned to sub-batch 0 in scripts/ci/go-test-shard.sh`,
+      );
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

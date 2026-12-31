@@ -748,13 +748,16 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 		text := string(raw)
 		for _, want := range []string{
 			"key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}",
-			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
-			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
+			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
+			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
 			"inspect_dir=$(mktemp -d)",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("images.yml missing expected compute optimization marker %q", want)
 			}
+		}
+		if strings.Contains(text, "go-build-int-") {
+			t.Error("images.yml must not restore incompatible CGO_ENABLED=1 go-build-int- cache")
 		}
 	})
 

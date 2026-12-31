@@ -70,26 +70,31 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
   FILENAME == ARGV[2] {
     if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg)) next
     w = 2
-    # Weights refreshed from live CI go-race durations and post-optimization -race measurements.
-    if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 39
-    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 34
-    else if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 32
-    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 28
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 24
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/wire") w = 23
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 20
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 19
-    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 18
-    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 16
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/translate") w = 16
-    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 13
-    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 12
-    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 11
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/systemd") w = 9
-    else if ($0 == "github.com/opengent7/opengent/server/internal/tunnel") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire") w = 5
+    # Weights refreshed from live CI go-race durations (Runs 52743574889 / 52702404584 / 52701183834).
+    if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 49
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 35
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 29
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 28
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 19
+    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 15
+    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 11
+    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta/codec") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/httpopsgen") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta") w = 7
+    else if ($0 == "github.com/opengent7/opengent/server/internal/capability/skillscan") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/pii") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/egress") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/agentartifact") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/capability") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/relay") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/translate") w = 5
     printf "%d p %s\n", w, $0
   }
 ' "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"

@@ -72,6 +72,7 @@ jobs:
       t3_recipe_changed: ${{ steps.detect.outputs.t3_recipe_changed }}
       run_publish: ${{ steps.detect.outputs.run_publish }}
       tag_latest: ${{ steps.detect.outputs.tag_latest }}
+      cache_week: ${{ steps.detect.outputs.cache_week }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -311,6 +312,7 @@ jobs:
             echo "alias_from=$alias_from"
             echo "run_publish=$run_publish"
             echo "tag_latest=$tag_latest"
+            echo "cache_week=$(date -u +%G-W%V)"
           } >> "$GITHUB_OUTPUT"
 
   publish:
@@ -422,12 +424,11 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}
           restore-keys: |
             go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-images-${{ runner.os }}-${{ runner.arch }}-
             go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: Go binaries (changed targets, amd64 & arm64, parallel)
         if: steps.resolve.outputs.need_go == 'true'
         env:
@@ -623,7 +624,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}
           restore-keys: |
             go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-runtime-${{ runner.os }}-${{ runner.arch }}-

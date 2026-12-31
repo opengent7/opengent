@@ -3,7 +3,8 @@
 # 通过单次 go list + scripts/ci/list-go-tests.mjs 零编译枚举 server/test、server/internal/service、
 # server/internal/lifecycle 与 server/internal/store 的测试/模糊/示例函数，与其余包按实测耗时做确定性 LPT 分配。
 # 当设置了 OPENGENT_TEST_DATABASE_URL（如 CI 共享 tmpfs postgres service）时，为每个并发阶段预先创建
-# 独立数据库并并行运行各阶段，既避免跨阶段表/迁移冲突又充分利用多核；同时兼容 macOS Bash 3.2 与 Linux Bash 5+。
+# 独立数据库并并行运行各阶段（并将单核串行的 server/test 预编译一次后按子批并行执行），既避免跨阶段
+# 表/迁移冲突又充分利用多核；同时兼容 macOS Bash 3.2 与 Linux Bash 5+。
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -14,6 +15,11 @@ total=$1
 index=$2
 if ! [[ "$total" =~ ^[1-9][0-9]*$ ]] || ! [[ "$index" =~ ^[0-9]+$ ]] || [ "$index" -ge "$total" ]; then
   echo "invalid shard arguments: total=$total index=$index" >&2
+  exit 2
+fi
+test_sub_batches="${GO_TEST_SUB_BATCHES:-3}"
+if ! [[ "$test_sub_batches" =~ ^[1-9][0-9]*$ ]]; then
+  echo "invalid GO_TEST_SUB_BATCHES: $test_sub_batches" >&2
   exit 2
 fi
 
@@ -237,7 +243,8 @@ awk -v total="$total" -v target="$index" \
     -v lc_out="$tmpdir/shard_lc.txt" \
     -v st_out="$tmpdir/shard_st.txt" \
     -v fc_out="$tmpdir/shard_fc.txt" \
-    -v tst_out="$tmpdir/shard_tests.txt" '
+    -v tst_out="$tmpdir/shard_tests.txt" \
+    -v tst_w_out="$tmpdir/shard_tests_weighted.txt" '
   BEGIN {
     for (i = 0; i < total; i++) load[i] = 0
   }
@@ -249,7 +256,10 @@ awk -v total="$total" -v target="$index" \
     }
     load[best] += w
     if (best == target) {
-      if (kind == "t") print name > tst_out
+      if (kind == "t") {
+        print name > tst_out
+        printf "%d %s\n", w, name > tst_w_out
+      }
       else if (kind == "s") print name > svc_out
       else if (kind == "l") print name > lc_out
       else if (kind == "r") print name > st_out
@@ -381,13 +391,95 @@ elif [ "${#pkgs[@]}" -gt 0 ]; then
   main_pkgs=("${pkgs[@]}")
 fi
 
+server_test_sub_count=0
+server_test_sub_loads=""
+if [ -n "$base_db_url" ] && [ "${#tests[@]}" -gt 1 ] && [ "$test_sub_batches" -gt 1 ]; then
+  max_sub="$test_sub_batches"
+  if [ "${#tests[@]}" -lt "$max_sub" ]; then
+    max_sub="${#tests[@]}"
+  fi
+  # 将会调用 buildRuntimeTestImage（共享 opengent-test-runtime:latest 标签）的测试固定在子批 0，
+  # 其余 server/test 用例按权重做 LPT 均衡分配，避免同机并发 ImageBuild 争用镜像标签。
+  awk -v max_b="$max_sub" -v out_dir="$tmpdir" '
+    BEGIN {
+      pinned["TestInstanceSnapshotAndRebuildOnDocker"] = 1
+      pinned["TestInstanceLifecycleOnDocker"] = 1
+      pinned["TestEvalForkSnapshotROMinIOEndToEnd"] = 1
+      pinned["TestSnapshotRoundTripInInstance"] = 1
+      pinned["TestRuntimeProcessesInHardenedContainer"] = 1
+      pinned["TestProviderConformanceDockerNode"] = 1
+      pinned["TestInstanceSnapshotAndRebuildOnOpenSandbox"] = 1
+      pinned["TestOpenSandboxConformance"] = 1
+      pinned["TestProviderConformanceKubernetesAPI"] = 1
+      pinned["TestProviderConformanceKubernetesOperator"] = 1
+      pinned["TestKubernetesAPIMode"] = 1
+      for (b = 0; b < max_b; b++) {
+        load[b] = 0
+        cnt[b] = 0
+      }
+      n = 0
+    }
+    {
+      n++
+      iw[n] = int($1)
+      iname[n] = $2
+      ibatch[n] = -1
+    }
+    END {
+      for (k = 1; k <= n; k++) {
+        if (iname[k] in pinned) {
+          ibatch[k] = 0
+          load[0] += iw[k]
+          cnt[0]++
+        }
+      }
+      for (k = 1; k <= n; k++) {
+        if (ibatch[k] >= 0) continue
+        best = 0
+        for (b = 1; b < max_b; b++) {
+          if (load[b] < load[best]) best = b
+        }
+        ibatch[k] = best
+        load[best] += iw[k]
+        cnt[best]++
+      }
+      actual = 0
+      loads_str = ""
+      for (b = 0; b < max_b; b++) {
+        if (cnt[b] > 0) {
+          bmap[b] = actual
+          loads_str = (actual == 0 ? load[b] : loads_str " " load[b])
+          actual++
+        }
+      }
+      for (k = 1; k <= n; k++) {
+        out = sprintf("%s/server_test_batch_%d.txt", out_dir, bmap[ibatch[k]])
+        print iname[k] > out
+      }
+      printf "%d %s\n", actual, loads_str
+    }
+  ' "$tmpdir/shard_tests_weighted.txt" >"$tmpdir/server_test_sub_summary.txt"
+  read -r server_test_sub_count server_test_sub_loads <"$tmpdir/server_test_sub_summary.txt"
+  if [ "$server_test_sub_count" -ge 2 ]; then
+    echo "server/test intra-shard sub-batches: $server_test_sub_count (estimated loads: $server_test_sub_loads)"
+  fi
+fi
+
 dbs_to_create=()
 if [ -n "$base_db_url" ]; then
   [ "${#main_pkgs[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_pkgs")
   [ "${#svc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_svc")
   [ "${#lc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_lc")
   [ "${#st_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_store")
-  [ "${#tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_test")
+  if [ "${#tests[@]}" -gt 0 ]; then
+    if [ "$server_test_sub_count" -ge 2 ]; then
+      for ((b = 0; b < server_test_sub_count; b++)); do
+        dbs_to_create+=("${db_prefix}_test_${b}")
+      done
+    else
+      dbs_to_create+=("${db_prefix}_test")
+    fi
+  fi
   if [ "${#dedicated_pkg_dbs[@]}" -gt 0 ]; then
     for d in "${dedicated_pkg_dbs[@]}"; do
       dbs_to_create+=("$d")
@@ -457,6 +549,39 @@ run_sdk_go() {
   (cd ../sdk/go && "$GO_BIN" test ./...)
 }
 
+run_server_test_batches() {
+  local bin="$tmpdir/server-test.bin"
+  "$GO_BIN" test -tags=integration -c -o "$bin" ./test
+  local sub_pids=() sub_logs=() sub_names=()
+  local b batch_file batch_tests line sub_pattern sub_url sub_log
+  for ((b = 0; b < server_test_sub_count; b++)); do
+    batch_file="$tmpdir/server_test_batch_${b}.txt"
+    batch_tests=()
+    while IFS= read -r line; do [ -n "$line" ] && batch_tests+=("$line"); done <"$batch_file"
+    sub_pattern="^($(IFS='|'; echo "${batch_tests[*]}"))\$"
+    sub_url="$(replace_db_url "$base_db_url" "${db_prefix}_test_${b}")"
+    sub_log="$tmpdir/server_test_sub_${b}.log"
+    sub_names+=("sub-batch $b (${#batch_tests[@]} tests)")
+    sub_logs+=("$sub_log")
+    (
+      cd "$REPO_ROOT/server/test"
+      OPENGENT_TEST_DATABASE_URL="$sub_url" "$bin" -test.v -test.timeout=30m -test.run="$sub_pattern"
+    ) >"$sub_log" 2>&1 &
+    sub_pids+=("$!")
+  done
+  local rc=0 sub_rc=0 i
+  for ((i = 0; i < ${#sub_pids[@]}; i++)); do
+    sub_rc=0
+    wait "${sub_pids[$i]}" || sub_rc=$?
+    if [ "$sub_rc" -ne 0 ] && [ "$rc" -eq 0 ]; then
+      rc=$sub_rc
+    fi
+    echo "--- server/test ${sub_names[$i]} (exit $sub_rc) ---"
+    cat "${sub_logs[$i]}"
+  done
+  return "$rc"
+}
+
 if [ "${#main_pkgs[@]}" -gt 0 ]; then
   if [ -n "$base_db_url" ]; then
     pkgs_url="$(replace_db_url "$base_db_url" "${db_prefix}_pkgs")"
@@ -510,12 +635,16 @@ if [ "${#fc_tests[@]}" -gt 0 ]; then
 fi
 
 if [ "${#tests[@]}" -gt 0 ]; then
-  tst_pattern="^($(IFS='|'; echo "${tests[*]}"))\$"
-  if [ -n "$base_db_url" ]; then
-    tst_url="$(replace_db_url "$base_db_url" "${db_prefix}_test")"
-    start_phase "server/test" env OPENGENT_TEST_DATABASE_URL="$tst_url" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+  if [ -n "$base_db_url" ] && [ "$server_test_sub_count" -ge 2 ]; then
+    start_phase "server/test" run_server_test_batches
   else
-    start_phase "server/test" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+    tst_pattern="^($(IFS='|'; echo "${tests[*]}"))\$"
+    if [ -n "$base_db_url" ]; then
+      tst_url="$(replace_db_url "$base_db_url" "${db_prefix}_test")"
+      start_phase "server/test" env OPENGENT_TEST_DATABASE_URL="$tst_url" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+    else
+      start_phase "server/test" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+    fi
   fi
 fi
 

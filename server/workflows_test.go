@@ -81,6 +81,9 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	if _, ok := changesJob.Outputs["go-contracts"]; !ok {
 		t.Error("changes job must expose go-contracts output")
 	}
+	if _, ok := changesJob.Outputs["cache-week"]; !ok {
+		t.Error("changes job must expose cache-week output for bounded weekly Go build caches")
+	}
 
 	var filtersRaw string
 	for _, step := range changesJob.Steps {
@@ -132,37 +135,92 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Error("ci-ok.needs must include go-contracts")
 	}
 
+	if _, ok := doc.Jobs["go-lint-sdk"]; ok {
+		t.Error("go-lint-sdk must stay merged into go-lint to avoid redundant runner setup")
+	}
+
 	goTestJob := doc.Jobs["go-test"]
 	if strategy, ok := goTestJob.Strategy.(map[string]any); ok {
 		if matrix, ok := strategy["matrix"].(map[string]any); ok {
-			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 8 {
-				t.Errorf("go-test matrix.shard must have 8 shards, got %v", matrix["shard"])
+			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 4 {
+				t.Errorf("go-test matrix.shard must have 4 shards, got %v", matrix["shard"])
 			}
 		}
 	}
 	goTestStepsText := fmt.Sprintf("%v", goTestJob.Steps)
-	if !strings.Contains(goTestStepsText, "scripts/ci/go-test-shard.sh 8") {
-		t.Error("go-test must invoke scripts/ci/go-test-shard.sh 8")
+	if !strings.Contains(goTestStepsText, "scripts/ci/go-test-shard.sh 4") {
+		t.Error("go-test must invoke scripts/ci/go-test-shard.sh 4")
 	}
 	if !strings.Contains(goTestStepsText, "go-build-int-") {
 		t.Error("go-test must use go-build-int- rolling cache prefix")
 	}
+	if !strings.Contains(goTestStepsText, "needs.changes.outputs.cache-week") {
+		t.Error("go-test rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
+	}
 	if !strings.Contains(goTestStepsText, "github.event_name == 'push' && matrix.shard == 0") {
 		t.Error("go-test rolling cache save must be scoped to push shard 0")
 	}
-	goRaceStepsText := fmt.Sprintf("%v", doc.Jobs["go-race"].Steps)
-	if !strings.Contains(goRaceStepsText, "go-build-race-") {
-		t.Error("go-race must use go-build-race- rolling cache prefix")
+
+	goRaceJob := doc.Jobs["go-race"]
+	if strategy, ok := goRaceJob.Strategy.(map[string]any); ok {
+		if matrix, ok := strategy["matrix"].(map[string]any); ok {
+			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 2 {
+				t.Errorf("go-race matrix.shard must have 2 shards, got %v", matrix["shard"])
+			}
+		}
 	}
-	if !strings.Contains(goRaceStepsText, "github.event_name == 'push' && matrix.shard == 0") {
-		t.Error("go-race rolling cache save must be scoped to push shard 0")
+	goRaceStepsText := fmt.Sprintf("%v", goRaceJob.Steps)
+	if !strings.Contains(goRaceStepsText, "scripts/ci/go-race-shard.sh 2") {
+		t.Error("go-race must invoke scripts/ci/go-race-shard.sh 2")
 	}
+	if !strings.Contains(goRaceStepsText, "go-build-race-s${{ matrix.shard }}-") {
+		t.Error("go-race must use per-shard go-build-race-s${{ matrix.shard }}- cache prefix")
+	}
+	if !strings.Contains(goRaceStepsText, "needs.changes.outputs.cache-week") {
+		t.Error("go-race rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
+	}
+	if !strings.Contains(goRaceStepsText, "github.event_name == 'push' && steps.go-build-cache.outputs.cache-hit != 'true'") {
+		t.Error("go-race rolling cache save must be scoped to push on cache miss")
+	}
+
 	goLintStepsText := fmt.Sprintf("%v", doc.Jobs["go-lint"].Steps)
 	if !strings.Contains(goLintStepsText, "go-build-lint-") {
 		t.Error("go-lint must use go-build-lint- rolling cache prefix")
 	}
+	if !strings.Contains(goLintStepsText, "needs.changes.outputs.cache-week") {
+		t.Error("go-lint rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
+	}
+	hasServerLintStep := false
+	hasSDKLintStep := false
+	for _, step := range doc.Jobs["go-lint"].Steps {
+		if !strings.HasPrefix(step.Uses, "golangci/golangci-lint-action@") {
+			continue
+		}
+		wd, _ := step.With["working-directory"].(string)
+		args, _ := step.With["args"].(string)
+		if wd == "server" {
+			hasServerLintStep = true
+		}
+		if wd == "sdk/go" && strings.Contains(args, "--config ../../server/.golangci.yml") {
+			hasSDKLintStep = true
+		}
+	}
+	if !hasServerLintStep {
+		t.Error("go-lint must run golangci-lint-action with working-directory: server")
+	}
+	if !hasSDKLintStep {
+		t.Error("go-lint must run golangci-lint-action with working-directory: sdk/go and --config ../../server/.golangci.yml")
+	}
 	if !strings.Contains(goLintStepsText, "github.event_name == 'push'") {
 		t.Error("go-lint rolling cache save must be scoped to push")
+	}
+
+	for _, roJobName := range []string{"gen", "go-vuln"} {
+		for _, step := range doc.Jobs[roJobName].Steps {
+			if strings.HasPrefix(step.Uses, "actions/cache/save@") {
+				t.Errorf("%s must reuse go-build-int- read-only without saving duplicate build caches", roJobName)
+			}
+		}
 	}
 
 	for _, tc := range []struct {
@@ -211,6 +269,12 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	e2eStepsText := fmt.Sprintf("%v", doc.Jobs["e2e-m1b"].Steps)
 	if !strings.Contains(e2eStepsText, `IMAGE_TARGETS="server gateway node egress"`) {
 		t.Error(`e2e-m1b must scope make image-binaries to IMAGE_TARGETS="server gateway node egress"`)
+	}
+	if strings.Contains(e2eStepsText, "go-build-int-") {
+		t.Error("e2e-m1b must not restore incompatible CGO_ENABLED=1 go-build-int- cache")
+	}
+	if !strings.Contains(e2eStepsText, "needs.changes.outputs.cache-week") {
+		t.Error("e2e-m1b rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
 	}
 }
 
