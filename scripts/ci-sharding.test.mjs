@@ -1813,4 +1813,250 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {}
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("go-affected-pkgs.mjs boundary matrix: transitive closure, 1-hop lint, embedded assets, SDK, and fail-closed ALL triggers", async () => {
+  const affectedScript = join(repoRoot, "scripts/ci/go-affected-pkgs.mjs");
+  const work = mkdtempSync(join(tmpdir(), "og-affected-pkgs-"));
+  try {
+    const fakeRepo = join(work, "repo");
+    const srv = join(fakeRepo, "server");
+    const graphPath = join(work, "graph.tsv");
+    // Dependency chain: pkgA <- pkgB (Imports) <- pkgC (TestImports) <- pkgD (XTestImports); pkgLeaf independent
+    const mod = "github.com/opengent7/opengent/server";
+    const rows = [
+      `${mod}\t${srv}\t\t\t`,
+      `${mod}/internal/a\t${join(srv, "internal/a")}\t\t\t`,
+      `${mod}/internal/b\t${join(srv, "internal/b")}\t${mod}/internal/a\t\t`,
+      `${mod}/internal/c\t${join(srv, "internal/c")}\t\t${mod}/internal/b\t`,
+      `${mod}/internal/d\t${join(srv, "internal/d")}\t\t\t${mod}/internal/c`,
+      `${mod}/internal/store\t${join(srv, "internal/store")}\t\t\t`,
+      `${mod}/internal/leaf\t${join(srv, "internal/leaf")}\t\t\t`,
+    ];
+    writeFileSync(graphPath, rows.join("\n") + "\n");
+
+    const runCase = async (mode, files) => {
+      const cf = join(work, `changed-${Math.random().toString(36).slice(2)}.txt`);
+      writeFileSync(cf, files.join("\n") + (files.length ? "\n" : ""));
+      const res = await spawnAsync(
+        "node",
+        [affectedScript, "--mode", mode, "--pkg-graph", graphPath, "--repo", fakeRepo, "--changed-files-file", cf],
+        { cwd: repoRoot, encoding: "utf8" },
+      );
+      assert.equal(res.status, 0, `mode=${mode} files=${JSON.stringify(files)} failed: ${res.stderr}`);
+      return res.stdout.trim().split(/\r?\n/).filter(Boolean);
+    };
+
+    // 1) Transitive closure in race/test vs 1-hop relative paths in lint.
+    assert.deepEqual(await runCase("race", ["server/internal/a/foo.go"]), [
+      `${mod}/internal/a`,
+      `${mod}/internal/b`,
+      `${mod}/internal/c`,
+      `${mod}/internal/d`,
+    ]);
+    assert.deepEqual(await runCase("test", ["server/internal/b/bar.go"]), [
+      `${mod}/internal/b`,
+      `${mod}/internal/c`,
+      `${mod}/internal/d`,
+    ]);
+    assert.deepEqual(await runCase("lint", ["server/internal/a/foo.go"]), ["./internal/a", "./internal/b"]);
+
+    // 2) Embedded non-Go asset under package subdirectory maps to nearest enclosing Go package.
+    assert.deepEqual(await runCase("race", ["server/internal/store/migrations/001.sql"]), [`${mod}/internal/store`]);
+    assert.deepEqual(await runCase("lint", ["server/internal/store/migrations/001.sql"]), ["./internal/store"]);
+
+    // 3) Leaf package, SDK-only, and non-Go files.
+    assert.deepEqual(await runCase("race", ["server/internal/leaf/x.go"]), [`${mod}/internal/leaf`]);
+    assert.deepEqual(await runCase("race", ["sdk/go/client.go"]), ["SDK"]);
+    assert.deepEqual(await runCase("lint", ["sdk/go/client.go"]), ["SDK"]);
+    assert.deepEqual(await runCase("race", ["admin-web/src/App.tsx", "docs/README.md", "server/README.md"]), []);
+
+    // 4) Global triggers & deleted/unindexed Go files fail closed to ALL.
+    for (const globalFile of [
+      "server/go.mod",
+      "server/go.sum",
+      "sdk/go/go.mod",
+      "Makefile",
+      ".github/workflows/ci.yml",
+      "scripts/ci/go-race-shard.sh",
+      "runtime/bin/og-init",
+      "server/api/openapi.yaml",
+      "server/proto/tunnel/v1/tunnel.proto",
+      "server/internal/deleted_pkg/gone.go",
+    ]) {
+      assert.deepEqual(await runCase("race", [globalFile]), ["ALL"], `${globalFile} must trigger ALL in race mode`);
+    }
+    assert.deepEqual(await runCase("lint", ["server/.golangci.yml"]), ["ALL"], ".golangci.yml must trigger ALL in lint mode");
+    assert.deepEqual(await runCase("race", ["server/.golangci.yml"]), [`${mod}`], ".golangci.yml maps to root pkg in race mode");
+
+    // 5) Missing git base fails closed to ALL.
+    const badBase = await spawnAsync(
+      "node",
+      [affectedScript, "--mode", "race", "--pkg-graph", graphPath, "--repo", fakeRepo, "--base", "deadbeefdeadbeef"],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    assert.equal(badBase.status, 0);
+    assert.equal(badBase.stdout.trim(), "ALL");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("go-race-shard.sh and go-test-shard.sh support PR incremental scoping, pr-fast heavy filtering, and 8-vCPU adaptive parallelism", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-pr-tier-"));
+  try {
+    const tDir = join(work, "test");
+    const svcDir = join(work, "svc");
+    const leafDir = join(work, "leaf");
+    mkdirSync(tDir, { recursive: true });
+    mkdirSync(svcDir, { recursive: true });
+    mkdirSync(leafDir, { recursive: true });
+    writeFileSync(
+      join(tDir, "t_test.go"),
+      `package test
+import "testing"
+func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {}
+func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {}
+func TestFastOne(t *testing.T) {}
+func TestFastTwo(t *testing.T) {}
+`,
+    );
+    writeFileSync(join(svcDir, "s_test.go"), `package service\nimport "testing"\nfunc TestSvcFast(t *testing.T) {}\n`);
+    writeFileSync(join(leafDir, "l_test.go"), `package leaf\nimport "testing"\nfunc TestLeafFast(t *testing.T) {}\n`);
+
+    const fakeRepo = join(work, "repo");
+    const srv = join(fakeRepo, "server");
+    const realTDir = join(srv, "test");
+    const realSvcDir = join(srv, "internal/service");
+    const realLeafDir = join(srv, "internal/leaf");
+    mkdirSync(realTDir, { recursive: true });
+    mkdirSync(realSvcDir, { recursive: true });
+    mkdirSync(realLeafDir, { recursive: true });
+    writeFileSync(
+      join(realTDir, "t_test.go"),
+      `package test
+import "testing"
+func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {}
+func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {}
+func TestFastOne(t *testing.T) {}
+func TestFastTwo(t *testing.T) {}
+`,
+    );
+    writeFileSync(join(realSvcDir, "s_test.go"), `package service\nimport "testing"\nfunc TestSvcFast(t *testing.T) {}\n`);
+    writeFileSync(join(realLeafDir, "l_test.go"), `package leaf\nimport "testing"\nfunc TestLeafFast(t *testing.T) {}\n`);
+
+    const fakeGo = makeFakeGo(
+      work,
+      "fake-go",
+      `
+if [ "$1" = "list" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\tgithub.com/opengent7/opengent/server/internal/service\\t\\t\\n' ${JSON.stringify(join(repoRoot, "server/test"))}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(join(repoRoot, "server/internal/service"))}
+  printf 'github.com/opengent7/opengent/server/internal/leaf\\t%s\\tl_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(join(repoRoot, "server/internal/leaf"))}
+  exit 0
+fi
+exit 0
+`,
+    );
+
+    // 1) Invalid GO_TEST_SCOPE and GO_SHARD_CPUS fail closed with exit 2.
+    const badScope = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_TEST_SCOPE: "bogus" },
+      encoding: "utf8",
+    });
+    assert.equal(badScope.status, 2);
+    const badCpus = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_SHARD_CPUS: "0" },
+      encoding: "utf8",
+    });
+    assert.equal(badCpus.status, 2);
+
+    // 2) go-race-shard.sh with GO_RACE_CHANGED_FILES_FILE scopes strictly to affected pkgs & skips untouched sdk/go.
+    const changedLeaf = join(work, "changed-leaf.txt");
+    writeFileSync(changedLeaf, "server/internal/leaf/l_test.go\n");
+    const rLeaf = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: fakeGo, GO_SHARD_DRY_RUN: "1", GO_RACE_CHANGED_FILES_FILE: changedLeaf },
+      encoding: "utf8",
+    });
+    assert.equal(rLeaf.status, 0, `race leaf failed: ${rLeaf.stderr}`);
+    assert.ok(rLeaf.stdout.includes("PKG github.com/opengent7/opengent/server/internal/leaf"));
+    assert.ok(!rLeaf.stdout.includes("internal/service"));
+    assert.ok(!rLeaf.stdout.includes("SDK sdk/go"));
+
+    // 3) go-race-shard.sh with 0 affected Go pkgs exits 0 cleanly.
+    const changedDocs = join(work, "changed-docs.txt");
+    writeFileSync(changedDocs, "docs/README.md\n");
+    const rZero = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: fakeGo, GO_SHARD_DRY_RUN: "1", GO_RACE_CHANGED_FILES_FILE: changedDocs },
+      encoding: "utf8",
+    });
+    assert.equal(rZero.status, 0, `race zero failed: ${rZero.stderr}`);
+    assert.ok(rZero.stdout.includes("0 affected packages (skipped)"));
+
+    // 4) go-test-shard.sh pr-fast skips heavy infrastructure tests while retaining fast tests, and full mode keeps all.
+    const heavyFakeGo = makeFakeGo(
+      work,
+      "heavy-fake-go",
+      `
+if [ "$1" = "list" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(tDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(svcDir)}
+  exit 0
+fi
+exit 0
+`,
+    );
+    const tFast = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: heavyFakeGo, GO_SHARD_DRY_RUN: "1", GO_TEST_SCOPE: "pr-fast" },
+      encoding: "utf8",
+    });
+    assert.equal(tFast.status, 0, `pr-fast failed: ${tFast.stderr}`);
+    assert.ok(tFast.stdout.includes("TST TestFastOne") && tFast.stdout.includes("TST TestFastTwo"));
+    assert.ok(!tFast.stdout.includes("TestInstanceSnapshotAndRebuildOnDocker"), "pr-fast must skip Docker snapshot test");
+    assert.ok(!tFast.stdout.includes("TestCustomImageBuildOnKubernetesBuilder"), "pr-fast must skip K8s builder test");
+
+    const tFull = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: heavyFakeGo, GO_SHARD_DRY_RUN: "1", GO_TEST_SCOPE: "full" },
+      encoding: "utf8",
+    });
+    assert.equal(tFull.status, 0, `full failed: ${tFull.stderr}`);
+    assert.ok(tFull.stdout.includes("TST TestInstanceSnapshotAndRebuildOnDocker"));
+    assert.ok(tFull.stdout.includes("TST TestCustomImageBuildOnKubernetesBuilder"));
+
+    // 5) pr-fast with ONLY heavy tests in server/test must NOT fall through and execute server/test as a whole package.
+    const onlyHeavyDir = join(work, "only-heavy");
+    mkdirSync(onlyHeavyDir, { recursive: true });
+    writeFileSync(
+      join(onlyHeavyDir, "h_test.go"),
+      `package test\nimport "testing"\nfunc TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {}\n`,
+    );
+    const onlyHeavyGo = makeFakeGo(
+      work,
+      "only-heavy-go",
+      `
+if [ "$1" = "list" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\th_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(onlyHeavyDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(svcDir)}
+  exit 0
+fi
+exit 0
+`,
+    );
+    const tOnlyHeavy = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: onlyHeavyGo, GO_SHARD_DRY_RUN: "1", GO_TEST_SCOPE: "pr-fast" },
+      encoding: "utf8",
+    });
+    assert.equal(tOnlyHeavy.status, 0, `pr-fast all-heavy failed: ${tOnlyHeavy.stderr}`);
+    assert.ok(!tOnlyHeavy.stdout.includes("PKG github.com/opengent7/opengent/server/test"), "must not fall through to whole server/test pkg");
+    assert.ok(tOnlyHeavy.stdout.includes("SVC TestSvcFast"));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
 });

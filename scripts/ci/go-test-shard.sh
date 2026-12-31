@@ -17,9 +17,32 @@ if ! [[ "$total" =~ ^[1-9][0-9]*$ ]] || ! [[ "$index" =~ ^[0-9]+$ ]] || [ "$inde
   echo "invalid shard arguments: total=$total index=$index" >&2
   exit 2
 fi
-test_sub_batches="${GO_TEST_SUB_BATCHES:-3}"
+cpu_count="${GO_SHARD_CPUS:-}"
+if [ -z "$cpu_count" ]; then
+  if command -v nproc >/dev/null 2>&1; then
+    cpu_count="$(nproc)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  else
+    cpu_count=4
+  fi
+fi
+if ! [[ "$cpu_count" =~ ^[1-9][0-9]*$ ]]; then
+  echo "invalid GO_SHARD_CPUS: $cpu_count" >&2
+  exit 2
+fi
+default_sub_batches=3
+if [ "$cpu_count" -ge 8 ]; then
+  default_sub_batches=6
+fi
+test_sub_batches="${GO_TEST_SUB_BATCHES:-$default_sub_batches}"
 if ! [[ "$test_sub_batches" =~ ^[1-9][0-9]*$ ]]; then
   echo "invalid GO_TEST_SUB_BATCHES: $test_sub_batches" >&2
+  exit 2
+fi
+test_scope="${GO_TEST_SCOPE:-full}"
+if [ "$test_scope" != "full" ] && [ "$test_scope" != "pr-fast" ]; then
+  echo "invalid GO_TEST_SCOPE: $test_scope (must be full or pr-fast)" >&2
   exit 2
 fi
 
@@ -28,6 +51,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GO_BIN="${GO_BIN:-go}"
 NODE_BIN="${NODE_BIN:-node}"
 LIST_GO_TESTS="$SCRIPT_DIR/list-go-tests.mjs"
+AFFECTED_PKGS_SCRIPT="$SCRIPT_DIR/go-affected-pkgs.mjs"
 DURATIONS_FILE="${GO_TEST_DURATIONS_FILE:-$REPO_ROOT/scripts/ci/go-test-durations.txt}"
 
 cd "$REPO_ROOT/server"
@@ -85,17 +109,52 @@ cleanup_shard() {
 }
 trap cleanup_shard EXIT
 
-# 1) 单次 go list 枚举 -tags=integration 下的全仓包与活跃测试文件，再由 list-go-tests.mjs 零编译提取
+# 1) 单次 go list 枚举 -tags=integration 下的全仓包、活跃测试文件与依赖图，再由 list-go-tests.mjs 零编译提取
 #    重型包的测试函数；任一步失败立即退出（不吞错）。
-go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}'
-"$GO_BIN" list -tags=integration -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta.tsv"
+go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .Imports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .TestImports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestImports}}{{if $i}},{{end}}{{$f}}{{end}}'
+"$GO_BIN" list -tags=integration -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta_full.tsv"
 
-if [ ! -s "$tmpdir/pkg_meta.tsv" ]; then
+if [ ! -s "$tmpdir/pkg_meta_full.tsv" ]; then
   echo "go list -tags=integration ./... returned empty package list" >&2
   exit 1
 fi
 
+cut -f1-4 "$tmpdir/pkg_meta_full.tsv" >"$tmpdir/pkg_meta.tsv"
 cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
+
+run_sdk=0
+[ "$index" = "0" ] && run_sdk=1
+pkg_list_filtered_by_diff=0
+
+if [ "$test_scope" = "pr-fast" ] && { [ -n "${GO_TEST_CHANGED_BASE:-}" ] || [ -n "${GO_TEST_CHANGED_FILES_FILE:-}" ]; }; then
+  cut -f1,2,5,6,7 "$tmpdir/pkg_meta_full.tsv" >"$tmpdir/pkg_graph.tsv"
+  affected_args=(--mode test --pkg-graph "$tmpdir/pkg_graph.tsv" --repo "$REPO_ROOT")
+  if [ -n "${GO_TEST_CHANGED_FILES_FILE:-}" ]; then
+    affected_args+=(--changed-files-file "$GO_TEST_CHANGED_FILES_FILE")
+  else
+    affected_args+=(--base "$GO_TEST_CHANGED_BASE")
+  fi
+  "$NODE_BIN" "$AFFECTED_PKGS_SCRIPT" "${affected_args[@]}" >"$tmpdir/affected.raw"
+  if ! grep -qxF "ALL" "$tmpdir/affected.raw"; then
+    pkg_list_filtered_by_diff=1
+    if [ "$index" = "0" ] && grep -qxF "SDK" "$tmpdir/affected.raw"; then
+      run_sdk=1
+    else
+      run_sdk=0
+    fi
+    grep -vxF "SDK" "$tmpdir/affected.raw" >"$tmpdir/affected_pkgs.txt" || true
+    if [ -s "$tmpdir/affected_pkgs.txt" ]; then
+      awk 'NR == FNR { keep[$0] = 1; next } ($0 in keep)' "$tmpdir/affected_pkgs.txt" "$tmpdir/pkg_list.raw" >"$tmpdir/pkg_list.filtered"
+      mv "$tmpdir/pkg_list.filtered" "$tmpdir/pkg_list.raw"
+    else
+      : >"$tmpdir/pkg_list.raw"
+    fi
+    if [ ! -s "$tmpdir/pkg_list.raw" ] && [ "$run_sdk" -eq 0 ]; then
+      echo "shard $index/$total: 0 affected packages in pr-fast scope (skipped)"
+      exit 0
+    fi
+  fi
+fi
 
 # 零编译枚举单包测试函数；若遇到 list-go-tests.mjs 无法静态证明的签名（退出码 65）或结果为空，
 # 自动回退到原生 `go test -tags=integration -list '.*'`，既保证健全性也确保畸形测试函数 fail-closed。
@@ -112,27 +171,62 @@ discover_pkg_tests() {
   fi
 }
 
-discover_pkg_tests "$long" "./test" "$tmpdir/test_list.raw"
-discover_pkg_tests "$svc" "./internal/service" "$tmpdir/svc_list.raw"
-if grep -qxF "$lc" "$tmpdir/pkg_list.raw"; then
+if [ "$pkg_list_filtered_by_diff" -eq 0 ] || grep -qxF "$long" "$tmpdir/pkg_list.raw"; then
+  discover_pkg_tests "$long" "./test" "$tmpdir/test_list.raw"
+else
+  : >"$tmpdir/test_list.raw"
+fi
+if [ "$pkg_list_filtered_by_diff" -eq 0 ] || grep -qxF "$svc" "$tmpdir/pkg_list.raw"; then
+  discover_pkg_tests "$svc" "./internal/service" "$tmpdir/svc_list.raw"
+else
+  : >"$tmpdir/svc_list.raw"
+fi
+if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$lc" "$tmpdir/pkg_list.raw"; then
   discover_pkg_tests "$lc" "./internal/lifecycle" "$tmpdir/lc_list.raw"
 else
   : >"$tmpdir/lc_list.raw"
 fi
-if awk -F'\t' -v p="$st" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
+if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$st" "$tmpdir/pkg_list.raw" && awk -F'\t' -v p="$st" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
   discover_pkg_tests "$st" "./internal/store" "$tmpdir/st_list.raw"
 else
   : >"$tmpdir/st_list.raw"
 fi
-if awk -F'\t' -v p="$fc" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
+if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$fc" "$tmpdir/pkg_list.raw" && awk -F'\t' -v p="$fc" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
   discover_pkg_tests "$fc" "./internal/tools/factoryctl" "$tmpdir/fc_list.raw"
 else
   : >"$tmpdir/fc_list.raw"
 fi
 
+# pr-fast 模式下跳过 15 个重型容器/K8s/MinIO/Vercel 基础设施测试（改动重型路径或推送 main 时走 full 全量跑）。
+filtered_long_in_pr_fast=0
+if [ "$test_scope" = "pr-fast" ] && [ -s "$tmpdir/test_list.raw" ]; then
+  filtered_long_in_pr_fast=1
+  awk '
+    BEGIN {
+      heavy["TestInstanceSnapshotAndRebuildOnDocker"] = 1
+      heavy["TestInstanceLifecycleOnDocker"] = 1
+      heavy["TestEvalForkSnapshotROMinIOEndToEnd"] = 1
+      heavy["TestSnapshotRoundTripInInstance"] = 1
+      heavy["TestRuntimeProcessesInHardenedContainer"] = 1
+      heavy["TestProviderConformanceDockerNode"] = 1
+      heavy["TestInstanceSnapshotAndRebuildOnOpenSandbox"] = 1
+      heavy["TestOpenSandboxConformance"] = 1
+      heavy["TestProviderConformanceKubernetesAPI"] = 1
+      heavy["TestProviderConformanceKubernetesOperator"] = 1
+      heavy["TestKubernetesAPIMode"] = 1
+      heavy["TestCustomImageBuildOnKubernetesBuilder"] = 1
+      heavy["TestImageSwitchesVerification"] = 1
+      heavy["TestCustomImageScanVerifyPublish"] = 1
+      heavy["TestSandboxCustomImageOnVercel"] = 1
+    }
+    !($0 in heavy) { print }
+  ' "$tmpdir/test_list.raw" >"$tmpdir/test_list.filtered"
+  mv "$tmpdir/test_list.filtered" "$tmpdir/test_list.raw"
+fi
+
 # 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
 #    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
-awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" -v fc_pkg="$fc" '
+awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" -v fc_pkg="$fc" -v filtered_long="$filtered_long_in_pr_fast" '
   FILENAME == ARGV[1] {
     sub(/#.*/, "")
     if (NF >= 2) dur[$2] = int($1)
@@ -203,7 +297,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" -v fc_
     next
   }
   FILENAME == ARGV[7] {
-    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg) || (has_l && $0 == lc_pkg) || (has_st && $0 == st_pkg) || (has_fc && $0 == fc_pkg)) next
+    if ($0 == "" || ((has_t || filtered_long == 1) && $0 == long_pkg) || (has_s && $0 == svc_pkg) || (has_l && $0 == lc_pkg) || (has_st && $0 == st_pkg) || (has_fc && $0 == fc_pkg)) next
     w = 1
     if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 168
     else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 74
@@ -231,6 +325,19 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" -v fc_
 ' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/lc_list.raw" "$tmpdir/st_list.raw" "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
 
 if [ ! -s "$tmpdir/items.raw" ]; then
+  if [ "$run_sdk" -eq 1 ]; then
+    echo "shard $index/$total: 0 packages + 0 service tests + 0 lifecycle tests + 0 store tests + 0 factoryctl tests + 0 server/test tests + sdk/go (estimated 0s; all shards: 0)"
+    if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
+      echo "SDK sdk/go"
+      exit 0
+    fi
+    (cd ../sdk/go && "$GO_BIN" test ./...)
+    exit $?
+  fi
+  if [ "$filtered_long_in_pr_fast" -eq 1 ]; then
+    echo "shard $index/$total: 0 non-heavy tests in pr-fast scope (skipped)"
+    exit 0
+  fi
   echo "no integration packages or tests discovered" >&2
   exit 1
 fi
@@ -311,7 +418,7 @@ if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
   if [ "${#st_tests[@]}" -gt 0 ]; then for t in "${st_tests[@]}"; do echo "ST $t"; done; fi
   if [ "${#fc_tests[@]}" -gt 0 ]; then for t in "${fc_tests[@]}"; do echo "FC $t"; done; fi
   if [ "${#tests[@]}" -gt 0 ]; then for t in "${tests[@]}"; do echo "TST $t"; done; fi
-  if [ "$index" = "0" ]; then echo "SDK sdk/go"; fi
+  if [ "$run_sdk" -eq 1 ]; then echo "SDK sdk/go"; fi
   exit 0
 fi
 
@@ -495,7 +602,7 @@ if [ -n "$base_db_url" ]; then
   fi
 fi
 
-# 统计活跃阶段数：多阶段并行时限制 pkgs 包级并发为 -p 2，避免 4 vCPU runner 过度争抢编译与容器资源。
+# 统计活跃阶段数：多阶段并行时按 CPU 核数限制 pkgs 包级并发（8+ 核 -p 4，4 核 -p 2），避免过度争抢编译与容器资源。
 active_phases=0
 [ "${#main_pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#dedicated_pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
@@ -505,7 +612,7 @@ active_phases=0
 [ "${#st_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#fc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
-[ "$index" = "0" ] && active_phases=$((active_phases + 1))
+[ "$run_sdk" -eq 1 ] && active_phases=$((active_phases + 1))
 
 if [ "$active_phases" -eq 0 ]; then
   exit 0
@@ -513,7 +620,11 @@ fi
 
 pkg_parallel_args=()
 if [ "$active_phases" -gt 1 ]; then
-  pkg_parallel_args=(-p 2)
+  if [ "$cpu_count" -ge 8 ]; then
+    pkg_parallel_args=(-p 4)
+  else
+    pkg_parallel_args=(-p 2)
+  fi
 fi
 
 phase_names=()
@@ -648,7 +759,7 @@ if [ "${#tests[@]}" -gt 0 ]; then
   fi
 fi
 
-if [ "$index" = "0" ]; then
+if [ "$run_sdk" -eq 1 ]; then
   start_phase "sdk/go" run_sdk_go
 fi
 

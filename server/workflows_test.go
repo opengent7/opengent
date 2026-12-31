@@ -84,6 +84,11 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	if _, ok := changesJob.Outputs["cache-week"]; !ok {
 		t.Error("changes job must expose cache-week output for bounded weekly Go build caches")
 	}
+	for _, outKey := range []string{"go-heavy", "web-full", "race-shards", "race-shard-count", "web-test-shards", "web-test-shard-count"} {
+		if _, ok := changesJob.Outputs[outKey]; !ok {
+			t.Errorf("changes job must expose %q output for PR/main tiered sharding", outKey)
+		}
+	}
 
 	var filtersRaw string
 	for _, step := range changesJob.Steps {
@@ -164,14 +169,17 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	goRaceJob := doc.Jobs["go-race"]
 	if strategy, ok := goRaceJob.Strategy.(map[string]any); ok {
 		if matrix, ok := strategy["matrix"].(map[string]any); ok {
-			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 2 {
-				t.Errorf("go-race matrix.shard must have 2 shards, got %v", matrix["shard"])
+			if shardExpr, ok := matrix["shard"].(string); !ok || !strings.Contains(shardExpr, "needs.changes.outputs.race-shards") {
+				t.Errorf("go-race matrix.shard must derive from needs.changes.outputs.race-shards, got %v", matrix["shard"])
 			}
 		}
 	}
 	goRaceStepsText := fmt.Sprintf("%v", goRaceJob.Steps)
-	if !strings.Contains(goRaceStepsText, "scripts/ci/go-race-shard.sh 2") {
-		t.Error("go-race must invoke scripts/ci/go-race-shard.sh 2")
+	if !strings.Contains(goRaceStepsText, "scripts/ci/go-race-shard.sh ${{ needs.changes.outputs.race-shard-count }}") {
+		t.Error("go-race must invoke scripts/ci/go-race-shard.sh with dynamic race-shard-count")
+	}
+	if !strings.Contains(goRaceStepsText, "GO_RACE_CHANGED_BASE") {
+		t.Error("go-race must pass GO_RACE_CHANGED_BASE for PR affected-package scoping")
 	}
 	if !strings.Contains(goRaceStepsText, "go-build-race-s${{ matrix.shard }}-") {
 		t.Error("go-race must use per-shard go-build-race-s${{ matrix.shard }}- cache prefix")
@@ -183,7 +191,51 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Error("go-race rolling cache save must be scoped to push on cache miss")
 	}
 
+	if !strings.Contains(goTestStepsText, "GO_TEST_SCOPE") || !strings.Contains(goTestStepsText, "GO_TEST_CHANGED_BASE") {
+		t.Error("go-test must pass GO_TEST_SCOPE and GO_TEST_CHANGED_BASE for PR fast-tiering")
+	}
+
 	goLintStepsText := fmt.Sprintf("%v", doc.Jobs["go-lint"].Steps)
+	if !strings.Contains(goLintStepsText, "GOLANGCI_LINT_CACHE") {
+		t.Error("go-lint must export GOLANGCI_LINT_CACHE to match cached ~/.cache/golangci-lint")
+	}
+	if !strings.Contains(goLintStepsText, "scripts/ci/go-affected-pkgs.mjs --mode lint") {
+		t.Error("go-lint must compute affected PR packages via scripts/ci/go-affected-pkgs.mjs --mode lint")
+	}
+
+	webE2EJob := doc.Jobs["web-e2e"]
+	if strategy, ok := webE2EJob.Strategy.(map[string]any); ok {
+		if matrix, ok := strategy["matrix"].(map[string]any); ok {
+			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 6 {
+				t.Errorf("web-e2e matrix.shard must have 6 shards on free ubuntu-latest, got %v", matrix["shard"])
+			}
+		}
+	}
+	if !strings.Contains(fmt.Sprintf("%v", webE2EJob.Steps), "--shard=${{ matrix.shard }}/6") {
+		t.Error("web-e2e must invoke playwright with --shard=${{ matrix.shard }}/6")
+	}
+
+	webTestStepsText := fmt.Sprintf("%v", doc.Jobs["web-test"].Steps)
+	if !strings.Contains(webTestStepsText, `--changed="$BASE_SHA"`) {
+		t.Error("web-test must run --changed on PRs when web-full is false")
+	}
+
+	goContractsStepsText := fmt.Sprintf("%v", doc.Jobs["go-contracts"].Steps)
+	if strings.Contains(goContractsStepsText, "./internal/service") {
+		t.Error("go-contracts must not run full ./internal/service unit tests")
+	}
+	if !strings.Contains(goContractsStepsText, "TestHelmRequiredMigrationVersionSync") {
+		t.Error("go-contracts must retain TestHelmRequiredMigrationVersionSync contract check")
+	}
+	for jobName, job := range doc.Jobs {
+		for _, step := range job.Steps {
+			if fd, ok := step.With["fetch-depth"].(string); ok {
+				if strings.Contains(fd, "&& 0 ||") {
+					t.Errorf("ci.yml job %s uses falsy numeric '&& 0 ||' in fetch-depth (%q); quote '0' so GitHub Actions treats it as truthy", jobName, fd)
+				}
+			}
+		}
+	}
 	if !strings.Contains(goLintStepsText, "go-build-lint-") {
 		t.Error("go-lint must use go-build-lint- rolling cache prefix")
 	}

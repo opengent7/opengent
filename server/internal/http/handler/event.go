@@ -4,12 +4,36 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
-const heartbeatInterval = 15 * time.Second
+const defaultHeartbeatInterval = 15 * time.Second
+
+var heartbeatIntervalNanos atomic.Int64
+
+func init() {
+	heartbeatIntervalNanos.Store(int64(defaultHeartbeatInterval))
+}
+
+func currentHeartbeatInterval() time.Duration {
+	if d := time.Duration(heartbeatIntervalNanos.Load()); d > 0 {
+		return d
+	}
+	return defaultHeartbeatInterval
+}
+
+func SetHeartbeatIntervalForTest(d time.Duration) func() {
+	if d <= 0 {
+		panic("handler: heartbeat interval must be positive")
+	}
+	prev := heartbeatIntervalNanos.Swap(int64(d))
+	return func() {
+		heartbeatIntervalNanos.Store(prev)
+	}
+}
 
 func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObject) (gen.StreamEventsResponseObject, error) {
 	last := deref(req.Params.LastEventID)
@@ -24,7 +48,7 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	}
 	go func() {
 		defer closeStream()
-		ticker := time.NewTicker(heartbeatInterval)
+		ticker := time.NewTicker(currentHeartbeatInterval())
 		defer ticker.Stop()
 		if _, err := io.WriteString(pw, ": connected\n\n"); err != nil {
 			return

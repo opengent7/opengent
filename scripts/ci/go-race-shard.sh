@@ -21,6 +21,22 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GO_BIN="${GO_BIN:-go}"
 NODE_BIN="${NODE_BIN:-node}"
 LIST_GO_TESTS="$SCRIPT_DIR/list-go-tests.mjs"
+AFFECTED_PKGS_SCRIPT="$SCRIPT_DIR/go-affected-pkgs.mjs"
+
+cpu_count="${GO_SHARD_CPUS:-}"
+if [ -z "$cpu_count" ]; then
+  if command -v nproc >/dev/null 2>&1; then
+    cpu_count="$(nproc)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  else
+    cpu_count=4
+  fi
+fi
+if ! [[ "$cpu_count" =~ ^[1-9][0-9]*$ ]]; then
+  echo "invalid GO_SHARD_CPUS: $cpu_count" >&2
+  exit 2
+fi
 
 cd "$REPO_ROOT/server"
 
@@ -29,17 +45,50 @@ fc_pkg="github.com/opengent7/opengent/server/internal/tools/factoryctl"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
-go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}'
-"$GO_BIN" list -race -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta.tsv"
-if [ ! -s "$tmpdir/pkg_meta.tsv" ]; then
+go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .Imports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .TestImports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestImports}}{{if $i}},{{end}}{{$f}}{{end}}'
+"$GO_BIN" list -race -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta_full.tsv"
+if [ ! -s "$tmpdir/pkg_meta_full.tsv" ]; then
   echo "go list -race ./... returned empty package list" >&2
   exit 1
 fi
 
+cut -f1-4 "$tmpdir/pkg_meta_full.tsv" >"$tmpdir/pkg_meta.tsv"
 cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
 
+run_sdk=0
+[ "$index" = "0" ] && run_sdk=1
+
+if [ -n "${GO_RACE_CHANGED_BASE:-}" ] || [ -n "${GO_RACE_CHANGED_FILES_FILE:-}" ]; then
+  cut -f1,2,5,6,7 "$tmpdir/pkg_meta_full.tsv" >"$tmpdir/pkg_graph.tsv"
+  affected_args=(--mode race --pkg-graph "$tmpdir/pkg_graph.tsv" --repo "$REPO_ROOT")
+  if [ -n "${GO_RACE_CHANGED_FILES_FILE:-}" ]; then
+    affected_args+=(--changed-files-file "$GO_RACE_CHANGED_FILES_FILE")
+  else
+    affected_args+=(--base "$GO_RACE_CHANGED_BASE")
+  fi
+  "$NODE_BIN" "$AFFECTED_PKGS_SCRIPT" "${affected_args[@]}" >"$tmpdir/affected.raw"
+  if ! grep -qxF "ALL" "$tmpdir/affected.raw"; then
+    if [ "$index" = "0" ] && grep -qxF "SDK" "$tmpdir/affected.raw"; then
+      run_sdk=1
+    else
+      run_sdk=0
+    fi
+    grep -vxF "SDK" "$tmpdir/affected.raw" >"$tmpdir/affected_pkgs.txt" || true
+    if [ -s "$tmpdir/affected_pkgs.txt" ]; then
+      awk 'NR == FNR { keep[$0] = 1; next } ($0 in keep)' "$tmpdir/affected_pkgs.txt" "$tmpdir/pkg_list.raw" >"$tmpdir/pkg_list.filtered"
+      mv "$tmpdir/pkg_list.filtered" "$tmpdir/pkg_list.raw"
+    else
+      : >"$tmpdir/pkg_list.raw"
+    fi
+    if [ ! -s "$tmpdir/pkg_list.raw" ] && [ "$run_sdk" -eq 0 ]; then
+      echo "race shard $index/$total: 0 affected packages (skipped)"
+      exit 0
+    fi
+  fi
+fi
+
 has_fc=0
-if grep -qxF "$fc_pkg" "$tmpdir/pkg_list.raw"; then
+if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$fc_pkg" "$tmpdir/pkg_list.raw"; then
   has_fc=1
   rc=0
   "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$fc_pkg" "$tmpdir/pkg_meta.tsv" >"$tmpdir/fc_list.raw" || rc=$?
@@ -100,6 +149,15 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
 ' "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
 
 if [ ! -s "$tmpdir/items.raw" ]; then
+  if [ "$run_sdk" -eq 1 ]; then
+    echo "race shard $index/$total: 0 packages + 0 factoryctl tests + sdk/go (estimated 0s; all shards: 0)"
+    if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
+      echo "SDK sdk/go"
+      exit 0
+    fi
+    (cd ../sdk/go && "$GO_BIN" test -race ./...)
+    exit $?
+  fi
   echo "no race packages or tests discovered" >&2
   exit 1
 fi
@@ -148,7 +206,7 @@ echo "race shard $index/$total: ${#pkgs[@]} packages + ${#fc_tests[@]} factoryct
 if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
   if [ "${#pkgs[@]}" -gt 0 ]; then for p in "${pkgs[@]}"; do echo "PKG $p"; done; fi
   if [ "${#fc_tests[@]}" -gt 0 ]; then for t in "${fc_tests[@]}"; do echo "FC $t"; done; fi
-  if [ "$index" = "0" ]; then echo "SDK sdk/go"; fi
+  if [ "$run_sdk" -eq 1 ]; then echo "SDK sdk/go"; fi
   exit 0
 fi
 
@@ -158,7 +216,7 @@ timeout_flag="${TEST_RACE_TIMEOUT:-25m}"
 active_phases=0
 [ "${#pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#fc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
-[ "$index" = "0" ] && active_phases=$((active_phases + 1))
+[ "$run_sdk" -eq 1 ] && active_phases=$((active_phases + 1))
 
 if [ "$active_phases" -eq 0 ]; then
   exit 0
@@ -166,7 +224,11 @@ fi
 
 pkg_parallel_args=()
 if [ "$active_phases" -gt 1 ]; then
-  pkg_parallel_args=(-p 2)
+  if [ "$cpu_count" -ge 8 ]; then
+    pkg_parallel_args=(-p 4)
+  else
+    pkg_parallel_args=(-p 2)
+  fi
 fi
 
 phase_names=()
@@ -194,7 +256,7 @@ if [ "${#fc_tests[@]}" -gt 0 ]; then
   fc_pattern="^($(IFS='|'; echo "${fc_tests[*]}"))\$"
   start_phase "factoryctl" "$GO_BIN" test -race -timeout "$timeout_flag" -run "$fc_pattern" ./internal/tools/factoryctl
 fi
-if [ "$index" = "0" ]; then
+if [ "$run_sdk" -eq 1 ]; then
   start_phase "sdk/go" run_sdk_race
 fi
 

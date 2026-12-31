@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/http/handler"
 )
 
 type interruptedStreamWriter struct {
@@ -55,6 +57,7 @@ func TestStreamContextReuse(t *testing.T) {
 }
 
 func TestIdleStreamRechecksSession(t *testing.T) {
+	t.Cleanup(handler.SetHeartbeatIntervalForTest(150 * time.Millisecond))
 	lp := startLifecyclePlatform(t)
 	srv := httptest.NewServer(lp.c.h)
 	t.Cleanup(srv.Close)
@@ -68,7 +71,7 @@ func TestIdleStreamRechecksSession(t *testing.T) {
 		if ok {
 			t.Fatal("stream delivered an event after logout")
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("idle stream stayed open after logout")
 	}
 }

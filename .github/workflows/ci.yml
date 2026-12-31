@@ -25,15 +25,21 @@ jobs:
       pull-requests: read
     outputs:
       go: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.go == 'true' }}
+      go-heavy: ${{ github.event_name != 'pull_request' || steps.filter.outputs.go-heavy == 'true' }}
       go-contracts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.go-contracts == 'true' }}
       web: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.web == 'true' }}
+      web-full: ${{ github.event_name != 'pull_request' || steps.filter.outputs.web-full == 'true' }}
       sdk-ts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-ts == 'true' }}
       sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
       t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
       t3-check: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3-check == 'true' }}
       scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
-      e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' || steps.filter.outputs.e2e-fixtures == 'true' }}
+      e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || (github.event_name == 'push' && (steps.filter.outputs.e2e == 'true' || steps.filter.outputs.e2e-fixtures == 'true')) || (github.event_name == 'pull_request' && (steps.filter.outputs.e2e-pr == 'true' || steps.filter.outputs.e2e-fixtures == 'true')) }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
+      race-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '[0]' || '[0, 1]' }}
+      race-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '1' || '2' }}
+      web-test-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '[1]' || '[1, 2, 3, 4]' }}
+      web-test-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '1' || '4' }}
       cache-week: ${{ steps.cache-bucket.outputs.week }}
     steps:
       - name: resolve weekly cache bucket
@@ -54,8 +60,32 @@ jobs:
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
             go: [*ci, "server/**", "sdk/go/**", "runtime/bin/**", "deploy/helm/opengent/files/required-migration-version"]
+            go-heavy:
+              - *ci
+              - "server/go.mod"
+              - "server/go.sum"
+              - "runtime/**"
+              - "deploy/**"
+              - "server/internal/provider/**"
+              - "server/internal/lifecycle/**"
+              - "server/internal/snapshot/**"
+              - "server/internal/eval/**"
+              - "server/internal/nodeagent/**"
+              - "server/internal/operator/**"
+              - "server/internal/egress/**"
+              - "server/test/*docker*"
+              - "server/test/*k8s*"
+              - "server/test/*kubernetes*"
+              - "server/test/*opensandbox*"
+              - "server/test/*minio*"
+              - "server/test/*image*"
+              - "server/test/*snapshot*"
+              - "server/test/*runtime*"
+              - "server/test/*conformance*"
+              - "server/test/*vercel*"
             go-contracts: [".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
+            web-full: [*ci, *js, "admin-web/package.json", "admin-web/vite.config.ts", "admin-web/tsconfig*", "admin-web/src/i18n/locales/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
@@ -73,6 +103,29 @@ jobs:
               - "!admin-web/e2e/**"
               - "!admin-web/**/*.test.*"
               - "!admin-web/**/*.spec.*"
+              - "sdk/**"
+              - "deploy/compose/**"
+              - "deploy/docker/**"
+              - "deploy/e2e/**"
+              - "deploy/scripts/**"
+              - "scripts/e2e-m1a.sh"
+              - "scripts/build-image-binaries.sh"
+              - "scripts/precompress-static.mjs"
+            e2e-pr:
+              - *ci
+              - *js
+              - "server/cmd/**"
+              - "server/internal/app/**"
+              - "server/internal/gateway/**"
+              - "server/internal/nodeagent/**"
+              - "server/internal/egress/**"
+              - "server/internal/tunnel/**"
+              - "server/internal/provider/**"
+              - "server/internal/lifecycle/**"
+              - "server/internal/snapshot/**"
+              - "!server/**/*_test.go"
+              - "server/api/openapi.yaml"
+              - "admin-web/e2e-live/**"
               - "sdk/**"
               - "deploy/compose/**"
               - "deploy/docker/**"
@@ -194,27 +247,49 @@ jobs:
           make api-compat
 
   # 仅改文档、i18n、镜像工作流、Runtime 脚本或普通 scripts 时，跳过全量 Go 矩阵（含 Docker 集成测试与竞态检测），
-  # 仅运行无 Docker 依赖的跨仓库契约单测，避免纯前端/文档 PR 消耗完整 Go 算力。
+  # 仅运行无 Docker 依赖的跨仓库契约单测，复用 go-mod 与 Blacksmith 原生 GOCACHEPROG（不跑无关的 internal/service 单测）。
   go-contracts:
     needs: changes
     if: needs.changes.outputs.go != 'true' && needs.changes.outputs.go-contracts == 'true'
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache
+        if: ${{ !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
+          restore-keys: |
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - name: cross-repo Go contract unit tests
-        run: cd server && go test -short . ./internal/doccontract ./internal/pkg/errs ./internal/oginit ./internal/service ./internal/version ./internal/store
+        run: |
+          cd server
+          go test -short . ./internal/doccontract ./internal/pkg/errs ./internal/oginit ./internal/version
+          go test -short -run '^TestHelmRequiredMigrationVersionSync$' ./internal/store
 
-  # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；同一 runner 上串行检查 server 与 Go SDK（sdk/go 仅 3–4 秒，省去独立 job 开销）。
+  # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；PR 按改动包及直接依赖方增量 lint（配置文件或依赖变更时自动回退全量），
+  # main 推送始终全量检查 server 与 Go SDK 并保存分析缓存。
   go-lint:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
@@ -237,20 +312,68 @@ jobs:
           restore-keys: |
             go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-
             go-build-lint-${{ runner.os }}-${{ runner.arch }}-
-      - id: version
-        run: echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
+      - name: configure golangci-lint cache and PR scope
+        id: lint-scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint" >> "$GITHUB_ENV"
+          echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$BASE_SHA" ]; then
+            echo "run_server=true" >> "$GITHUB_OUTPUT"
+            echo "server_pkgs=" >> "$GITHUB_OUTPUT"
+            echo "run_sdk=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          graph=$(mktemp)
+          affected=$(mktemp)
+          trap 'rm -f "$graph" "$affected"' EXIT
+          fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .Imports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .TestImports}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestImports}}{{if $i}},{{end}}{{$f}}{{end}}'
+          (cd server && go list -tags=integration -f "$fmt" ./...) >"$graph"
+          node scripts/ci/go-affected-pkgs.mjs --mode lint --base "$BASE_SHA" --pkg-graph "$graph" >"$affected"
+          if grep -qxF "ALL" "$affected"; then
+            echo "go-lint scope: FULL (global trigger)"
+            echo "run_server=true" >> "$GITHUB_OUTPUT"
+            echo "server_pkgs=" >> "$GITHUB_OUTPUT"
+            echo "run_sdk=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_sdk=false
+          if grep -qxF "SDK" "$affected"; then
+            run_sdk=true
+          fi
+          pkgs=$(grep -vxF "SDK" "$affected" || true)
+          pkg_count=$(printf '%s\n' "$pkgs" | sed '/^$/d' | wc -l | tr -d ' ')
+          if [ "$pkg_count" -eq 0 ]; then
+            echo "go-lint scope: 0 server packages (run_sdk=$run_sdk)"
+            echo "run_server=false" >> "$GITHUB_OUTPUT"
+            echo "server_pkgs=" >> "$GITHUB_OUTPUT"
+          elif [ "$pkg_count" -gt 40 ]; then
+            echo "go-lint scope: FULL ($pkg_count affected server packages > 40)"
+            echo "run_server=true" >> "$GITHUB_OUTPUT"
+            echo "server_pkgs=" >> "$GITHUB_OUTPUT"
+          else
+            joined=$(printf '%s\n' "$pkgs" | sed '/^$/d' | tr '\n' ' ' | sed 's/ $//')
+            echo "go-lint scope: $pkg_count server package(s): $joined (run_sdk=$run_sdk)"
+            echo "run_server=true" >> "$GITHUB_OUTPUT"
+            echo "server_pkgs=$joined" >> "$GITHUB_OUTPUT"
+          fi
+          echo "run_sdk=$run_sdk" >> "$GITHUB_OUTPUT"
       - name: lint server
+        if: steps.lint-scope.outputs.run_server == 'true'
         uses: golangci/golangci-lint-action@v9
         with:
-          version: ${{ steps.version.outputs.golangci }}
+          version: ${{ steps.lint-scope.outputs.golangci }}
           working-directory: server
           skip-cache: true
           # 冷缓存（go.sum 变化后第一次）需要编译全部依赖的类型信息，低配 runner 上可能超过默认的 5 分钟。
-          args: --timeout=15m
+          args: --timeout=15m ${{ steps.lint-scope.outputs.server_pkgs }}
       - name: lint sdk/go
+        if: steps.lint-scope.outputs.run_sdk == 'true'
         uses: golangci/golangci-lint-action@v9
         with:
-          version: ${{ steps.version.outputs.golangci }}
+          version: ${{ steps.lint-scope.outputs.golangci }}
           working-directory: sdk/go
           skip-cache: true
           args: --config ../../server/.golangci.yml --timeout=15m
@@ -264,9 +387,8 @@ jobs:
           key: ${{ steps.go-lint-cache.outputs.cache-primary-key }}
 
   # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
-  # 将 server/test、server/internal/service、server/internal/lifecycle、server/internal/store 与 server/internal/tools/factoryctl
-  # 按测试函数粒度与其余包一起 LPT 均衡分到 4 台 runner；每片内将 server/test 预编译一次并按独立 tmpfs Postgres 库拆成 3 个子批并行执行，
-  # 既吃满 4 vCPU 又避免 8 分片重复拉起容器与重复编译。
+  # 常规业务 PR 走 pr-fast（按依赖图增量包 + 跳过 15 个重型容器/K8s/MinIO 测试），改动重型路径或推送 main 走 full 全量；
+  # 8 vCPU runner 上自动按 6 子批并发执行 server/test，4 vCPU 上按 3 子批并发执行。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -279,11 +401,11 @@ jobs:
           POSTGRES_PASSWORD: opengent
           POSTGRES_DB: opengent
           PGDATA: /var/lib/postgresql/data
-          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 -c checkpoint_timeout=1h -c max_wal_size=2GB
+          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500 -c checkpoint_timeout=1h -c max_wal_size=2GB
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=2g
+          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd="pg_isready -h 127.0.0.1 -p 5432 -U opengent -d opengent"
           --health-interval=5s
           --health-timeout=5s
@@ -294,6 +416,8 @@ jobs:
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.go-heavy != 'true') && '0' || '1' }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
@@ -318,6 +442,8 @@ jobs:
       - name: tests (shard ${{ matrix.shard }} of 4)
         env:
           OPENGENT_TEST_DATABASE_URL: postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable
+          GO_TEST_SCOPE: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.go-heavy != 'true') && 'pr-fast' || 'full' }}
+          GO_TEST_CHANGED_BASE: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.go-heavy != 'true') && github.event.pull_request.base.sha || '' }}
         run: scripts/ci/go-test-shard.sh 4 ${{ matrix.shard }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
@@ -326,8 +452,8 @@ jobs:
           path: ~/.cache/go-build
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
-  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 2 台 runner，并按分片维度保存按周滚动缓存，
-  # 消除“仅分片 0 命中包缓存”的偏斜，同时将缓存条数控制在每周 2 条以内防止触顶 10 GB 驱逐。
+  # 竞态检测只跑单元测试：PR 按依赖图反推受影响包跑单分片（全局/依赖变更自动回退全量），
+  # main 推送跑完整 2 分片并按分片维度保存按周滚动缓存。
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -335,9 +461,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: ${{ fromJSON(needs.changes.outputs.race-shards) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
@@ -361,8 +489,10 @@ jobs:
             go-build-race-s${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
             go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 2)
-        run: scripts/ci/go-race-shard.sh 2 ${{ matrix.shard }}
+      - name: unit tests with the race detector (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.race-shard-count }})
+        env:
+          GO_RACE_CHANGED_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: scripts/ci/go-race-shard.sh ${{ needs.changes.outputs.race-shard-count }} ${{ matrix.shard }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && steps.go-build-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
         uses: actions/cache/save@v6
@@ -432,6 +562,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
       - name: build (route tree is up to date)
+        env:
+          VITE_SOURCEMAP: "false"
         run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
       - uses: actions/upload-artifact@v7
         with:
@@ -458,7 +590,7 @@ jobs:
       - name: dependency security
         run: pnpm test:dependency-security
 
-  # 按 2 片并行、每片自适应 CPU 核数（4 vCPU runner 上用满 4 worker，释放 2 个并发槽位减少 20-job 排队并省去重复 setup）。
+  # PR 仅跑变更影响到的单测文件（1 片秒完），配置/锁文件/SDK 变动或 main 推送跑 4 片全量（公开仓免费 ubuntu-latest）。
   web-test:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -466,25 +598,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(needs.changes.outputs.web-test-shards) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ (github.event_name == 'pull_request' && needs.changes.outputs.web-full != 'true') && '0' || '1' }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
-      - name: unit tests (shard ${{ matrix.shard }} of 2)
-        run: pnpm -C admin-web test --shard=${{ matrix.shard }}/2 --maxWorkers=$(nproc)
+      - name: unit tests (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.web-test-shard-count }})
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WEB_FULL: ${{ needs.changes.outputs.web-full }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ needs.changes.outputs.web-test-shard-count }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$WEB_FULL" != "true" ] && [ -n "$BASE_SHA" ] && git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null; then
+            pnpm -C admin-web test --changed="$BASE_SHA" --maxWorkers="$(nproc)"
+          else
+            pnpm -C admin-web test --shard="${SHARD}/${SHARD_COUNT}" --maxWorkers="$(nproc)"
+          fi
 
+  # 公开仓免费 ubuntu-latest 扩至 6 分片，将 Playwright 执行压至 ~20-25s/片。
   web-e2e:
     needs: web-build
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -506,14 +652,14 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
-      - name: playwright (shard ${{ matrix.shard }} of 2)
+      - name: playwright (shard ${{ matrix.shard }} of 6)
         env:
           E2E_PREBUILT: "1"
         run: |
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             pnpm -C admin-web exec playwright install --only-shell chromium
           fi
-          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
+          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/6
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
