@@ -243,10 +243,9 @@ type ImageBuildSweepArgs struct{}
 
 func (ImageBuildSweepArgs) Kind() string { return "image_build_sweep" }
 
+// external: River v0.49 requires UniqueOpts to include running state, which would drop image build triggers enqueued mid-sweep.
 func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts {
-	opts := IdleSweepArgs{}.InsertOpts()
-	opts.Queue = QueueImageBuild
-	return opts
+	return river.InsertOpts{Queue: QueueImageBuild, MaxAttempts: 1}
 }
 
 func (q *Queue) EnqueueImageBuildSweepNow(ctx context.Context) error {
@@ -1280,14 +1279,39 @@ func (w *agentVersionSyncWorker) Timeout(*river.Job[AgentVersionSyncArgs]) time.
 	return 15 * time.Minute
 }
 
+const imageBuildSweepLockWait = 200 * time.Millisecond
+
 type imageBuildSweepWorker struct {
 	river.WorkerDefaults[ImageBuildSweepArgs]
 	c *Controller
 }
 
-func (w *imageBuildSweepWorker) Work(ctx context.Context, _ *river.Job[ImageBuildSweepArgs]) error {
+func (w *imageBuildSweepWorker) Work(ctx context.Context, job *river.Job[ImageBuildSweepArgs]) error {
 	if w.c.imageBuild == nil {
 		return nil
+	}
+	coalesce := func(cctx context.Context) error {
+		if w.c.queue != nil && w.c.queue.client != nil {
+			if _, err := w.c.queue.client.JobDeleteMany(cctx, river.NewJobDeleteManyParams().
+				Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+				First(egressSyncCoalesceLimit)); err != nil {
+				return fmt.Errorf("coalesce queued image build sweeps: %w", err)
+			}
+		}
+		return nil
+	}
+	if ts, ok := w.c.imageBuild.(ImageBuildTrySweeper); ok {
+		acquired, err := ts.TrySweepImageBuilds(ctx, timeNow(), coalesce)
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			return river.JobSnooze(imageBuildSweepLockWait)
+		}
+		return nil
+	}
+	if err := coalesce(ctx); err != nil {
+		return err
 	}
 	return w.c.imageBuild.SweepImageBuilds(ctx, timeNow())
 }

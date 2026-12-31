@@ -112,16 +112,23 @@ type tryAdvisoryLockStore interface {
 }
 
 func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time) error {
-	if ls, ok := s.store.(tryAdvisoryLockStore); ok {
-		_, err := ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, func() error {
-			return s.sweepImageBuildsLocked(ctx, now)
-		})
-		if err != nil {
-			return err
+	_, err := s.TrySweepImageBuilds(ctx, now, nil)
+	return err
+}
+
+func (s *ImageBuildService) TrySweepImageBuilds(ctx context.Context, now time.Time, onLocked func(context.Context) error) (bool, error) {
+	run := func() error {
+		if onLocked != nil {
+			if err := onLocked(ctx); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.sweepImageBuildsLocked(ctx, now)
 	}
-	return s.sweepImageBuildsLocked(ctx, now)
+	if ls, ok := s.store.(tryAdvisoryLockStore); ok {
+		return ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, run)
+	}
+	return true, run()
 }
 
 func (s *ImageBuildService) sweepImageBuildsLocked(ctx context.Context, now time.Time) error {
@@ -1118,11 +1125,12 @@ func finishImageBuild(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder,
 
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, now time.Time, nodeID string, m *tunnelv1.ImageBuildStatus) error {
+func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, now time.Time, nodeID string, m *tunnelv1.ImageBuildStatus) (bool, error) {
 	if !ids.Valid(ids.Tenant, m.GetTenantId()) || !ids.Valid(ids.CustomImageBuild, m.GetBuildId()) {
-		return nil
+		return false, nil
 	}
-	return st.WithScope(ctx, store.Scope{TenantID: m.GetTenantId()}, func(q *sqlc.Queries) error {
+	var finished bool
+	err := st.WithScope(ctx, store.Scope{TenantID: m.GetTenantId()}, func(q *sqlc.Queries) error {
 		b, err := q.GetImageBuildOfNode(ctx, sqlc.GetImageBuildOfNodeParams{TenantID: m.GetTenantId(), ID: m.GetBuildId(), BuilderNodeID: text(nodeID)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1163,11 +1171,16 @@ func recordImageBuildStatus(ctx context.Context, st Store, rec *audit.Recorder, 
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		if err != nil || out.Status != domain.BuildBuilt {
+		if err != nil {
 			return err
+		}
+		finished = true
+		if out.Status != domain.BuildBuilt {
+			return nil
 		}
 		return gateBuiltImage(ctx, q, rec, out, scanResultFromProto(m.GetScan()), m.GetStrippedFiles(), now)
 	})
+	return finished, err
 }
 
 func appendImageBuildLog(ctx context.Context, st Store, nodeID string, m *tunnelv1.ImageBuildLog) error {

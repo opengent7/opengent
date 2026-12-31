@@ -245,6 +245,86 @@ func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 	}
 }
 
+type fakeImageBuildSweeper struct {
+	mu      atomic.Bool
+	started chan struct{}
+	block   chan struct{}
+	calls   atomic.Int32
+}
+
+func (f *fakeImageBuildSweeper) SweepImageBuilds(ctx context.Context, now time.Time) error {
+	_, err := f.TrySweepImageBuilds(ctx, now, nil)
+	return err
+}
+
+func (f *fakeImageBuildSweeper) TrySweepImageBuilds(ctx context.Context, _ time.Time, onLocked func(context.Context) error) (bool, error) {
+	if !f.mu.CompareAndSwap(false, true) {
+		return false, nil
+	}
+	defer f.mu.Store(false)
+	if onLocked != nil {
+		if err := onLocked(ctx); err != nil {
+			return true, err
+		}
+	}
+	n := f.calls.Add(1)
+	if n == 1 && f.started != nil {
+		select {
+		case f.started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			return true, ctx.Err()
+		}
+	}
+	return true, nil
+}
+
+func TestImageBuildSweepDuringRunningSweepRunsAgainAndCoalesces(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, logger := startQueueDB(t)
+	sweeper := &fakeImageBuildSweeper{started: make(chan struct{}, 1), block: make(chan struct{})}
+	c := NewController(Options{Logger: logger})
+	c.SetImageBuildSweeper(sweeper)
+	queue, runner, err := NewQueue(db.Pool(), c, 4, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = runner.Stop(stopCtx)
+	})
+
+	if err := queue.EnqueueImageBuildSweepNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sweeper.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first image build sweep did not start")
+	}
+	for range 3 {
+		if err := queue.EnqueueImageBuildSweepNow(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(sweeper.block)
+	deadline := time.Now().Add(10 * time.Second)
+	for sweeper.calls.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("an image build sweep enqueued mid-run was dropped: %d sweeps", sweeper.calls.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 type legacyProbeWorker struct {
 	river.WorkerDefaults[OperationArgs]
 	touched atomic.Int32
