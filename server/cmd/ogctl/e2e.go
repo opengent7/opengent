@@ -1014,12 +1014,20 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		return err
 	}
 	step("  ok: the blocked lookup is listed in /egress-blocks")
-	directTargets := []string{"http://1.1.1.1", "http://169.254.169.254"}
+	probeAt := time.Now().UTC().Add(-time.Second)
+	directTargets := []struct {
+		url     string
+		timeout string
+	}{
+		{url: "http://1.1.1.1", timeout: "5"},
+		{url: "http://169.254.169.254", timeout: "5"},
+		{url: "https://1.1.1.1", timeout: "2"},
+	}
 	directErrs := make([]error, len(directTargets))
 	var wg sync.WaitGroup
 	for i, target := range directTargets {
 		wg.Go(func() {
-			directErrs[i] = verifyDirectBlocked(exec, target, "5")
+			directErrs[i] = verifyDirectBlocked(exec, target.url, target.timeout)
 		})
 	}
 	wg.Wait()
@@ -1027,11 +1035,7 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		if directErrs[i] != nil {
 			return directErrs[i]
 		}
-		step("  ok: %s is unreachable", target)
-	}
-	probeAt := time.Now().UTC().Add(-time.Second)
-	if err := verifyDirectBlocked(exec, "https://1.1.1.1", "2"); err != nil {
-		return err
+		step("  ok: %s is unreachable", target.url)
 	}
 	if err := wait("direct-address block record", 90*time.Second, func() (bool, string) {
 		path := "/egress-blocks?instance_id=" + instanceID + "&host=1.1.1.1" +

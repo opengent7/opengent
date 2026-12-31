@@ -182,9 +182,19 @@ test-factory-race: ## 单独运行 factoryctl 竞态测试，使用与 server �
 fuzz: ## 模糊测试：server 中每个 Fuzz 目标各运行 FUZZTIME（默认 20s）；种子语料平时随 make test 运行
 	./scripts/go-fuzz.sh $(FUZZTIME)
 
-vuln: ## 已知漏洞检查：govulncheck 扫描 server 与 sdk/go（只报告代码实际调用到的漏洞）
-	cd $(SERVER_DIR) && $(GOVULNCHECK) ./...
-	cd sdk/go && $(GOVULNCHECK) ./...
+vuln: ## 已知漏洞检查：并行运行 govulncheck 扫描 server 与 sdk/go（只报告代码实际调用到的漏洞）
+	@set -eu; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	(cd $(SERVER_DIR) && $(GOVULNCHECK) ./...) >"$$tmp/server.log" 2>&1 & p1=$$!; \
+	(cd sdk/go && $(GOVULNCHECK) ./...) >"$$tmp/sdk.log" 2>&1 & p2=$$!; \
+	rc1=0; rc2=0; \
+	wait "$$p1" || rc1=$$?; \
+	wait "$$p2" || rc2=$$?; \
+	cat "$$tmp/server.log"; \
+	cat "$$tmp/sdk.log"; \
+	if [ "$$rc1" -ne 0 ]; then exit "$$rc1"; fi; \
+	exit "$$rc2"
 
 TEST_INT_TIMEOUT ?= 45m
 
