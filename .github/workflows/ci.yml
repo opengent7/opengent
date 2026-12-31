@@ -617,15 +617,30 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARD_COUNT: ${{ needs.changes.outputs.web-test-shard-count }}
         run: |
+          set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ] && [ "$WEB_FULL" != "true" ] && [ -n "$BASE_SHA" ] && git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null; then
             pnpm -C admin-web test --changed="$BASE_SHA" --maxWorkers="$(nproc)"
           else
-            pnpm -C admin-web test --shard="${SHARD}/${SHARD_COUNT}" --maxWorkers="$(nproc)"
+            list_file=$(mktemp)
+            shard_file=$(mktemp)
+            trap 'rm -f "$list_file" "$shard_file"' EXIT
+            pnpm -C admin-web exec vp test list --filesOnly >"$list_file"
+            node scripts/ci/web-shard.mjs --mode unit --files-from "$list_file" --shard "$SHARD" --total "$SHARD_COUNT" >"$shard_file"
+            mapfile -t shard_files < "$shard_file"
+            if [ "${#shard_files[@]}" -eq 0 ]; then
+              echo "web-test shard ${SHARD}/${SHARD_COUNT} has no assigned files"
+              exit 0
+            fi
+            pnpm -C admin-web test --maxWorkers="$(nproc)" "${shard_files[@]}"
           fi
 
-  # 公开仓免费 ubuntu-latest 扩至 6 分片，将 Playwright 执行压至 ~20-25s/片。
+  # 公开仓免费 ubuntu-latest 6 分片：与 web-build 并行完成检出/依赖/浏览器准备后再拉取产物，并按实测耗时 LPT 均衡分配规格文件。
   web-e2e:
-    needs: web-build
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -639,10 +654,6 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
-      - uses: actions/download-artifact@v8
-        with:
-          name: admin-web-dist
-          path: admin-web/dist
       # 按 @playwright/test 精确版本缓存 headless-shell，避免无关依赖更新击穿缓存；headless 测试仅需 --only-shell。
       - name: resolve playwright version
         id: playwright-version
@@ -652,14 +663,34 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+      - name: install playwright chromium shell
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm -C admin-web exec playwright install --only-shell chromium
+      - name: wait for web-build and download admin-web-dist
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci/wait-workflow-artifact.mjs \
+            --job web-build \
+            --artifact admin-web-dist \
+            --dest admin-web/dist \
+            --require-file index.html
       - name: playwright (shard ${{ matrix.shard }} of 6)
         env:
           E2E_PREBUILT: "1"
         run: |
-          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-            pnpm -C admin-web exec playwright install --only-shell chromium
+          set -euo pipefail
+          list_file=$(mktemp)
+          shard_file=$(mktemp)
+          trap 'rm -f "$list_file" "$shard_file"' EXIT
+          pnpm -C admin-web exec playwright test --list >"$list_file"
+          node scripts/ci/web-shard.mjs --mode e2e --files-from "$list_file" --format playwright-regex --shard ${{ matrix.shard }} --total 6 >"$shard_file"
+          mapfile -t shard_specs < "$shard_file"
+          if [ "${#shard_specs[@]}" -eq 0 ]; then
+            echo "web-e2e shard ${{ matrix.shard }}/6 has no assigned specs"
+            exit 0
           fi
-          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/6
+          pnpm -C admin-web e2e "${shard_specs[@]}"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

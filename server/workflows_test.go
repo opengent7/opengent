@@ -204,6 +204,16 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	}
 
 	webE2EJob := doc.Jobs["web-e2e"]
+	webE2ENeeds, err := parseJobNeeds(webE2EJob.Needs)
+	if err != nil {
+		t.Fatalf("parse web-e2e.needs: %v", err)
+	}
+	if !slices.Contains(webE2ENeeds, "changes") || slices.Contains(webE2ENeeds, "web-build") {
+		t.Errorf("web-e2e must overlap setup with web-build by depending on changes (not web-build), got needs=%v", webE2ENeeds)
+	}
+	if !strings.Contains(webE2EJob.If, "needs.changes.outputs.web == 'true'") {
+		t.Errorf("web-e2e.if must gate on needs.changes.outputs.web == 'true', got %q", webE2EJob.If)
+	}
 	if strategy, ok := webE2EJob.Strategy.(map[string]any); ok {
 		if matrix, ok := strategy["matrix"].(map[string]any); ok {
 			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 6 {
@@ -211,13 +221,20 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(fmt.Sprintf("%v", webE2EJob.Steps), "--shard=${{ matrix.shard }}/6") {
-		t.Error("web-e2e must invoke playwright with --shard=${{ matrix.shard }}/6")
+	webE2EStepsText := fmt.Sprintf("%v", webE2EJob.Steps)
+	if !strings.Contains(webE2EStepsText, "scripts/ci/wait-workflow-artifact.mjs") {
+		t.Error("web-e2e must wait for web-build artifact via scripts/ci/wait-workflow-artifact.mjs")
+	}
+	if !strings.Contains(webE2EStepsText, "scripts/ci/web-shard.mjs --mode e2e") {
+		t.Error("web-e2e must assign balanced Playwright specs via scripts/ci/web-shard.mjs --mode e2e")
 	}
 
 	webTestStepsText := fmt.Sprintf("%v", doc.Jobs["web-test"].Steps)
 	if !strings.Contains(webTestStepsText, `--changed="$BASE_SHA"`) {
 		t.Error("web-test must run --changed on PRs when web-full is false")
+	}
+	if !strings.Contains(webTestStepsText, "scripts/ci/web-shard.mjs --mode unit") {
+		t.Error("web-test must assign balanced Vitest files via scripts/ci/web-shard.mjs --mode unit on full runs")
 	}
 
 	goContractsStepsText := fmt.Sprintf("%v", doc.Jobs["go-contracts"].Steps)
