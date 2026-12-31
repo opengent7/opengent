@@ -136,3 +136,42 @@ func TestHostEgressPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T) {
 		t.Fatalf("expected IPv4 dial 140.82.121.4:443, got %q", dialed)
 	}
 }
+
+func TestHostEgressConnLimiterAndDNSStreamDeadline(t *testing.T) {
+	lim := newConnLimiter(3, 2)
+	if !lim.acquire("ins_a") {
+		t.Fatal("expected first acquisition for ins_a to succeed")
+	}
+	if !lim.acquire("ins_a") {
+		t.Fatal("expected second acquisition for ins_a to succeed")
+	}
+	if lim.acquire("ins_a") {
+		t.Fatal("expected per-instance cap to reject third connection for ins_a")
+	}
+	if !lim.acquire("ins_b") {
+		t.Fatal("expected ins_b to acquire remaining global slot")
+	}
+	if lim.acquire("ins_c") {
+		t.Fatal("expected global cap to reject ins_c")
+	}
+	lim.release("ins_a")
+	if !lim.acquire("ins_c") {
+		t.Fatal("expected release to free slot for ins_c")
+	}
+
+	h := NewHostEgress(slog.New(slog.DiscardHandler))
+	h.DNSTCPDeadline = 40 * time.Millisecond
+	c1, c2 := net.Pipe()
+	defer func() { _ = c1.Close(); _ = c2.Close() }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.serveDNSStream(c2, clientKey(1))
+	}()
+	_, _ = c1.Write([]byte{0xff, 0xff})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("serveDNSStream hung on partial TCP DNS frame without deadline")
+	}
+}

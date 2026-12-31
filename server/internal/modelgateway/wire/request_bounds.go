@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -34,8 +35,9 @@ var (
 )
 
 type Limits struct {
-	Body        int64
-	ReadTimeout time.Duration
+	Body            int64
+	ReadTimeout     time.Duration
+	MaxReadDuration time.Duration
 }
 
 func (l Limits) withDefaults() Limits {
@@ -45,19 +47,93 @@ func (l Limits) withDefaults() Limits {
 	if l.ReadTimeout <= 0 {
 		l.ReadTimeout = DefaultBodyTimeout
 	}
+	if l.MaxReadDuration <= 0 {
+		l.MaxReadDuration = l.ReadTimeout * 4
+	}
+	if l.MaxReadDuration < l.ReadTimeout {
+		l.MaxReadDuration = l.ReadTimeout
+	}
 	return l
 }
 
 type idleBody struct {
 	io.ReadCloser
-	controller *http.ResponseController
-	idle       time.Duration
+	controller    *http.ResponseController
+	idle          time.Duration
+	totalDeadline time.Time
+	useTimer      bool
+	timedOut      *atomic.Bool
+	timerMu       sync.Mutex
+	timer         *time.Timer
+	stopped       bool
+}
+
+func (b *idleBody) nextDeadline(now time.Time) time.Time {
+	d := now.Add(b.idle)
+	if !b.totalDeadline.IsZero() && d.After(b.totalDeadline) {
+		return b.totalDeadline
+	}
+	return d
+}
+
+func (b *idleBody) armTimer(now time.Time) {
+	if !b.useTimer {
+		return
+	}
+	wait := time.Until(b.nextDeadline(now))
+	if wait <= 0 {
+		b.timedOut.Store(true)
+		_ = b.Close()
+		return
+	}
+	b.timerMu.Lock()
+	defer b.timerMu.Unlock()
+	if b.stopped {
+		return
+	}
+	if b.timer == nil {
+		b.timer = time.AfterFunc(wait, func() {
+			b.timedOut.Store(true)
+			_ = b.Close()
+		})
+		return
+	}
+	b.timer.Reset(wait)
+}
+
+func (b *idleBody) stopTimer() {
+	if !b.useTimer {
+		return
+	}
+	b.timerMu.Lock()
+	b.stopped = true
+	t := b.timer
+	b.timer = nil
+	b.timerMu.Unlock()
+	if t != nil {
+		t.Stop()
+	}
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
+	if b.timedOut != nil && b.timedOut.Load() {
+		return 0, ErrBodyTimeout
+	}
 	n, err := b.ReadCloser.Read(p)
+	if b.timedOut != nil && b.timedOut.Load() {
+		return n, ErrBodyTimeout
+	}
 	if n > 0 {
-		if e := b.controller.SetReadDeadline(time.Now().Add(b.idle)); e != nil && !errors.Is(e, http.ErrNotSupported) {
+		now := time.Now()
+		if !b.totalDeadline.IsZero() && !now.Before(b.totalDeadline) {
+			if b.timedOut != nil {
+				b.timedOut.Store(true)
+			}
+			return n, ErrBodyTimeout
+		}
+		if b.useTimer {
+			b.armTimer(now)
+		} else if e := b.controller.SetReadDeadline(b.nextDeadline(now)); e != nil && !errors.Is(e, http.ErrNotSupported) {
 			return n, e
 		}
 	}
@@ -250,11 +326,26 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	if r.ContentLength > limits.Body {
 		return reject(http.StatusRequestEntityTooLarge, ErrBodyTooLarge)
 	}
-	if err := controller.SetReadDeadline(time.Now().Add(limits.ReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		return reject(http.StatusInternalServerError, errors.New("could not set request body deadline"))
+	start := time.Now()
+	totalDeadline := start.Add(limits.MaxReadDuration)
+	firstDeadline := start.Add(limits.ReadTimeout)
+	if firstDeadline.After(totalDeadline) {
+		firstDeadline = totalDeadline
+	}
+	useTimer := false
+	if err := controller.SetReadDeadline(firstDeadline); err != nil {
+		if errors.Is(err, http.ErrNotSupported) {
+			useTimer = true
+		} else {
+			return reject(http.StatusInternalServerError, errors.New("could not set request body deadline"))
+		}
 	}
 	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+	var timedOut atomic.Bool
 	readFailure := func(err error) ([]byte, int, error) {
+		if errors.Is(err, ErrBodyTimeout) || timedOut.Load() {
+			return reject(http.StatusRequestTimeout, ErrBodyTimeout)
+		}
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
 			return reject(http.StatusRequestTimeout, ErrBodyTimeout)
@@ -262,7 +353,17 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 		return reject(http.StatusBadRequest, ErrBodyRead)
 	}
 	original := r.Body
-	r.Body = &idleBody{original, controller, limits.ReadTimeout}
+	ib := &idleBody{
+		ReadCloser:    original,
+		controller:    controller,
+		idle:          limits.ReadTimeout,
+		totalDeadline: totalDeadline,
+		useTimer:      useTimer,
+		timedOut:      &timedOut,
+	}
+	ib.armTimer(start)
+	defer ib.stopTimer()
+	r.Body = ib
 	defer func() { r.Body = original }()
 	rd, compressed, err := decodedBody(r)
 	if errors.Is(err, ErrBodyEncoding) {

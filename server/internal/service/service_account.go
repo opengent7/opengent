@@ -333,7 +333,7 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 			return err
 		}
 		tenantRole, projectRole := membershipRole(cfg.role)
-		if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: sc.tenantID, UserID: id, Role: tenantRole, Status: "active"}); err != nil {
+		if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: sc.tenantID, UserID: id, Role: tenantRole, Status: cfg.status}); err != nil {
 			return err
 		}
 		if err := q.RemoveUserProjectMemberships(ctx, sqlc.RemoveUserProjectMembershipsParams{TenantID: sc.tenantID, UserID: id}); err != nil {

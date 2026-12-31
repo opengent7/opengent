@@ -36,9 +36,11 @@ type ModelCredentialUpdater interface {
 }
 
 type ProviderPluginInstallRequest struct {
-	TenantID string          `json:"tenant_id"`
-	Spec     string          `json:"spec"`
-	Options  map[string]bool `json:"options,omitempty"`
+	TenantID        string          `json:"tenant_id"`
+	Spec            string          `json:"spec"`
+	ExpectedDigest  string          `json:"expected_digest,omitempty"`
+	ExpectedDigests []string        `json:"expected_digests,omitempty"`
+	Options         map[string]bool `json:"options,omitempty"`
 }
 
 type ProviderPluginInspectRequest struct {
@@ -101,6 +103,14 @@ func providerPluginAPIKeySecrets(req ProviderPluginAPIKeyRequest) []string {
 	return native.CredentialSecrets(vals...)
 }
 
+func providerPluginOAuthStartSecrets(req ProviderPluginOAuthStartRequest) []string {
+	vals := make([]string, 0, len(req.Inputs))
+	for _, v := range req.Inputs {
+		vals = append(vals, v)
+	}
+	return native.CredentialSecrets(vals...)
+}
+
 func (p *CredentialProxy) requireProviderPluginRuntime(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) (*ModelGateway, bool) {
 	g := p.ModelGateway
 	if g == nil {
@@ -150,9 +160,11 @@ func (p *CredentialProxy) serveProviderPluginInstall(w http.ResponseWriter, r *h
 		ctx, cancel := context.WithTimeout(ctx, providerPluginInstallTimeout)
 		defer cancel()
 		desc, err := mgr.InstallAndInspect(ctx, magpieplugin.Target{
-			TenantID: req.TenantID,
-			Spec:     req.Spec,
-			Options:  req.Options,
+			TenantID:        req.TenantID,
+			Spec:            req.Spec,
+			ExpectedDigest:  req.ExpectedDigest,
+			ExpectedDigests: req.ExpectedDigests,
+			Options:         req.Options,
 		})
 		if err != nil {
 			clean := scrubPluginErr(err.Error())
@@ -202,11 +214,12 @@ func (p *CredentialProxy) serveProviderPluginOAuthStart(w http.ResponseWriter, r
 			ExpectedDigest: req.ExpectedDigest,
 			Options:        req.Options,
 		}, req.MethodIndex, req.Inputs)
+		secrets := providerPluginOAuthStartSecrets(req)
 		if err != nil {
-			return magpieplugin.OAuthStartResult{OK: false, Error: scrubPluginErr(err.Error())}, http.StatusOK
+			return magpieplugin.OAuthStartResult{OK: false, Error: scrubPluginErr(err.Error(), secrets...)}, http.StatusOK
 		}
 		if res.Error != "" {
-			res.Error = scrubPluginErr(res.Error)
+			res.Error = scrubPluginErr(res.Error, secrets...)
 		}
 		if res.OK {
 			res.GatewayInstanceID = p.ModelGateway.instanceID()

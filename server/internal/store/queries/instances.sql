@@ -977,7 +977,7 @@ UPDATE operations
 SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error_message = sqlc.arg('error_message'),
     waiting_reason = '', waiting_message = '', waiting_since = NULL,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('pending', 'running')
 RETURNING *;
 
 -- name: RecordOperationNodeResult :execrows

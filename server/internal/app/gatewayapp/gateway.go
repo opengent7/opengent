@@ -673,6 +673,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			AllowedPrivateHosts: allowedPrivateHosts,
 		}
 		savedProbeOpts := egress.GuardOptions{
+			BlockLoopback:       cfg.Mode == config.ModeProduction,
 			BlockDNSLoopback:    true,
 			BlockPrivate:        blockPrivateUpstreams,
 			Direct:              true,

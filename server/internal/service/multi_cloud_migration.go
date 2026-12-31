@@ -469,6 +469,9 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 				return errs.New(errs.CodeInvalidArgument, err.Error())
 			}
 
+			if plm.CleanupState == "destroying" || plm.CleanupState == "deleted_verified" || plm.CleanupState == "aborted_post_retirement_modified" {
+				return errs.New(errs.CodeConflict, "PLACEMENT_NOT_RECLAIMABLE")
+			}
 			auditID := ids.New(ids.AuditLog)
 			if isPhysicalDestroy {
 				actorRole := "tenant_admin"
@@ -494,6 +497,7 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 					    p6_disposal_conclusion = $9,
 					    updated_at = now()
 					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+					  AND cleanup_state NOT IN ('destroying', 'deleted_verified', 'aborted_post_retirement_modified')
 					  AND role IN ('retired_awaiting_rebuild_verify', 'retired_awaiting_recovery_release', 'retired_byoc_pending_confirm', 'abandoned_pending_reconcile')`,
 					in.TenantID, plm.ID, in.ActorUserID, actorRole, actorTenant, ownerTenant, scopeStr, auditID, strings.TrimSpace(in.VerificationConclusion))
 				if err != nil {
@@ -610,6 +614,11 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			if oc.FinishedAt.Valid {
 				return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_ALREADY_TERMINAL")
 			}
+			switch oc.CleanupState {
+			case "pending_delete", "pending_stop", "pending_confirm":
+			default:
+				return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_NOT_RECLAIMABLE")
+			}
 			isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, oc.TargetID)
 			if err != nil {
 				return err
@@ -662,13 +671,14 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 					    p6_audit_event_id = $8,
 					    p6_disposal_conclusion = $9,
 					    updated_at = now()
-					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+					  AND cleanup_state IN ('pending_delete', 'pending_stop', 'pending_confirm')`,
 					in.TenantID, oc.ID, in.ActorUserID, actorRole, actorTenant, ownerTenant, scopeStr, auditID, strings.TrimSpace(in.VerificationConclusion))
 				if err != nil {
 					return err
 				}
 				if tag.RowsAffected() != 1 {
-					return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_ALREADY_TERMINAL")
+					return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_NOT_RECLAIMABLE")
 				}
 			} else {
 				now := pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}

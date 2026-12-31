@@ -502,7 +502,11 @@ func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provide
 	default:
 		return fmt.Errorf("daytona: sandbox %s is not running (state=%q)", expectedHandle, s.State)
 	}
-	if r.Image != "" || len(r.Env) > 0 || token != "" {
+	if s.AutoDestroyAt != "" {
+		return errors.New("daytona: sandbox has an enforced lifespan")
+	}
+	hasRuntimeSpec := r.Image != "" || len(r.Env) > 0 || token != ""
+	if hasRuntimeSpec || len(d.Allow) > 0 {
 		eg, err := d.platformEgress(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))
 		if err != nil {
 			return err
@@ -518,12 +522,14 @@ func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provide
 		if err != nil {
 			return err
 		}
-		if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil {
-			return err
-		}
-		if token != "" {
-			if err := d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source); err != nil {
+		if hasRuntimeSpec {
+			if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil {
 				return err
+			}
+			if token != "" {
+				if err := d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source); err != nil {
+					return err
+				}
 			}
 		}
 	}

@@ -797,20 +797,23 @@ func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelService
 		return false
 	}
 	leaf, err := x509.ParseCertificate(resp.GetCertificateDer())
-	if err != nil || !p.key.PublicKey.Equal(leaf.PublicKey) {
+	now := time.Now()
+	if err != nil || !p.key.PublicKey.Equal(leaf.PublicKey) ||
+		a.cfg.CA == nil || leaf.SerialNumber.Cmp(cur.Leaf.SerialNumber) == 0 ||
+		now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) ||
+		leaf.CheckSignatureFrom(a.cfg.CA) != nil {
 		return false
 	}
 	if instanceErr == nil {
 		issuedID, err := pki.InstanceIDFromCertificate(leaf)
-		if err != nil || issuedID != id || a.cfg.CA == nil || leaf.SerialNumber.Cmp(cur.Leaf.SerialNumber) == 0 ||
-			time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) || leaf.CheckSignatureFrom(a.cfg.CA) != nil {
+		if err != nil || issuedID != id {
 			return false
 		}
-		current, err := a.cfg.Certs.Certificate()
-		if err != nil || current == nil || current.Leaf == nil || !current.Leaf.Equal(p.previous) {
-			a.pendingRenewal = nil
-			return false
-		}
+	}
+	current, err := a.cfg.Certs.Certificate()
+	if err != nil || current == nil || current.Leaf == nil || !current.Leaf.Equal(p.previous) {
+		a.pendingRenewal = nil
+		return false
 	}
 	if err := a.cfg.Certs.Replace(tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: p.key, Leaf: leaf}); err != nil {
 		a.cfg.Logger.ErrorContext(ctx, "store renewed certificate failed")

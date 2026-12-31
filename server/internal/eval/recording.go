@@ -75,7 +75,7 @@ func ScanSecretsForFixture(turns []RecordedFixtureTurn) []SecretScanFinding {
 	checkField := func(idx int, field, text string) {
 		mask := scanEvalSecretTriggers(text)
 		for mask != 0 {
-			p := bits.TrailingZeros16(mask)
+			p := bits.TrailingZeros32(mask)
 			mask &= mask - 1
 			if evalSecretPatterns[p].re.MatchString(text) {
 				findings = append(findings, SecretScanFinding{

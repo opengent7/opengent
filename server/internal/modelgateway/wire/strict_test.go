@@ -132,6 +132,51 @@ func TestRejectAmbiguousRequestKeys(t *testing.T) {
 			proto: Anthropic,
 			body:  `{"model":"claude-5","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","TYPE":"base64","data":"secret"}}]}]}`,
 		},
+		{
+			name:  "non-canonical gemini generationConfig lowercase",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationconfig":{"maxOutputTokens":64}}`,
+		},
+		{
+			name:  "dual gemini generationConfig and generation_config alias collision",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":64},"generation_config":{"max_output_tokens":9999}}`,
+		},
+		{
+			name:  "dual gemini systemInstruction and system_instruction alias collision",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"systemInstruction":{"parts":[{"text":"a"}]},"system_instruction":{"parts":[{"text":"b"}]}}`,
+		},
+		{
+			name:  "non-canonical gemini PARTS inside contents",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","PARTS":[{"text":"hi"}]}]}`,
+		},
+		{
+			name:  "non-canonical gemini maxoutputtokens inside generationConfig",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxoutputtokens":64}}`,
+		},
+		{
+			name:  "dual gemini maxOutputTokens and max_output_tokens inside generationConfig",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":64,"max_output_tokens":9999}}`,
+		},
+		{
+			name:  "non-canonical gemini FUNCTIONDECLARATIONS inside tools",
+			proto: Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"FUNCTIONDECLARATIONS":[{"name":"run"}]}]}`,
+		},
+		{
+			name:  "non-canonical chat TOOL_CHOICE and RESPONSE_FORMAT",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","TOOL_CHOICE":"auto","messages":[{"role":"user","content":"hi"}]}`,
+		},
+		{
+			name:  "non-canonical chat RESPONSE_FORMAT",
+			proto: Chat,
+			body:  `{"model":"gpt-4o","RESPONSE_FORMAT":{"type":"json_object"},"messages":[{"role":"user","content":"hi"}]}`,
+		},
 	}
 
 	for _, tc := range rejectCases {
@@ -212,6 +257,37 @@ func TestRejectAmbiguousRequestKeys(t *testing.T) {
 				"model":"claude-5",
 				"max_tokens":64,
 				"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"hello"}}]}]
+			}`,
+		},
+		{
+			name:  "valid gemini with camelCase generationConfig, systemInstruction, tools and parts",
+			proto: Gemini,
+			body: `{
+				"systemInstruction":{"parts":[{"text":"Be helpful"}]},
+				"generationConfig":{"maxOutputTokens":1024,"candidateCount":1,"thinkingConfig":{"thinkingBudget":256}},
+				"safetySettings":[{"category":"HARM_CATEGORY_HATE_SPEECH","threshold":"BLOCK_LOW_AND_ABOVE"}],
+				"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}},
+				"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object","properties":{"MaxOutputTokens":{"type":"integer"}}}}]}],
+				"contents":[{"role":"user","parts":[{"text":"hello"},{"inlineData":{"mimeType":"text/plain","data":"aGk="}}]}]
+			}`,
+		},
+		{
+			name:  "valid gemini with snake_case aliases",
+			proto: Gemini,
+			body: `{
+				"system_instruction":{"parts":[{"text":"Be helpful"}]},
+				"generation_config":{"max_output_tokens":512,"candidate_count":1},
+				"contents":[{"role":"user","parts":[{"text":"hello"}]}]
+			}`,
+		},
+		{
+			name:  "valid chat with tool_choice and response_format",
+			proto: Chat,
+			body: `{
+				"model":"gpt-4o",
+				"tool_choice":{"type":"function","function":{"name":"lookup"}},
+				"response_format":{"type":"json_object"},
+				"messages":[{"role":"user","content":"hi"}]
 			}`,
 		},
 		{

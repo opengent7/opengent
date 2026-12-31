@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +28,13 @@ const (
 var (
 	ErrInvalidProviderPlugin = errors.New("invalid magpie provider plugin")
 
-	npmSpecRE      = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9._^~+-]+)?$`)
-	npmScopeWildRE = regexp.MustCompile(`^@[a-z0-9][a-z0-9._-]*/\*$`)
-	ghSpecRE       = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[A-Za-z0-9._/-]+)?$`)
-	ghOwnerWildRE  = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
-	optKeyRE       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	npmSpecRE              = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[A-Za-z0-9._^~+-]+)?$`)
+	npmScopeWildRE         = regexp.MustCompile(`^@[a-z0-9][a-z0-9._-]*/\*$`)
+	ghSpecRE               = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[A-Za-z0-9._/-]+)?$`)
+	ghOwnerWildRE          = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
+	optKeyRE               = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+	exactSemverPinRE       = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+	exactGitCommitSHAPinRE = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 )
 
 const (
@@ -56,7 +61,7 @@ type PluginEvalApproval struct {
 	RevokeReason    string
 }
 
-var subscriptionIntegrityRE = regexp.MustCompile(`^sha(256|384|512)-[A-Za-z0-9+/=_-]{32,128}$`)
+var subscriptionIntegrityRE = regexp.MustCompile(`^(?:sha(?:256|384|512)-[A-Za-z0-9+/=_-]{32,128}|sha256:[0-9a-f]{64})$`)
 
 type SubscriptionPluginApproval struct {
 	Spec        string    `json:"spec"`
@@ -72,6 +77,69 @@ func ValidateSubscriptionPluginIntegrity(raw string) (string, error) {
 		return "", fmt.Errorf("%w: integrity must be a valid sha256-/sha384-/sha512- digest", ErrInvalidProviderPlugin)
 	}
 	return s, nil
+}
+
+func decodeBase64Digest(encoded string) ([]byte, bool) {
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	} {
+		if raw, err := enc.DecodeString(encoded); err == nil && len(raw) > 0 {
+			return raw, true
+		}
+	}
+	return nil, false
+}
+
+func parsePluginIntegrityDigest(raw string) (algo string, sum []byte, ok bool) {
+	s := strings.TrimSpace(raw)
+	if rest, found := strings.CutPrefix(s, "sha256:"); found {
+		if len(rest) != 64 {
+			return "", nil, false
+		}
+		b, err := hex.DecodeString(strings.ToLower(rest))
+		if err != nil || len(b) != 32 {
+			return "", nil, false
+		}
+		return "sha256", b, true
+	}
+	for _, spec := range []struct {
+		prefix string
+		algo   string
+		size   int
+	}{
+		{"sha256-", "sha256", 32},
+		{"sha384-", "sha384", 48},
+		{"sha512-", "sha512", 64},
+	} {
+		if rest, found := strings.CutPrefix(s, spec.prefix); found {
+			b, decOK := decodeBase64Digest(rest)
+			if !decOK || len(b) != spec.size {
+				return "", nil, false
+			}
+			return spec.algo, b, true
+		}
+	}
+	return "", nil, false
+}
+
+func EqualPluginIntegrityDigest(a, b string) bool {
+	sa := strings.TrimSpace(a)
+	sb := strings.TrimSpace(b)
+	if sa == "" || sb == "" {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(sa), []byte(sb)) == 1 {
+		return true
+	}
+	algoA, sumA, okA := parsePluginIntegrityDigest(sa)
+	algoB, sumB, okB := parsePluginIntegrityDigest(sb)
+	if okA && okB && algoA == algoB {
+		return subtle.ConstantTimeCompare(sumA, sumB) == 1
+	}
+	return false
 }
 
 func ValidatePinnedSubscriptionPluginSpec(raw string) (string, error) {
@@ -139,9 +207,18 @@ type ProviderPluginAdmission struct {
 	ViaTenantApproval     bool
 	LegacyBareSpecWarning bool
 	MatchedApproval       *SubscriptionPluginApproval
+	MatchedIntegrities    []string
 }
 
 func EvaluateProviderPluginAdmission(spec, integrity string, platform ModelGatewaySettings, tenant ModelGatewayD129Switches) ProviderPluginAdmission {
+	return evaluateProviderPluginAdmission(spec, integrity, true, platform, tenant)
+}
+
+func EvaluateProviderPluginSpecAdmission(spec string, platform ModelGatewaySettings, tenant ModelGatewayD129Switches) ProviderPluginAdmission {
+	return evaluateProviderPluginAdmission(spec, "", false, platform, tenant)
+}
+
+func evaluateProviderPluginAdmission(spec, integrity string, requireIntegrity bool, platform ModelGatewaySettings, tenant ModelGatewayD129Switches) ProviderPluginAdmission {
 	if !platform.AllowProviderPlugins {
 		return ProviderPluginAdmission{Reason: "platform_disabled"}
 	}
@@ -166,7 +243,7 @@ func EvaluateProviderPluginAdmission(spec, integrity string, platform ModelGatew
 			if p == "" || p == "*" || npmScopeWildRE.MatchString(p) || ghOwnerWildRE.MatchString(p) {
 				continue
 			}
-			if !magpiePluginSpecHasPin(p) && strings.EqualFold(MagpiePluginSpecBase(p), MagpiePluginSpecBase(normSpec)) {
+			if !magpiePluginSpecHasSuffix(p) && strings.EqualFold(MagpiePluginSpecBase(p), MagpiePluginSpecBase(normSpec)) {
 				legacyBare = true
 				break
 			}
@@ -179,26 +256,50 @@ func EvaluateProviderPluginAdmission(spec, integrity string, platform ModelGatew
 	}
 	wantIntegrity := strings.TrimSpace(integrity)
 	specMatched := false
+	var firstMatched *SubscriptionPluginApproval
+	var matchedIntegrities []string
 	for i := range tenant.SubscriptionPluginApprovals {
 		ap := tenant.SubscriptionPluginApprovals[i]
 		if !ap.TosAck || !strings.EqualFold(strings.TrimSpace(ap.Spec), normSpec) {
 			continue
 		}
-		if _, err := ValidateSubscriptionPluginIntegrity(ap.Integrity); err != nil {
+		normInt, err := ValidateSubscriptionPluginIntegrity(ap.Integrity)
+		if err != nil {
 			continue
 		}
 		specMatched = true
-		if wantIntegrity != "" && strings.TrimSpace(ap.Integrity) != wantIntegrity {
+		if requireIntegrity {
+			if wantIntegrity == "" || !EqualPluginIntegrityDigest(normInt, wantIntegrity) {
+				continue
+			}
+			cp := ap
+			cp.Integrity = normInt
+			return ProviderPluginAdmission{
+				Allowed:            true,
+				ViaTenantApproval:  true,
+				MatchedApproval:    &cp,
+				MatchedIntegrities: []string{normInt},
+			}
+		}
+		if wantIntegrity != "" && !EqualPluginIntegrityDigest(normInt, wantIntegrity) {
 			continue
 		}
-		cp := ap
+		if firstMatched == nil {
+			cp := ap
+			cp.Integrity = normInt
+			firstMatched = &cp
+		}
+		matchedIntegrities = append(matchedIntegrities, normInt)
+	}
+	if firstMatched != nil {
 		return ProviderPluginAdmission{
-			Allowed:           true,
-			ViaTenantApproval: true,
-			MatchedApproval:   &cp,
+			Allowed:            true,
+			ViaTenantApproval:  true,
+			MatchedApproval:    firstMatched,
+			MatchedIntegrities: matchedIntegrities,
 		}
 	}
-	if specMatched && wantIntegrity != "" {
+	if specMatched && (requireIntegrity || wantIntegrity != "") {
 		return ProviderPluginAdmission{Reason: "integrity_mismatch"}
 	}
 	return ProviderPluginAdmission{Reason: "allowlist"}
@@ -248,7 +349,7 @@ func MagpiePluginSpecBase(spec string) string {
 	return s
 }
 
-func magpiePluginSpecHasPin(spec string) bool {
+func magpiePluginSpecHasSuffix(spec string) bool {
 	s := strings.TrimSpace(spec)
 	if strings.HasPrefix(s, "github:") {
 		return strings.ContainsRune(s, '#')
@@ -260,6 +361,37 @@ func magpiePluginSpecHasPin(spec string) bool {
 		return false
 	}
 	return strings.ContainsRune(s, '@')
+}
+
+func magpiePluginSpecHasPin(spec string) bool {
+	s := strings.TrimSpace(spec)
+	if strings.HasPrefix(s, "github:") {
+		idx := strings.IndexByte(s, '#')
+		if idx <= 0 || idx+1 >= len(s) {
+			return false
+		}
+		return exactGitCommitSHAPinRE.MatchString(s[idx+1:])
+	}
+	var ver string
+	if strings.HasPrefix(s, "@") {
+		slash := strings.IndexByte(s, '/')
+		if slash <= 0 {
+			return false
+		}
+		rest := s[slash+1:]
+		at := strings.IndexByte(rest, '@')
+		if at <= 0 || at+1 >= len(rest) {
+			return false
+		}
+		ver = rest[at+1:]
+	} else {
+		at := strings.IndexByte(s, '@')
+		if at <= 0 || at+1 >= len(s) {
+			return false
+		}
+		ver = s[at+1:]
+	}
+	return exactSemverPinRE.MatchString(ver)
 }
 
 func NormalizeProviderPluginAllowedSpecs(in []string) ([]string, error) {
@@ -332,7 +464,7 @@ func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 			if requireExplicit {
 				continue
 			}
-			if magpiePluginSpecHasPin(s) {
+			if magpiePluginSpecHasSuffix(s) {
 				continue
 			}
 			prefix := strings.ToLower(strings.TrimSuffix(pat, "*"))
@@ -341,7 +473,7 @@ func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 			}
 			continue
 		}
-		if magpiePluginSpecHasPin(pat) {
+		if magpiePluginSpecHasSuffix(pat) {
 			pNorm := pat
 			if strings.HasPrefix(strings.ToLower(pat), "github:") {
 				pNorm = strings.ToLower(pat)
@@ -351,7 +483,7 @@ func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 			}
 			continue
 		}
-		if strings.HasPrefix(base, "github:") && magpiePluginSpecHasPin(s) {
+		if strings.HasPrefix(base, "github:") && magpiePluginSpecHasSuffix(s) {
 			continue
 		}
 		if base == MagpiePluginSpecBase(pat) {

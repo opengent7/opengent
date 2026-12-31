@@ -393,6 +393,7 @@ func Scan(files archive.Files) Report {
 		rawLines := strings.Split(ensureRawText(), "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
 		reportedStealth := false
+		matchedPromptRule := uint64(0)
 		for idx, line := range lines {
 			if len(findings) >= maxFindings {
 				break
@@ -430,6 +431,9 @@ func Scan(files archive.Files) Report {
 					continue
 				}
 				if rule.re.MatchString(line) {
+					if rule.category == CategoryPromptInjection {
+						matchedPromptRule |= 1 << uint(i)
+					}
 					if !add(Finding{
 						RuleID:   rule.id,
 						Severity: rule.severity,
@@ -439,6 +443,45 @@ func Scan(files archive.Files) Report {
 						Message:  rule.message,
 					}) {
 						break
+					}
+				}
+			}
+		}
+		if activeMask != 0 && len(findings) < maxFindings {
+			paragraphs, paraLines := joinParagraphLines(rawLines)
+			for pIdx, para := range paragraphs {
+				if len(findings) >= maxFindings {
+					break
+				}
+				paraHasASCIIFold := meta.hasASCIIFold && hasASCIIFoldString(para)
+				var lowerPara []byte
+				if hasActiveCI && !paraHasASCIIFold {
+					lowerLineBuf = appendASCIILower(lowerLineBuf[:0], para)
+					lowerPara = lowerLineBuf
+				}
+				for i := range rules {
+					if activeMask&(1<<uint(i)) == 0 || matchedPromptRule&(1<<uint(i)) != 0 {
+						continue
+					}
+					rule := &rules[i]
+					if rule.category != CategoryPromptInjection {
+						continue
+					}
+					if rule.prefilter != nil && (!rule.caseInsensitive || !paraHasASCIIFold) && !rule.prefilter(para, lowerPara) {
+						continue
+					}
+					if rule.re.MatchString(para) {
+						matchedPromptRule |= 1 << uint(i)
+						if !add(Finding{
+							RuleID:   rule.id,
+							Severity: rule.severity,
+							Category: rule.category,
+							Path:     name,
+							Line:     paraLines[pIdx],
+							Message:  rule.message,
+						}) {
+							break
+						}
 					}
 				}
 			}
@@ -535,6 +578,17 @@ func isLikelyBinary(data []byte) bool {
 	return len(sample) > 0 && nonPrint*10 > len(sample)*3
 }
 
+func hasShellLineContinuation(line string) (prefix string, ok bool) {
+	if strings.HasSuffix(line, `\`) {
+		return line[:len(line)-1], true
+	}
+	trimmed := strings.TrimRight(line, " \t")
+	if strings.HasSuffix(trimmed, "|") || strings.HasSuffix(trimmed, "&&") {
+		return trimmed, true
+	}
+	return "", false
+}
+
 func joinLineContinuations(rawLines []string) ([]string, []int) {
 	out := make([]string, 0, len(rawLines))
 	nums := make([]int, 0, len(rawLines))
@@ -542,25 +596,56 @@ func joinLineContinuations(rawLines []string) ([]string, []int) {
 	for i := 0; i < len(rawLines); i++ {
 		startLine := i + 1
 		cur := strings.TrimSuffix(rawLines[i], "\r")
-		if !strings.HasSuffix(cur, `\`) || i+1 >= len(rawLines) {
+		prefix, cont := hasShellLineContinuation(cur)
+		if !cont || i+1 >= len(rawLines) {
 			out = append(out, cur)
 			nums = append(nums, startLine)
 			continue
 		}
 		sb.Reset()
 		sb.Grow(len(cur) + len(rawLines[i+1]))
-		sb.WriteString(cur[:len(cur)-1])
+		sb.WriteString(prefix)
 		for i+1 < len(rawLines) {
 			i++
 			next := strings.TrimSpace(strings.TrimSuffix(rawLines[i], "\r"))
 			sb.WriteByte(' ')
-			if strings.HasSuffix(next, `\`) && i+1 < len(rawLines) {
-				sb.WriteString(next[:len(next)-1])
+			if nextPrefix, nextCont := hasShellLineContinuation(next); nextCont && i+1 < len(rawLines) {
+				sb.WriteString(nextPrefix)
 				continue
 			}
 			sb.WriteString(next)
 			break
 		}
+		out = append(out, sb.String())
+		nums = append(nums, startLine)
+	}
+	return out, nums
+}
+
+func joinParagraphLines(rawLines []string) ([]string, []int) {
+	out := make([]string, 0, 8)
+	nums := make([]int, 0, 8)
+	var sb strings.Builder
+	startLine := 0
+	for i, raw := range rawLines {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if trimmed == "" {
+			if sb.Len() > 0 {
+				out = append(out, sb.String())
+				nums = append(nums, startLine)
+				sb.Reset()
+				startLine = 0
+			}
+			continue
+		}
+		if sb.Len() == 0 {
+			startLine = i + 1
+		} else {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(trimmed)
+	}
+	if sb.Len() > 0 {
 		out = append(out, sb.String())
 		nums = append(nums, startLine)
 	}

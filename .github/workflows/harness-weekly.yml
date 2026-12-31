@@ -63,7 +63,12 @@ jobs:
       - name: Timed Go fuzzing sweep
         env:
           FUZZTIME: ${{ inputs.fuzz_time || '15s' }}
-        run: make fuzz FUZZTIME="$FUZZTIME"
+        run: |
+          if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m|h)$ ]]; then
+            echo "Invalid fuzz_time: must match ^[0-9]+(s|m|h)$" >&2
+            exit 1
+          fi
+          FUZZTIME="$FUZZTIME" make fuzz
 
       - name: Diagnose-only deadcode scavenger report (non-blocking)
         continue-on-error: true
