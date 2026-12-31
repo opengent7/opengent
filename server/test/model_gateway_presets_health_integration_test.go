@@ -699,7 +699,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("max_conns=1 failure path must persist both dispatch and terminal failure audits")
 	}
 	var heldAdvisory int64
-	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&heldAdvisory); err != nil {
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&heldAdvisory); err != nil {
 		t.Fatalf("check pg_locks advisory: %v", err)
 	}
 	if heldAdvisory != 0 {
@@ -830,7 +830,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	assertNoWaitingAdvisoryLocks := func(op string) {
 		t.Helper()
 		var waiting int64
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting); err != nil {
 			t.Fatalf("check waiting advisory locks after %s: %v", op, err)
 		}
 		if waiting != 0 {
@@ -879,7 +879,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("release external advisory lock: %v", err)
 	}
 	lockHolder.Release()
-	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&heldAdvisory); err != nil {
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&heldAdvisory); err != nil {
 		t.Fatalf("check pg_locks advisory after timeout: %v", err)
 	}
 	if heldAdvisory != 0 {

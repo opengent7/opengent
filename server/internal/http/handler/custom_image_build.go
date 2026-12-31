@@ -98,7 +98,7 @@ func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImag
 			if len(page.Items) > 0 {
 				continue
 			}
-			if time.Since(lastWrite) >= heartbeatInterval {
+			if time.Since(lastWrite) >= currentHeartbeatInterval() {
 				if _, err := io.WriteString(pw, ": heartbeat\n\n"); err != nil {
 					return
 				}
