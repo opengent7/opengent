@@ -642,6 +642,20 @@ func (c *Controller) recordNextScheduledRunBeforeHibernate(ctx context.Context, 
 		return
 	}
 	c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
+	if act.LastWorkEndedAt != nil {
+		c.persistLastActiveBestEffort(ctx, op, inst, clampActivityTime(act.LastWorkEndedAt.UTC(), timeNow()))
+	}
+}
+
+func (c *Controller) persistLastActiveBestEffort(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, at time.Time) {
+	if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+		return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{
+			TenantID: inst.TenantID, ID: inst.ID, At: pgtype.Timestamptz{Time: at.UTC(), Valid: true},
+		})
+	}); err != nil {
+		c.o.Logger.WarnContext(ctx, "persist last active time before hibernate",
+			"instance_id", inst.ID, "operation_id", op.ID, "error", err)
+	}
 }
 
 func (c *Controller) persistNextScheduledRunBestEffort(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, at *time.Time) {

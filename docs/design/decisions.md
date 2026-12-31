@@ -111,7 +111,7 @@
      - 修复 `admin-web` 锁顺序反转（`runCookieAuth` 在外、`withPlatformRefreshLock` 在内）、`t3code` `@opengent/auth` 401 刷新 `tokenEpoch` 自失效与登出后迟到响应竞态、登出哨兵绑定 `loginGen`（`409 SESSION_CHANGED` 不再误锁新登录）、SSO v1 一次性 `_og_sso_nonce` 恢复及 `SSOCompletePage` 强制校验 `nonce` + React StrictMode 单飞保护。
      - Helm Chart（`auth.ssoFlowV2: false`）与 Compose（`OPENGENT_AUTH__SSO_FLOW_V2`）显式暴露 `auth.sso_flow_v2` 配置开关。
   8. **§9.10 / §9.14 / §9.16 / §9.17 / §9.18 正式定案为「暂缓，不纳入本方案，后续独立立项」**：
-     - **9.10**（后台自动断开释放空闲休眠）：暂缓；已在成员指南与状态机说明“客户端连接中不自动休眠”，待常开占比与能耗数据达标后在连接源独立增规。
+     - **9.10**（客户端常开与空闲休眠）：初版暂缓；2026-12-31 已修订为在 Gateway 侧不再把空转 WebSocket 与被动客户端建连/只读同步请求计为活跃（安全重鉴权保留），无活跃会话时按空闲超时自动休眠。
      - **9.14**（打字/`@`/上传自动唤醒）：暂缓；坚持 D-141 显式唤醒与防误唤醒原则，待冷/热唤醒实测耗时稳定后再按显式用户开关评估。
      - **9.16**（月度算力预算与硬限制）：暂缓；移除方案中过期的“PRD §18.2 成本待决项”引用，待商业计费模型正式立项后在 PRD §6.9 计量之上独立设计（先告警后硬限）。
      - **9.17**（个人全局指令 `AGENTS.md`/`CLAUDE.md`）：暂缓；独立需求评审，不混入 PRD §9.8 组织能力中心。
@@ -1319,7 +1319,7 @@
 
 - 背景：L2 需要 PRD §5.3.1 的条件 1（WebSocket 连接）、2（进行中的回合）、3（待处理的权限确认）、4（终端前台进程）。计划中的风险：读取 T3 编排状态依赖其内部接口。
 - 决策：
-  1. 条件 1：Gateway 在每个经过鉴权的实例请求时（同一实例 30 秒内只记录一次）、WebSocket 连接期间每 30 秒与断开时，更新 `agent_instances.last_active_at`（只前移）。多副本 Gateway 各自写入，不需要共享连接计数。
+  1. 条件 1（2026-12-31 修订）：Gateway 仅在非被动业务 HTTP 请求时（同一实例 30 秒内只记录一次）更新 `agent_instances.last_active_at`（只前移）；空转 WebSocket（建连、每 30 秒安全重鉴权、断开）及客户端后台发现/鉴权/只读同步请求不再前移 `last_active_at`，无活跃会话时按空闲超时正常休眠；休眠前排空与空闲检查同步将实例内 `last_work_ended_at` 回写至 `last_active_at`。多副本 Gateway 各自写入，不需要共享连接计数。
   2. 条件 2、3：Runtime Agent 经 og-init 以 agent 身份执行 `t3 auth session issue --scope orchestration:read` 获得只读会话（24 小时，失效时重新签发），读取 T3 的 `GET /api/orchestration/shell`：`activeRunId` 非空的线程计为进行中的回合，`pendingRuntimeRequest` 的最早创建时间作为待处理确认的起点。只用 T3 已发布的 HTTP 契约（`x-t3-orchestration-protocol: 2`），不改 T3。
   3. 条件 4：Runtime Agent 扫描 `/proc`，统计 agent 用户在伪终端上、属于前台进程组且不是交互式 shell 的进程。
   4. 控制面经 `GET /v1/activity`（只对平台证书开放）按需查询，只在实例按访问时间已经空闲时才查询（L3）；读取编排状态失败时 `known=false`，控制面按"活跃"处理，宁可不休眠也不误休眠。

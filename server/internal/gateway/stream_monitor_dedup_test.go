@@ -968,7 +968,7 @@ func TestStreamMonitorStopCleansUpWithoutGoroutineLeaks(t *testing.T) {
 	})
 }
 
-func TestInstanceProxyDedupTouchesActivityOncePerGroup(t *testing.T) {
+func TestInstanceProxyDedupReauthorizesWithoutTouchingActivity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const (
 			k        = 10
@@ -1003,7 +1003,6 @@ func TestInstanceProxyDedupTouchesActivityOncePerGroup(t *testing.T) {
 
 		time.Sleep(interval)
 		synctest.Wait()
-		<-rec.done
 
 		if got := authz.calls(); got != 1 {
 			t.Fatalf("reauthCalls = %d, want 1", got)
@@ -1011,8 +1010,8 @@ func TestInstanceProxyDedupTouchesActivityOncePerGroup(t *testing.T) {
 		rec.mu.Lock()
 		gotTouches := len(rec.calls)
 		rec.mu.Unlock()
-		if gotTouches != 1 {
-			t.Fatalf("TouchActivity calls = %d, want 1 (k=%d streams deduplicated into 1 group)", gotTouches, k)
+		if gotTouches != 0 {
+			t.Fatalf("TouchActivity calls = %d, want 0 (idle streams must not refresh last_active_at)", gotTouches)
 		}
 	})
 }

@@ -4,10 +4,16 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 type recordingActivity struct {
@@ -416,5 +422,173 @@ func TestAcquireWebSocketMaxLimitConcurrentWithTouchRace(t *testing.T) {
 	p.wsMu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("leaked ws map entries = %d, want 0", remaining)
+	}
+}
+
+func TestShouldTouchInstanceRequest(t *testing.T) {
+	wsHeaders := http.Header{
+		"Connection": []string{"keep-alive, Upgrade"},
+		"Upgrade":    []string{"WebSocket"},
+	}
+	newReq := func(method, rawURL string, hdr http.Header) *http.Request {
+		r := httptest.NewRequest(method, rawURL, nil)
+		for k, vs := range hdr {
+			for _, v := range vs {
+				r.Header.Add(k, v)
+			}
+		}
+		return r
+	}
+	rawPathReq := func(method, path, rawPath string) *http.Request {
+		return &http.Request{
+			Method: method,
+			URL:    &url.URL{Path: path, RawPath: rawPath},
+			Header: http.Header{},
+		}
+	}
+
+	cases := []struct {
+		name string
+		req  *http.Request
+		want bool
+	}{
+		{"nil_request", nil, false},
+		{"nil_url", &http.Request{Method: http.MethodGet}, false},
+		{"ws_upgrade_rpc", newReq(http.MethodGet, "https://ins.env.test/ws", wsHeaders), false},
+		{"ws_upgrade_preview_tunnel", newReq(http.MethodGet, "https://ins.env.test/api/preview/tunnel", wsHeaders), false},
+		{"options_request", newReq(http.MethodOptions, "https://ins.env.test/api/rpc", nil), false},
+		{"head_request", newReq(http.MethodHead, "https://ins.env.test/api/orchestration", nil), false},
+		{"well_known_descriptor", newReq(http.MethodGet, "https://ins.env.test/.well-known/t3/environment", nil), false},
+		{"well_known_uppercase_trailing", newReq(http.MethodGet, "https://ins.env.test/.WELL-KNOWN/T3/ENVIRONMENT/", nil), false},
+		{"well_known_oauth_meta", newReq(http.MethodGet, "https://ins.env.test/.well-known/oauth-protected-resource", nil), false},
+		{"well_known_oauth_server", newReq(http.MethodGet, "https://ins.env.test/.well-known/oauth-authorization-server", nil), false},
+		{"auth_session", newReq(http.MethodGet, "https://ins.env.test/api/auth/session", nil), false},
+		{"auth_browser_session", newReq(http.MethodPost, "https://ins.env.test/api/auth/browser-session", nil), false},
+		{"ws_ticket_bare", newReq(http.MethodPost, "https://ins.env.test/api/auth/websocket-ticket", nil), false},
+		{"ws_ticket_rpc", newReq(http.MethodPost, "https://ins.env.test/api/auth/websocket-ticket/rpc", nil), false},
+		{"ws_ticket_media", newReq(http.MethodPost, "https://ins.env.test/api/auth/websocket-ticket/media", nil), false},
+		{"ws_ticket_encoded_rawpath", rawPathReq(http.MethodPost, "/api/auth/websocket-ticket/rpc", "/api/auth/%77ebsocket-ticket/rpc"), false},
+		{"ws_ticket_double_encoded_rawpath", rawPathReq(http.MethodPost, "/api/auth/%77ebsocket-ticket/rpc", "/api/auth/%2577ebsocket-ticket/rpc"), false},
+		{"ws_ticket_double_slash", newReq(http.MethodPost, "https://ins.env.test//api/auth/websocket-ticket//rpc", nil), false},
+		{"ws_ticket_backslash_alias", rawPathReq(http.MethodPost, `/api\auth\websocket-ticket\rpc`, ""), false},
+		{"oauth_token", newReq(http.MethodPost, "https://ins.env.test/oauth/token", nil), false},
+		{"preview_tunnel_probe", newReq(http.MethodGet, "https://ins.env.test/api/preview/tunnel", nil), false},
+		{"project_favicon", newReq(http.MethodGet, "https://ins.env.test/api/project-favicon?cwd=/workspace", nil), false},
+		{"orchestration_shell_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration/shell", nil), false},
+		{"orchestration_thread_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration/threads/thr_1", nil), false},
+		{"orchestration_thread_bounded_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration/threads/thr_1/bounded", nil), false},
+		{"orchestration_thread_history_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration/threads/thr_1/history", nil), false},
+		{"orchestration_thread_transcript_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration/threads/thr_1/transcript", nil), false},
+		{"projects_list_get", newReq(http.MethodGet, "https://ins.env.test/api/projects", nil), false},
+		{"orchestration_exact_get", newReq(http.MethodGet, "https://ins.env.test/api/orchestration?x=1", nil), true},
+		{"orchestration_shell_post", newReq(http.MethodPost, "https://ins.env.test/api/orchestration/shell", nil), true},
+		{"orchestration_thread_post", newReq(http.MethodPost, "https://ins.env.test/api/orchestration/threads/thr_1", nil), true},
+		{"projects_mutate_post", newReq(http.MethodPost, "https://ins.env.test/api/projects/mutate", nil), true},
+		{"mcp_post", newReq(http.MethodPost, "https://ins.env.test/mcp", nil), true},
+		{"mcp_get", newReq(http.MethodGet, "https://ins.env.test/mcp", nil), true},
+		{"preview_open_post", newReq(http.MethodPost, "https://ins.env.test/api/preview/open", nil), true},
+		{"pr_diff_post", newReq(http.MethodPost, "https://ins.env.test/api/pull-requests/diff", nil), true},
+		{"attachments_post", newReq(http.MethodPost, "https://ins.env.test/api/attachments", nil), true},
+		{"malformed_escape_active", rawPathReq(http.MethodPost, "/api/%ZZ", ""), true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldTouchInstanceRequest(tc.req); got != tc.want {
+				t.Fatalf("shouldTouchInstanceRequest(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInstanceProxyPassiveAndWebSocketRequestsDoNotTouchActivity(t *testing.T) {
+	instID := ids.New(ids.Instance)
+	rec := &recordingActivity{done: make(chan struct{}, 10)}
+	authz := &routeReturningAuthorizer{
+		route: Route{
+			InstanceID: instID,
+			TenantID:   ids.New(ids.Tenant),
+			NodeID:     ids.New(ids.Node),
+			UserID:     ids.New(ids.User),
+			SessionID:  ids.New(ids.Session),
+			AccessKind: "owner",
+		},
+	}
+	p := NewInstanceProxy(InstanceOptions{
+		Logger:                       slog.New(slog.DiscardHandler),
+		EnvDomain:                    "env.test",
+		Authorizer:                   authz,
+		Activity:                     rec,
+		WebSocketReauthorizeInterval: 10 * time.Millisecond,
+	}).(*instanceProxy)
+	p.proxy = httputilOKProxy()
+
+	passiveReqs := []struct {
+		method string
+		path   string
+		ws     bool
+	}{
+		{http.MethodGet, "/.well-known/t3/environment", false},
+		{http.MethodPost, "/api/auth/websocket-ticket/rpc", false},
+		{http.MethodPost, "/api/auth/websocket-ticket/media", false},
+		{http.MethodGet, "/api/auth/session", false},
+		{http.MethodGet, "/api/preview/tunnel", false},
+		{http.MethodGet, "/api/project-favicon", false},
+		{http.MethodGet, "/api/orchestration/shell", false},
+		{http.MethodGet, "/api/orchestration/threads/thr_1/bounded", false},
+		{http.MethodGet, "/ws", true},
+	}
+	for _, pr := range passiveReqs {
+		req := httptest.NewRequest(pr.method, "https://"+instID+".env.test"+pr.path, nil)
+		req.Header.Set(AuthorizationHeader, "Bearer token")
+		if pr.ws {
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+		}
+		rw := httptest.NewRecorder()
+		p.ServeHTTP(rw, req)
+		if rw.Code != http.StatusOK {
+			t.Fatalf("%s %s status = %d, want 200", pr.method, pr.path, rw.Code)
+		}
+	}
+	waitTouchWorkersIdle(t, p)
+	rec.mu.Lock()
+	gotPassive := len(rec.calls)
+	rec.mu.Unlock()
+	if gotPassive != 0 {
+		t.Fatalf("passive/ws requests touched activity %d times, want 0 (%v)", gotPassive, rec.calls)
+	}
+
+	activeReq := httptest.NewRequest(http.MethodPost, "https://"+instID+".env.test/api/projects/mutate", nil)
+	activeReq.Header.Set(AuthorizationHeader, "Bearer token")
+	rw := httptest.NewRecorder()
+	p.ServeHTTP(rw, activeReq)
+	if rw.Code != http.StatusOK {
+		t.Fatalf("active request status = %d, want 200", rw.Code)
+	}
+	select {
+	case <-rec.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("active request did not touch activity")
+	}
+	waitTouchWorkersIdle(t, p)
+	rec.mu.Lock()
+	gotActive := len(rec.calls)
+	rec.mu.Unlock()
+	if gotActive != 1 {
+		t.Fatalf("active request touch count = %d, want 1", gotActive)
+	}
+}
+
+func httputilOKProxy() *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(*httputil.ProxyRequest) {},
+		Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+			}, nil
+		}),
 	}
 }

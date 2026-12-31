@@ -998,3 +998,41 @@ func TestIdleDeferGuardsStaleAttemptEmptyPhaseAndMissingHolder(t *testing.T) {
 		})
 	}
 }
+
+func TestManualHibernatePersistsLastWorkEndedAtIntoLastActiveAt(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ended := now.Add(-15 * time.Minute)
+	nextWake := now.Add(3 * time.Hour)
+	inst := sqlc.AgentInstance{
+		ID: "ins_manual_hib", TenantID: "tnt_1",
+		State: string(domain.StateHibernating), DesiredState: "hibernated", ActualState: "running",
+	}
+	op := sqlc.Operation{
+		ID: "op_manual_hib", TenantID: "tnt_1", InstanceID: inst.ID,
+		Type: OpHibernate, ActorType: "user", Status: OpStatusRunning, Phase: phaseDrainBeforeStop,
+	}
+	st := newIdleDrainStore(inst, op)
+	c := newIdleDrainController(t, st, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/drain":
+			_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+		case "/v1/activity":
+			_ = json.NewEncoder(w).Encode(runtimeagent.Activity{
+				Known:              true,
+				NextScheduledRunAt: &nextWake,
+				LastWorkEndedAt:    &ended,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	if _, err := c.drainBeforeStop(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if !st.nextScheduledSet || !st.nextScheduledRun.Valid || !st.nextScheduledRun.Time.Equal(nextWake) {
+		t.Fatalf("next_scheduled_run_at = %+v (set=%v), want %v", st.nextScheduledRun, st.nextScheduledSet, nextWake)
+	}
+	if len(st.touchedAt) != 1 || !st.touchedAt[0].Equal(ended) {
+		t.Fatalf("touchedAt = %v, want [%v]", st.touchedAt, ended)
+	}
+}

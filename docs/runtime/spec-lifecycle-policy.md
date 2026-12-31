@@ -1,7 +1,7 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；`hibernate_grace_seconds` 已生效、移除旧 M2 占位并对齐 D-100/D-141）
+> 最后核对：2026-12-31（Gateway 侧不再把空转 WebSocket 与被动客户端建连/只读同步请求算作活跃；空闲判定以实例内真实活跃会话与 `last_work_ended_at` 为准）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/lifecycle/`、`server/internal/gateway/`、`server/internal/runtimeagent/`、`server/internal/oginit/`
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
@@ -40,7 +40,7 @@
 
 River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 分钟）仅筛选 `data_class = 'durable'`、运行中、按访问时间已空闲至少 10 分钟的持久实例（排除短生命周期 `ephemeral` 实例，每次最多 500 个），逐个判定：
 
-1. **空闲起点** = 最近访问时间 `last_active_at`、进入 `running` 的时间、`keep_awake_until` 三者中最晚者。Gateway 在每个经过鉴权的实例请求（同一实例 30 秒内只记一次）、WebSocket 连接期间每 30 秒及断开时前移 `last_active_at`。
+1. **空闲起点** = 最近访问时间 `last_active_at`、进入 `running` 的时间、`keep_awake_until` 三者中最晚者。Gateway 仅在非被动业务 HTTP 请求（同一实例 30 秒内只记一次）时前移 `last_active_at`；空转 WebSocket（建连、每 30 秒安全重鉴权、断开）以及客户端后台自动发现/鉴权/只读同步请求不前移 `last_active_at`，避免客户端常开但无活跃会话时阻塞自动休眠；实例内真实工作结束时间 `last_work_ended_at` 会在空闲检查与休眠前排空时回写至 `last_active_at`。
 2. 空闲起点 + 生效存活时间未到，或存活时间为 0：不处理。实例响应（`GET /instances`、`GET /instances/{id}`，只对运行中的实例给出）与 `GET /lifecycle-policies:effective`（传入 `instance_id`）中的 `hibernate_at` 是同一计算的预计时间。
 3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询；优先读取 T3 平台专用元数据接口 `GET /api/opengent/activity`，旧版镜像回退解析 `/api/orchestration/shell` 与 `og-init` 只读定时任务查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
    - 有进行中的 Agent 回合（`preparing` / `starting` / `running`，含静默压缩回合、已归档线程、无独立 run 的 provider 原生 subagent 及无人工待审批请求的 `waiting` 回合）；

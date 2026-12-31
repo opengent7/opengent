@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -186,9 +187,6 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 		streams:    o.Streams,
 		logger:     o.Logger,
 		logMsg:     "closing unauthorized instance stream",
-		onSuccess: func(route Route) {
-			p.touch(route, true)
-		},
 	}
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite:        p.rewrite,
@@ -391,7 +389,9 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
 	route.hasTunnelGen = true
-	p.touch(route, false)
+	if shouldTouchInstanceRequest(r) {
+		p.touch(route, false)
+	}
 	proxyCtx, cancelCause := context.WithCancelCause(r.Context())
 	defer cancelCause(nil)
 	if isWebSocketUpgrade(r) {
@@ -402,7 +402,6 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		defer p.touch(route, true)
 	}
 	defer p.monitor.register(proxyCtx, cancelCause, route)()
 	clearInstanceCORSHeaders(w.Header())
@@ -630,6 +629,65 @@ func isWebSocketUpgrade(r *http.Request) bool {
 	}
 	tokens := upgradeTokens(r.Header)
 	return len(tokens) == 1 && strings.EqualFold(tokens[0], "websocket")
+}
+
+func shouldTouchInstanceRequest(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	if isWebSocketUpgrade(r) || r.Method == http.MethodOptions || r.Method == http.MethodHead {
+		return false
+	}
+	if isPassiveInstancePath(r.Method, r.URL.Path) {
+		return false
+	}
+	if r.URL.RawPath != "" && r.URL.RawPath != r.URL.Path && isPassiveInstancePath(r.Method, r.URL.RawPath) {
+		return false
+	}
+	return true
+}
+
+func isPassiveInstancePath(method, p string) bool {
+	if isPassiveNormalizedPath(method, p) {
+		return true
+	}
+	alias := runtimePathAliases.Replace(p)
+	for depth := 0; depth < 4; depth++ {
+		if isPassiveNormalizedPath(method, alias) {
+			return true
+		}
+		if !strings.Contains(alias, "%") {
+			return false
+		}
+		decoded, err := url.PathUnescape(alias)
+		if err != nil {
+			return false
+		}
+		alias = runtimePathAliases.Replace(decoded)
+	}
+	return isPassiveNormalizedPath(method, alias)
+}
+
+func isPassiveNormalizedPath(method, p string) bool {
+	clean := strings.ToLower(path.Clean("/" + p))
+	under := func(prefix string) bool { return clean == prefix || strings.HasPrefix(clean, prefix+"/") }
+	switch {
+	case under("/.well-known"):
+		return true
+	case clean == "/api/auth/session",
+		clean == "/api/auth/browser-session",
+		under("/api/auth/websocket-ticket"),
+		clean == "/oauth/token",
+		clean == "/api/preview/tunnel",
+		clean == "/api/project-favicon":
+		return true
+	case method == http.MethodGet && (clean == "/api/orchestration/shell" ||
+		under("/api/orchestration/threads") ||
+		clean == "/api/projects"):
+		return true
+	default:
+		return false
+	}
 }
 
 func touchShardIndex(tenantID, instanceID string) uint64 {
