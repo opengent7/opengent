@@ -12,7 +12,7 @@ const (
 	RouteGroupManagedManual = "manual"
 	RouteGroupManagedAuto   = "auto"
 
-	DefaultAutoGroupMinProviders = 2
+	DefaultAutoGroupMinProviders = 1
 	MaxAutoGroupMinProviders     = 20
 )
 

@@ -1,4 +1,12 @@
-import { CheckIcon, PencilIcon, RefreshCwIcon, SearchIcon } from "~/components/icons";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  XIcon,
+} from "~/components/icons";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +18,7 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { Protocol } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { formatContextTokens } from "~/features/model-gateway/modelFamilies";
@@ -32,7 +41,6 @@ type ProviderModelsSectionProps = {
   models: ProviderModelsController;
   fetchModelsPending: boolean;
   onFetchModelsClick: (e: MouseEvent<HTMLButtonElement>) => void;
-  autoGroupsEnabled: boolean;
   children?: ReactNode;
 };
 
@@ -42,7 +50,6 @@ export function ProviderModelsSection({
   models,
   fetchModelsPending,
   onFetchModelsClick,
-  autoGroupsEnabled,
   children,
 }: ProviderModelsSectionProps) {
   const {
@@ -51,11 +58,15 @@ export function ProviderModelsSection({
     modelFilter,
     onModelFilterChange,
     mergedModels,
+    selectedModels,
     selectedCount,
     familyGroups,
     expandedFamilies,
     onToggleFamilyExpanded,
     protocolOverrides,
+    invalidAliasById,
+    hasInvalidAlias,
+    onModelSlugChange,
     onToggleModelSelected,
     onSelectLatestPerFamily,
     onSelectAllFiltered,
@@ -78,6 +89,7 @@ export function ProviderModelsSection({
   } = models;
   const { t } = useTranslation(["modelGateway", "common"]);
   const [familyExtraCounts, setFamilyExtraCounts] = useState<Record<string, number>>({});
+  const [draftAliasIds, setDraftAliasIds] = useState<string[]>([]);
   const filterKey = `${modelTab}\u0000${modelFilter}`;
   const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
   if (filterKey !== prevFilterKey) {
@@ -86,6 +98,42 @@ export function ProviderModelsSection({
       setFamilyExtraCounts({});
     }
   }
+  const selectedById = new Map(selectedModels.map((m) => [m.id, m]));
+  const aliasRowIds: string[] = [];
+  const aliasRowSet = new Set<string>();
+  for (const m of selectedModels) {
+    const trimmedSlug = m.modelSlug?.trim() ?? "";
+    if (trimmedSlug !== "" && trimmedSlug !== m.id) {
+      aliasRowIds.push(m.id);
+      aliasRowSet.add(m.id);
+    }
+  }
+  for (const id of draftAliasIds) {
+    if (selectedById.has(id) && !aliasRowSet.has(id)) {
+      aliasRowIds.push(id);
+      aliasRowSet.add(id);
+    }
+  }
+  const unaliasedSelected = selectedModels.filter((m) => !aliasRowSet.has(m.id));
+  const handleAddAliasRow = () => {
+    const next = unaliasedSelected[0];
+    if (!next) return;
+    setDraftAliasIds((prev) => (prev.includes(next.id) ? prev : [...prev, next.id]));
+  };
+  const handleRemoveAliasRow = (id: string) => {
+    onModelSlugChange(id, "");
+    setDraftAliasIds((prev) => prev.filter((item) => item !== id));
+  };
+  const handleReassignAliasRow = (oldId: string, nextId: string) => {
+    if (oldId === nextId || !selectedById.has(nextId)) return;
+    const prevValue = selectedById.get(oldId)?.modelSlug ?? "";
+    onModelSlugChange(oldId, "");
+    onModelSlugChange(nextId, prevValue);
+    setDraftAliasIds((prev) => [
+      ...prev.filter((item) => item !== oldId && item !== nextId),
+      nextId,
+    ]);
+  };
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
       <Label className="text-muted-foreground sm:pt-2">
@@ -216,6 +264,12 @@ export function ProviderModelsSection({
                           >
                             {m.selected ? <CheckIcon className="size-3 text-primary" /> : null}
                             <span className="font-mono">{m.id}</span>
+                            {m.modelSlug?.trim() && m.modelSlug.trim() !== m.id ? (
+                              <>
+                                <ChevronRightIcon className="size-3 text-muted-foreground" />
+                                <span className="font-mono text-primary">{m.modelSlug.trim()}</span>
+                              </>
+                            ) : null}
                             {ctx ? (
                               <span className="rounded bg-muted px-1 text-xs font-normal text-muted-foreground tabular-nums">
                                 {ctx}
@@ -347,6 +401,87 @@ export function ProviderModelsSection({
           ) : null}
         </div>
 
+        {selectedCount > 0 ? (
+          <div className="flex flex-col gap-2">
+            {aliasRowIds.length === 0 ? (
+              <div>
+                <Button type="button" variant="outline" size="sm" onClick={handleAddAliasRow}>
+                  <PlusIcon data-icon="inline-start" />
+                  {t("modelGateway:providerEditor.addModelAlias")}
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {t("modelGateway:providerEditor.modelAliasesTitle")}
+                  </span>
+                  {unaliasedSelected.length > 0 ? (
+                    <Button type="button" variant="outline" size="sm" onClick={handleAddAliasRow}>
+                      <PlusIcon data-icon="inline-start" />
+                      {t("modelGateway:providerEditor.addModelAlias")}
+                    </Button>
+                  ) : null}
+                </div>
+                {aliasRowIds.map((modelId) => {
+                  const rowModel = selectedById.get(modelId);
+                  if (!rowModel) return null;
+                  const rowAlias = rowModel.modelSlug ?? "";
+                  const options = [rowModel, ...unaliasedSelected].map((item) => ({
+                    value: item.id,
+                    label: item.id,
+                  }));
+                  return (
+                    <div key={modelId} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                      <div className="min-w-44 flex-1">
+                        <OptionSelect
+                          label={t("modelGateway:providerEditor.modelAliasSourceLabel")}
+                          value={modelId}
+                          options={options}
+                          searchable
+                          onChange={(nextId) => handleReassignAliasRow(modelId, nextId)}
+                        />
+                      </div>
+                      <ChevronRightIcon className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
+                      <Input
+                        className="h-8 min-w-40 flex-1 font-mono text-xs"
+                        aria-label={t("modelGateway:providerEditor.modelAliasInputLabel", {
+                          model: modelId,
+                        })}
+                        aria-invalid={Boolean(invalidAliasById[modelId])}
+                        value={rowAlias}
+                        onChange={(e) => {
+                          setDraftAliasIds((prev) =>
+                            prev.includes(modelId) ? prev : [...prev, modelId],
+                          );
+                          onModelSlugChange(modelId, e.target.value);
+                        }}
+                        placeholder={t("modelGateway:providerEditor.modelAliasPlaceholder")}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("modelGateway:providerEditor.removeModelAlias", {
+                          model: modelId,
+                        })}
+                        onClick={() => handleRemoveAliasRow(modelId)}
+                      >
+                        <XIcon className="size-3.5" />
+                      </Button>
+                    </div>
+                  );
+                })}
+                {hasInvalidAlias ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {t("modelGateway:validation.modelSlug")}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-1.5 pt-1">
           <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-xs">
             <Checkbox
@@ -368,21 +503,13 @@ export function ProviderModelsSection({
               {manualModelError}
             </p>
           ) : null}
-          {!editing ? (
-            autoGroupsEnabled ? (
-              <p className="mt-1 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground">
-                {t("modelGateway:providerEditor.autoGroupsManagedHint")}
-              </p>
-            ) : (
-              <label className="mt-1 inline-flex w-fit cursor-pointer items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs">
-                <Checkbox
-                  checked={autoPublishRoutes}
-                  onCheckedChange={(v) => onAutoPublishRoutesChange(Boolean(v))}
-                />
-                <span>{t("modelGateway:providerEditor.autoPublishRoutesLabel")}</span>
-              </label>
-            )
-          ) : null}
+          <label className="mt-1 inline-flex w-fit cursor-pointer items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs">
+            <Checkbox
+              checked={autoPublishRoutes}
+              onCheckedChange={(v) => onAutoPublishRoutesChange(Boolean(v))}
+            />
+            <span>{t("modelGateway:providerEditor.autoPublishRoutesLabel")}</span>
+          </label>
         </div>
         {children}
       </div>

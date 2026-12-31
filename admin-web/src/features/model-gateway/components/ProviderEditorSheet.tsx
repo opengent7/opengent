@@ -32,7 +32,10 @@ import {
   type UpstreamCloudConfig,
   validGatewayURL,
 } from "~/features/model-gateway/api";
-import { type AutoPublishModelTarget } from "~/features/model-gateway/autoPublishRoutes";
+import {
+  type AutoPublishModelTarget,
+  isExplicitModelAlias,
+} from "~/features/model-gateway/autoPublishRoutes";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
 import {
@@ -306,9 +309,6 @@ function NativeProviderEditor({
   const committedCatalogRef = useRef<Set<string>>(new Set());
 
   const tenantDetailQuery = useQuery(tenantQuery(tenant));
-  const autoGroupsEnabled = Boolean(
-    tenantDetailQuery.data?.security_policy.model_gateway_auto_groups,
-  );
   const subscriptionAllowed = tenantDetailQuery.data
     ? Boolean(
         tenantDetailQuery.data.security_policy.platform_model_gateway_d129
@@ -837,6 +837,9 @@ function NativeProviderEditor({
       if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
         throw new Error(t("modelGateway:providerEditor.priceRateError"));
       }
+      if (models.hasInvalidAlias) {
+        throw new Error(t("modelGateway:validation.modelSlug"));
+      }
 
       if (!initial) {
         const accountsPayload = isSubscriptionProvider ? [] : accounts.buildCreateAccountsPayload();
@@ -847,10 +850,11 @@ function NativeProviderEditor({
             skippedUnroutableCount += 1;
             return [];
           }
+          const slug = m.modelSlug?.trim() || m.id;
           return [
             {
               backend_model: m.id,
-              model_slug: m.modelSlug || m.id,
+              model_slug: slug,
               display_name: m.displayName || undefined,
               protocols,
               context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
@@ -904,11 +908,13 @@ function NativeProviderEditor({
             }),
           });
         }
-        if (!autoGroupsEnabled && models.autoPublishRoutes && modelsPayload.length > 0 && enabled) {
+        if (models.autoPublishRoutes && modelsPayload.length > 0 && enabled) {
           const targets: AutoPublishModelTarget[] = modelsPayload.map((m) => ({
             backendModel: m.backend_model,
             modelSlug: m.model_slug,
-            displayName: m.display_name,
+            displayName: isExplicitModelAlias(m.backend_model, m.model_slug)
+              ? undefined
+              : m.display_name,
             protocol: m.protocols[0]!,
             protocols: m.protocols,
           }));
@@ -1058,6 +1064,32 @@ function NativeProviderEditor({
           });
         },
       });
+      if (models.autoPublishRoutes && enabled) {
+        const targets: AutoPublishModelTarget[] = models.selectedModels.flatMap((m) => {
+          const protocols = routableProtos(m.protocols, sendPerProtocolUrls);
+          if (protocols.length === 0) return [];
+          const slug = m.modelSlug?.trim() || m.id;
+          return [
+            {
+              backendModel: m.id,
+              modelSlug: slug,
+              displayName: isExplicitModelAlias(m.id, slug)
+                ? undefined
+                : m.existingEntry?.display_name || m.displayName,
+              protocol: protocols[0]!,
+              protocols,
+            },
+          ];
+        });
+        if (targets.length > 0) {
+          await runAutoPublishRoutes({
+            tenant,
+            created: updated,
+            targets,
+            t,
+          });
+        }
+      }
       return updated;
     },
     invalidate: [
@@ -1144,7 +1176,7 @@ function NativeProviderEditor({
       notifyEmail: advanced.notifyEmail,
       models: models.selectedModels.map((m) => ({
         id: m.id,
-        modelSlug: m.existingEntry?.model_slug || m.modelSlug,
+        modelSlug: m.modelSlug?.trim() || m.existingEntry?.model_slug,
         displayName: m.displayName,
         contextTokens: m.contextTokens,
         price: m.existingEntry?.price ?? m.price,
@@ -1504,7 +1536,6 @@ function NativeProviderEditor({
                   modelsUrl: modelsUrl.trim(),
                 });
               }}
-              autoGroupsEnabled={autoGroupsEnabled}
             >
               <ProviderAdvancedSection
                 tenant={tenant}

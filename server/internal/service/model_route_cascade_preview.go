@@ -180,7 +180,6 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 		}
 
 		minAutoProviders := domain.DefaultAutoGroupMinProviders
-		loadedAutoMin := false
 
 		for _, g := range groups {
 			draftMembers := membersByGroup[g.ID]
@@ -205,17 +204,6 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 			}
 
 			pruned := pruneRouteGroupDraft(g.Strategy, g.ManualMemberRef, draftCR, draftMembers, matchMember, matchDecision)
-
-			if g.ManagedMode == domain.RouteGroupManagedAuto && !loadedAutoMin {
-				secPolicy, perr := loadSecurityPolicy(ctx, q, tenantID)
-				if perr != nil {
-					return perr
-				}
-				if secPolicy.ModelGatewayAutoGroupMinProviders >= 1 {
-					minAutoProviders = secPolicy.ModelGatewayAutoGroupMinProviders
-				}
-				loadedAutoMin = true
-			}
 
 			enabledCount, distinctProviders := countEnabledMembersAndProviders(pruned.Members)
 			willDisable := false

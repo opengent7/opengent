@@ -36,6 +36,9 @@ function makeModelsController(
     protocolOverrides: {},
     setProtocolOverrides: vi.fn(),
     setSelectedOverrides: vi.fn(),
+    invalidAliasById: {},
+    hasInvalidAlias: false,
+    onModelSlugChange: vi.fn(),
     onToggleModelSelected: vi.fn(),
     onSelectLatestPerFamily: vi.fn(),
     onSelectAllFiltered: vi.fn(),
@@ -64,16 +67,16 @@ function renderSection(
   baseApi: Protocol,
   items: ProviderDraftModel[],
   overrides: Partial<ProviderModelsController> = {},
+  editing = false,
 ) {
   const controller = makeModelsController(items, overrides);
   const view = render(
     <ProviderModelsSection
-      editing={false}
+      editing={editing}
       baseApi={baseApi}
       models={controller}
       fetchModelsPending={false}
       onFetchModelsClick={vi.fn()}
-      autoGroupsEnabled={false}
     />,
   );
   return { ...view, controller };
@@ -149,9 +152,74 @@ describe("ProviderModelsSection progressive family batching", () => {
         models={makeModelsController(items, { modelFilter: "gemini", onToggleModelSelected })}
         fetchModelsPending={false}
         onFetchModelsClick={vi.fn()}
-        autoGroupsEnabled={false}
       />,
     );
     expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
+  });
+
+  it("shows the auto-publish route groups checkbox on both create and edit", async () => {
+    const user = userEvent.setup();
+    const onAutoPublishRoutesChange = vi.fn();
+    renderSection(
+      "chat",
+      [{ id: "qwen4-35b-a3b", protocols: ["chat"], selected: true }],
+      { autoPublishRoutes: true, onAutoPublishRoutesChange },
+      true,
+    );
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: "为所选模型创建或更新同名路由组，并在保存后立即发布",
+    });
+    expect(checkbox).toBeChecked();
+    await user.click(checkbox);
+    expect(onAutoPublishRoutesChange).toHaveBeenCalledWith(false);
+  });
+
+  it("adds, displays, edits, and removes model aliases inline", async () => {
+    const user = userEvent.setup();
+    const onModelSlugChange = vi.fn();
+    const { rerender } = renderSection(
+      "chat",
+      [
+        {
+          id: "deepseek-v4-1-flash-1017",
+          protocols: ["chat"],
+          selected: true,
+        },
+      ],
+      { onModelSlugChange },
+      false,
+    );
+
+    await user.click(screen.getByRole("button", { name: "添加模型别名" }));
+    const aliasInput = screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名");
+    await user.type(aliasInput, "deepseek-flash");
+    expect(onModelSlugChange).toHaveBeenCalled();
+
+    rerender(
+      <ProviderModelsSection
+        editing
+        baseApi="chat"
+        models={makeModelsController(
+          [
+            {
+              id: "deepseek-v4-1-flash-1017",
+              modelSlug: "deepseek-flash",
+              protocols: ["chat"],
+              selected: true,
+            },
+          ],
+          { onModelSlugChange },
+        )}
+        fetchModelsPending={false}
+        onFetchModelsClick={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /deepseek-v4-1-flash-1017.*deepseek-flash/ }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "移除 deepseek-v4-1-flash-1017 的别名" }));
+    expect(onModelSlugChange).toHaveBeenLastCalledWith("deepseek-v4-1-flash-1017", "");
   });
 });

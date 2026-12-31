@@ -9,6 +9,7 @@ import {
   type DetectProtocolsResponse,
   type GatewayPreset,
   type GatewayProvider,
+  MODEL_SLUG_RE,
   type Protocol,
   type UpstreamModel,
 } from "~/features/model-gateway/api";
@@ -113,9 +114,12 @@ function buildBaseModelCatalog(
   const byId = new Map<string, BaseDraftModel>();
   for (const entry of catalog ?? []) {
     const displayName = entry.display_name || undefined;
+    const entrySlug =
+      entry.model_slug && entry.model_slug !== entry.backend_model ? entry.model_slug : undefined;
     byId.set(entry.backend_model, {
       id: entry.backend_model,
       idLower: entry.backend_model.toLowerCase(),
+      modelSlug: entrySlug,
       displayName,
       displayNameLower: displayName ? displayName.toLowerCase() : "",
       contextTokens: entry.context_tokens ?? undefined,
@@ -189,14 +193,16 @@ function applyModelOverrides(
   baseModels: readonly BaseDraftModel[],
   selectedOverrides: Readonly<Record<string, boolean>>,
   protocolOverrides: Readonly<Record<string, Protocol[]>>,
+  slugOverrides: Readonly<Record<string, string>>,
 ): { mergedModels: ProviderDraftModel[]; selectedModels: ProviderDraftModel[] } {
   const mergedModels: ProviderDraftModel[] = [];
   const selectedModels: ProviderDraftModel[] = [];
   for (const b of baseModels) {
     const selected = selectedOverrides[b.id] ?? b.defaultSelected;
+    const rawSlug = slugOverrides[b.id] !== undefined ? slugOverrides[b.id]! : (b.modelSlug ?? "");
     const model: ProviderDraftModel = {
       id: b.id,
-      modelSlug: b.modelSlug,
+      modelSlug: rawSlug !== "" ? rawSlug : undefined,
       displayName: b.displayName,
       contextTokens: b.contextTokens,
       price: b.price,
@@ -269,9 +275,10 @@ function useMergedModels(
   baseModels: readonly BaseDraftModel[],
   selectedOverrides: Readonly<Record<string, boolean>>,
   protocolOverrides: Readonly<Record<string, Protocol[]>>,
+  slugOverrides: Readonly<Record<string, string>>,
 ) {
   "use memo";
-  return applyModelOverrides(baseModels, selectedOverrides, protocolOverrides);
+  return applyModelOverrides(baseModels, selectedOverrides, protocolOverrides, slugOverrides);
 }
 
 function useModelsChanged(
@@ -299,22 +306,42 @@ function modelsDiffer(
   catalog: readonly CatalogEntry[],
   duplicateModels: readonly ManualDraftModel[],
 ): boolean {
-  const base = new Map<string, { selected: boolean; protocols: readonly string[] }>();
+  const base = new Map<
+    string,
+    { selected: boolean; protocols: readonly string[]; modelSlug: string }
+  >();
   for (const entry of catalog) {
-    base.set(entry.backend_model, { selected: entry.enabled, protocols: entry.protocols });
+    base.set(entry.backend_model, {
+      selected: entry.enabled,
+      protocols: entry.protocols,
+      modelSlug: entry.model_slug,
+    });
   }
   for (const m of duplicateModels) {
-    if (!base.has(m.id)) base.set(m.id, { selected: true, protocols: m.protocols });
+    if (!base.has(m.id)) {
+      base.set(m.id, {
+        selected: true,
+        protocols: m.protocols,
+        modelSlug: m.modelSlug?.trim() || m.id,
+      });
+    }
   }
   const seen = new Set<string>();
   for (const m of merged) {
     seen.add(m.id);
     const b = base.get(m.id);
+    const effectiveSlug = m.modelSlug?.trim() || m.id;
     if (!b) {
       if (m.selected) return true;
       continue;
     }
-    if (b.selected !== m.selected || !sameProtocols(b.protocols, m.protocols)) return true;
+    if (
+      b.selected !== m.selected ||
+      !sameProtocols(b.protocols, m.protocols) ||
+      b.modelSlug !== effectiveSlug
+    ) {
+      return true;
+    }
   }
   for (const id of base.keys()) {
     if (!seen.has(id)) return true;
@@ -348,6 +375,7 @@ export function useProviderModels({
   const [manualModels, setManualModels] = useState<ManualDraftModel[]>(() => duplicateModels ?? []);
   const [selectedOverrides, setSelectedOverrides] = useState<Record<string, boolean>>({});
   const [protocolOverrides, setProtocolOverrides] = useState<Record<string, Protocol[]>>({});
+  const [slugOverrides, setSlugOverrides] = useState<Record<string, string>>({});
   const [modelTab, setModelTab] = useState<"all" | "selected">("all");
   const [modelFilter, setModelFilter] = useState("");
   const [manualModelInput, setManualModelInput] = useState("");
@@ -356,10 +384,10 @@ export function useProviderModels({
   const [editingCatalogEntry, setEditingCatalogEntry] = useState<CatalogEntry | null>(null);
   const [fetchModels, setFetchModels] = useState(initialFetchModels);
   const [fetchError, setFetchError] = useState<unknown>(null);
-  const [autoPublishRoutes, setAutoPublishRoutes] = useState(!editing && defaultAutoPublishRoutes);
+  const [autoPublishRoutes, setAutoPublishRoutes] = useState(defaultAutoPublishRoutes);
   const [baseline] = useState(() => ({
     fetchModels: initialFetchModels,
-    autoPublishRoutes: !editing && defaultAutoPublishRoutes,
+    autoPublishRoutes: defaultAutoPublishRoutes,
     duplicateModels: duplicateModels ?? [],
   }));
 
@@ -370,6 +398,13 @@ export function useProviderModels({
   ) => {
     if (staleIds.size > 0) {
       setSelectedOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of staleIds) {
+          delete next[id];
+        }
+        return next;
+      });
+      setSlugOverrides((prev) => {
         const next = { ...prev };
         for (const id of staleIds) {
           delete next[id];
@@ -546,7 +581,16 @@ export function useProviderModels({
     baseCatalog.baseModels,
     selectedOverrides,
     protocolOverrides,
+    slugOverrides,
   );
+  const invalidAliasById: Record<string, boolean> = {};
+  for (const m of selectedModels) {
+    const alias = m.modelSlug?.trim() ?? "";
+    if (alias !== "" && !MODEL_SLUG_RE.test(alias)) {
+      invalidAliasById[m.id] = true;
+    }
+  }
+  const hasInvalidAlias = Object.keys(invalidAliasById).length > 0;
   const modelsChanged = useModelsChanged(mergedModels, catalogQuery.data, baseline.duplicateModels);
   const isDirty =
     fetchModels !== baseline.fetchModels ||
@@ -613,6 +657,10 @@ export function useProviderModels({
     protocolOverrides,
     setProtocolOverrides,
     setSelectedOverrides,
+    invalidAliasById,
+    hasInvalidAlias,
+    onModelSlugChange: (id: string, alias: string) =>
+      setSlugOverrides((prev) => ({ ...prev, [id]: alias })),
     onToggleModelSelected: (id: string, nextSelected: boolean) =>
       setSelectedOverrides((prev) => ({ ...prev, [id]: nextSelected })),
     onSelectLatestPerFamily: () => {

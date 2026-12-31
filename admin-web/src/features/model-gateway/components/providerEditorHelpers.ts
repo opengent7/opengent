@@ -255,25 +255,30 @@ export async function syncProviderCatalogModels(opts: {
         existingId: string;
         enabled: boolean;
         protocols?: Protocol[];
+        modelSlug?: string;
       }
     | {
         kind: "create";
         model: ProviderDraftModel;
         desiredProtos: Protocol[];
+        desiredSlug: string;
       };
 
   const ops: SyncOp[] = [];
   for (const m of opts.mergedModels) {
+    const desiredSlug = m.modelSlug?.trim() || m.id;
     if (m.existingEntry) {
       const protosChanged =
         JSON.stringify([...m.protocols].sort()) !==
         JSON.stringify([...m.existingEntry.protocols].sort());
-      if (m.selected !== m.existingEntry.enabled || protosChanged) {
+      const slugChanged = desiredSlug !== m.existingEntry.model_slug;
+      if (m.selected !== m.existingEntry.enabled || protosChanged || slugChanged) {
         ops.push({
           kind: "update",
           existingId: m.existingEntry.id,
           enabled: m.selected,
           ...(protosChanged ? { protocols: m.protocols } : {}),
+          ...(slugChanged ? { modelSlug: desiredSlug } : {}),
         });
       }
     } else if (m.selected && !opts.committedCatalog.has(m.id)) {
@@ -283,6 +288,7 @@ export async function syncProviderCatalogModels(opts: {
         kind: "create",
         model: m,
         desiredProtos,
+        desiredSlug,
       });
     }
   }
@@ -313,19 +319,20 @@ export async function syncProviderCatalogModels(opts: {
           body: {
             enabled: op.enabled,
             ...(op.protocols ? { protocols: op.protocols } : {}),
+            ...(op.modelSlug ? { model_slug: op.modelSlug } : {}),
           },
         });
         return;
       }
 
-      const { model: m, desiredProtos } = op;
+      const { model: m, desiredProtos, desiredSlug } = op;
       try {
         await api.modelGateway.createModelCatalogEntry({
           headers: { "X-OpenGent-Tenant": opts.tenant },
           path: { provider: opts.providerId },
           body: {
             backend_model: m.id,
-            model_slug: m.id,
+            model_slug: desiredSlug,
             display_name: m.displayName || undefined,
             protocols: desiredProtos,
             context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
@@ -350,13 +357,15 @@ export async function syncProviderCatalogModels(opts: {
           const sameProtos =
             JSON.stringify([...existing.protocols].sort()) ===
             JSON.stringify([...desiredProtos].sort());
-          if (!existing.enabled || !sameProtos) {
+          const sameSlug = existing.model_slug === desiredSlug;
+          if (!existing.enabled || !sameProtos || !sameSlug) {
             await api.modelGateway.updateModelCatalogEntry({
               headers: { "X-OpenGent-Tenant": opts.tenant },
               path: { provider: opts.providerId, model: existing.id },
               body: {
                 enabled: true,
                 ...(sameProtos ? {} : { protocols: desiredProtos }),
+                ...(sameSlug ? {} : { model_slug: desiredSlug }),
               },
             });
           }

@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -30,10 +32,16 @@ type AutoGroupReconcileResult struct {
 	TotalAutoGroups int32
 }
 
+type autoGroupCandidateMember struct {
+	member          domain.RouteMember
+	allowedProjects []string
+}
+
 type autoGroupCandidate struct {
 	key             string
 	displayName     string
 	members         []domain.RouteMember
+	memberDetails   []autoGroupCandidateMember
 	providerIDs     []string
 	allowedProjects []string
 	scopeConflict   bool
@@ -94,10 +102,7 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 		return false, nil
 	}
-	minProvs := policy.ModelGatewayAutoGroupMinProviders
-	if minProvs < 1 {
-		minProvs = domain.DefaultAutoGroupMinProviders
-	}
+	minProvs := domain.DefaultAutoGroupMinProviders
 	strategy := policy.ModelGatewayAutoGroupStrategy
 	if strategy == "" || strategy == domain.RouteStrategyManual {
 		strategy = domain.RouteStrategyOrder
@@ -112,20 +117,10 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		return false, err
 	}
 
-	manualSlugs := map[string]bool{}
-	usedNames := map[string]bool{}
-	autoByKey := map[string]sqlc.ModelRouteGroup{}
-	for _, g := range groups {
-		usedNames[strings.ToLower(g.Name)] = true
-		if g.ManagedMode == domain.RouteGroupManagedAuto && g.AutoModelKey != "" {
-			autoByKey[g.AutoModelKey] = g
-		} else {
-			manualSlugs[strings.ToLower(g.ModelSlug)] = true
-		}
-	}
+	idx := indexExistingRouteGroupsForAuto(groups)
 
 	var membersByGroup map[string][]domain.RouteMember
-	if len(autoByKey) > 0 {
+	if len(groups) > 0 {
 		allMemberRows, err := q.ListAllModelRouteMembers(ctx, tenantID)
 		if err != nil {
 			return false, err
@@ -144,21 +139,33 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 
 	for _, k := range keys {
 		cand := candidates[k]
-		if cand.scopeConflict || len(cand.providerIDs) < minProvs || len(cand.members) == 0 {
+		if len(cand.providerIDs) < minProvs || len(cand.members) == 0 {
 			continue
 		}
-		if manualSlugs[strings.ToLower(k)] {
-			res.SkippedManual++
+		existing, hasExisting := idx.autoByKey[k]
+		if mg, hasManual := idx.matchManualGroup(k, hasExisting); hasManual {
+			updatedManual, merr := s.appendMissingMembersToManualGroupTx(ctx, q, tenantID, userID, mg, membersByGroup[mg.ID], cand.memberDetails)
+			if merr != nil {
+				return false, merr
+			}
+			if updatedManual {
+				res.Updated++
+				anyChanged = true
+			} else {
+				res.SkippedManual++
+			}
+			continue
+		}
+		if cand.scopeConflict {
 			continue
 		}
 		members := cand.members
 		if len(members) > domain.MaxRouteMembers {
 			members = members[:domain.MaxRouteMembers]
 		}
-		existing, hasExisting := autoByKey[k]
 		if !hasExisting {
-			name := uniqueAutoGroupName(cand.displayName, k, usedNames)
-			usedNames[strings.ToLower(name)] = true
+			name := uniqueAutoGroupName(cand.displayName, k, idx.usedNames)
+			idx.usedNames[strings.ToLower(name)] = true
 			created, cerr := q.CreateAutoModelRouteGroup(ctx, sqlc.CreateAutoModelRouteGroupParams{
 				ID: ids.New(ids.ModelRouteGroup), TenantID: tenantID, Name: name, ModelSlug: k,
 				Description: "", Strategy: strategy, AffinityMode: domain.RouteAffinitySession,
@@ -175,7 +182,7 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			if _, _, perr := s.publishTx(ctx, q, tenantID, userID, created, created.DraftVersion); perr != nil {
 				return false, perr
 			}
-			autoByKey[k] = created
+			idx.autoByKey[k] = created
 			res.Created++
 			anyChanged = true
 			continue
@@ -225,15 +232,15 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		anyChanged = true
 	}
 
-	autoKeys := make([]string, 0, len(autoByKey))
-	for k := range autoByKey {
+	autoKeys := make([]string, 0, len(idx.autoByKey))
+	for k := range idx.autoByKey {
 		autoKeys = append(autoKeys, k)
 	}
 	slices.Sort(autoKeys)
 	for _, k := range autoKeys {
-		existing := autoByKey[k]
+		existing := idx.autoByKey[k]
 		cand, ok := candidates[k]
-		eligible := ok && !cand.scopeConflict && len(cand.providerIDs) >= minProvs && len(cand.members) > 0 && !manualSlugs[strings.ToLower(k)]
+		eligible := ok && !cand.scopeConflict && len(cand.providerIDs) >= minProvs && len(cand.members) > 0 && !idx.manualSlugs[strings.ToLower(k)]
 		if eligible {
 			res.TotalAutoGroups++
 			continue
@@ -272,6 +279,159 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 	return anyChanged, nil
 }
 
+func (s *ModelRouteGroupService) appendMissingMembersToManualGroupTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, userID string,
+	preloaded sqlc.ModelRouteGroup,
+	preloadedMembers []domain.RouteMember,
+	candMembers []autoGroupCandidateMember,
+) (bool, error) {
+	if _, ok := planManualGroupAppend(preloaded, preloadedMembers, candMembers); !ok {
+		return false, nil
+	}
+	cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, preloaded.ID)
+	if err != nil {
+		return false, err
+	}
+	curRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID})
+	if err != nil {
+		return false, err
+	}
+	curMembers := rowsToRouteMembers(curRows)
+	nextMembers, ok := planManualGroupAppend(cur, curMembers, candMembers)
+	if !ok {
+		return false, nil
+	}
+	reviveDisabled := cur.Status == domain.RouteGroupDisabled && len(curMembers) == 0
+	validateGroup := cur
+	if reviveDisabled {
+		nextStatus, serr := domain.RouteGroupStatusChange(domain.RouteGroupPublished, cur.PublishedRevisionID.Valid)
+		if serr != nil {
+			return false, nil
+		}
+		validateGroup.Status = nextStatus
+	}
+	cr, _ := domain.ParseContentRouting(cur.ContentRouting)
+	origLen := len(curMembers)
+	maxRetries := 0
+	if cur.Strategy != domain.RouteStrategyManual {
+		maxRetries = origLen
+	}
+	publishable := false
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		_, _, verr := validateRouteGroupPublishCandidates(ctx, q, tenantID, validateGroup, nextMembers, cr)
+		if verr == nil {
+			publishable = true
+			break
+		}
+		var problem domain.PublishProblem
+		if attempt < maxRetries && errors.As(verr, &problem) &&
+			problem.Reason == domain.PublishProblemDisabledProvider &&
+			problem.Index >= 0 && problem.Index < origLen && nextMembers[problem.Index].IsEnabled() {
+			disabled := false
+			nextMembers[problem.Index].Enabled = &disabled
+			continue
+		}
+		if isPublishFallbackErr(verr) {
+			return false, nil
+		}
+		return false, verr
+	}
+	if !publishable {
+		return false, nil
+	}
+	if _, _, merr := replaceMembers(ctx, q, tenantID, cur.ID, nextMembers); merr != nil {
+		return false, merr
+	}
+	draftArg := sqlc.UpdateModelRouteGroupDraftParams{
+		TenantID:           tenantID,
+		ID:                 cur.ID,
+		KeepPublishedClean: false,
+	}
+	if reviveDisabled {
+		draftArg.Status = text(validateGroup.Status)
+	}
+	updated, uerr := q.UpdateModelRouteGroupDraft(ctx, draftArg)
+	if uerr != nil {
+		return false, uerr
+	}
+	if _, _, perr := s.publishTx(ctx, q, tenantID, userID, updated, updated.DraftVersion); perr != nil {
+		return false, perr
+	}
+	return true, nil
+}
+
+func planManualGroupAppend(
+	g sqlc.ModelRouteGroup,
+	curMembers []domain.RouteMember,
+	candMembers []autoGroupCandidateMember,
+) ([]domain.RouteMember, bool) {
+	isEmptyDisabled := g.Status == domain.RouteGroupDisabled && len(curMembers) == 0
+	isCleanPublished := g.Status == domain.RouteGroupPublished && g.PublishedDraftVersion.Valid && g.PublishedDraftVersion.Int64 == g.DraftVersion
+	if !isCleanPublished && !isEmptyDisabled {
+		return nil, false
+	}
+	if len(curMembers) >= domain.MaxRouteMembers {
+		return nil, false
+	}
+	type memberIdentity struct {
+		providerID      string
+		backendModel    string
+		backendRouteRef string
+	}
+	existing := make(map[memberIdentity]bool, len(curMembers))
+	var nextPriority int32
+	for _, m := range curMembers {
+		existing[memberIdentity{
+			providerID:      m.ProviderID,
+			backendModel:    m.BackendModel,
+			backendRouteRef: m.BackendRouteRef,
+		}] = true
+		if m.Priority >= nextPriority {
+			if m.Priority < math.MaxInt32 {
+				nextPriority = m.Priority + 1
+			} else {
+				nextPriority = math.MaxInt32
+			}
+		}
+	}
+	var toAppend []domain.RouteMember
+	for _, cm := range candMembers {
+		if len(curMembers)+len(toAppend) >= domain.MaxRouteMembers {
+			break
+		}
+		if !domain.ProjectScopeCovers(cm.allowedProjects, g.AllowedProjectIds) {
+			continue
+		}
+		id := memberIdentity{
+			providerID:      cm.member.ProviderID,
+			backendModel:    cm.member.BackendModel,
+			backendRouteRef: cm.member.BackendRouteRef,
+		}
+		if existing[id] {
+			continue
+		}
+		existing[id] = true
+		en := true
+		added := cm.member
+		added.Priority = nextPriority
+		if nextPriority < math.MaxInt32 {
+			nextPriority++
+		}
+		added.Weight = 1
+		added.Enabled = &en
+		toAppend = append(toAppend, added)
+	}
+	if len(toAppend) == 0 {
+		return nil, false
+	}
+	next := make([]domain.RouteMember, 0, len(curMembers)+len(toAppend))
+	next = append(next, curMembers...)
+	next = append(next, toAppend...)
+	return next, true
+}
+
 func buildAutoGroupCandidates(entries []sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) map[string]*autoGroupCandidate {
 	out := map[string]*autoGroupCandidate{}
 	seenTriple := map[string]bool{}
@@ -293,7 +453,7 @@ func buildAutoGroupCandidates(entries []sqlc.ListEnabledCatalogEntriesForAutoGro
 		cand, ok := out[key]
 		if !ok {
 			disp := strings.TrimSpace(e.DisplayName)
-			if disp == "" {
+			if disp == "" || isExplicitModelAlias(e.BackendModel, e.ModelSlug) {
 				disp = key
 			}
 			allowed := slices.Clone(e.AllowedProjectIds)
@@ -314,7 +474,7 @@ func buildAutoGroupCandidates(entries []sqlc.ListEnabledCatalogEntriesForAutoGro
 		}
 
 		en := true
-		cand.members = append(cand.members, domain.RouteMember{
+		member := domain.RouteMember{
 			ProviderID:      e.ProviderID,
 			BackendModel:    e.BackendModel,
 			BackendRouteRef: e.BackendRouteRef,
@@ -322,6 +482,11 @@ func buildAutoGroupCandidates(entries []sqlc.ListEnabledCatalogEntriesForAutoGro
 			Priority:        int32(len(cand.members)), //nolint:gosec // bounded
 			Weight:          1,
 			Enabled:         &en,
+		}
+		cand.members = append(cand.members, member)
+		cand.memberDetails = append(cand.memberDetails, autoGroupCandidateMember{
+			member:          member,
+			allowedProjects: slices.Clone(e.AllowedProjectIds),
 		})
 		if !slices.Contains(cand.providerIDs, e.ProviderID) {
 			cand.providerIDs = append(cand.providerIDs, e.ProviderID)
@@ -330,7 +495,27 @@ func buildAutoGroupCandidates(entries []sqlc.ListEnabledCatalogEntriesForAutoGro
 	return out
 }
 
+func isExplicitModelAlias(backendModel, modelSlug string) bool {
+	slug := strings.TrimSpace(modelSlug)
+	backend := strings.TrimSpace(backendModel)
+	if slug == "" || backend == "" {
+		return false
+	}
+	if strings.EqualFold(slug, backend) {
+		return false
+	}
+	slugCanon := modelmeta.SameModel(slug)
+	backendCanon := modelmeta.SameModel(backend)
+	return slugCanon != "" && backendCanon != "" && slugCanon != backendCanon
+}
+
 func canonicalAutoGroupKey(backendModel, modelSlug string) string {
+	if isExplicitModelAlias(backendModel, modelSlug) {
+		norm, err := domain.NormalizeModelSlug(strings.ToLower(strings.TrimSpace(modelSlug)))
+		if err == nil {
+			return norm
+		}
+	}
 	key := modelmeta.SameModel(backendModel)
 	if key == "" {
 		key = strings.ToLower(strings.TrimSpace(modelSlug))
@@ -481,6 +666,56 @@ func uniqueAutoGroupName(displayName, slug string, used map[string]bool) string 
 			return next
 		}
 	}
+}
+
+type existingAutoGroupIndex struct {
+	manualSlugs       map[string]bool
+	manualBySlug      map[string]sqlc.ModelRouteGroup
+	manualByCanonical map[string]sqlc.ModelRouteGroup
+	usedNames         map[string]bool
+	autoByKey         map[string]sqlc.ModelRouteGroup
+}
+
+func indexExistingRouteGroupsForAuto(groups []sqlc.ModelRouteGroup) existingAutoGroupIndex {
+	idx := existingAutoGroupIndex{
+		manualSlugs:       make(map[string]bool),
+		manualBySlug:      make(map[string]sqlc.ModelRouteGroup),
+		manualByCanonical: make(map[string]sqlc.ModelRouteGroup),
+		usedNames:         make(map[string]bool, len(groups)),
+		autoByKey:         make(map[string]sqlc.ModelRouteGroup),
+	}
+	for _, g := range groups {
+		idx.usedNames[strings.ToLower(g.Name)] = true
+		if g.ManagedMode == domain.RouteGroupManagedAuto && g.AutoModelKey != "" {
+			idx.autoByKey[g.AutoModelKey] = g
+			continue
+		}
+		lowSlug := strings.ToLower(g.ModelSlug)
+		idx.manualSlugs[lowSlug] = true
+		if _, exists := idx.manualBySlug[lowSlug]; !exists {
+			idx.manualBySlug[lowSlug] = g
+		}
+		if ck := canonicalAutoGroupKey(g.ModelSlug, g.ModelSlug); ck != "" {
+			lowCanon := strings.ToLower(ck)
+			if _, exists := idx.manualByCanonical[lowCanon]; !exists {
+				idx.manualByCanonical[lowCanon] = g
+			}
+		}
+	}
+	return idx
+}
+
+func (idx existingAutoGroupIndex) matchManualGroup(key string, hasExistingAuto bool) (sqlc.ModelRouteGroup, bool) {
+	low := strings.ToLower(key)
+	if g, ok := idx.manualBySlug[low]; ok {
+		return g, true
+	}
+	if !hasExistingAuto {
+		if g, ok := idx.manualByCanonical[low]; ok {
+			return g, true
+		}
+	}
+	return sqlc.ModelRouteGroup{}, false
 }
 
 func sameAutoMembers(a, b []domain.RouteMember) bool {

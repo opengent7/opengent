@@ -119,6 +119,7 @@ describe("AutoGroupsAndDefaultsCard", () => {
     expect(screen.getByRole("combobox", { name: /Claude Code/i })).toHaveTextContent(
       "claude-sonnet-4-5",
     );
+    expect(screen.queryByRole("combobox", { name: /最少供应商数|Min providers/i })).toBeNull();
     expect(listRouteGroups).toHaveBeenCalledTimes(0);
 
     const toggle = screen.getByRole("switch", { name: /启用自动路由组|Enable Auto-Groups/i });
@@ -134,7 +135,7 @@ describe("AutoGroupsAndDefaultsCard", () => {
           body: expect.objectContaining({
             min_sandbox_level: "standard",
             model_gateway_auto_groups: false,
-            model_gateway_auto_group_min_providers: 2,
+            model_gateway_auto_group_min_providers: 1,
             model_gateway_auto_group_strategy: "order",
             model_gateway_default_models: { claude_code: "claude-sonnet-4-5" },
           }),
