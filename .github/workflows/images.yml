@@ -420,7 +420,7 @@ jobs:
             go-mod-${{ runner.os }}-${{ runner.arch }}-
       - name: restore rolling Go build cache
         id: go-images-cache
-        if: steps.resolve.outputs.need_go == 'true'
+        if: steps.resolve.outputs.need_go == 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
@@ -437,7 +437,7 @@ jobs:
           BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
         run: scripts/build-image-binaries.sh --parallel --targets "$BUILD_TARGETS" amd64 arm64
       - name: save rolling Go build cache
-        if: steps.resolve.outputs.need_go == 'true' && steps.go-images-cache.outputs.cache-hit != 'true'
+        if: steps.resolve.outputs.need_go == 'true' && steps.go-images-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
