@@ -276,6 +276,54 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	if !strings.Contains(e2eStepsText, "needs.changes.outputs.cache-week") {
 		t.Error("e2e-m1b rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
 	}
+
+	const forkGuardSub = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
+	for jobName, job := range doc.Jobs {
+		runsOn := fmt.Sprintf("%v", job.RunsOn)
+		if strings.Contains(runsOn, "vars.CI_RUNNER_LINUX") && !strings.Contains(runsOn, forkGuardSub) {
+			t.Errorf("ci.yml job %s uses vars.CI_RUNNER_LINUX* without fork-PR ubuntu-latest fallback", jobName)
+		}
+	}
+	if strings.Contains(fmt.Sprintf("%v", doc.Jobs["factory-check"].RunsOn), "CI_RUNNER_LINUX_LARGE") {
+		t.Error("ci.yml factory-check must stay on CI_RUNNER_LINUX instead of consuming CI_RUNNER_LINUX_LARGE")
+	}
+
+	for _, jobName := range []string{"go-test", "go-race", "e2e-m1b"} {
+		for _, step := range doc.Jobs[jobName].Steps {
+			if strings.HasPrefix(step.Uses, "actions/cache/restore@") || strings.HasPrefix(step.Uses, "actions/cache/save@") {
+				keyStr, _ := step.With["key"].(string)
+				if strings.HasPrefix(keyStr, "go-build-") || strings.Contains(keyStr, "go-build-cache") || strings.Contains(keyStr, "go-e2e-cache") {
+					if !strings.Contains(step.If, "!startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')") {
+						t.Errorf("ci.yml %s step %q must skip Go build tarball cache on Blacksmith runners (native GOCACHEPROG)", jobName, step.Name)
+					}
+				}
+			}
+			if jobName == "e2e-m1b" && strings.Contains(step.Run, "docker system prune") {
+				if !strings.Contains(step.If, "!startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')") {
+					t.Error("ci.yml e2e-m1b must skip docker system prune on Blacksmith runners to preserve sticky Docker image cache")
+				}
+			}
+		}
+	}
+
+	secPath := filepath.Join("..", ".github", "workflows", "security.yml")
+	secRaw, err := os.ReadFile(secPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", secPath, err)
+	}
+	var secDoc workflowDoc
+	if err := yaml.Unmarshal(secRaw, &secDoc); err != nil {
+		t.Fatalf("unmarshal security.yml: %v", err)
+	}
+	for jobName, job := range secDoc.Jobs {
+		runsOn := fmt.Sprintf("%v", job.RunsOn)
+		if strings.Contains(runsOn, "vars.CI_RUNNER_LINUX") && !strings.Contains(runsOn, forkGuardSub) {
+			t.Errorf("security.yml job %s uses vars.CI_RUNNER_LINUX* without fork-PR ubuntu-latest fallback", jobName)
+		}
+	}
+	if strings.Contains(fmt.Sprintf("%v", secDoc.Jobs["codeql"].RunsOn), "CI_RUNNER_LINUX_LARGE") {
+		t.Error("security.yml codeql must stay on CI_RUNNER_LINUX instead of consuming CI_RUNNER_LINUX_LARGE")
+	}
 }
 
 func TestWorkflowValidatorCatchesInvalidContextsAndRefs(t *testing.T) {
