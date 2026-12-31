@@ -440,12 +440,8 @@ func resolveMagpieProviderPlugin(ctx context.Context, q *sqlc.Queries, tenantID 
 	if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
 		return err
 	}
-	if spec.UpstreamConfig.PluginSpec == "" {
-		spec.UpstreamConfig.PluginSpec = pp.Spec
-	}
-	if spec.UpstreamConfig.PluginProviderID == "" {
-		spec.UpstreamConfig.PluginProviderID = pp.ProviderID
-	}
+	spec.UpstreamConfig.PluginSpec = pp.Spec
+	spec.UpstreamConfig.PluginProviderID = pp.ProviderID
 	if spec.UpstreamConfig.PluginNPM == "" {
 		spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
 	}

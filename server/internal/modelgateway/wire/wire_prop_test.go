@@ -600,7 +600,7 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			for i, f := range baseFields {
 				var unq string
 				_ = json.Unmarshal([]byte(f.keyRaw), &unq)
-				if isProto, _ := classifyProtocolTopKey(proto, []byte(unq)); isProto {
+				if isProto, _, _, _ := classifyProtocolTopKey(proto, []byte(foldCanonical(unq))); isProto {
 					protoIndices = append(protoIndices, i)
 				}
 			}

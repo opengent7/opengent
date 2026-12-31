@@ -1575,7 +1575,7 @@ UPDATE operations
 SET status = $1, error_code = $2, error_message = $3,
     waiting_reason = '', waiting_message = '', waiting_since = NULL,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
-WHERE tenant_id = $4 AND id = $5
+WHERE tenant_id = $4 AND id = $5 AND status IN ('pending', 'running')
 RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at, target_id, wake_kind, capacity_waited, phase_attempts, max_dispatched_attempt, ensure_dispatched, worker_version, withdraw_reason, withdraw_message, node_storage_absent_verified, node_data_generation, node_data_owner_op_id, node_data_verified, applied_rollout_id, applied_rollout_seq, migration_id, migration_cancellable, create_fallback_cancellable, creation_attempt_seq, requires_v1_placement_ledger, clean_freeze_fence_seq, clean_start_snapshot_id, clean_start_boot_marker, clean_pre_stop_boot_marker, clean_proof_ineligible
 `
 

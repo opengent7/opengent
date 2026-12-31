@@ -83,6 +83,14 @@ func NewModelGatewayProviderPluginService(
 }
 
 func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tenantID, spec, integrity string) (domain.ProviderPluginAdmission, error) {
+	return requireMagpieProviderPluginsAdmissionD129(ctx, q, tenantID, spec, integrity, true)
+}
+
+func requireMagpieProviderPluginsSpecD129(ctx context.Context, q *sqlc.Queries, tenantID, spec string) (domain.ProviderPluginAdmission, error) {
+	return requireMagpieProviderPluginsAdmissionD129(ctx, q, tenantID, spec, "", false)
+}
+
+func requireMagpieProviderPluginsAdmissionD129(ctx context.Context, q *sqlc.Queries, tenantID, spec, integrity string, requireIntegrity bool) (domain.ProviderPluginAdmission, error) {
 	plat, err := modelGatewaySettings(ctx, q)
 	if err != nil {
 		return domain.ProviderPluginAdmission{}, err
@@ -102,7 +110,12 @@ func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tena
 		}
 		return domain.ProviderPluginAdmission{Allowed: true}, nil
 	}
-	res := domain.EvaluateProviderPluginAdmission(spec, integrity, plat, pol.ModelGatewayD129Switches)
+	var res domain.ProviderPluginAdmission
+	if requireIntegrity {
+		res = domain.EvaluateProviderPluginAdmission(spec, integrity, plat, pol.ModelGatewayD129Switches)
+	} else {
+		res = domain.EvaluateProviderPluginSpecAdmission(spec, plat, pol.ModelGatewayD129Switches)
+	}
 	if res.Allowed {
 		return res, nil
 	}
@@ -357,7 +370,7 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 		evalPlat.AllowProviderPlugins = true
 		evalTen := tenantSwitches
 		evalTen.ModelGatewayProviderPlugins = true
-		it.Allowed = domain.EvaluateProviderPluginAdmission(it.Spec, "", evalPlat, evalTen).Allowed
+		it.Allowed = domain.EvaluateProviderPluginSpecAdmission(it.Spec, evalPlat, evalTen).Allowed
 		if id, ok := installedBySpec[it.Spec]; ok {
 			it.Installed = true
 			it.PluginID = id
@@ -503,10 +516,21 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 		return domain.MagpieProviderPlugin{}, invalidArgument("plugin_options", err)
 	}
 	var tenantID string
+	var expectedDigest string
+	var expectedDigests []string
+	var viaTenantApproval bool
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
 		tenantID = tid
-		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, ""); err != nil {
+		preAdm, err := requireMagpieProviderPluginsSpecD129(ctx, q, tid, spec)
+		if err != nil {
 			return err
+		}
+		if preAdm.ViaTenantApproval {
+			viaTenantApproval = true
+			if preAdm.MatchedApproval != nil {
+				expectedDigest = strings.TrimSpace(preAdm.MatchedApproval.Integrity)
+			}
+			expectedDigests = preAdm.MatchedIntegrities
 		}
 		if _, err := q.GetTenantProviderPluginBySpec(ctx, sqlc.GetTenantProviderPluginBySpecParams{TenantID: tid, Spec: spec}); err == nil {
 			return errs.New(errs.CodeConflict, "this magpie provider plugin is already installed")
@@ -523,9 +547,11 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	}
 
 	gwRes, err := s.runtime.InstallProviderPlugin(ctx, gateway.ProviderPluginInstallRequest{
-		TenantID: tenantID,
-		Spec:     spec,
-		Options:  opts,
+		TenantID:        tenantID,
+		Spec:            spec,
+		ExpectedDigest:  expectedDigest,
+		ExpectedDigests: expectedDigests,
+		Options:         opts,
 	})
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, gatewayCallError(err)
@@ -535,11 +561,17 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 			WithDetails(map[string]any{"reason": "plugin_install_failed"})
 	}
 	desc := gwRes.Result
+	persistedDigest := desc.Package.PackageDigest
+	if viaTenantApproval {
+		if matched, ok := desc.Package.MatchAnyDigest(expectedDigest, expectedDigests); ok {
+			persistedDigest = matched
+		}
+	}
 	now := time.Now().UTC()
 	var out domain.MagpieProviderPlugin
 	err = withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
 		tid := sc.TenantID
-		adm, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, desc.Package.PackageDigest)
+		adm, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, persistedDigest)
 		if err != nil {
 			return err
 		}
@@ -557,7 +589,7 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 			Spec:                spec,
 			PackageName:         desc.Package.PackageName,
 			ResolvedVersion:     desc.Package.ResolvedVersion,
-			PackageDigest:       desc.Package.PackageDigest,
+			PackageDigest:       persistedDigest,
 			ProviderID:          desc.ProviderID,
 			DisplayName:         displayName,
 			Website:             safeHTTPSWebsite(desc.Website),
@@ -578,7 +610,7 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 		out = mapProviderPluginRow(row)
 		auditParams := map[string]any{
 			"spec": spec, "provider_id": desc.ProviderID, "version": desc.Package.ResolvedVersion,
-			"digest": desc.Package.PackageDigest, "models": len(desc.DiscoveredModels),
+			"digest": persistedDigest, "models": len(desc.DiscoveredModels),
 			"via_tenant_approval": adm.ViaTenantApproval,
 		}
 		if adm.LegacyBareSpecWarning {
@@ -650,7 +682,12 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 			lastErr = scrubPluginErrMsg(gwRes.Error, "plugin sync failed")
 		} else {
 			d := gwRes.Result
-			pkgName, version, digest = d.Package.PackageName, d.Package.ResolvedVersion, d.Package.PackageDigest
+			pkgName, version = d.Package.PackageName, d.Package.ResolvedVersion
+			if cur.PackageDigest != "" && d.Package.MatchesDigest(cur.PackageDigest) {
+				digest = cur.PackageDigest
+			} else {
+				digest = d.Package.PackageDigest
+			}
 			provID, website, defNPM, defAPI = d.ProviderID, safeHTTPSWebsite(d.Website), d.DefaultNPM, d.DefaultAPIURL
 			if strings.TrimSpace(d.DisplayName) != "" {
 				dispName = strings.TrimSpace(d.DisplayName)
@@ -870,13 +907,16 @@ type pluginOAuthRouteClaims struct {
 	ExpiresAt         int64  `json:"e"`
 }
 
-func wrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, gatewayInstanceID, rawSessionID string, now time.Time) string {
-	if box == nil || !box.Configured() || gatewayInstanceID == "" || rawSessionID == "" {
-		return rawSessionID
+func wrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, gatewayInstanceID, rawSessionID string, now time.Time) (string, error) {
+	if box == nil || !box.Configured() {
+		return "", errors.New("oauth session signing key unavailable")
+	}
+	if strings.TrimSpace(gatewayInstanceID) == "" || strings.TrimSpace(rawSessionID) == "" {
+		return "", errors.New("oauth session binding metadata missing")
 	}
 	key, err := box.DeriveKey(pluginOAuthRouteHKDFLabel)
 	if err != nil {
-		return rawSessionID
+		return "", err
 	}
 	defer clear(key)
 	raw, err := json.Marshal(pluginOAuthRouteClaims{
@@ -887,19 +927,19 @@ func wrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, gatewayInstance
 		ExpiresAt:         now.UTC().Add(pluginOAuthSessionTokenTTL).Unix(),
 	})
 	if err != nil {
-		return rawSessionID
+		return "", err
 	}
 	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(payloadB64))
 	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
-	return pluginOAuthSessionTokenPrefix + payloadB64 + "." + sigB64
+	return pluginOAuthSessionTokenPrefix + payloadB64 + "." + sigB64, nil
 }
 
 func unwrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, token string, now time.Time) (rawSessionID, expectedGatewayInstanceID string, err error) {
 	token = strings.TrimSpace(token)
 	if !strings.HasPrefix(token, pluginOAuthSessionTokenPrefix) {
-		return token, "", nil
+		return "", "", errors.New("unsigned oauth session token")
 	}
 	if box == nil || !box.Configured() {
 		return "", "", errors.New("oauth session verification key unavailable")
@@ -982,8 +1022,13 @@ func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id s
 			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
 	}
 	res.URL = safeHTTPSWebsite(res.URL)
-	if res.SessionID != "" && res.GatewayInstanceID != "" {
-		res.SessionID = wrapPluginOAuthSession(s.box, tenantID, id, res.GatewayInstanceID, res.SessionID, time.Now().UTC())
+	if res.SessionID != "" {
+		wrapped, werr := wrapPluginOAuthSession(s.box, tenantID, id, res.GatewayInstanceID, res.SessionID, time.Now().UTC())
+		if werr != nil {
+			return magpieplugin.OAuthStartResult{}, errs.New(errs.CodeUnavailable, "oauth session signing is unavailable; retry later").
+				WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
+		}
+		res.SessionID = wrapped
 	}
 	res.GatewayInstanceID = ""
 	return res, nil

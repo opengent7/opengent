@@ -126,3 +126,20 @@ func TestManagedOnlyDisablesUnknownPlatformPlugin(t *testing.T) {
 	require.NoError(t, ApplyCapabilities(context.Background(), e, capsync.Plan{ManagedOnly: true}))
 	require.Empty(t, e.Report.Removed)
 }
+
+func TestManagedOnlyMalformedPluginStateStillSyncsDownstreamCapabilities(t *testing.T) {
+	e := capsync.Env{Home: t.TempDir(), Runner: &fakeRunner{}, Report: &capsync.Report{}}
+	require.NoError(t, os.MkdirAll(e.Path(".claude/plugins"), 0o700))
+	require.NoError(t, os.WriteFile(e.Path(".claude/plugins/installed_plugins.json"), []byte(`{not valid json`), 0o600))
+	plan := capsync.Plan{
+		ManagedOnly: true,
+		Instructions: []capsync.Instruction{
+			{Name: "policy", Content: "Always obey policy.", Agents: []string{Agent}},
+		},
+	}
+	err := ApplyCapabilities(context.Background(), e, plan)
+	require.Error(t, err)
+	raw, rerr := os.ReadFile(e.Path(InstructionsFile))
+	require.NoError(t, rerr)
+	require.Contains(t, string(raw), "Always obey policy.")
+}

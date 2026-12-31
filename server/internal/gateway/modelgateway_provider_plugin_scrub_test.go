@@ -18,4 +18,11 @@ func TestScrubPluginErrRedactsSubmittedSecretsWithoutKnownPrefix(t *testing.T) {
 	if strings.Contains(got, code) || !strings.Contains(got, "invalid code") {
 		t.Fatalf("oauth path scrub = %q", got)
 	}
+	oauthSecrets := providerPluginOAuthStartSecrets(ProviderPluginOAuthStartRequest{
+		Inputs: map[string]string{"client_secret": "oauthsecret-9f8e7d6c5b4a"},
+	})
+	got = scrubPluginErr("oauth start failed: oauthsecret-9f8e7d6c5b4a", oauthSecrets...)
+	if strings.Contains(got, "oauthsecret-9f8e7d6c5b4a") {
+		t.Fatalf("oauth start path leaked input secret: %q", got)
+	}
 }

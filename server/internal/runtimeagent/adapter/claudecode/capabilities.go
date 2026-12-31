@@ -36,16 +36,17 @@ var marketplace = capsync.Marketplace{
 }
 
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
+	var errs []error
 	if p.ManagedOnly {
 		if err := capsync.RemoveUnmanagedSkills(e, SkillsDir, Agent); err != nil {
-			return fmt.Errorf("claude unmanaged skills: %w", err)
+			errs = append(errs, fmt.Errorf("claude unmanaged skills: %w", err))
 		}
 		if err := disableUnmanagedPlugins(e, p.Plugins); err != nil {
-			return fmt.Errorf("claude unmanaged plugins: %w", err)
+			errs = append(errs, fmt.Errorf("claude unmanaged plugins: %w", err))
 		}
 	}
 	if err := capsync.SyncSkills(e, SkillsDir, capsync.For(p.Skills, Agent), p.Skills); err != nil {
-		return fmt.Errorf("claude skills: %w", err)
+		errs = append(errs, fmt.Errorf("claude skills: %w", err))
 	}
 	servers := map[string]any{}
 	origins := map[string]capsync.Origin{}
@@ -63,7 +64,6 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		managed.Only = map[string]string{"mcpServers": Agent + " mcp"}
 		managed.NestedOnly = map[string]map[string]string{"projects": {"mcpServers": Agent + " mcp"}}
 	}
-	var errs []error
 	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", managed); err != nil {
 		errs = append(errs, fmt.Errorf("claude mcp: %w", err))
 	}

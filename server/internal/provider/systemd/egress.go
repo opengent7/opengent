@@ -27,15 +27,97 @@ func clientKey(slot int) netip.Addr {
 	return netip.AddrFrom4([4]byte{127, 77, byte(slot >> 8), byte(slot)}) //nolint:gosec // 槽位小于 65536
 }
 
+const (
+	defaultHostEgressMaxConns               = 512
+	defaultHostEgressMaxConnsPerInstance    = 64
+	defaultHostEgressMaxDNSConns            = 512
+	defaultHostEgressMaxDNSConnsPerInstance = 16
+	defaultHostEgressDNSTCPDeadline         = 10 * time.Second
+)
+
 type HostEgress struct {
 	Tables *egress.Tables
 	Proxy  *egress.Proxy
 	DNS    *egress.DNSServer
 	Logger *slog.Logger
 
+	MaxConns               int
+	MaxConnsPerInstance    int
+	MaxDNSConns            int
+	MaxDNSConnsPerInstance int
+	DNSTCPDeadline         time.Duration
+
+	mu          sync.Mutex
+	entries     map[string]*entrySet
+	logs        *blockLog
+	proxyLimit  *connLimiter
+	dnsTCPLimit *connLimiter
+}
+
+type connLimiter struct {
 	mu      sync.Mutex
-	entries map[string]*entrySet
-	logs    *blockLog
+	max     int
+	perInst int
+	total   int
+	active  map[string]int
+}
+
+func newConnLimiter(maxTotal, perInstance int) *connLimiter {
+	return &connLimiter{
+		max:     maxTotal,
+		perInst: perInstance,
+		active:  map[string]int{},
+	}
+}
+
+func (l *connLimiter) acquire(instanceID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.total >= l.max || l.active[instanceID] >= l.perInst {
+		return false
+	}
+	l.total++
+	l.active[instanceID]++
+	return true
+}
+
+func (l *connLimiter) release(instanceID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.total > 0 {
+		l.total--
+	}
+	if n := l.active[instanceID] - 1; n <= 0 {
+		delete(l.active, instanceID)
+	} else {
+		l.active[instanceID] = n
+	}
+}
+
+func (h *HostEgress) ensureLimitersLocked() (*connLimiter, *connLimiter) {
+	if h.proxyLimit == nil {
+		maxC := h.MaxConns
+		if maxC <= 0 {
+			maxC = defaultHostEgressMaxConns
+		}
+		perI := h.MaxConnsPerInstance
+		if perI <= 0 {
+			perI = defaultHostEgressMaxConnsPerInstance
+		}
+		h.proxyLimit = newConnLimiter(maxC, perI)
+	}
+	if h.dnsTCPLimit == nil {
+		maxC := h.MaxDNSConns
+		if maxC <= 0 {
+			maxC = defaultHostEgressMaxDNSConns
+		}
+		perI := h.MaxDNSConnsPerInstance
+		if perI <= 0 {
+			perI = defaultHostEgressMaxDNSConnsPerInstance
+		}
+		h.dnsTCPLimit = newConnLimiter(maxC, perI)
+	}
+	return h.proxyLimit, h.dnsTCPLimit
 }
 
 type entrySet struct {
@@ -125,20 +207,21 @@ func (h *HostEgress) Start(instanceID, ns string, key netip.Addr) error {
 		}
 		return c, pol, ok
 	}
+	proxyLim, dnsLim := h.ensureLimitersLocked()
 	go h.serveDNSPackets(ctx, udp, key)
-	go h.serveStreams(ctx, dnsTCP, func(conn net.Conn) { h.serveDNSStream(conn, key) })
+	go h.serveStreams(ctx, instanceID, dnsLim, dnsTCP, func(conn net.Conn) { h.serveDNSStream(conn, key) })
 	for _, t := range []struct {
 		l    net.Listener
 		port uint16
 	}{{t80, 80}, {t443, 443}} {
 		port := t.port
-		go h.serveStreams(ctx, t.l, func(conn net.Conn) {
+		go h.serveStreams(ctx, instanceID, proxyLim, t.l, func(conn net.Conn) {
 			if c, pol, ok := lookup(); ok {
 				h.Proxy.TransparentAs(ctx, conn, port, c, pol)
 			}
 		})
 	}
-	go h.serveStreams(ctx, tConnect, func(conn net.Conn) {
+	go h.serveStreams(ctx, instanceID, proxyLim, tConnect, func(conn net.Conn) {
 		if c, pol, ok := lookup(); ok {
 			h.Proxy.ConnectAs(ctx, conn, c, pol)
 			return
@@ -162,13 +245,18 @@ func (h *HostEgress) Stop(instanceID string) {
 	}
 }
 
-func (h *HostEgress) serveStreams(ctx context.Context, l net.Listener, handle func(net.Conn)) {
+func (h *HostEgress) serveStreams(ctx context.Context, instanceID string, lim *connLimiter, l net.Listener, handle func(net.Conn)) {
 	for {
 		conn, err := l.Accept()
 		if err != nil {
 			return
 		}
+		if !lim.acquire(instanceID) {
+			_ = conn.Close()
+			continue
+		}
 		go func() {
+			defer lim.release(instanceID)
 			defer func() { _ = conn.Close() }()
 			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			defer stop()
@@ -193,8 +281,13 @@ func (h *HostEgress) serveDNSPackets(ctx context.Context, pc net.PacketConn, key
 }
 
 func (h *HostEgress) serveDNSStream(conn net.Conn, key netip.Addr) {
+	deadline := h.DNSTCPDeadline
+	if deadline <= 0 {
+		deadline = defaultHostEgressDNSTCPDeadline
+	}
 	r := bufio.NewReader(conn)
 	for {
+		_ = conn.SetDeadline(time.Now().Add(deadline))
 		var size [2]byte
 		if _, err := io.ReadFull(r, size[:]); err != nil {
 			return

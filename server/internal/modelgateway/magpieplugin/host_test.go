@@ -150,6 +150,33 @@ func TestManagerEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(desc.Package.PackageDigest, "sha256:") {
 		t.Fatalf("missing digest: %+v", desc.Package)
 	}
+	if !strings.HasPrefix(desc.Package.IntegritySHA256, "sha256-") ||
+		!strings.HasPrefix(desc.Package.IntegritySHA384, "sha384-") ||
+		!strings.HasPrefix(desc.Package.IntegritySHA512, "sha512-") {
+		t.Fatalf("missing SRI digests: %+v", desc.Package)
+	}
+	for _, accepted := range []string{
+		desc.Package.PackageDigest,
+		desc.Package.IntegritySHA256,
+		desc.Package.IntegritySHA384,
+		desc.Package.IntegritySHA512,
+	} {
+		if _, err := mgr.InstallAndInspect(ctx, Target{TenantID: "ten_sri", Spec: spec, ExpectedDigest: accepted}); err != nil {
+			t.Fatalf("InstallAndInspect with %q failed: %v", accepted, err)
+		}
+		if _, err := mgr.Inspect(ctx, Target{TenantID: "ten_sri", Spec: spec, ExpectedDigest: accepted}, nil); err != nil {
+			t.Fatalf("Inspect with %q failed: %v", accepted, err)
+		}
+	}
+	for _, wrong := range []string{
+		"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+	} {
+		if _, err := mgr.InstallAndInspect(ctx, Target{TenantID: "ten_sri_bad", Spec: spec, ExpectedDigest: wrong}); !errors.Is(err, ErrDigestMismatch) {
+			t.Fatalf("expected ErrDigestMismatch for %q, got %v", wrong, err)
+		}
+	}
 	if len(desc.DiscoveredModels) != 2 {
 		t.Fatalf("expected 2 models, got %d", len(desc.DiscoveredModels))
 	}
@@ -169,7 +196,14 @@ func TestManagerEndToEnd(t *testing.T) {
 		t.Fatalf("expected digest mismatch error")
 	}
 
-	started, err := mgr.StartOAuth(ctx, Target{TenantID: "ten_a", Spec: spec}, 1, nil)
+	if _, derr := mgr.Inspect(ctx, Target{TenantID: "ten_a", Spec: spec}, nil); !errors.Is(derr, ErrDigestMismatch) {
+		t.Fatalf("expected ErrDigestMismatch when ExpectedDigest omitted, got %v", derr)
+	}
+	if _, derr := mgr.Inspect(ctx, Target{TenantID: "ten_a", Spec: spec, PinnedVersion: "9.9.9", ExpectedDigest: desc.Package.PackageDigest}, nil); derr == nil {
+		t.Fatalf("expected version mismatch error on proc reuse")
+	}
+
+	started, err := mgr.StartOAuth(ctx, Target{TenantID: "ten_a", Spec: spec, ExpectedDigest: desc.Package.PackageDigest}, 1, nil)
 	if err != nil || !started.OK || started.DeviceCode != "ABCD-1234" || started.Method != "code" {
 		t.Fatalf("StartOAuth unexpected: %+v, err=%v", started, err)
 	}
@@ -238,13 +272,14 @@ func TestManagerEndToEnd(t *testing.T) {
 		"http://[2002:a9fe:a9fe::1]/latest/meta-data/",
 	} {
 		_, err = mgr.Fetch(ctx, FetchRequest{
-			TenantID:   "ten_a",
-			Spec:       spec,
-			ProviderID: "fixture-vendor",
-			Model:      "fixture-free",
-			URL:        blockedURL,
-			Method:     http.MethodGet,
-			AuthJSON:   finished.Auth,
+			TenantID:       "ten_a",
+			Spec:           spec,
+			ExpectedDigest: desc.Package.PackageDigest,
+			ProviderID:     "fixture-vendor",
+			Model:          "fixture-free",
+			URL:            blockedURL,
+			Method:         http.MethodGet,
+			AuthJSON:       finished.Auth,
 		})
 		if err == nil || !strings.Contains(err.Error(), "blocked") {
 			t.Fatalf("expected SSRF block for %s, got %v", blockedURL, err)
@@ -326,20 +361,22 @@ export async function HoistedPlugin() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	spec := "file:" + pkgDir
-	if _, err := mgr.InstallAndInspect(ctx, Target{TenantID: "ten_node", Spec: spec}); err != nil {
+	nodeDesc, err := mgr.InstallAndInspect(ctx, Target{TenantID: "ten_node", Spec: spec})
+	if err != nil {
 		t.Fatalf("node InstallAndInspect: %v", err)
 	}
 	res, err := mgr.Fetch(ctx, FetchRequest{
-		TenantID:   "ten_node",
-		Spec:       spec,
-		ProviderID: "hoisted",
-		Model:      "m1",
-		NPM:        "@ai-sdk/openai-compatible",
-		URL:        "https://magpie-plugin.opengent.invalid/v1/chat/completions",
-		Method:     http.MethodPost,
-		Headers:    map[string]string{"Content-Type": "application/json"},
-		Body:       []byte(`{"model":"m1"}`),
-		AuthJSON:   json.RawMessage(`{"type":"api","key":"k"}`),
+		TenantID:       "ten_node",
+		Spec:           spec,
+		ExpectedDigest: nodeDesc.Package.PackageDigest,
+		ProviderID:     "hoisted",
+		Model:          "m1",
+		NPM:            "@ai-sdk/openai-compatible",
+		URL:            "https://magpie-plugin.opengent.invalid/v1/chat/completions",
+		Method:         http.MethodPost,
+		Headers:        map[string]string{"Content-Type": "application/json"},
+		Body:           []byte(`{"model":"m1"}`),
+		AuthJSON:       json.RawMessage(`{"type":"api","key":"k"}`),
 	})
 	if err != nil {
 		t.Fatalf("node Fetch via Unix socket proxy: %v", err)

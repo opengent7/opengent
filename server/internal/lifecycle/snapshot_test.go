@@ -38,6 +38,31 @@ func TestSegmentPlanCoversTheDisk(t *testing.T) {
 	}
 }
 
+func TestIsValidSnapshotPackName(t *testing.T) {
+	cases := []struct {
+		name   string
+		snapID string
+		want   bool
+	}{
+		{"snp_1-pack0.bin", "snp_1", true},
+		{"snp_1-0001_ab-cd", "snp_1", true},
+		{"snp_1-", "snp_1", false},
+		{"snp_1-../escape", "snp_1", false},
+		{"snp_1-a/b", "snp_1", false},
+		{`snp_1-a\b`, "snp_1", false},
+		{"snp_1-pack..bin", "snp_1", false},
+		{"snp_2-pack0", "snp_1", false},
+		{"snp_1-pack 0", "snp_1", false},
+		{"snp_1-" + strings.Repeat("a", 123), "snp_1", false},
+		{"snp_1-pack0", "", false},
+	}
+	for _, tc := range cases {
+		if got := isValidSnapshotPackName(tc.name, tc.snapID); got != tc.want {
+			t.Fatalf("isValidSnapshotPackName(%q, %q) = %v, want %v", tc.name, tc.snapID, got, tc.want)
+		}
+	}
+}
+
 func TestSnapshotResumeState(t *testing.T) {
 	for _, tc := range []struct {
 		resume, desired string

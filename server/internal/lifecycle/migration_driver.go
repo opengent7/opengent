@@ -365,6 +365,12 @@ func (t *TunnelMigrationNodeControl) ReleaseNodeSourceVolumeSeal(
 		if cur.FinishedAt.Valid {
 			return nil
 		}
+		if cur.Role != "SOURCE_CUTOVER_SEAL_VERIFY" {
+			return errors.New("migration lease role does not match SOURCE_CUTOVER_SEAL_VERIFY")
+		}
+		if cur.NodeID != nodeID {
+			return errors.New("migration lease node_id mismatch")
+		}
 		if cur.State == "quarantined_post_cutover_modified" {
 			return errors.New("cannot release quarantined source seal lease")
 		}
@@ -374,8 +380,9 @@ func (t *TunnelMigrationNodeControl) ReleaseNodeSourceVolumeSeal(
 		tag, err := tx.Exec(ctx, `
 			UPDATE node_migration_leases
 			SET state = 'stopping_reconcile', stop_attempt_id = $3, last_error = '', updated_at = now()
-			WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL AND state <> 'quarantined_post_cutover_modified'`,
-			mig.TenantID, cur.ID, opID)
+			WHERE tenant_id = $1 AND id = $2 AND node_id = $4 AND role = 'SOURCE_CUTOVER_SEAL_VERIFY'
+			  AND finished_at IS NULL AND state <> 'quarantined_post_cutover_modified'`,
+			mig.TenantID, cur.ID, opID, nodeID)
 		if err != nil {
 			return err
 		}

@@ -54,11 +54,12 @@ type Options struct {
 }
 
 type Target struct {
-	TenantID       string
-	Spec           string
-	PinnedVersion  string
-	ExpectedDigest string
-	Options        map[string]bool
+	TenantID        string
+	Spec            string
+	PinnedVersion   string
+	ExpectedDigest  string
+	ExpectedDigests []string
+	Options         map[string]bool
 }
 
 type InspectResult struct {
@@ -356,9 +357,28 @@ func (m *Manager) ensureScriptAndProxy() (string, *egressProxy, error) {
 	return fn, m.proxy, nil
 }
 
-func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, InstalledPackage, InspectResult, error) {
+func procMatchesTarget(p *pluginProc, tgt Target) bool {
+	if p == nil || !p.alive() {
+		return false
+	}
+	if hasAnyExpectedDigest(tgt.ExpectedDigest, tgt.ExpectedDigests) {
+		if _, ok := p.pkg.MatchAnyDigest(tgt.ExpectedDigest, tgt.ExpectedDigests); !ok {
+			return false
+		}
+	}
+	wantVersion := strings.TrimSpace(tgt.PinnedVersion)
+	if wantVersion != "" && p.pkg.ResolvedVersion != wantVersion {
+		return false
+	}
+	return true
+}
+
+func (m *Manager) ensureProc(ctx context.Context, tgt Target, requireDigest bool) (*pluginProc, InstalledPackage, InspectResult, error) {
 	if strings.TrimSpace(tgt.TenantID) == "" {
 		return nil, InstalledPackage{}, InspectResult{}, errors.New("tenant_id is required for magpie provider plugin")
+	}
+	if requireDigest && !hasAnyExpectedDigest(tgt.ExpectedDigest, tgt.ExpectedDigests) {
+		return nil, InstalledPackage{}, InspectResult{}, fmt.Errorf("%w: expected_digest is required", ErrDigestMismatch)
 	}
 	key := procKey(tgt.TenantID, tgt.Spec)
 
@@ -370,11 +390,9 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 	existing := m.procs[key]
 	m.mu.Unlock()
 
-	if existing != nil && existing.alive() {
-		if tgt.ExpectedDigest == "" || existing.pkg.PackageDigest == tgt.ExpectedDigest {
-			existing.touch()
-			return existing, existing.pkg, existing.getLastInspect(), nil
-		}
+	if procMatchesTarget(existing, tgt) {
+		existing.touch()
+		return existing, existing.pkg, existing.getLastInspect(), nil
 	}
 
 	type started struct {
@@ -382,14 +400,14 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 		pkg  InstalledPackage
 		desc InspectResult
 	}
-	sfKey := key + "\x00" + strings.TrimSpace(tgt.PinnedVersion) + "\x00" + strings.TrimSpace(tgt.ExpectedDigest)
+	sfKey := key + "\x00" + strings.TrimSpace(tgt.PinnedVersion) + "\x00" + strings.TrimSpace(tgt.ExpectedDigest) + "\x00" + strings.Join(tgt.ExpectedDigests, ",")
 	v, err, _ := m.startSF.Do(sfKey, func() (any, error) {
 		m.mu.Lock()
 		if m.closed {
 			m.mu.Unlock()
 			return nil, errors.New("magpie plugin manager closed")
 		}
-		if cur := m.procs[key]; cur != nil && cur.alive() && (tgt.ExpectedDigest == "" || cur.pkg.PackageDigest == tgt.ExpectedDigest) {
+		if cur := m.procs[key]; procMatchesTarget(cur, tgt) {
 			m.mu.Unlock()
 			return started{proc: cur, pkg: cur.pkg, desc: cur.getLastInspect()}, nil
 		}
@@ -407,9 +425,10 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 			return nil, err
 		}
 		pkg, err := InstallPinnedForTenantWithOptions(startCtx, storageDir, tgt.TenantID, tgt.Spec, tgt.PinnedVersion, tgt.ExpectedDigest, rt, m.opt.AllowLocal, InstallOptions{
-			SandboxMode: m.opt.SandboxMode,
-			Production:  m.opt.Production,
-			Logger:      m.logger,
+			SandboxMode:     m.opt.SandboxMode,
+			Production:      m.opt.Production,
+			Logger:          m.logger,
+			ExpectedDigests: tgt.ExpectedDigests,
 		})
 		if err != nil {
 			return nil, err
@@ -492,12 +511,12 @@ func (m *Manager) InstallAndInspect(ctx context.Context, tgt Target) (InspectRes
 		oldProc.stop()
 	}
 
-	_, _, res, err := m.ensureProc(ctx, tgt)
+	_, _, res, err := m.ensureProc(ctx, tgt, false)
 	return res, err
 }
 
 func (m *Manager) Inspect(ctx context.Context, tgt Target, authJSON json.RawMessage) (InspectResult, error) {
-	proc, pkg, _, err := m.ensureProc(ctx, tgt)
+	proc, pkg, _, err := m.ensureProc(ctx, tgt, true)
 	if err != nil {
 		return InspectResult{}, err
 	}
@@ -524,7 +543,7 @@ func (m *Manager) pruneExpiredOAuthRefsLocked(now time.Time) {
 }
 
 func (m *Manager) StartOAuth(ctx context.Context, tgt Target, methodIndex int, inputs map[string]string) (OAuthStartResult, error) {
-	proc, _, _, err := m.ensureProc(ctx, tgt)
+	proc, _, _, err := m.ensureProc(ctx, tgt, true)
 	if err != nil {
 		return OAuthStartResult{}, err
 	}
@@ -588,7 +607,7 @@ func (m *Manager) FinishOAuth(ctx context.Context, tenantID, spec, sessionID, co
 }
 
 func (m *Manager) APIKeyAuth(ctx context.Context, tgt Target, methodIndex int, inputs map[string]string, key string) (AuthCallbackResult, error) {
-	proc, _, _, err := m.ensureProc(ctx, tgt)
+	proc, _, _, err := m.ensureProc(ctx, tgt, true)
 	if err != nil {
 		return AuthCallbackResult{}, err
 	}
@@ -605,7 +624,7 @@ func (m *Manager) APIKeyAuth(ctx context.Context, tgt Target, methodIndex int, i
 }
 
 func (m *Manager) Check(ctx context.Context, tgt Target, accountKey string, authJSON json.RawMessage) (CheckResult, error) {
-	proc, _, _, err := m.ensureProc(ctx, tgt)
+	proc, _, _, err := m.ensureProc(ctx, tgt, true)
 	if err != nil {
 		return CheckResult{}, err
 	}
@@ -630,7 +649,7 @@ func (m *Manager) Fetch(ctx context.Context, req FetchRequest) (*http.Response, 
 		PinnedVersion:  req.PinnedVersion,
 		ExpectedDigest: req.ExpectedDigest,
 		Options:        req.Options,
-	})
+	}, true)
 	if err != nil {
 		return nil, err
 	}

@@ -107,6 +107,16 @@ func TestValidateTenantProviderUpdate(t *testing.T) {
 	if err := ValidateTenantProviderChange(antigravity, "", false, true, "", "", false); err == nil {
 		t.Fatal("expected error enabling antigravity before gemini gateway/D-129 support")
 	}
+
+	qwenACP, _ := LookupProviderDefinition(ProviderDriverACPRegistry)
+	for _, key := range []string{"qwen-code", " qwen-code", "qwen-code ", "\tqwen-code\n"} {
+		if err := ValidateTenantProviderChange(qwenACP, key, false, true, GatewayProtocolAnthropic, "", false); err == nil {
+			t.Fatalf("expected untrimmed/trimmed %q to reject anthropic protocol", key)
+		}
+		if err := ValidateTenantProviderChange(qwenACP, key, false, true, GatewayProtocolChat, "", false); err != nil {
+			t.Fatalf("expected %q to allow chat protocol: %v", key, err)
+		}
+	}
 }
 
 func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {

@@ -41,12 +41,23 @@ func TestScrubEvalPayloadSecretsAndFixtureScanner(t *testing.T) {
 		"Bearer very_secret_token_value_12345",
 		"ogk_virtualkeysecret123456",
 		"og_gw=secretcookievalue",
+		"ogt_personaltoken1234567890",
+		"ogsa_serviceaccount12345678",
+		"ogr_refreshtoken1234567890",
+		"ogi_invitetoken1234567890",
+		"ogn_nativetoken1234567890",
+		"ogvk.keyid1.secretpayload1234567890",
+		"github_pat_11ABCDEFG01234567890_abcdef0123456789",
+		"glpat-0123456789abcdef0123",
+		"xoxb-123456789012-abcdef",
+		"AIzaSyA0123456789abcdefghijklmnopqrstuv",
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEifQ.signaturepayload123456",
 	}
 	joined := "payload " + strings.Join(markers, " | ") + " end"
 
 	findings := ScanSecretsForFixture([]RecordedFixtureTurn{{Index: 0, RequestBody: joined, ResponseBody: "ok"}})
-	if len(findings) < len(markers) {
-		t.Fatalf("expected at least %d secret findings, got %d (%+v)", len(markers), len(findings), findings)
+	if len(findings) < 14 {
+		t.Fatalf("expected at least 14 distinct secret rule findings, got %d (%+v)", len(findings), findings)
 	}
 	for _, f := range findings {
 		for _, m := range markers {

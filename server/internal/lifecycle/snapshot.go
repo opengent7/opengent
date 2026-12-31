@@ -1035,7 +1035,7 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	if len(st.NewPacks) > 0 {
 		seenNew := make(map[string]struct{}, len(st.NewPacks))
 		for _, p := range st.NewPacks {
-			if !strings.HasPrefix(p.Name, snap.ID+"-") || p.Size < 0 {
+			if !isValidSnapshotPackName(p.Name, snap.ID) || p.Size < 0 {
 				return fmt.Errorf("%w: unexpected new pack %q", errSnapshotResult, p.Name)
 			}
 			if _, dup := sizes[p.Name]; dup {
@@ -1230,4 +1230,24 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 		req.PackURLs[p.ID] = urls[i+1]
 	}
 	return c.dispatchRestore(ctx, op, inst, req)
+}
+
+func isValidSnapshotPackName(name, snapID string) bool {
+	if snapID == "" || !strings.HasPrefix(name, snapID+"-") || len(name) <= len(snapID)+1 || len(name) > 128 {
+		return false
+	}
+	if strings.Contains(name, "..") {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		isAlnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlnum {
+			return false
+		}
+		if !isAlnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }

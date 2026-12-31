@@ -126,6 +126,7 @@ SET cleanup_state = 'deleted_verified',
     finished_at = now(),
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+  AND cleanup_state IN ('pending_delete', 'pending_stop', 'pending_confirm')
 `
 
 type CloseSandboxOrphanCleanupTerminalParams struct {

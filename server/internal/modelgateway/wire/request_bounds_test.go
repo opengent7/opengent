@@ -293,3 +293,53 @@ func TestPooledDecodersSafeAfterErrorsAndConcurrentUse(t *testing.T) {
 		})
 	}
 }
+
+type trickleBody struct {
+	interval time.Duration
+	closed   atomic.Bool
+}
+
+func (b *trickleBody) Read(p []byte) (int, error) {
+	if b.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	time.Sleep(b.interval)
+	if b.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	p[0] = 'a'
+	return 1, nil
+}
+
+func (b *trickleBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
+
+func TestRequestBodyMaxReadDurationCapsSlowTrickleAndUnsupportedDeadline(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", &trickleBody{interval: 15 * time.Millisecond})
+	w := httptest.NewRecorder()
+	_, status, err := ReadRequestBody(w, r, Limits{
+		Body:            1024,
+		ReadTimeout:     50 * time.Millisecond,
+		MaxReadDuration: 80 * time.Millisecond,
+	})
+	if status != http.StatusRequestTimeout || !errors.Is(err, ErrBodyTimeout) {
+		t.Fatalf("expected 408 ErrBodyTimeout on slow trickle with unsupported SetReadDeadline, got status=%d err=%v", status, err)
+	}
+}
+
+func TestRequestBodyUnsupportedDeadlineEnforcesIdleTimeout(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	r := httptest.NewRequest(http.MethodPost, "/", pr)
+	w := httptest.NewRecorder()
+	_, status, err := ReadRequestBody(w, r, Limits{
+		Body:            1024,
+		ReadTimeout:     40 * time.Millisecond,
+		MaxReadDuration: 200 * time.Millisecond,
+	})
+	if status != http.StatusRequestTimeout || !errors.Is(err, ErrBodyTimeout) {
+		t.Fatalf("expected 408 ErrBodyTimeout on stalled reader without SetReadDeadline, got status=%d err=%v", status, err)
+	}
+}

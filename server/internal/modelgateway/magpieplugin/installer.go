@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -40,9 +42,10 @@ func lockInstallSlot(pkgDir string) func() {
 }
 
 type InstallOptions struct {
-	SandboxMode string
-	Production  bool
-	Logger      *slog.Logger
+	SandboxMode     string
+	Production      bool
+	Logger          *slog.Logger
+	ExpectedDigests []string
 }
 
 type RuntimeKind string
@@ -94,6 +97,48 @@ type InstalledPackage struct {
 	PackageName     string
 	ResolvedVersion string
 	PackageDigest   string
+	IntegritySHA256 string
+	IntegritySHA384 string
+	IntegritySHA512 string
+}
+
+func (p InstalledPackage) MatchesDigest(expected string) bool {
+	want := strings.TrimSpace(expected)
+	if want == "" {
+		return false
+	}
+	for _, cand := range []string{p.PackageDigest, p.IntegritySHA256, p.IntegritySHA384, p.IntegritySHA512} {
+		if cand != "" && domain.EqualPluginIntegrityDigest(want, cand) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p InstalledPackage) MatchAnyDigest(expected string, expectedList []string) (string, bool) {
+	if e := strings.TrimSpace(expected); e != "" {
+		if p.MatchesDigest(e) {
+			return e, true
+		}
+	}
+	for _, raw := range expectedList {
+		if e := strings.TrimSpace(raw); e != "" && p.MatchesDigest(e) {
+			return e, true
+		}
+	}
+	return "", false
+}
+
+func hasAnyExpectedDigest(expected string, expectedList []string) bool {
+	if strings.TrimSpace(expected) != "" {
+		return true
+	}
+	for _, raw := range expectedList {
+		if strings.TrimSpace(raw) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 const installTimeout = 90 * time.Second
@@ -202,14 +247,20 @@ func InstallPinnedForTenant(ctx context.Context, storageDir, tenantID, spec, pin
 }
 
 func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool, opts InstallOptions) (InstalledPackage, error) {
+	hasDigestExpectation := hasAnyExpectedDigest(expectedDigest, opts.ExpectedDigests)
 	if allowLocal && strings.HasPrefix(spec, "file:") {
 		dir := strings.TrimPrefix(spec, "file:")
 		pkg, err := inspectInstalledDir(spec, dir)
 		if err != nil {
 			return InstalledPackage{}, err
 		}
-		if expectedDigest != "" && pkg.PackageDigest != expectedDigest {
-			return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, pkg.PackageDigest)
+		if hasDigestExpectation {
+			if _, ok := pkg.MatchAnyDigest(expectedDigest, opts.ExpectedDigests); !ok {
+				return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, pkg.PackageDigest)
+			}
+		}
+		if pv := strings.TrimSpace(pinnedVersion); pv != "" && pkg.ResolvedVersion != pv {
+			return InstalledPackage{}, fmt.Errorf("%w: expected version %s, got %s", ErrInstallFailed, pv, pkg.ResolvedVersion)
 		}
 		return pkg, nil
 	}
@@ -229,11 +280,14 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 	unlock := lockInstallSlot(pkgDir)
 	defer unlock()
 
-	if !floating || expectedDigest != "" {
+	if !floating || hasDigestExpectation {
 		if targetDir, lerr := locateInstalledModule(pkgDir, validSpec); lerr == nil {
 			if existing, ierr := inspectInstalledDir(validSpec, targetDir); ierr == nil {
-				if expectedDigest != "" {
-					if existing.PackageDigest == expectedDigest {
+				if hasDigestExpectation {
+					if _, ok := existing.MatchAnyDigest(expectedDigest, opts.ExpectedDigests); ok {
+						if pv := strings.TrimSpace(pinnedVersion); pv != "" && existing.ResolvedVersion != pv {
+							return InstalledPackage{}, fmt.Errorf("%w: expected version %s, got %s", ErrInstallFailed, pv, existing.ResolvedVersion)
+						}
 						return existing, nil
 					}
 					return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, existing.PackageDigest)
@@ -316,8 +370,13 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 	if err != nil {
 		return InstalledPackage{}, err
 	}
-	if expectedDigest != "" && pkg.PackageDigest != expectedDigest {
-		return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, pkg.PackageDigest)
+	if hasDigestExpectation {
+		if _, ok := pkg.MatchAnyDigest(expectedDigest, opts.ExpectedDigests); !ok {
+			return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, pkg.PackageDigest)
+		}
+	}
+	if pv := strings.TrimSpace(pinnedVersion); pv != "" && pkg.ResolvedVersion != pv {
+		return InstalledPackage{}, fmt.Errorf("%w: expected version %s, got %s", ErrInstallFailed, pv, pkg.ResolvedVersion)
 	}
 	return pkg, nil
 }
@@ -412,7 +471,14 @@ const (
 	maxDigestBytes = 128 << 20
 )
 
-func computeDirTreeDigest(root string) (string, error) {
+type dirTreeDigests struct {
+	sha256Hex string
+	sri256    string
+	sri384    string
+	sri512    string
+}
+
+func computeDirTreeDigests(root string) (dirTreeDigests, error) {
 	var rels []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -435,27 +501,30 @@ func computeDirTreeDigest(root string) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return dirTreeDigests{}, err
 	}
 	sort.Strings(rels)
 
-	h := sha256.New()
+	h256 := sha256.New()
+	h384 := sha512.New384()
+	h512 := sha512.New()
+	mw := io.MultiWriter(h256, h384, h512)
 	var totalBytes int64
 	for _, rel := range rels {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		info, lerr := os.Lstat(full)
 		if lerr != nil {
-			return "", lerr
+			return dirTreeDigests{}, lerr
 		}
-		_, _ = h.Write([]byte(rel))
-		_, _ = h.Write([]byte{0})
+		_, _ = mw.Write([]byte(rel))
+		_, _ = mw.Write([]byte{0})
 		if info.Mode()&os.ModeSymlink != 0 {
 			link, rerr := os.Readlink(full)
 			if rerr != nil {
-				return "", rerr
+				return dirTreeDigests{}, rerr
 			}
-			_, _ = h.Write([]byte("symlink:" + link))
-			_, _ = h.Write([]byte{0})
+			_, _ = mw.Write([]byte("symlink:" + link))
+			_, _ = mw.Write([]byte{0})
 			continue
 		}
 		if !info.Mode().IsRegular() {
@@ -464,20 +533,28 @@ func computeDirTreeDigest(root string) (string, error) {
 		//nolint:gosec // G304: 受控已安装插件目录内常规文件
 		f, oerr := os.Open(full)
 		if oerr != nil {
-			return "", oerr
+			return dirTreeDigests{}, oerr
 		}
-		n, cerr := io.Copy(h, io.LimitReader(f, maxDigestBytes-totalBytes+1))
+		n, cerr := io.Copy(mw, io.LimitReader(f, maxDigestBytes-totalBytes+1))
 		_ = f.Close()
 		if cerr != nil {
-			return "", cerr
+			return dirTreeDigests{}, cerr
 		}
 		totalBytes += n
 		if totalBytes > maxDigestBytes {
-			return "", fmt.Errorf("%w: plugin package exceeds size limit", ErrInstallFailed)
+			return dirTreeDigests{}, fmt.Errorf("%w: plugin package exceeds size limit", ErrInstallFailed)
 		}
-		_, _ = h.Write([]byte{0})
+		_, _ = mw.Write([]byte{0})
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+	sum256 := h256.Sum(nil)
+	sum384 := h384.Sum(nil)
+	sum512 := h512.Sum(nil)
+	return dirTreeDigests{
+		sha256Hex: "sha256:" + hex.EncodeToString(sum256),
+		sri256:    "sha256-" + base64.StdEncoding.EncodeToString(sum256),
+		sri384:    "sha384-" + base64.StdEncoding.EncodeToString(sum384),
+		sri512:    "sha512-" + base64.StdEncoding.EncodeToString(sum512),
+	}, nil
 }
 
 func inspectInstalledDir(spec, targetDir string) (InstalledPackage, error) {
@@ -504,7 +581,7 @@ func inspectInstalledDir(spec, targetDir string) (InstalledPackage, error) {
 	} else if grand := filepath.Dir(parent); filepath.Base(grand) == "node_modules" {
 		digestRoot = grand
 	}
-	digest, err := computeDirTreeDigest(digestRoot)
+	digests, err := computeDirTreeDigests(digestRoot)
 	if err != nil {
 		return InstalledPackage{}, err
 	}
@@ -514,6 +591,9 @@ func inspectInstalledDir(spec, targetDir string) (InstalledPackage, error) {
 		ModulesDir:      digestRoot,
 		PackageName:     pkg.Name,
 		ResolvedVersion: pkg.Version,
-		PackageDigest:   digest,
+		PackageDigest:   digests.sha256Hex,
+		IntegritySHA256: digests.sri256,
+		IntegritySHA384: digests.sri384,
+		IntegritySHA512: digests.sri512,
 	}, nil
 }

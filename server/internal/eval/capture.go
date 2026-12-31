@@ -69,6 +69,13 @@ var evalSecretPatterns = []struct {
 	{"opengent_virtual_key", "[REDACTED:opengent_virtual_key]", regexp.MustCompile(`\bogk_[A-Za-z0-9_-]{12,}\b`)},
 	{"private_key_block", "[REDACTED:private_key_block]", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)},
 	{"synthetic_secret_marker", "[REDACTED:synthetic_secret_marker]", regexp.MustCompile(`\bOPENGENT_SYNTH_SECRET_[A-Za-z0-9_-]+\b`)},
+	{"opengent_opaque_token", "[REDACTED:opengent_opaque_token]", regexp.MustCompile(`\b(?:ogt|ogsa|ogr|ogi|ogn)_[A-Za-z0-9_-]{12,}\b`)},
+	{"opengent_virtual_key_v2", "[REDACTED:opengent_virtual_key_v2]", regexp.MustCompile(`\bogvk\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{12,}\b`)},
+	{"github_pat", "[REDACTED:github_pat]", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`)},
+	{"gitlab_pat", "[REDACTED:gitlab_pat]", regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{16,}\b`)},
+	{"slack_token", "[REDACTED:slack_token]", regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{12,}\b`)},
+	{"google_api_key", "[REDACTED:google_api_key]", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	{"jwt_token", "[REDACTED:jwt_token]", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
 }
 
 const (
@@ -84,6 +91,8 @@ const (
 	evalTrigUnderscore
 	evalTrigUpperK
 	evalTrigB
+	evalTrigDot
+	evalTrigUpperI
 )
 
 var (
@@ -120,6 +129,8 @@ func init() {
 	evalTriggerByte['K'] = evalTrigUpperK
 	evalTriggerByte['b'] = evalTrigB
 	evalTriggerByte['B'] = evalTrigB
+	evalTriggerByte['.'] = evalTrigDot
+	evalTriggerByte['I'] = evalTrigUpperI
 }
 
 func isEvalWordByte(c byte) bool   { return evalCharClass[c]&evalClsWord != 0 }
@@ -128,6 +139,9 @@ func isEvalUpperAlnum(c byte) bool { return evalCharClass[c]&evalClsUpperAlnum !
 func isEvalTokenByte(c byte) bool  { return evalCharClass[c]&evalClsToken != 0 }
 func isEvalSpaceByte(c byte) bool  { return evalCharClass[c]&evalClsSpace != 0 }
 func isEvalGHPousr(c byte) bool    { return c == 'p' || c == 'o' || c == 'u' || c == 's' || c == 'r' }
+
+func isEvalSlackType(c byte) bool { return c == 'b' || c == 'a' || c == 'p' || c == 'r' || c == 's' }
+func isEvalOGOpaque(c byte) bool  { return c == 't' || c == 'r' || c == 'i' || c == 'n' }
 
 func evalEqualFoldASCII(s, lo string) bool {
 	if len(s) != len(lo) {
@@ -145,9 +159,9 @@ func evalEqualFoldASCII(s, lo string) bool {
 	return true
 }
 
-func scanEvalSecretTriggers(s string) uint16 {
+func scanEvalSecretTriggers(s string) uint32 {
 	n := len(s)
-	var mask uint16
+	var mask uint32
 	i := 0
 	for i+8 <= n {
 		if evalTriggerByte[s[i]]|evalTriggerByte[s[i+1]]|evalTriggerByte[s[i+2]]|evalTriggerByte[s[i+3]]|
@@ -170,7 +184,7 @@ func scanEvalSecretTriggers(s string) uint16 {
 	return mask
 }
 
-func checkEvalTriggerAt(s string, i int, t uint8, mask uint16) uint16 {
+func checkEvalTriggerAt(s string, i int, t uint8, mask uint32) uint32 {
 	n := len(s)
 	switch t {
 	case evalTrigDash:
@@ -186,6 +200,15 @@ func checkEvalTriggerAt(s string, i int, t uint8, mask uint16) uint16 {
 			s[i-1] == '-' && s[i-2] == '-' && s[i-3] == '-' && s[i-4] == '-' &&
 			s[i+1:i+7] == "BEGIN " {
 			mask |= 1 << 7
+		}
+		if mask&(1<<12) == 0 && i >= 5 && i+16 < n && s[i-5:i] == "glpat" &&
+			(i == 5 || !isEvalWordByte(s[i-6])) && isEvalTokenByte(s[i+1]) {
+			mask |= 1 << 12
+		}
+		if mask&(1<<13) == 0 && i >= 4 && i+12 < n &&
+			s[i-4] == 'x' && s[i-3] == 'o' && s[i-2] == 'x' && isEvalSlackType(s[i-1]) &&
+			(i == 4 || !isEvalWordByte(s[i-5])) && isEvalTokenByte(s[i+1]) {
+			mask |= 1 << 13
 		}
 	case evalTrigUnderscore:
 		if mask&(1<<1) == 0 && i >= 3 && i+16 < n &&
@@ -211,6 +234,18 @@ func checkEvalTriggerAt(s string, i int, t uint8, mask uint16) uint16 {
 			s[i+1:i+14] == "SYNTH_SECRET_" && isEvalTokenByte(s[i+14]) {
 			mask |= 1 << 8
 		}
+		if mask&(1<<9) == 0 && i+12 < n && isEvalTokenByte(s[i+1]) {
+			if i >= 3 && s[i-3] == 'o' && s[i-2] == 'g' && isEvalOGOpaque(s[i-1]) &&
+				(i == 3 || !isEvalWordByte(s[i-4])) {
+				mask |= 1 << 9
+			} else if i >= 4 && s[i-4:i] == "ogsa" && (i == 4 || !isEvalWordByte(s[i-5])) {
+				mask |= 1 << 9
+			}
+		}
+		if mask&(1<<11) == 0 && i >= 10 && i+20 < n && s[i-10:i] == "github_pat" &&
+			(i == 10 || !isEvalWordByte(s[i-11])) && isEvalWordByte(s[i+1]) {
+			mask |= 1 << 11
+		}
 	case evalTrigUpperK:
 		if mask&(1<<2) == 0 && i >= 1 && i+18 < n &&
 			s[i-1] == 'A' && s[i+1] == 'I' && s[i+2] == 'A' &&
@@ -223,6 +258,21 @@ func checkEvalTriggerAt(s string, i int, t uint8, mask uint16) uint16 {
 			(s[i+4]|0x20) == 'e' && (s[i+5]|0x20) == 'r' && isEvalSpaceByte(s[i+6]) {
 			mask |= 1 << 3
 		}
+	case evalTrigDot:
+		if mask&(1<<10) == 0 && i >= 4 && i+17 < n && s[i-4:i] == "ogvk" &&
+			(i == 4 || !isEvalWordByte(s[i-5])) && isEvalTokenByte(s[i+1]) {
+			mask |= 1 << 10
+		}
+		if mask&(1<<15) == 0 && i >= 13 && i+24 < n &&
+			s[i+1] == 'e' && s[i+2] == 'y' && s[i+3] == 'J' && isEvalTokenByte(s[i+4]) {
+			mask |= 1 << 15
+		}
+	case evalTrigUpperI:
+		if mask&(1<<14) == 0 && i >= 1 && i+37 < n &&
+			s[i-1] == 'A' && s[i+1] == 'z' && s[i+2] == 'a' &&
+			(i == 1 || !isEvalWordByte(s[i-2])) && isEvalTokenByte(s[i+3]) {
+			mask |= 1 << 14
+		}
 	}
 	return mask
 }
@@ -234,7 +284,7 @@ func ScrubEvalPayloadSecrets(raw string) string {
 	}
 	out := raw
 	for mask != 0 {
-		p := bits.TrailingZeros16(mask)
+		p := bits.TrailingZeros32(mask)
 		mask &= mask - 1
 		pat := evalSecretPatterns[p]
 		out = pat.re.ReplaceAllString(out, pat.replacement)

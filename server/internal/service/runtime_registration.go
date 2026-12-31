@@ -108,6 +108,11 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
 		return RegisterRuntimeResult{}, err
 	}
+	if in.AutoVerify != nil {
+		if err := requireHumanSession(ctx); err != nil {
+			return RegisterRuntimeResult{}, err
+		}
+	}
 
 	imageRef := strings.TrimSpace(in.Image)
 	if err := domain.ValidateImageRef(imageRef); err != nil {

@@ -58,88 +58,172 @@ func foldCanonical(s string) string {
 	return b.String()
 }
 
-func classifyProtocolTopKey(proto Protocol, folded []byte) (isProto bool, mode topInspectMode) {
+func classifyProtocolTopKey(proto Protocol, folded []byte) (isProto bool, canonical string, aliasBit uint32, mode topInspectMode) {
 	switch string(folded) {
 	case "model", "stream", "previous_response_id", "conversation", "store",
 		"max_tokens", "max_completion_tokens", "max_output_tokens",
 		"reasoning_effort", "instructions":
-		return true, topInspectNone
-	case "thinking", "output_config", "reasoning", "stream_options":
-		return true, topInspectObject
-	case "tools", "functions":
-		return true, topInspectArrayOrObject
+		return true, "", 0, topInspectNone
+	case "thinking", "output_config", "reasoning", "stream_options", "response_format":
+		return true, "", 0, topInspectObject
+	case "tools", "functions", "tool_choice":
+		return true, "", 0, topInspectArrayOrObject
 	case "system":
 		if proto == Anthropic {
-			return true, topInspectArrayOrObject
+			return true, "", 0, topInspectArrayOrObject
 		}
-		return true, topInspectNone
+		return true, "", 0, topInspectNone
 	case "messages":
 		if proto == Anthropic || proto == Chat {
-			return true, topInspectArrayOrObject
+			return true, "", 0, topInspectArrayOrObject
 		}
-		return true, topInspectNone
+		return true, "", 0, topInspectNone
 	case "input":
 		if proto == Responses {
-			return true, topInspectArrayOrObject
+			return true, "", 0, topInspectArrayOrObject
 		}
-		return true, topInspectNone
+		return true, "", 0, topInspectNone
 	case "contents":
 		if proto == Gemini {
-			return true, topInspectArrayOrObject
+			return true, "", 0, topInspectArrayOrObject
 		}
-		return false, topInspectNone
+		return false, "", 0, topInspectNone
+	case "generationconfig":
+		if proto == Gemini {
+			return true, "generationConfig", 1 << 0, topInspectObject
+		}
+		return false, "", 0, topInspectNone
+	case "generation_config":
+		if proto == Gemini {
+			return true, "", 1 << 0, topInspectObject
+		}
+		return false, "", 0, topInspectNone
+	case "systeminstruction":
+		if proto == Gemini {
+			return true, "systemInstruction", 1 << 1, topInspectArrayOrObject
+		}
+		return false, "", 0, topInspectNone
+	case "system_instruction":
+		if proto == Gemini {
+			return true, "", 1 << 1, topInspectArrayOrObject
+		}
+		return false, "", 0, topInspectNone
+	case "safetysettings":
+		if proto == Gemini {
+			return true, "safetySettings", 1 << 2, topInspectArrayOrObject
+		}
+		return false, "", 0, topInspectNone
+	case "safety_settings":
+		if proto == Gemini {
+			return true, "", 1 << 2, topInspectArrayOrObject
+		}
+		return false, "", 0, topInspectNone
+	case "toolconfig":
+		if proto == Gemini {
+			return true, "toolConfig", 1 << 3, topInspectObject
+		}
+		return false, "", 0, topInspectNone
+	case "tool_config":
+		if proto == Gemini {
+			return true, "", 1 << 3, topInspectObject
+		}
+		return false, "", 0, topInspectNone
 	}
-	return false, topInspectNone
+	return false, "", 0, topInspectNone
 }
 
-func classifyStructuralSubKey(folded []byte) (bit uint32, recurse bool) {
+func classifyStructuralSubKey(folded []byte) (bit uint64, canonical string, recurse bool) {
 	switch string(folded) {
 	case "type":
-		return 1 << 0, false
+		return 1 << 0, "", false
 	case "text":
-		return 1 << 1, false
+		return 1 << 1, "", false
 	case "content":
-		return 1 << 2, true
+		return 1 << 2, "", true
 	case "output":
-		return 1 << 3, true
+		return 1 << 3, "", true
 	case "arguments":
-		return 1 << 4, false
+		return 1 << 4, "", false
 	case "function":
-		return 1 << 5, true
+		return 1 << 5, "", true
 	case "tool_calls":
-		return 1 << 6, true
+		return 1 << 6, "", true
 	case "tools":
-		return 1 << 7, true
+		return 1 << 7, "", true
 	case "budget_tokens":
-		return 1 << 8, false
+		return 1 << 8, "", false
 	case "effort":
-		return 1 << 9, false
+		return 1 << 9, "", false
 	case "image_url":
-		return 1 << 10, false
+		return 1 << 10, "", false
 	case "role":
-		return 1 << 11, false
+		return 1 << 11, "", false
 	case "input":
-		return 1 << 12, false
+		return 1 << 12, "", false
 	case "name":
-		return 1 << 13, false
+		return 1 << 13, "", false
 	case "parameters":
-		return 1 << 14, false
+		return 1 << 14, "", false
 	case "input_schema":
-		return 1 << 15, false
+		return 1 << 15, "", false
 	case "include_usage":
-		return 1 << 16, false
+		return 1 << 16, "", false
 	case "source":
-		return 1 << 17, true
+		return 1 << 17, "", true
 	case "data":
-		return 1 << 18, false
+		return 1 << 18, "", false
+	case "parts":
+		return 1 << 19, "", true
+	case "functiondeclarations":
+		return 1 << 20, "functionDeclarations", true
+	case "function_declarations":
+		return 1 << 20, "", true
+	case "functioncall":
+		return 1 << 21, "functionCall", true
+	case "function_call":
+		return 1 << 21, "", true
+	case "functionresponse":
+		return 1 << 22, "functionResponse", true
+	case "function_response":
+		return 1 << 22, "", true
+	case "inlinedata":
+		return 1 << 23, "inlineData", true
+	case "inline_data":
+		return 1 << 23, "", true
+	case "maxoutputtokens":
+		return 1 << 24, "maxOutputTokens", false
+	case "max_output_tokens":
+		return 1 << 24, "", false
+	case "candidatecount":
+		return 1 << 25, "candidateCount", false
+	case "candidate_count":
+		return 1 << 25, "", false
+	case "mimetype":
+		return 1 << 26, "mimeType", false
+	case "mime_type":
+		return 1 << 26, "", false
+	case "thinkingconfig":
+		return 1 << 27, "thinkingConfig", true
+	case "thinking_config":
+		return 1 << 27, "", true
+	case "thinkingbudget":
+		return 1 << 28, "thinkingBudget", false
+	case "thinking_budget":
+		return 1 << 28, "", false
+	case "functioncallingconfig":
+		return 1 << 29, "functionCallingConfig", true
+	case "function_calling_config":
+		return 1 << 29, "", true
+	case "mode":
+		return 1 << 30, "", false
 	}
-	return 0, false
+	return 0, "", false
 }
 
-func scanStrictKey(body []byte, pos int) (end int, folded []byte, isCanonical bool, ok bool) {
+func scanStrictKey(body []byte, pos int) (end int, rawKey []byte, folded []byte, isLowerCanon bool, ok bool) {
 	keyEnd, hasEsc, hasNonASCII, valid := scanJSONStringMeta(body, pos)
 	if !valid {
-		return 0, nil, false, false
+		return 0, nil, nil, false, false
 	}
 	if !hasEsc && !hasNonASCII {
 		raw := body[pos+1 : keyEnd-1]
@@ -151,19 +235,26 @@ func scanStrictKey(body []byte, pos int) (end int, folded []byte, isCanonical bo
 			}
 		}
 		if !hasUpper {
-			return keyEnd, raw, true, true
+			return keyEnd, raw, raw, true, true
 		}
 		fc := foldCanonical(string(raw))
-		return keyEnd, []byte(fc), false, true
+		return keyEnd, raw, []byte(fc), false, true
 	}
 	var keyStr string
 	if !hasEsc {
 		keyStr = string(body[pos+1 : keyEnd-1])
 	} else if json.Unmarshal(body[pos:keyEnd], &keyStr) != nil {
-		return 0, nil, false, false
+		return 0, nil, nil, false, false
 	}
 	fc := foldCanonical(keyStr)
-	return keyEnd, []byte(fc), keyStr == fc, true
+	return keyEnd, []byte(keyStr), []byte(fc), keyStr == fc, true
+}
+
+func strictKeyMatchesCanonical(rawKey []byte, isLowerCanon bool, canonical string) bool {
+	if canonical == "" {
+		return isLowerCanon
+	}
+	return string(rawKey) == canonical
 }
 
 func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
@@ -187,9 +278,10 @@ func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
 	var seenArr [16][]byte
 	seenN := 0
 	var seenMap map[string]struct{}
+	var seenAliasMask uint32
 
 	for {
-		keyEnd, fcBytes, isCanon, ok := scanStrictKey(body, pos)
+		keyEnd, rawKey, fcBytes, isCanon, ok := scanStrictKey(body, pos)
 		if !ok {
 			return nil
 		}
@@ -216,9 +308,17 @@ func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
 			seenMap[string(fcBytes)] = struct{}{}
 		}
 
-		isProto, mode := classifyProtocolTopKey(proto, fcBytes)
-		if isProto && !isCanon {
-			return ErrAmbiguousRequestJSON
+		isProto, canonical, aliasBit, mode := classifyProtocolTopKey(proto, fcBytes)
+		if isProto {
+			if !strictKeyMatchesCanonical(rawKey, isCanon, canonical) {
+				return ErrAmbiguousRequestJSON
+			}
+			if aliasBit != 0 {
+				if seenAliasMask&aliasBit != 0 {
+					return ErrAmbiguousRequestJSON
+				}
+				seenAliasMask |= aliasBit
+			}
 		}
 
 		pos = skipJSONSpace(body, keyEnd)
@@ -335,19 +435,19 @@ func inspectStrictObject(body []byte, pos int, depth int) (int, error) {
 	if body[pos] == '}' {
 		return pos + 1, nil
 	}
-	var seenMask uint32
+	var seenMask uint64
 	for {
-		keyEnd, fcBytes, isCanon, ok := scanStrictKey(body, pos)
+		keyEnd, rawKey, fcBytes, isCanon, ok := scanStrictKey(body, pos)
 		if !ok {
 			return 0, errMalformedJSON
 		}
-		bit, recurse := classifyStructuralSubKey(fcBytes)
+		bit, canonical, recurse := classifyStructuralSubKey(fcBytes)
 		if bit != 0 {
 			if seenMask&bit != 0 {
 				return 0, ErrAmbiguousRequestJSON
 			}
 			seenMask |= bit
-			if !isCanon {
+			if !strictKeyMatchesCanonical(rawKey, isCanon, canonical) {
 				return 0, ErrAmbiguousRequestJSON
 			}
 		}

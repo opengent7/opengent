@@ -402,7 +402,8 @@ SET cleanup_state = 'deleted_verified',
     oob_absent_reconciled_at = coalesce(sqlc.narg('oob_absent_reconciled_at'), oob_absent_reconciled_at),
     finished_at = now(),
     updated_at = now()
-WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL;
+WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+  AND cleanup_state IN ('pending_delete', 'pending_stop', 'pending_confirm');
 
 -- =============================================================================
 -- Instance target migrations & node migration leases

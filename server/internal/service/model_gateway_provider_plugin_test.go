@@ -19,7 +19,10 @@ func TestPluginOAuthSessionTokenBinding(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 
-	tok := wrapPluginOAuthSession(box, "ten_a", "mpp_1", "mgwinst_abc123", "raw_sess_xyz", now)
+	tok, err := wrapPluginOAuthSession(box, "ten_a", "mpp_1", "mgwinst_abc123", "raw_sess_xyz", now)
+	if err != nil {
+		t.Fatalf("wrapPluginOAuthSession: %v", err)
+	}
 	if !strings.HasPrefix(tok, pluginOAuthSessionTokenPrefix) {
 		t.Fatalf("expected wrapped token prefix, got %q", tok)
 	}
@@ -54,8 +57,13 @@ func TestPluginOAuthSessionTokenBinding(t *testing.T) {
 		t.Fatalf("expected tampered token unwrap to fail")
 	}
 
-	legSess, legGW, err := unwrapPluginOAuthSession(box, "ten_a", "mpp_1", "legacy_sess_1", now)
-	if err != nil || legSess != "legacy_sess_1" || legGW != "" {
-		t.Fatalf("unexpected legacy unwrap: sess=%q gw=%q err=%v", legSess, legGW, err)
+	if _, _, err := unwrapPluginOAuthSession(box, "ten_a", "mpp_1", "legacy_sess_1", now); err == nil {
+		t.Fatalf("expected unsigned legacy token unwrap to fail")
+	}
+	if _, err := wrapPluginOAuthSession(nil, "ten_a", "mpp_1", "mgwinst_abc123", "raw_sess_xyz", now); err == nil {
+		t.Fatalf("expected wrap without secret box to fail")
+	}
+	if _, err := wrapPluginOAuthSession(box, "ten_a", "mpp_1", "", "raw_sess_xyz", now); err == nil {
+		t.Fatalf("expected wrap without gateway instance id to fail")
 	}
 }

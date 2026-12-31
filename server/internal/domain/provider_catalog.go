@@ -361,6 +361,7 @@ func ValidateTenantProviderKey(driver, acpKey string) (ProviderDefinition, error
 }
 
 func ValidateTenantProviderChange(def ProviderDefinition, acpKey string, wasEnabled, enabled bool, routeProtocolOverride, defaultModel string, personalLoginAllowed bool) error {
+	acpKey = strings.TrimSpace(acpKey)
 	if _, err := ValidateTenantProviderKey(def.Driver, acpKey); err != nil {
 		return err
 	}

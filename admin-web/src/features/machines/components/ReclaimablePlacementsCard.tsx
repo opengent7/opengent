@@ -252,6 +252,7 @@ function ResolveReclaimableDialog({
       : "",
   );
   const [confirmText, setConfirmText] = useState("");
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const activeOption = options.find((opt) => opt.value === selectedConclusion) ?? options[0];
   const needsRevision = requiresDispatchRevision(item.resource_kind);
@@ -276,7 +277,7 @@ function ResolveReclaimableDialog({
         path: { target: targetId, resource: item.resource_id },
         headers: {
           ...tenantHeaders(tenant),
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: buildDestroyReclaimableRequest({
           item,
@@ -358,7 +359,10 @@ function ResolveReclaimableDialog({
                   value: opt.value,
                   label: t(`machines:reclaimable.conclusions.${opt.labelKey}`),
                 }))}
-                onChange={setSelectedConclusion}
+                onChange={(next) => {
+                  setSelectedConclusion(next);
+                  setIdempotencyKey(crypto.randomUUID());
+                }}
               />
             </Field>
             {needsRevision ? (
@@ -374,7 +378,10 @@ function ResolveReclaimableDialog({
                   className="font-mono tabular-nums"
                   disabled={destroy.isPending}
                   value={dispatchRevText}
-                  onChange={(e) => setDispatchRevText(e.target.value)}
+                  onChange={(e) => {
+                    setDispatchRevText(e.target.value);
+                    setIdempotencyKey(crypto.randomUUID());
+                  }}
                 />
                 {dispatchRevText !== "" && !revisionValid ? (
                   <FieldError>
@@ -394,7 +401,10 @@ function ResolveReclaimableDialog({
                 placeholder={t("machines:reclaimable.dialog.notePlaceholder")}
                 disabled={destroy.isPending}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  setIdempotencyKey(crypto.randomUUID());
+                }}
               />
             </Field>
             <Field>
