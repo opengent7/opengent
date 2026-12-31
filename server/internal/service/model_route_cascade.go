@@ -332,7 +332,6 @@ func rewriteRouteGroupsTx(
 	}
 
 	var candidateIDs []string
-	anyAuto := false
 	for _, g := range groups {
 		var pubRev *sqlc.ModelRouteRevision
 		if g.Status == domain.RouteGroupPublished && g.PublishedRevisionID.Valid {
@@ -346,9 +345,6 @@ func rewriteRouteGroupsTx(
 		}
 		if affected {
 			candidateIDs = append(candidateIDs, g.ID)
-			if g.ManagedMode == domain.RouteGroupManagedAuto {
-				anyAuto = true
-			}
 		}
 	}
 	if len(candidateIDs) == 0 {
@@ -357,15 +353,6 @@ func rewriteRouteGroupsTx(
 	slices.SortFunc(candidateIDs, cmp.Compare)
 
 	minAutoProviders := domain.DefaultAutoGroupMinProviders
-	if anyAuto {
-		policy, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return nil, err
-		}
-		if policy.ModelGatewayAutoGroupMinProviders >= 1 {
-			minAutoProviders = policy.ModelGatewayAutoGroupMinProviders
-		}
-	}
 
 	updatedGroups := make([]DetachedRouteGroup, 0, len(candidateIDs))
 	for _, gid := range candidateIDs {

@@ -168,4 +168,43 @@ describe("syncProviderCatalogModels", () => {
     ).rejects.toEqual({ code: "CONFLICT" });
     expect(invalidateModels).toHaveBeenCalledTimes(1);
   });
+
+  it("updates model_slug when an existing catalog entry alias changes", async () => {
+    const updateSpy = vi
+      .spyOn(api.modelGateway, "updateModelCatalogEntry")
+      .mockResolvedValue(makeEntry(0, { model_slug: "deepseek-flash", enabled: true }));
+
+    await syncProviderCatalogModels({
+      tenant: "acme",
+      providerId: "mgw_1",
+      mergedModels: [
+        {
+          id: "deepseek-v4-1-flash-1017",
+          modelSlug: "deepseek-flash",
+          protocols: ["chat"],
+          selected: true,
+          existingEntry: makeEntry(0, {
+            backend_model: "deepseek-v4-1-flash-1017",
+            model_slug: "deepseek-v4-1-flash-1017",
+            enabled: true,
+          }),
+        },
+      ],
+      sendPerProtocolUrls: true,
+      routableProtos: (p) => p,
+      committedCatalog: new Set(),
+      setProtocolOverrides: () => {},
+      setSelectedOverrides: () => {},
+      fetchFreshCatalog: vi.fn(async () => []),
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { provider: "mgw_1", model: "mce_0" },
+      body: {
+        enabled: true,
+        model_slug: "deepseek-flash",
+      },
+    });
+  });
 });

@@ -1576,6 +1576,8 @@ type PublishCandidate struct {
 	ProviderPluginKey string
 }
 
+const PublishProblemDisabledProvider = "references a disabled provider"
+
 type PublishProblem struct {
 	Index  int
 	Reason string
@@ -1601,7 +1603,7 @@ func ValidatePublishWithManual(status, strategy, manualMemberRef string, groupAl
 		case !c.ProviderFound:
 			return PublishProblem{i, "references a provider that no longer exists"}
 		case c.ProviderStatus != GatewayStatusActive:
-			return PublishProblem{i, "references a disabled provider"}
+			return PublishProblem{i, PublishProblemDisabledProvider}
 		case !ProjectScopeCovers(c.ProviderAllowed, groupAllowed):
 			return PublishProblem{i, "references a provider that is not available to all projects of the route group"}
 		case c.ProviderHasURL != nil && !*c.ProviderHasURL:

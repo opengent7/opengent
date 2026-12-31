@@ -172,7 +172,12 @@ function ProvidersTable({
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidate: [
+      modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     onSuccess: (_, { provider }) => {
       void queryClient.invalidateQueries({
         queryKey: modelGatewayKeys.provider(tenant, provider.id),
@@ -388,7 +393,7 @@ function ProvidersTable({
           duplicateFrom={activeEditing === "new" ? duplicateTemplate : null}
           initialMode={externalRequest ? "external" : "native"}
           initialExternalPlugin={externalRequest?.pluginKey}
-          defaultAutoPublishRoutes={activeEditing === "new" && !externalRequest}
+          defaultAutoPublishRoutes={!externalRequest}
           onClose={() => {
             setEditing(null);
             setDuplicateTemplate(null);

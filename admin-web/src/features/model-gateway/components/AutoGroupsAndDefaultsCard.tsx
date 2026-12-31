@@ -24,7 +24,6 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
 
 const AUTO_GROUP_STRATEGIES = ROUTE_STRATEGIES.filter((s) => s !== "manual");
-const MIN_PROVIDER_CHOICES = Array.from({ length: 20 }, (_, i) => i + 1);
 
 type AutoGroupsAndDefaultsCardProps = {
   tenant: string;
@@ -49,7 +48,6 @@ export function AutoGroupsAndDefaultsCard({ tenant }: AutoGroupsAndDefaultsCardP
     <AutoGroupsAndDefaultsInner
       key={JSON.stringify({
         ag: policy.model_gateway_auto_groups ?? false,
-        mp: policy.model_gateway_auto_group_min_providers ?? 2,
         st: policy.model_gateway_auto_group_strategy ?? "order",
         dm: policy.model_gateway_default_models ?? {},
       })}
@@ -84,9 +82,6 @@ function AutoGroupsAndDefaultsInner({
   const { t } = useTranslation(["modelGateway", "common"]);
 
   const [autoGroups, setAutoGroups] = useState(policy.model_gateway_auto_groups ?? false);
-  const [minProviders, setMinProviders] = useState(
-    policy.model_gateway_auto_group_min_providers ?? 2,
-  );
   const [strategy, setStrategy] = useState<RouteStrategy>(
     (policy.model_gateway_auto_group_strategy as RouteStrategy | undefined) ?? "order",
   );
@@ -129,7 +124,6 @@ function AutoGroupsAndDefaultsInner({
 
   const autoDirty =
     autoGroups !== (policy.model_gateway_auto_groups ?? false) ||
-    minProviders !== (policy.model_gateway_auto_group_min_providers ?? 2) ||
     strategy !==
       ((policy.model_gateway_auto_group_strategy as RouteStrategy | undefined) ?? "order");
 
@@ -162,15 +156,11 @@ function AutoGroupsAndDefaultsInner({
     if (acp) nextDefaults.acp = acp;
     savePolicy.mutate({
       model_gateway_auto_groups: autoGroups,
-      model_gateway_auto_group_min_providers: minProviders,
+      model_gateway_auto_group_min_providers: 1,
       model_gateway_auto_group_strategy: strategy as Policy["model_gateway_auto_group_strategy"],
       model_gateway_default_models: nextDefaults,
     });
   };
-
-  const minChoices = MIN_PROVIDER_CHOICES.includes(minProviders)
-    ? [...MIN_PROVIDER_CHOICES]
-    : [...MIN_PROVIDER_CHOICES, minProviders].sort((a, b) => a - b);
 
   return (
     <div
@@ -196,30 +186,17 @@ function AutoGroupsAndDefaultsInner({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {autoGroups ? (
-            <>
-              <div className="w-36">
-                <OptionSelect
-                  label={t("modelGateway:autoGroups.minProviders")}
-                  value={String(minProviders)}
-                  options={minChoices.map((n) => ({
-                    value: String(n),
-                    label: t("modelGateway:autoGroups.minProvidersOption", { count: n }),
-                  }))}
-                  onChange={(v) => setMinProviders(Number(v))}
-                />
-              </div>
-              <div className="w-44">
-                <OptionSelect
-                  label={t("modelGateway:autoGroups.strategy")}
-                  value={strategy}
-                  options={AUTO_GROUP_STRATEGIES.map((s) => ({
-                    value: s,
-                    label: t(`modelGateway:strategies.${s}`),
-                  }))}
-                  onChange={(v) => setStrategy(v as RouteStrategy)}
-                />
-              </div>
-            </>
+            <div className="w-44">
+              <OptionSelect
+                label={t("modelGateway:autoGroups.strategy")}
+                value={strategy}
+                options={AUTO_GROUP_STRATEGIES.map((s) => ({
+                  value: s,
+                  label: t(`modelGateway:strategies.${s}`),
+                }))}
+                onChange={(v) => setStrategy(v as RouteStrategy)}
+              />
+            </div>
           ) : null}
           {autoDirty || defaultsDirty ? (
             <Button size="sm" disabled={busy} onClick={handleSaveAll}>

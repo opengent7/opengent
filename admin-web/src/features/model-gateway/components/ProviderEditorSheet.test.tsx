@@ -1184,4 +1184,474 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       }),
     );
   });
+
+  it("auto-publishes route groups on provider create even when tenant Auto-Groups is enabled", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_1",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      plan: "pro",
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: true,
+        allow_model_virtual_keys: true,
+        model_gateway_auto_groups: true,
+        model_gateway_auto_group_min_providers: 20,
+      },
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "createProvider").mockResolvedValue(CREATED_PROVIDER);
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [
+        {
+          id: "mrg_qwen",
+          name: "qwen4-35b-a3b",
+          model_slug: "qwen4-35b-a3b",
+          description: "",
+          strategy: "order",
+          status: "published",
+          managed_mode: "manual",
+          draft_version: 2,
+          published_revision_id: "mrr_1",
+          has_unpublished_changes: false,
+          members: [
+            {
+              id: "mrm_colab",
+              provider_id: "mgw_colab",
+              backend_model: "qwen4-35b-a3b",
+              backend_route_ref: "",
+              protocol: "chat",
+              priority: 0,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+          allowed_project_ids: [],
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const createGroup = vi.spyOn(api.modelRouteGroups, "create").mockResolvedValue({
+      id: "mrg_glm",
+      name: "glm-5.3-flash",
+      model_slug: "glm-5.3-flash",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 2,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    const updateGroup = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      id: "mrg_qwen",
+      name: "qwen4-35b-a3b",
+      model_slug: "qwen4-35b-a3b",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 3,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={null}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("名称"), "adaptionlabs");
+    await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
+    await user.type(screen.getByLabelText("API Key 1"), "sk-test-key-1234");
+    const modelInput = screen.getByPlaceholderText("添加模型 ID...");
+    await user.type(modelInput, "qwen4-35b-a3b{Enter}");
+    await user.type(modelInput, "glm-5.3-flash{Enter}");
+
+    const checkbox = screen.getByRole("checkbox", {
+      name: "为所选模型创建或更新同名路由组，并在保存后立即发布",
+    });
+    expect(checkbox).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(createGroup).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledTimes(1));
+    expect(createGroup.mock.calls[0]![0].body).toMatchObject({
+      model_slug: "glm-5.3-flash",
+      publish: true,
+      members: [expect.objectContaining({ provider_id: CREATED_PROVIDER.id })],
+    });
+    expect(updateGroup.mock.calls[0]![0].path).toEqual({ route_group: "mrg_qwen" });
+    expect(updateGroup.mock.calls[0]![0].body.members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ provider_id: "mgw_colab", backend_model: "qwen4-35b-a3b" }),
+        expect.objectContaining({
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "qwen4-35b-a3b",
+        }),
+      ]),
+    );
+  });
+
+  it("auto-publishes new and existing selected models into route groups when editing a provider", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_qwen",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "qwen4-35b-a3b",
+          backend_route_ref: "",
+          model_slug: "qwen4-35b-a3b",
+          display_name: "Qwen4 35B",
+          protocols: ["chat"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    const createCatalog = vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockResolvedValue({
+      id: "mce_glm",
+      provider_id: CREATED_PROVIDER.id,
+      backend_model: "glm-5.2",
+      backend_route_ref: "",
+      model_slug: "glm-5.2",
+      display_name: "",
+      protocols: ["chat"],
+      source: "manual",
+      enabled: true,
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [
+        {
+          id: "mrg_qwen",
+          name: "qwen4-35b-a3b",
+          model_slug: "qwen4-35b-a3b",
+          description: "",
+          strategy: "order",
+          status: "published",
+          managed_mode: "manual",
+          draft_version: 4,
+          published_revision_id: "mrr_4",
+          has_unpublished_changes: false,
+          members: [
+            {
+              id: "mrm_colab",
+              provider_id: "mgw_colab",
+              backend_model: "qwen4-35b-a3b",
+              backend_route_ref: "",
+              protocol: "chat",
+              priority: 0,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+          allowed_project_ids: [],
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const createGroup = vi.spyOn(api.modelRouteGroups, "create").mockResolvedValue({
+      id: "mrg_glm",
+      name: "glm-5.2",
+      model_slug: "glm-5.2",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 2,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    const updateGroup = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      id: "mrg_qwen",
+      name: "qwen4-35b-a3b",
+      model_slug: "qwen4-35b-a3b",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 5,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={CREATED_PROVIDER}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: /qwen4-35b-a3b/ })).toBeVisible();
+    await user.type(screen.getByPlaceholderText("添加模型 ID..."), "glm-5.2{Enter}");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(createCatalog).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(createGroup).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledTimes(1));
+    expect(createGroup.mock.calls[0]![0].body).toMatchObject({
+      model_slug: "glm-5.2",
+      publish: true,
+    });
+    expect(updateGroup.mock.calls[0]![0].path).toEqual({ route_group: "mrg_qwen" });
+    expect(updateGroup.mock.calls[0]![0].body.members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ provider_id: "mgw_colab" }),
+        expect.objectContaining({ provider_id: CREATED_PROVIDER.id }),
+      ]),
+    );
+  });
+
+  it("skips route group auto-publish on edit when the checkbox is unchecked", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_qwen",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "qwen4-35b-a3b",
+          backend_route_ref: "",
+          model_slug: "qwen4-35b-a3b",
+          display_name: "Qwen4 35B",
+          protocols: ["chat"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const updateProvider = vi
+      .spyOn(api.modelGateway, "updateProvider")
+      .mockResolvedValue(CREATED_PROVIDER);
+    const listGroups = vi.spyOn(api.modelRouteGroups, "list");
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={CREATED_PROVIDER}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: /qwen4-35b-a3b/ })).toBeVisible();
+    const checkbox = screen.getByRole("checkbox", {
+      name: "为所选模型创建或更新同名路由组，并在保存后立即发布",
+    });
+    await user.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(updateProvider).toHaveBeenCalledTimes(1));
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it("saves model alias on create and publishes the alias route group mapped to backend_model", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const createProvider = vi
+      .spyOn(api.modelGateway, "createProvider")
+      .mockResolvedValue(CREATED_PROVIDER);
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    const createGroup = vi.spyOn(api.modelRouteGroups, "create").mockResolvedValue({
+      id: "mrg_ds_flash",
+      name: "deepseek-flash",
+      model_slug: "deepseek-flash",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 2,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={null}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("名称"), "adaptionlabs");
+    await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
+    await user.type(screen.getByLabelText("API Key 1"), "sk-test-key-1234");
+    await user.type(
+      screen.getByPlaceholderText("添加模型 ID..."),
+      "deepseek-v4-1-flash-1017{Enter}",
+    );
+
+    await user.click(screen.getByRole("button", { name: "添加模型别名" }));
+    await user.type(screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"), "deepseek-flash");
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+
+    await waitFor(() => expect(createProvider).toHaveBeenCalledTimes(1));
+    expect(createProvider.mock.calls[0]![0].body.models).toEqual([
+      expect.objectContaining({
+        backend_model: "deepseek-v4-1-flash-1017",
+        model_slug: "deepseek-flash",
+        enabled: true,
+      }),
+    ]);
+    await waitFor(() => expect(createGroup).toHaveBeenCalledTimes(1));
+    expect(createGroup.mock.calls[0]![0].body).toMatchObject({
+      name: "deepseek-flash",
+      model_slug: "deepseek-flash",
+      publish: true,
+      members: [
+        expect.objectContaining({
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "deepseek-v4-1-flash-1017",
+        }),
+      ],
+    });
+  });
+
+  it("updates model alias on edit and merges provider into existing alias route group", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_ds",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "deepseek-v4-1-flash-1017",
+          backend_route_ref: "",
+          model_slug: "deepseek-v4-1-flash-1017",
+          display_name: "DeepSeek V4.1 Flash",
+          protocols: ["chat"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    const updateCatalog = vi.spyOn(api.modelGateway, "updateModelCatalogEntry").mockResolvedValue({
+      id: "mce_ds",
+      provider_id: CREATED_PROVIDER.id,
+      backend_model: "deepseek-v4-1-flash-1017",
+      backend_route_ref: "",
+      model_slug: "deepseek-flash",
+      display_name: "DeepSeek V4.1 Flash",
+      protocols: ["chat"],
+      source: "manual",
+      enabled: true,
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [
+        {
+          id: "mrg_ds_flash",
+          name: "deepseek-flash",
+          model_slug: "deepseek-flash",
+          description: "",
+          strategy: "order",
+          status: "published",
+          managed_mode: "manual",
+          draft_version: 2,
+          published_revision_id: "mrr_2",
+          has_unpublished_changes: false,
+          members: [
+            {
+              id: "mrm_other",
+              provider_id: "mgw_other",
+              backend_model: "ds-flash-v4",
+              backend_route_ref: "",
+              protocol: "chat",
+              priority: 0,
+              weight: 1,
+              enabled: true,
+            },
+          ],
+          allowed_project_ids: [],
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const updateGroup = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      id: "mrg_ds_flash",
+      name: "deepseek-flash",
+      model_slug: "deepseek-flash",
+      description: "",
+      strategy: "order",
+      status: "published",
+      draft_version: 3,
+      members: [],
+      allowed_project_ids: [],
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={CREATED_PROVIDER}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: /deepseek-v4-1-flash-1017/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "添加模型别名" }));
+    await user.type(screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"), "deepseek-flash");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(updateCatalog).toHaveBeenCalledTimes(1));
+    expect(updateCatalog.mock.calls[0]![0].body).toMatchObject({
+      enabled: true,
+      model_slug: "deepseek-flash",
+    });
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledTimes(1));
+    expect(updateGroup.mock.calls[0]![0].path).toEqual({ route_group: "mrg_ds_flash" });
+    expect(updateGroup.mock.calls[0]![0].body.members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ provider_id: "mgw_other", backend_model: "ds-flash-v4" }),
+        expect.objectContaining({
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "deepseek-v4-1-flash-1017",
+        }),
+      ]),
+    );
+  });
 });

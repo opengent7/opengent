@@ -148,6 +148,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         <ProviderEditorSheet
           tenant={tenant}
           initial={p}
+          defaultAutoPublishRoutes
           onClose={() => setEditing(false)}
           onRequestDelete={() => setDeleting(true)}
           onRequestDuplicate={(tpl) => {
@@ -161,6 +162,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           tenant={tenant}
           initial={null}
           duplicateFrom={duplicateTemplate}
+          defaultAutoPublishRoutes
           onClose={() => setDuplicateTemplate(null)}
           onSaved={(created) =>
             navigate({

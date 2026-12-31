@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { GatewayProvider, RouteGroup } from "~/features/model-gateway/api";
-import { autoPublishRouteGroupsForProvider } from "~/features/model-gateway/autoPublishRoutes";
+import {
+  autoPublishRouteGroupsForProvider,
+  canonicalModelKey,
+  isExplicitModelAlias,
+} from "~/features/model-gateway/autoPublishRoutes";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -282,5 +286,533 @@ describe("autoPublishRouteGroupsForProvider", () => {
         ac.signal,
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("normalizes canonicalModelKey identically to backend SameModel across dots, prefixes, and snapshot dates", () => {
+    const cases: [string, string][] = [
+      ["gpt-5.6-sol", "gpt-5-6-sol"],
+      ["GPT-5.6-Sol", "gpt-5-6-sol"],
+      ["anthropic/claude-opus-5-5-20260801", "claude-opus-5-5"],
+      ["claude-sonnet-4p5", "claude-sonnet-4-5"],
+      ["deepseek-v4.1-flash-1017", "deepseek-v4-1-flash-1017"],
+      ["qwen4-35b-a3b", "qwen4-35b-a3b"],
+      ["  openai/gpt_5.6__sol@20260115 ", "gpt-5-6-sol"],
+      ["vendor/model-250930", "model"],
+      ["1.2.3", "1-2-3"],
+      ["   ", ""],
+    ];
+    for (const [input, want] of cases) {
+      expect(canonicalModelKey(input)).toBe(want);
+    }
+  });
+
+  it("matches existing groups by canonical model key, prefers exact slug, and preserves managed_mode=auto", async () => {
+    const canonicalGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_gpt56",
+      name: "GPT-5.6 Sol",
+      model_slug: "gpt-5-6-sol",
+      managed_mode: "auto",
+      auto_model_key: "gpt-5-6-sol",
+      members: [
+        {
+          id: "mrm_other",
+          provider_id: "mgw_other",
+          backend_model: "gpt-5.6-sol",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    const exactDotGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_gpt62_dot",
+      name: "GPT-6.2 Sol",
+      model_slug: "gpt-6.2-sol",
+      managed_mode: "manual",
+      members: [
+        {
+          id: "mrm_62_dot",
+          provider_id: "mgw_other",
+          backend_model: "gpt-6.2-sol",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    const hyphenAutoGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_gpt62_auto",
+      name: "GPT-6.2 Sol (Auto)",
+      model_slug: "gpt-6-2-sol",
+      managed_mode: "auto",
+      auto_model_key: "gpt-6-2-sol",
+      members: [
+        {
+          id: "mrm_62_auto",
+          provider_id: "mgw_other",
+          backend_model: "gpt-6.2-sol",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [canonicalGroup, exactDotGroup, hyphenAutoGroup],
+    });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path }) => ({
+        ...(path.route_group === "mrg_gpt56" ? canonicalGroup : exactDotGroup),
+        draft_version: 3,
+      }));
+    const create = vi.spyOn(api.modelRouteGroups, "create");
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      {
+        backendModel: "gpt-5.6-sol",
+        modelSlug: "gpt-5.6-sol",
+        protocol: "responses",
+        protocols: ["chat", "responses"],
+      },
+      {
+        backendModel: "gpt-6.2-sol",
+        modelSlug: "gpt-6.2-sol",
+        protocol: "chat",
+        protocols: ["chat"],
+      },
+    ]);
+
+    expect(create).not.toHaveBeenCalled();
+    expect(summary).toEqual({
+      created: 0,
+      updated: 2,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { route_group: "mrg_gpt56" },
+        body: expect.objectContaining({
+          managed_mode: "auto",
+          publish: true,
+          members: expect.arrayContaining([
+            expect.objectContaining({
+              provider_id: PROVIDER.id,
+              backend_model: "gpt-5.6-sol",
+              protocol: "responses",
+            }),
+          ]),
+        }),
+      }),
+    );
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { route_group: "mrg_gpt62_dot" },
+        body: expect.objectContaining({
+          publish: true,
+          members: expect.arrayContaining([
+            expect.objectContaining({
+              provider_id: PROVIDER.id,
+              backend_model: "gpt-6.2-sol",
+              protocol: "chat",
+            }),
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it("re-enables disabled members in place, skips already active compatible members, and revives empty disabled groups", async () => {
+    const disabledMemberGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_reenable",
+      model_slug: "glm-5.2",
+      members: [
+        {
+          id: "mrm_disabled",
+          provider_id: PROVIDER.id,
+          backend_model: "glm-5.2",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 3,
+          enabled: false,
+        },
+      ],
+    };
+    const alreadyActiveGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_active",
+      model_slug: "gpt-5.6-sol",
+      members: [
+        {
+          id: "mrm_active",
+          provider_id: PROVIDER.id,
+          backend_model: "gpt-5.6-sol",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    const emptyDisabledGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_empty_disabled",
+      model_slug: "claude-sonnet-5-5",
+      status: "disabled",
+      has_unpublished_changes: true,
+      members: [],
+    };
+    const pausedNonEmptyGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_paused",
+      model_slug: "paused-model",
+      status: "disabled",
+      members: EXISTING_GROUP.members,
+    };
+
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [disabledMemberGroup, alreadyActiveGroup, emptyDisabledGroup, pausedNonEmptyGroup],
+    });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path }) => ({
+        ...(path.route_group === "mrg_reenable" ? disabledMemberGroup : emptyDisabledGroup),
+        status: "published",
+        draft_version: 3,
+      }));
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      { backendModel: "glm-5.2", modelSlug: "glm-5.2", protocol: "chat", protocols: ["chat"] },
+      {
+        backendModel: "gpt-5.6-sol",
+        modelSlug: "gpt-5.6-sol",
+        protocol: "chat",
+        protocols: ["chat", "responses"],
+      },
+      {
+        backendModel: "claude-sonnet-5.5",
+        modelSlug: "claude-sonnet-5.5",
+        protocol: "anthropic",
+        protocols: ["anthropic"],
+      },
+      {
+        backendModel: "paused-model",
+        modelSlug: "paused-model",
+        protocol: "chat",
+        protocols: ["chat"],
+      },
+    ]);
+
+    expect(summary).toEqual({
+      created: 0,
+      updated: 2,
+      skipped: 2,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { route_group: "mrg_reenable" },
+        body: expect.objectContaining({
+          publish: true,
+          members: [
+            expect.objectContaining({
+              id: "mrm_disabled",
+              provider_id: PROVIDER.id,
+              backend_model: "glm-5.2",
+              weight: 3,
+              enabled: true,
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { route_group: "mrg_empty_disabled" },
+        body: expect.objectContaining({
+          status: "published",
+          publish: true,
+          members: [
+            expect.objectContaining({
+              provider_id: PROVIDER.id,
+              backend_model: "claude-sonnet-5.5",
+              protocol: "anthropic",
+              enabled: true,
+            }),
+          ],
+        }),
+      }),
+    );
+  });
+
+  it("disables a stale disabled-provider member on INVALID_STATE member_index and retries publish", async () => {
+    const staleGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_stale",
+      model_slug: "gpt-5-6-sol",
+      strategy: "order",
+      members: [
+        {
+          id: "mrm_dead",
+          provider_id: "mgw_disabled_provider",
+          backend_model: "gpt-5.6-sol",
+          backend_route_ref: "",
+          protocol: "responses",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+        {
+          id: "mrm_live",
+          provider_id: "mgw_other_live",
+          backend_model: "gpt-5.6-sol",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 1,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [staleGroup] });
+    const getProvider = vi
+      .spyOn(api.modelGateway, "getProvider")
+      .mockResolvedValue({ ...PROVIDER, id: "mgw_disabled_provider", status: "disabled" });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockRejectedValueOnce({
+        code: "INVALID_STATE",
+        message: "members[0] references a disabled provider",
+        details: { member_index: 0 },
+      })
+      .mockResolvedValueOnce({ ...staleGroup, draft_version: 3 });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      {
+        backendModel: "gpt-5.6-sol",
+        modelSlug: "gpt-5.6-sol",
+        protocol: "responses",
+        protocols: ["responses"],
+      },
+    ]);
+
+    expect(summary).toEqual({
+      created: 0,
+      updated: 1,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(getProvider).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { provider: "mgw_disabled_provider" },
+    });
+    expect(update).toHaveBeenCalledTimes(2);
+    const retriedMembers = update.mock.calls[1]![0].body.members!;
+    expect(retriedMembers).toEqual([
+      expect.objectContaining({ id: "mrm_dead", enabled: false }),
+      expect.objectContaining({ id: "mrm_live" }),
+      expect.objectContaining({
+        provider_id: PROVIDER.id,
+        backend_model: "gpt-5.6-sol",
+        enabled: true,
+      }),
+    ]);
+    expect(retriedMembers[1]!.enabled).not.toBe(false);
+  });
+
+  it("does not disable an active provider's member on non-disabled-provider INVALID_STATE errors", async () => {
+    const activeConflictGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_active_bad_proto",
+      model_slug: "gpt-5-6-sol",
+      strategy: "order",
+      members: [
+        {
+          id: "mrm_active_other",
+          provider_id: "mgw_other_active",
+          backend_model: "gpt-5.6-sol",
+          backend_route_ref: "",
+          protocol: "responses",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [activeConflictGroup] });
+    vi.spyOn(api.modelGateway, "getProvider").mockResolvedValue({
+      ...PROVIDER,
+      id: "mgw_other_active",
+      status: "active",
+    });
+    const update = vi.spyOn(api.modelRouteGroups, "update").mockRejectedValueOnce({
+      code: "INVALID_STATE",
+      message: "members[0] uses a protocol the catalog entry does not support",
+      details: { member_index: 0 },
+    });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      {
+        backendModel: "gpt-5.6-sol",
+        modelSlug: "gpt-5.6-sol",
+        protocol: "responses",
+        protocols: ["responses"],
+      },
+    ]);
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(summary.updated).toBe(0);
+    expect(summary.failed).toHaveLength(1);
+  });
+
+  it("retries route group creation with slug as name when displayName collides with CONFLICT", async () => {
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    const create = vi
+      .spyOn(api.modelRouteGroups, "create")
+      .mockRejectedValueOnce({ code: "CONFLICT", message: "name exists" })
+      .mockResolvedValueOnce({ ...EXISTING_GROUP, id: "mrg_glm", model_slug: "glm-5.3-flash" });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      {
+        backendModel: "glm-5.3-flash",
+        modelSlug: "glm-5.3-flash",
+        displayName: "GLM 5.3 Flash",
+        protocol: "chat",
+      },
+    ]);
+
+    expect(summary.created).toBe(1);
+    expect(summary.failed).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0]![0].body.name).toBe("GLM 5.3 Flash");
+    expect(create.mock.calls[1]![0].body.name).toBe("glm-5.3-flash");
+  });
+
+  it("routes explicit model aliases to the alias route group instead of the raw backend model group and merges multi-provider aliases", async () => {
+    expect(isExplicitModelAlias("deepseek-v4-1-flash-1017", "deepseek-flash")).toBe(true);
+    expect(isExplicitModelAlias("gpt-5.6-sol", "gpt-5-6-sol")).toBe(false);
+    expect(isExplicitModelAlias("qwen4-35b-a3b", "qwen4-35b-a3b")).toBe(false);
+
+    const rawBackendGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_raw",
+      name: "deepseek-v4-1-flash-1017",
+      model_slug: "deepseek-v4-1-flash-1017",
+      members: [
+        {
+          id: "mrm_raw",
+          provider_id: "mgw_other",
+          backend_model: "deepseek-v4-1-flash-1017",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    const existingAliasGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_alias_shared",
+      name: "fast-coder",
+      model_slug: "fast-coder",
+      members: [
+        {
+          id: "mrm_other_alias",
+          provider_id: "mgw_other",
+          backend_model: "other-channel-flash",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [rawBackendGroup, existingAliasGroup],
+    });
+    const create = vi.spyOn(api.modelRouteGroups, "create").mockResolvedValue({
+      ...EXISTING_GROUP,
+      id: "mrg_deepseek_flash",
+      name: "deepseek-flash",
+      model_slug: "deepseek-flash",
+    });
+    const update = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      ...existingAliasGroup,
+      draft_version: 3,
+    });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      {
+        backendModel: "deepseek-v4-1-flash-1017",
+        modelSlug: "deepseek-flash",
+        protocol: "chat",
+        protocols: ["chat"],
+      },
+      {
+        backendModel: "deepseek-v4-1-flash-1017",
+        modelSlug: "fast-coder",
+        protocol: "chat",
+        protocols: ["chat"],
+      },
+    ]);
+
+    expect(summary).toEqual({
+      created: 1,
+      updated: 1,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          name: "deepseek-flash",
+          model_slug: "deepseek-flash",
+          publish: true,
+          members: [
+            expect.objectContaining({
+              provider_id: PROVIDER.id,
+              backend_model: "deepseek-v4-1-flash-1017",
+            }),
+          ],
+        }),
+      }),
+    );
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { route_group: "mrg_alias_shared" },
+        body: expect.objectContaining({
+          publish: true,
+          members: expect.arrayContaining([
+            expect.objectContaining({
+              provider_id: "mgw_other",
+              backend_model: "other-channel-flash",
+            }),
+            expect.objectContaining({
+              provider_id: PROVIDER.id,
+              backend_model: "deepseek-v4-1-flash-1017",
+            }),
+          ]),
+        }),
+      }),
+    );
   });
 });
