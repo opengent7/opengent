@@ -34,7 +34,11 @@ jobs:
       scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
       e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' || steps.filter.outputs.e2e-fixtures == 'true' }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
+      cache-week: ${{ steps.cache-bucket.outputs.week }}
     steps:
+      - name: resolve weekly cache bucket
+        id: cache-bucket
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         if: github.event_name == 'push'
         with:
@@ -147,16 +151,14 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: restore rolling Go build cache
-        id: go-gen-cache
+      - name: restore Go build cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-gen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
-            go-build-gen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-            go-build-gen-${{ runner.os }}-${{ runner.arch }}-
             go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -190,12 +192,6 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
           make api-compat
-      - name: save rolling Go build cache
-        if: github.event_name == 'push' && steps.go-gen-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/go-build
-          key: ${{ steps.go-gen-cache.outputs.cache-primary-key }}
 
   # 仅改文档、i18n、镜像工作流、Runtime 脚本或普通 scripts 时，跳过全量 Go 矩阵（含 Docker 集成测试与竞态检测），
   # 仅运行无 Docker 依赖的跨仓库契约单测，避免纯前端/文档 PR 消耗完整 Go 算力。
@@ -212,7 +208,7 @@ jobs:
       - name: cross-repo Go contract unit tests
         run: cd server && go test -short . ./internal/doccontract ./internal/pkg/errs ./internal/oginit ./internal/service ./internal/version ./internal/store
 
-  # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；server 与 Go SDK 并行检查。
+  # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；同一 runner 上串行检查 server 与 Go SDK（sdk/go 仅 3–4 秒，省去独立 job 开销）。
   go-lint:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -237,18 +233,27 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/.cache/golangci-lint
-          key: go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'server/.golangci.yml') }}-${{ github.sha }}
+          key: go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
-            go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'server/.golangci.yml') }}-
+            go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-
+            go-build-lint-${{ runner.os }}-${{ runner.arch }}-
       - id: version
         run: echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
-      - uses: golangci/golangci-lint-action@v9
+      - name: lint server
+        uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ steps.version.outputs.golangci }}
           working-directory: server
           skip-cache: true
           # 冷缓存（go.sum 变化后第一次）需要编译全部依赖的类型信息，低配 runner 上可能超过默认的 5 分钟。
           args: --timeout=15m
+      - name: lint sdk/go
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ steps.version.outputs.golangci }}
+          working-directory: sdk/go
+          skip-cache: true
+          args: --config ../../server/.golangci.yml --timeout=15m
       - name: save rolling Go build and lint cache
         if: github.event_name == 'push' && steps.go-lint-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -258,29 +263,10 @@ jobs:
             ~/.cache/golangci-lint
           key: ${{ steps.go-lint-cache.outputs.cache-primary-key }}
 
-  go-lint-sdk:
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: |
-            sdk/go/go.sum
-            server/.golangci.yml
-      - id: version
-        run: echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
-      - uses: golangci/golangci-lint-action@v9
-        with:
-          version: ${{ steps.version.outputs.golangci }}
-          working-directory: sdk/go
-          args: --config ../../server/.golangci.yml --timeout=15m
-
   # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
-  # 将 server/test、server/internal/service 与 server/internal/lifecycle 按测试函数粒度与其余包一起 LPT 均衡分到 8 台 runner；
-  # 配合同机 tmpfs postgres:18-alpine service 容器与分片内多阶段隔离库并行执行，显著缩短冷启动与串行等待。
+  # 将 server/test、server/internal/service、server/internal/lifecycle、server/internal/store 与 server/internal/tools/factoryctl
+  # 按测试函数粒度与其余包一起 LPT 均衡分到 4 台 runner；每片内将 server/test 预编译一次并按独立 tmpfs Postgres 库拆成 3 个子批并行执行，
+  # 既吃满 4 vCPU 又避免 8 分片重复拉起容器与重复编译。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -293,7 +279,7 @@ jobs:
           POSTGRES_PASSWORD: opengent
           POSTGRES_DB: opengent
           PGDATA: /var/lib/postgresql/data
-          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200 -c checkpoint_timeout=1h -c max_wal_size=2GB
+          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 -c checkpoint_timeout=1h -c max_wal_size=2GB
         ports:
           - 5432:5432
         options: >-
@@ -305,7 +291,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -324,13 +310,14 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
             go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-      - name: tests (shard ${{ matrix.shard }} of 8)
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
+      - name: tests (shard ${{ matrix.shard }} of 4)
         env:
           OPENGENT_TEST_DATABASE_URL: postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable
-        run: scripts/ci/go-test-shard.sh 8 ${{ matrix.shard }}
+        run: scripts/ci/go-test-shard.sh 4 ${{ matrix.shard }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -338,8 +325,8 @@ jobs:
           path: ~/.cache/go-build
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
-  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 3 台 runner（释放并发槽位避免触发 20-job 排队，同时保持远低于关键路径）；
-  # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键不与 go-test 的非 -race 缓存互相覆盖。
+  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 2 台 runner，并按分片维度保存按周滚动缓存，
+  # 消除“仅分片 0 命中包缓存”的偏斜，同时将缓存条数控制在每周 2 条以内防止触顶 10 GB 驱逐。
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -347,7 +334,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -366,13 +353,16 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-race-s${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
+            go-build-race-s${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-race-s${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
+            go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 3)
-        run: scripts/ci/go-race-shard.sh 3 ${{ matrix.shard }}
+      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 2)
+        run: scripts/ci/go-race-shard.sh 2 ${{ matrix.shard }}
       - name: save rolling Go build cache
-        if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
@@ -397,16 +387,14 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: restore rolling Go build cache
-        id: go-vuln-cache
+      - name: restore Go build cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-vuln-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
-            go-build-vuln-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
-            go-build-vuln-${{ runner.os }}-${{ runner.arch }}-
             go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - name: resolve govulncheck version
         id: govulncheck-ver
         run: |
@@ -427,12 +415,6 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: known vulnerabilities reachable from the code
         run: make vuln GOVULNCHECK=govulncheck
-      - name: save rolling Go build cache
-        if: github.event_name == 'push' && steps.go-vuln-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/go-build
-          key: ${{ steps.go-vuln-cache.outputs.cache-primary-key }}
 
   # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
   web-build:
@@ -654,11 +636,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
             go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -767,7 +748,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, scripts-test, factory-check, gen, go-contracts, go-lint, go-lint-sdk, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
+    needs: [changes, docs, scripts-test, factory-check, gen, go-contracts, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
     runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - name: all required jobs passed or were skipped
