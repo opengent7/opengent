@@ -449,13 +449,20 @@ if [ -z "${E2E_NO_BUILD:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ] && [ -z "$
   prebuild_pids+=("$!")
 fi
 if [ -z "${E2E_RUNTIME_IMAGE:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ]; then
-  # 宿主机预编译复用本地 Go 缓存（deploy/e2e/runtime-test.Dockerfile）。
-  rt_arch=$(docker version -f '{{.Server.Arch}}')
-  mkdir -p .build/images/runtime-test
-  (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent) &
-  prebuild_pids+=("$!")
-  (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3) &
-  prebuild_pids+=("$!")
+  if [ "${E2E_PREBUILT_RUNTIME_TEST:-}" = 1 ] \
+    && [ -x .build/images/runtime-test/og-init ] \
+    && [ -x .build/images/runtime-test/runtime-agent ] \
+    && [ -x .build/images/runtime-test/t3 ]; then
+    echo "==> reusing prebuilt runtime-test binaries (.build/images/runtime-test)"
+  else
+    # 宿主机预编译复用本地 Go 缓存（deploy/e2e/runtime-test.Dockerfile）。
+    rt_arch=$(docker version -f '{{.Server.Arch}}')
+    mkdir -p .build/images/runtime-test
+    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent) &
+    prebuild_pids+=("$!")
+    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3) &
+    prebuild_pids+=("$!")
+  fi
 fi
 if [ -n "${E2E_OGCTL:-}" ]; then
   cp "$E2E_OGCTL" "$WORK/ogctl"
@@ -473,14 +480,20 @@ if [ "$prebuild_web" -eq 1 ]; then
   export WEB_DIST=web-prebuilt
 fi
 
-# 阶段 B：并行启动平台服务与构建 e2e Runtime 镜像（此时 .build/images/ 已只读冻结）。
+# 阶段 B：并行启动平台服务、构建 e2e Runtime 镜像与本机 Docker 节点/出站镜像（此时 .build/images/ 已只读冻结）。
 stage_pids=()
+NODE_IMAGES_BUILT=0
 (compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway) &
 stage_pids+=("$!")
 if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> building the e2e Runtime image and pushing it to the local registry"
   (docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
     --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" -t opengent/runtime-e2e:local . >/dev/null) &
+  stage_pids+=("$!")
+fi
+if [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" != 1 ] && [ -z "${E2E_NO_BUILD:-}" ]; then
+  NODE_IMAGES_BUILT=1
+  (compose --profile node build -q node egress) &
   stage_pids+=("$!")
 fi
 wait_all_pids "${stage_pids[@]}"
@@ -555,12 +568,30 @@ ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-passw
     --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool} $([ -n "$IMAGE_BUILDS" ] && [ "$IMAGE_BUILDS" != pool ] && echo --tenant-builder))
 
 sdk_contracts() {
-  echo "==> SDK contract tests (TypeScript)"
-  OPENGENT_CONTRACT_STATE="$STATE" pnpm -C sdk/typescript contract
-  echo "==> SDK contract tests (Go)"
-  (cd sdk/go && OPENGENT_CONTRACT_STATE="$STATE" go test -count=1 -run TestContract -v ./... | grep -E '^(=== RUN|--- |ok|FAIL|PASS)')
-  echo "==> SDK contract tests (Python)"
-  (cd sdk/python && OPENGENT_CONTRACT_STATE="$STATE" uv run --frozen --python 3.10 pytest -q tests/test_contract.py)
+  echo "==> SDK contract tests (TypeScript, Go, Python in parallel)"
+  local ts_log="$WORK/sdk-ts.log" go_log="$WORK/sdk-go.log" py_log="$WORK/sdk-py.log"
+  local ts_pid go_pid py_pid rc=0 sub_rc=0
+  (OPENGENT_CONTRACT_STATE="$STATE" pnpm -C sdk/typescript contract) >"$ts_log" 2>&1 &
+  ts_pid=$!
+  (cd sdk/go && OPENGENT_CONTRACT_STATE="$STATE" go test -count=1 -run TestContract -v ./... | grep -E '^(=== RUN|--- |ok|FAIL|PASS)') >"$go_log" 2>&1 &
+  go_pid=$!
+  (cd sdk/python && OPENGENT_CONTRACT_STATE="$STATE" uv run --frozen --python 3.10 pytest -q tests/test_contract.py) >"$py_log" 2>&1 &
+  py_pid=$!
+
+  local names=("TypeScript" "Go" "Python")
+  local pids=("$ts_pid" "$go_pid" "$py_pid")
+  local logs=("$ts_log" "$go_log" "$py_log")
+  local i
+  for i in 0 1 2; do
+    sub_rc=0
+    wait "${pids[$i]}" || sub_rc=$?
+    echo "==> SDK contract tests (${names[$i]})"
+    cat "${logs[$i]}"
+    if [ "$sub_rc" -ne 0 ] && [ "$rc" -eq 0 ]; then
+      rc=$sub_rc
+    fi
+  done
+  return "$rc"
 }
 
 if [ "${E2E_SDK_ONLY:-}" = 1 ]; then
@@ -637,7 +668,9 @@ elif [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
   fi
 elif [ "$TARGET" = docker ]; then
   echo "==> registering this host as a Docker machine"
-  [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress
+  if [ -z "${E2E_NO_BUILD:-}" ] && [ "${NODE_IMAGES_BUILT:-0}" != 1 ]; then
+    compose --profile node build -q node egress
+  fi
   # shellcheck disable=SC2086 # ARGS 是多个参数
   cat "${STATE}.node-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
   rm -f "${STATE}.node-token"
@@ -650,9 +683,32 @@ if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   "$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress ${E2E_M1B:+--m1b}
 fi
 
+SDK_CONTRACTS_RAN=0
 if [ -n "${E2E_M1B:-}" ] && [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
-  echo "==> Admin Web against the live platform (Playwright)"
-  E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
+  if { [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; } \
+    && [ "${E2E_M3:-}" != 1 ] && [ "${E2E_M5:-}" != 1 ] && [ "${E2E_MODEL_GATEWAY:-}" != 1 ] \
+    && [ "${E2E_M2:-}" != 1 ] && [ -z "${E2E_ACCEPT:-}" ] && [ -z "${E2E_BENCH:-}" ]; then
+    echo "==> Admin Web (Playwright) and SDK contract tests (parallel read-only suites)"
+    SDK_CONTRACTS_RAN=1
+    web_log="$WORK/admin-e2e-live.log"
+    sdk_log="$WORK/sdk-contracts-all.log"
+    (E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live) >"$web_log" 2>&1 &
+    web_pid=$!
+    (sdk_contracts) >"$sdk_log" 2>&1 &
+    sdk_pid=$!
+    web_rc=0
+    sdk_rc=0
+    wait "$web_pid" || web_rc=$?
+    wait "$sdk_pid" || sdk_rc=$?
+    echo "==> Admin Web against the live platform (Playwright)"
+    cat "$web_log"
+    cat "$sdk_log"
+    if [ "$web_rc" -ne 0 ]; then exit "$web_rc"; fi
+    if [ "$sdk_rc" -ne 0 ]; then exit "$sdk_rc"; fi
+  else
+    echo "==> Admin Web against the live platform (Playwright)"
+    E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
+  fi
 fi
 
 if [ "${E2E_M3:-}" = 1 ]; then
@@ -780,6 +836,6 @@ if [ -n "${E2E_BENCH:-}" ]; then
     ${E2E_BENCH_JSON:+--json "$E2E_BENCH_JSON"}
 fi
 
-if [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; then
+if [ "${SDK_CONTRACTS_RAN:-0}" != 1 ] && { [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; }; then
   sdk_contracts
 fi

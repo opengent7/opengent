@@ -680,8 +680,40 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter "@opengent/sdk..."
       - name: generated code is up to date
         run: pnpm -C sdk/typescript gen && git diff --exit-code -- sdk/ && test -z "$(git ls-files --others --exclude-standard -- sdk/)"
-      - name: typecheck, lint, test and build
-        run: pnpm -C sdk/typescript typecheck && pnpm -C sdk/typescript lint && pnpm -C sdk/typescript test && pnpm -C sdk/typescript build
+      - name: typecheck, lint, test and build (parallel)
+        run: |
+          set -euo pipefail
+          log_dir="$RUNNER_TEMP/sdk-ts-logs"
+          mkdir -p "$log_dir"
+          names=()
+          pids=()
+          start() {
+            local name=$1
+            shift
+            names+=("$name")
+            "$@" >"$log_dir/$name.log" 2>&1 &
+            pids+=("$!")
+          }
+          start typecheck pnpm -C sdk/typescript typecheck
+          start lint pnpm -C sdk/typescript lint
+          start test pnpm -C sdk/typescript test
+          start build pnpm -C sdk/typescript build
+          status=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::[PASS] sdk-typescript $name"
+              cat "$log_dir/$name.log"
+              echo "::endgroup::"
+            else
+              echo "::error::sdk-typescript step '$name' failed (exit $rc)"
+              cat "$log_dir/$name.log"
+              [ "$status" -eq 0 ] && status=$rc
+            fi
+          done
+          exit "$status"
 
   sdk-python:
     needs: changes
@@ -802,7 +834,7 @@ jobs:
           key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sdk/python/uv.lock') }}
           restore-keys: |
             uv-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..." --filter "@opengent/sdk..."
       - name: resolve playwright version
         id: playwright-version
         run: echo "version=$(node -p "require('./admin-web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -815,9 +847,21 @@ jobs:
         env:
           GO_BINARIES: go-prebuilt
         run: |
-          # 并行构建 Go 镜像二进制、Admin Web 静态产物与 Playwright 浏览器壳，避免串行等待 43s+。
+          set -euo pipefail
+          # 并行构建 Go 镜像二进制、ogctl、runtime-test 替身、Admin Web 静态产物与 Playwright 浏览器壳；
+          # build-image-binaries.sh 启动时会清理 .build/images，故其余 Go 二进制先写入独立临时目录，待全部汇合后再拷入。
+          prebuild_dir="$RUNNER_TEMP/e2e-prebuild"
+          rm -rf "$prebuild_dir"
+          mkdir -p "$prebuild_dir/runtime-test"
+          rt_arch=$(docker version -f '{{.Server.Arch}}')
           build_pids=()
           (make image-binaries IMAGE_ARCHS=amd64 IMAGE_TARGETS="server gateway node egress") &
+          build_pids+=("$!")
+          (cd server && go build -o "$prebuild_dir/ogctl" ./cmd/ogctl) &
+          build_pids+=("$!")
+          (cd server && CGO_ENABLED=0 GOOS=linux GOARCH="$rt_arch" go build -o "$prebuild_dir/runtime-test/" ./cmd/og-init ./cmd/runtime-agent) &
+          build_pids+=("$!")
+          (cd server && CGO_ENABLED=0 GOOS=linux GOARCH="$rt_arch" go build -o "$prebuild_dir/runtime-test/t3" ./test/testdata/faket3) &
           build_pids+=("$!")
           (
             VITE_SOURCEMAP=false pnpm -C admin-web build
@@ -838,10 +882,11 @@ jobs:
             fi
           done
           [ "$build_status" -eq 0 ] || exit "$build_status"
-          rm -rf .build/images/admin-web
-          mkdir -p .build/images/admin-web
+          rm -rf .build/images/admin-web .build/images/runtime-test
+          mkdir -p .build/images/admin-web .build/images/runtime-test
           cp -R admin-web/dist/. .build/images/admin-web/
-          WEB_DIST=web-prebuilt make e2e-m1b
+          cp -R "$prebuild_dir/runtime-test/." .build/images/runtime-test/
+          WEB_DIST=web-prebuilt E2E_OGCTL="$prebuild_dir/ogctl" E2E_PREBUILT_RUNTIME_TEST=1 make e2e-m1b
       # 平台、Runtime 与测试镜像占满 runner 磁盘时，保存 Go 缓存可能因磁盘不足失败（No space left on device）；
       # Blacksmith 上改走原生 GOCACHEPROG 且 Docker 镜像缓存依赖 sticky disk，跳过清理以免误清镜像层缓存。
       - name: free disk for the cache save
