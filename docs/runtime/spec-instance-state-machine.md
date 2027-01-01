@@ -1,7 +1,7 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-12-18（基线提交 211d970d；补充 `:archive` / `:transfer` 的管理员限定状态）
+> 最后核对：2026-12-31（Gateway 侧不再把空转 WebSocket 与被动客户端建连/只读同步请求算作活跃；空闲判定以实例内真实活跃会话为准）
 > 关联代码：`server/internal/domain/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/http/`、`server/internal/pkg/envid/`、`server/internal/store/migrations/`
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
@@ -120,7 +120,7 @@ Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周
 
 ## 活跃度（D-030）
 
-- 访问：经 Gateway 的实例请求与 WebSocket 连接更新 `last_active_at`（同一实例 30 秒内只记一次；连接期间每 30 秒、断开时再记一次），实例详情返回该字段。因此成员客户端与运行中实例保持活跃连接期间不会触发自动空闲休眠（D-151 §9.10 确认暂不增设后台自动断开规则；成员可显式点击「休眠」立即断开并休眠）。
+- 访问：经 Gateway 的非被动业务 HTTP 请求（如外部 MCP、主动写操作）更新 `last_active_at`（同一实例 30 秒内只记一次），实例详情返回该字段。空转 WebSocket（建连、每 30 秒重鉴权、断开）以及客户端后台自动建连/发现/只读历史同步请求（`/.well-known/*`、`/api/auth/session`、`/api/auth/browser-session`、`/api/auth/websocket-ticket*`、`/oauth/token`、`/api/preview/tunnel`、`/api/project-favicon`、`GET /api/orchestration/shell`、`GET /api/orchestration/threads/*`、`GET /api/projects`、`HEAD`/`OPTIONS`）**不再前移 `last_active_at`**（`streamMonitor` 仍按 30 秒做安全重鉴权与吊销，但不再续活）；实例内真实会话/任务结束时间（`last_work_ended_at`）由空闲检查与手动休眠前排空回写至 `last_active_at`。因此客户端常开但无活跃会话（无进行中/排队回合、后台任务、Workflow、定时任务、活跃终端、打开的 IDE）时，实例会在超过空闲超时后正常自动休眠。
 - 实例内：Runtime Agent 的 `GET /v1/activity`（只对平台证书开放）优先通过 T3 平台专用只读接口 `GET /api/opengent/activity` 并结合 `/proc` 终端/孤儿进程检测与 IDE 转发端口连接数，返回进行中回合、排队回合、后台/子代理任务、outbox 副作用、运行中 Workflow、运行中定时任务、待处理权限确认时间（含最早与最新）、终端活跃进程数、IDE 连接数、最早下次定时唤醒时间及最近任务结束时间 `last_work_ended_at`；任一读取失败时 `known=false`，按活跃处理。
 ## 空闲休眠
 
