@@ -1,6 +1,6 @@
 # 安全扫描，与 ci 工作流分开：这里的任务不在必需检查 ci-ok 中，发现问题时单独处理。
 #   secrets：gitleaks 扫描（PR 仅扫提交区间，main 推送与每周定时扫完整历史），规则与放行路径见 .gitleaks.toml。
-#   codeql：GitHub 代码扫描（PR 按改动语言精准分流，main 推送与每周定时全量 4 语言）。私有仓库没有 Advanced Security 时不能上传结果，所以只在仓库公开后运行。
+#   codeql：GitHub 代码扫描（PR 与 main 推送均按改动语言精准分流，每周定时全量 4 语言兜底）。私有仓库没有 Advanced Security 时不能上传结果，所以只在仓库公开后运行。
 name: security
 
 on:
@@ -23,7 +23,7 @@ env:
   GITLEAKS_VERSION: 8.30.1
 
 jobs:
-  # PR 事件按改动语言筛选 CodeQL 矩阵，避免只改前端时跑 9 分钟 Go CodeQL autobuild；main 推送与每周定时保持全量 4 语言。
+  # PR 与 main 推送均按改动语言筛选 CodeQL 矩阵，避免无关提交重复跑 9 分钟 Go CodeQL autobuild；每周定时与其他未知事件保守全量 4 语言。
   changes:
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     permissions:
@@ -32,10 +32,18 @@ jobs:
     outputs:
       has_codeql: ${{ steps.matrix.outputs.has_codeql }}
       codeql_matrix: ${{ steps.matrix.outputs.codeql_matrix }}
+      cache_week: ${{ steps.cache-bucket.outputs.week }}
     steps:
+      - name: resolve weekly cache bucket
+        id: cache-bucket
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
       - uses: dorny/paths-filter@v4
         id: filter
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           filters: |
             go:
@@ -71,7 +79,7 @@ jobs:
           RUN_PY: ${{ steps.filter.outputs.python }}
           RUN_ACTIONS: ${{ steps.filter.outputs.actions }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "push" ]; then
             RUN_GO=true
             RUN_JS=true
             RUN_PY=true
@@ -156,6 +164,15 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache
+        if: matrix.language == 'go'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache_week }}
+          restore-keys: |
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
