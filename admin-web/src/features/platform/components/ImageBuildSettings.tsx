@@ -82,7 +82,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
         rangeErrors={rangeErrors}
         onChange={setV}
       />
-      <div className="sticky bottom-0 z-10 flex flex-col gap-3 rounded-xl bg-card px-5 py-3 shadow-xs ring-1 ring-border">
+      <div className="flex flex-col gap-3">
         {save.error ? <ErrorAlert error={save.error} /> : null}
         <div className="flex justify-end gap-2">
           {dirty ? (

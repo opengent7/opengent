@@ -1520,6 +1520,14 @@ describe("admin-web conventions", () => {
             if (tokens.some((tok) => /^mt-/.test(tok))) {
               bad.push(`${file}:${line} TabsContent uses mt-* instead of pt-* padding`);
             }
+          } else if (
+            (tag === "div" || tag === "footer") &&
+            tokens.includes("sticky") &&
+            tokens.includes("bottom-0")
+          ) {
+            bad.push(
+              `${file}:${line} floating sticky bottom-0 action bar breaks unified settings layout`,
+            );
           }
 
           if (tag === "Card" && ts.isJsxElement(node)) {
