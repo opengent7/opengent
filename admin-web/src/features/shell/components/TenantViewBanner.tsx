@@ -15,7 +15,7 @@ export function TenantViewBanner() {
   return (
     <div
       role="status"
-      className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-6 py-2 text-xs text-warning-foreground"
+      className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-warning-foreground sm:px-6 lg:px-8"
     >
       <ShieldAlertIcon className="size-4 shrink-0" />
       <span className="flex-1">{t("tenantView.banner", { tenant: access.tenant.name })}</span>

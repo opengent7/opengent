@@ -69,11 +69,11 @@ test.describe("configuration", () => {
       .poll(() => state.projectQuotas.prj_web)
       .toEqual({ running_instances: 4, custom_images: 3 });
 
-    const card = page.locator("[data-slot=card]", { hasText: "自定义镜像配额" });
-    await expect(card.getByText("2 / 10")).toBeVisible();
-    await expect(card.getByText("1.5 / 20")).toBeVisible();
-    await expect(card.getByText("21 / 600")).toBeVisible();
-    await expect(card.getByText(/本月构建分钟自 .*起统计/)).toBeVisible();
+    const imageQuota = page.getByTestId("tenant-image-quota-section");
+    await expect(imageQuota.getByText("2 / 10")).toBeVisible();
+    await expect(imageQuota.getByText("1.5 GiB / 20 GiB")).toBeVisible();
+    await expect(imageQuota.getByText("21 / 600")).toBeVisible();
+    await expect(imageQuota.getByText(/本月构建分钟自 .*起统计/)).toBeVisible();
 
     await page.getByRole("button", { name: "编辑 Alice Zhang" }).click();
     await expect(page.getByRole("dialog").getByLabel("自定义镜像")).toHaveCount(0);
@@ -99,11 +99,16 @@ test.describe("configuration", () => {
     expect(JSON.stringify(state.providers)).not.toContain("sk-ant-secret");
     expect(state.providers[0]?.credential_mode).toBe("direct");
 
-    await page.goto("./t/acme/settings?tab=security");
-    await page.getByRole("button", { name: "高阶隔离与兼容选项" }).click();
-    await page.getByRole("switch", { name: "允许直接注入供应商 API Key" }).click();
-    await page.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByText("有供应商仍在直接注入 Key")).toBeVisible();
+    await page.goto("./t/acme/config/model-gateway");
+    await page.getByRole("button", { name: "模型网关设置", exact: true }).click();
+    const drawer = page.getByRole("dialog");
+    const instanceGw = drawer.getByRole("switch", { name: "实例经模型网关使用模型" });
+    if (await instanceGw.isChecked()) {
+      await instanceGw.click();
+    }
+    await drawer.getByRole("switch", { name: "允许直接注入供应商 API Key" }).click();
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(drawer.getByText("有供应商仍在直接注入 Key")).toBeVisible();
     await page.goto("./t/acme/config/model-providers");
 
     await page.locator("main").getByRole("link", { name: "密钥" }).click();

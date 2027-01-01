@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -16,12 +16,21 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
 type Branding = components["schemas"]["Branding"];
-type BrandingCardProps = { tenant: Tenant };
+type BrandingCardProps = {
+  tenant: Tenant;
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
-export function BrandingCard({ tenant }: BrandingCardProps) {
+export function BrandingCard({ tenant, onDirtyChange }: BrandingCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [b, setB] = useState<Branding>(tenant.branding);
   const dirty = JSON.stringify(b) !== JSON.stringify(tenant.branding);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
   const save = useApiMutation({
     mutationFn: () => api.branding.setTenant({ path: { tenant: tenant.slug }, body: b }),
     invalidate: [tenantKeys.detail(tenant.slug)],

@@ -198,6 +198,15 @@ describe("CommandMenu merged sub-view aliases", () => {
       to: "/platform/settings",
       search: { tab: "gateway" },
     });
+
+    useShellStore.setState({ commandOpen: true });
+    const input2 = await screen.findByRole("combobox");
+    await user.clear(input2);
+    await user.type(input2, "热修");
+    await user.click(await screen.findByRole("option", { name: "CLI 覆盖与紧急热修" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/platform/agents",
+    });
   });
 
   it("finds tenant sub-tabs and regular leaves via bilingual keywords like sso and egress", async () => {

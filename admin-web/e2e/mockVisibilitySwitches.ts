@@ -5,10 +5,12 @@ import { mountRoutes, singletonProp } from "./mockRoute";
 
 type ProviderSettings = components["schemas"]["ModelProviderSettings"];
 type LogSettings = components["schemas"]["InstanceLogSettings"];
+type SecretEnvSettings = components["schemas"]["SecretEnvSettings"];
 
 export type VisibilitySwitchesMockState = {
   providerSettings: ProviderSettings;
   logSettings: LogSettings;
+  secretEnvSettings: SecretEnvSettings;
   writes: { key: string; body: unknown }[];
 };
 
@@ -18,7 +20,11 @@ export async function mockVisibilitySwitches(
 ): Promise<VisibilitySwitchesMockState> {
   const state: VisibilitySwitchesMockState = {
     providerSettings: { auto_test: false, auto_test_interval_minutes: 360 },
-    logSettings: { redact_secrets: false },
+    logSettings: { redact_secrets: true },
+    secretEnvSettings: {
+      bindable_t3code_env_names: [],
+      candidates: ["T3CODE_CODEX_LAUNCH_ARGS"],
+    },
     writes: [],
   };
   await mountRoutes(
@@ -26,6 +32,7 @@ export async function mockVisibilitySwitches(
     [
       {
         ...singletonProp("/platform/instance-log-settings", "PUT", state, "logSettings"),
+        ...singletonProp("/platform/secret-env-settings", "PUT", state, "secretEnvSettings"),
         ...singletonProp("/model-provider-settings", "PUT", state, "providerSettings", (patch) => {
           for (const p of providers) {
             if (patch.auto_test) {

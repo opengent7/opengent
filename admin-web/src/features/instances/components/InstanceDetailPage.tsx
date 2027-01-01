@@ -198,7 +198,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   );
   if (query.isPending) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         {back}
         <Skeleton className="h-7 w-56" />
         <Skeleton className="h-40" />
@@ -207,7 +207,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   }
   if (query.isError) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         {back}
         <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       </div>

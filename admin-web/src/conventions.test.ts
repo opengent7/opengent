@@ -1360,4 +1360,179 @@ describe("admin-web conventions", () => {
     expect(missingParam).toEqual([]);
     expect(missingForward).toEqual([]);
   });
+
+  it("enforces consistent Card, CardHeader, CardContent, and CardFooter layout primitives", () => {
+    const cardSource = allSources["./components/ui/card.tsx"] ?? "";
+    expect(cardSource).not.toMatch(/data-\[slot=field(?:-(?:group|set))?\]:max-w-/);
+
+    const extractClassTokens = (el: ts.JsxOpeningLikeElement): string[] => {
+      const tokens: string[] = [];
+      for (const prop of el.attributes.properties) {
+        if (
+          !ts.isJsxAttribute(prop) ||
+          !ts.isIdentifier(prop.name) ||
+          prop.name.text !== "className"
+        )
+          continue;
+        const init = prop.initializer;
+        if (!init) continue;
+        const collectStrings = (n: ts.Node) => {
+          if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+            tokens.push(...n.text.split(/\s+/).filter(Boolean));
+            return;
+          }
+          if (ts.isTemplateExpression(n)) {
+            tokens.push(...n.head.text.split(/\s+/).filter(Boolean));
+            for (const span of n.templateSpans) {
+              collectStrings(span.expression);
+              tokens.push(...span.literal.text.split(/\s+/).filter(Boolean));
+            }
+            return;
+          }
+          ts.forEachChild(n, collectStrings);
+        };
+        collectStrings(init);
+      }
+      return tokens;
+    };
+
+    const bad: string[] = [];
+    const headerFlexRe =
+      /^(?:(?:sm|md|lg|xl|2xl):)?(?:flex|inline-flex|flex-row|flex-col|flex-row-reverse|flex-col-reverse|flex-wrap)$/;
+    const checkHeaderTokens = (tokens: readonly string[]) =>
+      tokens.some((tok) => headerFlexRe.test(tok));
+
+    expect(checkHeaderTokens(["flex-row", "flex-wrap", "justify-between"])).toBe(true);
+    expect(checkHeaderTokens(["flex-row", "items-center"])).toBe(true);
+    expect(checkHeaderTokens(["flex", "flex-row", "justify-between"])).toBe(true);
+    expect(checkHeaderTokens(["sm:flex", "items-center"])).toBe(true);
+    expect(checkHeaderTokens(["border-b"])).toBe(false);
+
+    for (const [file, source] of Object.entries(appSources)) {
+      if (
+        !file.endsWith(".tsx") ||
+        (!source.includes("Card") &&
+          !source.includes("SheetContent") &&
+          !source.includes("TabsContent"))
+      )
+        continue;
+      const sf = getSourceFile(file, source);
+      const visit = (node: ts.Node, cardTokensStack: string[][]) => {
+        const opening = ts.isJsxElement(node)
+          ? node.openingElement
+          : ts.isJsxSelfClosingElement(node)
+            ? node
+            : null;
+        if (opening && ts.isIdentifier(opening.tagName)) {
+          const tag = opening.tagName.text;
+          const tokens = extractClassTokens(opening);
+          const line = sf.getLineAndCharacterOfPosition(opening.getStart(sf)).line + 1;
+
+          if (tag === "CardHeader") {
+            if (checkHeaderTokens(tokens)) {
+              bad.push(
+                `${file}:${line} CardHeader uses flex layout classes instead of grid + CardAction`,
+              );
+            }
+            if (ts.isJsxElement(node)) {
+              const findFieldDescription = (n: ts.Node) => {
+                const childOpen = ts.isJsxElement(n)
+                  ? n.openingElement
+                  : ts.isJsxSelfClosingElement(n)
+                    ? n
+                    : null;
+                if (
+                  childOpen &&
+                  ts.isIdentifier(childOpen.tagName) &&
+                  childOpen.tagName.text === "FieldDescription"
+                ) {
+                  const childLine =
+                    sf.getLineAndCharacterOfPosition(childOpen.getStart(sf)).line + 1;
+                  bad.push(
+                    `${file}:${childLine} CardHeader uses FieldDescription instead of CardDescription`,
+                  );
+                }
+                ts.forEachChild(n, findFieldDescription);
+              };
+              for (const child of node.children) findFieldDescription(child);
+            }
+          } else if (tag === "CardFooter") {
+            if (tokens.includes("border-t")) {
+              bad.push(`${file}:${line} CardFooter duplicates built-in border-t`);
+            }
+          } else if (tag === "CardContent") {
+            if (tokens.includes("pt-5") || tokens.includes("pt-6")) {
+              bad.push(`${file}:${line} CardContent adds redundant top padding inside Card`);
+            }
+            if (tokens.includes("p-0") && cardTokensStack.length > 0) {
+              const parentCardTokens = cardTokensStack[cardTokensStack.length - 1]!;
+              if (!parentCardTokens.includes("py-0") && !parentCardTokens.includes("pb-0")) {
+                bad.push(
+                  `${file}:${line} CardContent p-0 requires enclosing Card to set py-0 or pb-0`,
+                );
+              }
+            }
+          } else if (tag === "SheetContent" && ts.isJsxElement(node)) {
+            if (!tokens.includes("w-full")) {
+              bad.push(`${file}:${line} SheetContent must include w-full for mobile screens`);
+            }
+            for (const child of node.children) {
+              if (!ts.isJsxElement(child)) continue;
+              const childTag = child.openingElement.tagName.getText(sf);
+              if (childTag === "div" || childTag === "form" || childTag === "dl") {
+                const childTokens = extractClassTokens(child.openingElement);
+                if (childTokens.includes("px-4")) {
+                  const childLine =
+                    sf.getLineAndCharacterOfPosition(child.openingElement.getStart(sf)).line + 1;
+                  bad.push(
+                    `${file}:${childLine} SheetContent body uses px-4 instead of px-6 matching SheetHeader`,
+                  );
+                }
+              }
+            }
+          } else if (tag === "CardTitle" && ts.isJsxElement(node)) {
+            const ALLOWED_STATUS_ICONS = new Set([
+              "CircleCheckIcon",
+              "CircleXIcon",
+              "AlertTriangleIcon",
+              "TriangleAlertIcon",
+            ]);
+            const findDecorativeIcon = (n: ts.Node) => {
+              const childOpen = ts.isJsxElement(n)
+                ? n.openingElement
+                : ts.isJsxSelfClosingElement(n)
+                  ? n
+                  : null;
+              if (childOpen && ts.isIdentifier(childOpen.tagName)) {
+                const iconName = childOpen.tagName.text;
+                if (iconName.endsWith("Icon") && !ALLOWED_STATUS_ICONS.has(iconName)) {
+                  const childLine =
+                    sf.getLineAndCharacterOfPosition(childOpen.getStart(sf)).line + 1;
+                  bad.push(
+                    `${file}:${childLine} CardTitle renders decorative icon ${iconName} (remove per deslop-ui)`,
+                  );
+                }
+              }
+              ts.forEachChild(n, findDecorativeIcon);
+            };
+            for (const child of node.children) findDecorativeIcon(child);
+          } else if (tag === "TabsContent") {
+            if (tokens.some((tok) => /^mt-/.test(tok))) {
+              bad.push(`${file}:${line} TabsContent uses mt-* instead of pt-* padding`);
+            }
+          }
+
+          if (tag === "Card" && ts.isJsxElement(node)) {
+            const nextStack = [...cardTokensStack, tokens];
+            for (const child of node.children) visit(child, nextStack);
+            return;
+          }
+        }
+        ts.forEachChild(node, (child) => visit(child, cardTokensStack));
+      };
+      visit(sf, []);
+    }
+
+    expect(bad).toEqual([]);
+  });
 });

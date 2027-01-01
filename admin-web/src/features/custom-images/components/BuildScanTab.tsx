@@ -19,7 +19,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyContent,
@@ -158,13 +158,13 @@ const ScanSummaryCard = memo(function ScanSummaryCard({
   const members = useMemberNames(tenant, waiver ? [waiver.by] : []);
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <CardTitle>{t("customImages:scan.title")}</CardTitle>
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-3">
+          <span>{t("customImages:scan.title")}</span>
           <StatusBadge kind="imageScan" status={report.scan_status} />
-        </div>
+        </CardTitle>
         {canManage ? (
-          <div className="flex flex-wrap gap-2">
+          <CardAction className="flex flex-wrap gap-2">
             <RescanButton tenant={tenant} build={b} />
             {waive.kind === "available" || waive.kind === "disabled" ? (
               <Button
@@ -177,7 +177,7 @@ const ScanSummaryCard = memo(function ScanSummaryCard({
                 {t("customImages:waive.action")}
               </Button>
             ) : null}
-          </div>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

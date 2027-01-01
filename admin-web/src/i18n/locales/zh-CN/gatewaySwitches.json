@@ -12,6 +12,14 @@
     "effortRoundingHelp": "上游模型不支持客户端选择的推理强度，且较高、较低两档同样接近时，使用哪一档。连接可以单独设置。",
     "effortUp": "取较高的（默认，回答质量优先）",
     "effortDown": "取较低的（更省 Token、更快）",
+    "baseDefaultsAdvanced": "高级模型网关默认选项",
+    "baseDefaultsAdvancedHelp": "推理强度取舍方向、个人 Token 权限与逐请求审计开关。",
+    "baseDefaultsModifiedBadge": "已调整 {count} 项",
+    "sections": {
+      "contentCapture": "内容采集与诊断",
+      "guardrails": "护栏策略扩展",
+      "subscriptionsAndPlugins": "订阅与社区插件"
+    },
     "d129Heading": "需要租户另行开启的功能（默认关闭）",
     "d129Hint": "以下功能默认关闭，平台与租户都开启后才生效。密钥、API Key 与令牌的明文不会被保存或显示。",
     "allowBodyCapture": "允许租户采集请求与回复内容",
@@ -35,13 +43,23 @@
     "disableSubscriptionProvidersTitle": "关闭所有租户的订阅账户接入？",
     "disableSubscriptionProvidersWarning": "保存后会立即停用所有租户的 ChatGPT / GitHub Copilot 连接，删除全部 OAuth 凭据，并取消等待中的登录。",
     "confirmDisableSubscriptionProviders": "确认关闭并清除凭据",
-    "bodyCaptureMaxBytes": "请求与回复内容的保存上限（字节）",
-    "bodyCaptureMaxBytesHelp": "请求与回复各自最多保存的字节数，超出部分截断（1024–65536，默认 16384）。",
-    "bodyCaptureMaxBytesInvalid": "请输入 1024 到 65536 之间的整数。",
+    "destructiveDisableTitle": "确认关闭开关并清除已有数据？",
+    "destructiveDisableLead": "保存后会立即对全部租户执行以下不可逆清除操作：",
+    "confirmDestructiveDisable": "确认关闭并清除",
+    "destructiveItems": {
+      "allow_body_capture": "立即删除所有租户已保存的请求与回复内容（含评测内容）。",
+      "allow_pii_audit_records": "立即删除所有租户已保存的 PII 脱敏记录。",
+      "allow_upstream_error_echo": "立即删除所有租户已保存的上游错误详情。",
+      "allow_tenant_subscription_plugin_approval": "立即停用未在平台白名单中的社区订阅认证插件路由，并删除其 OAuth 凭据。",
+      "allow_subscription_providers": "立即停用所有租户的 ChatGPT / GitHub Copilot 连接，删除全部 OAuth 凭据并取消等待中的登录。"
+    },
+    "bodyCaptureMaxBytes": "请求与回复内容的保存上限（KiB）",
+    "bodyCaptureMaxBytesHelp": "请求与回复各自最多保存的大小，超出部分截断（1–64 KiB，默认 16 KiB）。",
+    "bodyCaptureMaxBytesInvalid": "请输入 1 到 64 之间的整数。",
     "bodyCaptureRetentionDays": "采集内容的保留天数",
     "bodyCaptureRetentionDaysHelp": "采集的内容在这么多天后过期（1–30，默认 7）。PII 脱敏记录与上游错误详情使用相同天数。",
     "bodyCaptureRetentionDaysInvalid": "请输入 1 到 30 之间的整数。",
-    "bodyCaptureOffHint": "开启上方「允许租户采集请求与回复内容」后才能修改。",
+    "bodyCaptureOffHint": "开启上方任意一项采集或诊断开关后可修改保留天数。",
     "providerPluginAllowedSpecs": "允许安装的 Magpie 供应商插件",
     "providerPluginAllowedSpecsHelp": "列表为空时不允许安装任何插件。可填 @scope/pkg、@scope/pkg@1.2.3、github:owner/repo，或通配 @scope/*、github:owner/*、*。通配不包含社区订阅认证插件，需逐个列出。",
     "providerPluginAllowedSpecsPlaceholder": "@opencode/*\ngithub:yetone/magpie-plugin-example",
@@ -56,7 +74,11 @@
     "toast": "已更新 {name} 的租户默认值",
     "confirmTitle": "修改 {name} 的租户默认值？",
     "confirmEnable": "没有设置过该插件的 {count, plural, =0 {租户} other {# 个租户}}从下一个请求起可以使用 {name} 并新建它的连接。外部服务由第三方部署，可能记录请求，请先完成评估。",
+    "confirmEnableNative": "没有设置过该插件的 {count, plural, =0 {租户} other {# 个租户}}从下一个请求起可以使用 {name} 并新建它的连接。",
     "confirmDisable": "没有设置过该插件的 {count, plural, =0 {租户} other {# 个租户}}从下一个请求起不能再使用 {name} 的连接。连接与历史会保留。"
+  },
+  "pluginDeny": {
+    "descriptionNoConnections": "当前没有租户使用 {name}。禁止后，在重新允许前租户无法启用该插件。"
   },
   "integrity": {
     "title": "摘要校验失败，插件已停用",

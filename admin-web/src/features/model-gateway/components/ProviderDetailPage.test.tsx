@@ -27,7 +27,7 @@ vi.mock("~/features/model-gateway/components/CatalogTable", () => ({
 }));
 
 vi.mock("~/features/model-gateway/components/ModelSyncCard", () => ({
-  ModelSyncCard: () => null,
+  ModelSyncCard: () => <div data-testid="model-sync-card" />,
 }));
 
 vi.mock("~/features/model-gateway/components/ConnectionTestButton", () => ({
@@ -102,5 +102,33 @@ describe("ProviderDetailPage project map lookup and query gating", () => {
     const joined = expected.join(i18n.t("modelGateway:listSeparator"));
     expect(await screen.findByText(joined)).toBeVisible();
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+  });
+
+  it("renders ModelSyncCard inside the models tab only when fetch_models is not false", async () => {
+    const { rerender } = renderWithQueryClient(
+      <ProviderDetailPage tenant="acme" providerId="mgw_1" tab="accounts" onTabChange={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("accounts-table")).toBeVisible();
+    expect(screen.queryByTestId("model-sync-card")).toBeNull();
+
+    rerender(
+      <ProviderDetailPage tenant="acme" providerId="mgw_1" tab="models" onTabChange={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("model-sync-card")).toBeVisible();
+    expect(screen.getByTestId("catalog-table")).toBeVisible();
+
+    vi.spyOn(api.modelGateway, "getProvider").mockResolvedValue(
+      makeGatewayProvider({ id: "mgw_no_fetch", name: "Manual Only", fetch_models: false }),
+    );
+    renderWithQueryClient(
+      <ProviderDetailPage
+        tenant="acme"
+        providerId="mgw_no_fetch"
+        tab="models"
+        onTabChange={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("Manual Only")).toBeVisible();
+    expect(screen.getAllByTestId("model-sync-card")).toHaveLength(1);
   });
 });

@@ -528,6 +528,7 @@
     "ownerHelp": "必须是该项目的成员，例如管理员本人。",
     "instanceClass": "实例规格",
     "defaultClass": "项目默认规格",
+    "ownerRequired": "选择验证项目后必须指定实例所有者",
     "clear": "清除"
   },
   "imagePolicy": {
@@ -549,6 +550,9 @@
     "waiverHelp": "租户管理员可以填写原因豁免单个被阻断的构建。扫描失败不能豁免。",
     "floorTitle": "平台下限",
     "floorHelp": "超级管理员设置的下限，租户策略不能比它宽松：",
+    "floorThresholdBadge": "平台下限：{threshold}",
+    "clampedNoticeTitle": "平台下限已提高",
+    "clampedNoticeDescription": "部分已保存的设置比当前平台下限更宽松，已自动按平台下限收紧，请核对后保存。",
     "lockedByFloor": "平台下限要求",
     "belowFloor": "比平台下限宽松",
     "effective": "实际执行："
@@ -563,6 +567,7 @@
   },
   "imageSwitches": {
     "title": "构建与发布",
+    "advancedTitle": "高级构建与发布规则",
     "floorTitle": "平台限制",
     "floorHelp": "由超级管理员设置，租户设置不能更宽松：",
     "floorSummary": "在线验证至少为“{mode}”，{stay, select, yes {允许保留原版本} other {不允许保留原版本}}，等待不超过 {hours} 小时",
@@ -576,7 +581,9 @@
       "files_only": "仅文件内容"
     },
     "secretScanScopeHelp": "配方中含有疑似密钥时拒绝保存。文件内容始终检测。",
+    "secretScanScopeWeakWarning": "当前仅检测文件内容，可能遗漏环境变量或构建命令中的密钥，建议恢复为「文件、环境变量与构建命令」。",
     "verificationMode": "在线验证频率",
+    "verificationFloorBadge": "平台下限：{mode}",
     "verificationModes": {
       "never": "不验证",
       "first_build_per_revision": "每个修订的首个构建",
@@ -593,6 +600,7 @@
     "blockedActionHelp": "自定义镜像在推荐版本上没有可用构建时的处理。保留原版本会让实例继续使用被拉黑的 Runtime，直到镜像可用。",
     "stayNotAllowed": "平台不允许保留原版本。",
     "graceHours": "回退前等待（小时）",
+    "graceMaxBadge": "平台上限：{max} 小时",
     "graceHoursHelp": "等待推荐版本上的构建完成，最多 {max} 小时。构建失败时立即回退。",
     "graceHoursRange": "必须是 {min}–{max} 之间的整数",
     "upgradeNotReady": "升级 Runtime 时镜像未就绪",
@@ -672,7 +680,7 @@
     "standard": "平台标准镜像（不设置）",
     "limitedOption": "{name}（仅 {count} 个项目可用）",
     "help": "只能选择已发布、未弃用的租户公用镜像。限定了项目的镜像只对这些项目生效。已有实例不受影响。",
-    "noCandidates": "还没有已发布的租户公用镜像，先在“镜像列表”中创建并发布。",
+    "noCandidates": "还没有已发布的租户公用镜像，请先创建并发布一个租户公用镜像。",
     "unavailableHelp": "该镜像已弃用或不再发布，新实例会使用平台标准镜像。请选择其他镜像或清除。",
     "saved": "租户默认镜像已保存"
   },
@@ -690,8 +698,9 @@
   },
   "quota": {
     "title": "自定义镜像配额",
+    "subsectionTitle": "自定义镜像",
     "customImages": "镜像数",
-    "storage": "镜像存储（GiB，只计新增内容）",
+    "storage": "镜像存储（只计新增内容）",
     "buildMinutes": "每月构建分钟",
     "period": "本月构建分钟自 {date}（UTC）起统计，自动重新构建不计入。"
   }

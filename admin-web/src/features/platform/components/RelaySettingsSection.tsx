@@ -5,16 +5,23 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -35,20 +42,30 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 export function RelaySettingsSection() {
   const query = useQuery(relaySettingsQuery());
-  if (query.isPending) return <Skeleton className="h-48" />;
-  if (query.isError) return <ErrorAlert error={query.error} />;
+  const renewalsPreview = useQuery(relayRenewalsQuery(undefined, undefined));
+  if (query.isPending) return <Skeleton className="h-24" />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
+  const hasOpenRenewals = (renewalsPreview.data?.items ?? []).some((r) => r.status === "pending");
   return (
     <>
-      <RelaySettingsCard key={JSON.stringify(query.data)} settings={query.data} />
+      <RelaySettingsCard
+        key={JSON.stringify(query.data)}
+        settings={query.data}
+        hasOpenRenewals={hasOpenRenewals}
+      />
       <RelayRenewalsCard manual={query.data.cert_renewal === "manual"} />
     </>
   );
 }
 
-type RelaySettingsCardProps = { settings: RelaySettings };
+type RelaySettingsCardProps = {
+  settings: RelaySettings;
+  hasOpenRenewals: boolean;
+};
 
-function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
+function RelaySettingsCard({ settings, hasOpenRenewals }: RelaySettingsCardProps) {
   const { t } = useTranslation(["platform", "settings"]);
+  const [expanded, setExpanded] = useState(settings.relay_available);
   const [chooser, setChooser] = useState(settings.platform_entry_chooser);
   const [renewal, setRenewal] = useState(settings.cert_renewal);
   const dirty = chooser !== settings.platform_entry_chooser || renewal !== settings.cert_renewal;
@@ -59,13 +76,57 @@ function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
       }),
     invalidate: [relayKeys.all],
     success: t("settings:saved"),
+    toastError: false,
   });
+
+  const handleReset = () => {
+    setChooser(settings.platform_entry_chooser);
+    setRenewal(settings.cert_renewal);
+    save.reset();
+  };
+
+  if (!settings.relay_available && !expanded) {
+    return (
+      <Card data-testid="relay-settings-collapsed">
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <span>{t("platform:relay.title")}</span>
+            <Badge variant="outline">{t("platform:relay.notConfiguredBadge")}</Badge>
+          </CardTitle>
+          <CardDescription>{t("platform:relay.notConfigured")}</CardDescription>
+          <CardAction>
+            <Button type="button" size="sm" variant="outline" onClick={() => setExpanded(true)}>
+              {t("platform:relay.preconfigure")}
+            </Button>
+          </CardAction>
+        </CardHeader>
+      </Card>
+    );
+  }
+
   return (
     <SettingsCardForm
-      title={t("platform:relay.title")}
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <span>{t("platform:relay.title")}</span>
+          {!settings.relay_available ? (
+            <Badge variant="outline">{t("platform:relay.notConfiguredBadge")}</Badge>
+          ) : null}
+        </span>
+      }
+      action={
+        !settings.relay_available ? (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setExpanded(false)}>
+            {t("platform:relay.collapse")}
+          </Button>
+        ) : undefined
+      }
       canSave={dirty}
+      canReset={dirty}
       saving={save.isPending}
+      error={save.error}
       onSave={() => save.mutate()}
+      onReset={handleReset}
     >
       {!settings.relay_available ? (
         <Alert>
@@ -75,35 +136,42 @@ function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
       ) : null}
       <FieldGroup>
         <Field>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
-            <HelpTip content={t(`platform:relay.chooserHelp.${chooser}`)} />
-          </div>
+          <FieldLabel>{t("platform:relay.chooser")}</FieldLabel>
           <OptionSelect
             label={t("platform:relay.chooser")}
+            className="w-full sm:w-80"
             value={chooser}
+            disabled={save.isPending}
             options={PLATFORM_ENTRY_CHOOSERS.map((v) => ({
               value: v,
               label: t(`platform:relay.choosers.${v}`),
             }))}
             onChange={(v) => setChooser(v as RelaySettings["platform_entry_chooser"])}
           />
+          <FieldDescription>{t(`platform:relay.chooserHelp.${chooser}`)}</FieldDescription>
         </Field>
-        <Field>
-          <div className="flex items-center gap-1.5">
+        <AdvancedSection
+          title={t("platform:relay.renewalAdvancedTitle")}
+          defaultOpen={settings.cert_renewal === "manual" || hasOpenRenewals}
+          forceOpen={renewal === "manual"}
+          testId="relay-renewal-advanced"
+        >
+          <Field>
             <FieldLabel>{t("platform:relay.renewal")}</FieldLabel>
-            <HelpTip content={t(`platform:relay.renewalHelp.${renewal}`)} />
-          </div>
-          <OptionSelect
-            label={t("platform:relay.renewal")}
-            value={renewal}
-            options={RELAY_CERT_RENEWALS.map((v) => ({
-              value: v,
-              label: t(`platform:relay.renewals.${v}`),
-            }))}
-            onChange={(v) => setRenewal(v as RelaySettings["cert_renewal"])}
-          />
-        </Field>
+            <OptionSelect
+              label={t("platform:relay.renewal")}
+              className="w-full sm:w-80"
+              value={renewal}
+              disabled={save.isPending}
+              options={RELAY_CERT_RENEWALS.map((v) => ({
+                value: v,
+                label: t(`platform:relay.renewals.${v}`),
+              }))}
+              onChange={(v) => setRenewal(v as RelaySettings["cert_renewal"])}
+            />
+            <FieldDescription>{t(`platform:relay.renewalHelp.${renewal}`)}</FieldDescription>
+          </Field>
+        </AdvancedSection>
       </FieldGroup>
     </SettingsCardForm>
   );
@@ -134,6 +202,7 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
         : api.platform.rejectRelayCertRenewal({ path: { renewal: renewal.id } }),
     invalidate: [relayKeys.renewals()],
     success: t("platform:relay.decided"),
+    toastError: false,
   });
   const items = query.data?.items;
   const urgent = (items ?? []).some(
@@ -188,14 +257,20 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setDeciding({ renewal: row.original, approve: true })}
+              onClick={() => {
+                decide.reset();
+                setDeciding({ renewal: row.original, approve: true });
+              }}
             >
               {t("platform:relay.approve")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setDeciding({ renewal: row.original, approve: false })}
+              onClick={() => {
+                decide.reset();
+                setDeciding({ renewal: row.original, approve: false });
+              }}
             >
               {t("platform:relay.reject")}
             </Button>
@@ -210,10 +285,10 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {urgent ? (
-          <p className="flex items-center gap-2 text-sm text-destructive" role="alert">
-            <TriangleAlertIcon className="size-4" />
-            {t("platform:relay.urgent")}
-          </p>
+          <Alert variant="destructive">
+            <TriangleAlertIcon />
+            <AlertDescription>{t("platform:relay.urgent")}</AlertDescription>
+          </Alert>
         ) : null}
         <DataTable
           columns={columns}
@@ -253,7 +328,12 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
       {deciding ? (
         <ConfirmDialog
           open
-          onOpenChange={(open) => !open && setDeciding(null)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setDeciding(null);
+              decide.reset();
+            }
+          }}
           title={t(deciding.approve ? "platform:relay.approve" : "platform:relay.reject")}
           description={t(
             deciding.approve ? "platform:relay.approveHelp" : "platform:relay.rejectHelp",
@@ -261,6 +341,7 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
               relay: deciding.renewal.relay_name,
             },
           )}
+          error={decide.error ? <ErrorAlert error={decide.error} /> : null}
           confirmLabel={t(deciding.approve ? "platform:relay.approve" : "platform:relay.reject")}
           destructive={!deciding.approve}
           onConfirm={() => decide.mutateAsync(deciding)}

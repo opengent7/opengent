@@ -32,6 +32,16 @@
     "warningMinutes": "Warn before a forced restart (minutes)",
     "warningMinutesHelp": "How many minutes before a forced restart to warn the instance owner once (in-app notification and client notice). 0 turns it off; the maximum is 240.",
     "warningMinutesInvalid": "Enter a whole number from 0 to 240.",
+    "warningPresets": {
+      "0": "Off",
+      "5": "5 min",
+      "15": "15 min",
+      "30": "30 min",
+      "60": "60 min",
+      "custom": "Custom"
+    },
+    "warningCustomLabel": "Custom lead time (minutes)",
+    "warningRangeHint": "Range: 0–240 minutes (0 turns warnings off).",
     "reapplyOnStartup": "Re-apply egress rules when the platform starts",
     "reapplyOnStartupHelp": "About a minute after the platform starts, sends the current rules once to running sandboxes with egress through the platform. Only works on sandbox platforms that can update rules in place. Turn it off once older sandboxes are updated.",
     "advancedOps": "Advanced operations",

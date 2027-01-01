@@ -193,7 +193,7 @@ export function PlatformOverviewPage({
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.overview")} />
       {error ? <ErrorAlert error={error} onRetry={retryAll} /> : null}
       <PlatformSetupChecklist runtimes={runtimes.data?.items} settings={systemSettings.data} />
@@ -283,7 +283,7 @@ export function PlatformOverviewPage({
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3">
         <RunningHoursTrendCard
           title={t("platform:overview.trend.title", { days })}
           rangeLabel={t("platform:overview.trend.rangeLabel")}
@@ -342,7 +342,7 @@ export function PlatformOverviewPage({
         </Card>
       </div>
 
-      <div className="grid gap-5 @3xl:grid-cols-2">
+      <div className="grid gap-6 @3xl:grid-cols-2">
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("platform:overview.topTenants.title")}</CardTitle>

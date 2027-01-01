@@ -12,7 +12,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useMe } from "~/features/shell/context";
@@ -190,42 +190,42 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
           setSearch({ granularity: next === "day" ? undefined : "hour" })
         }
       />
-      <FieldGroup className="grid gap-3 sm:grid-cols-3">
-        {tenants.length > 1 ? (
-          <Field>
-            <FieldLabel>{t("llmUsage:filters.tenant")}</FieldLabel>
-            <OptionSelect
-              label={t("llmUsage:filters.tenant")}
-              value={tenant}
-              options={tenants.map((m) => ({ value: m.slug, label: m.name }))}
-              onChange={(v) => setSearch({ tenant: v, virtual_key: undefined })}
+      <div className="flex flex-col gap-2">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {tenants.length > 1 ? (
+            <Field>
+              <FieldLabel>{t("llmUsage:filters.tenant")}</FieldLabel>
+              <OptionSelect
+                label={t("llmUsage:filters.tenant")}
+                value={tenant}
+                options={tenants.map((m) => ({ value: m.slug, label: m.name }))}
+                onChange={(v) => setSearch({ tenant: v, virtual_key: undefined })}
+              />
+            </Field>
+          ) : null}
+          <Field data-invalid={!valid}>
+            <FieldLabel htmlFor="my-llm-from">{t("llmUsage:filters.from")}</FieldLabel>
+            <Input
+              id="my-llm-from"
+              type="date"
+              value={from}
+              aria-invalid={!valid}
+              onChange={(e) => setSearch({ from: e.target.value })}
             />
           </Field>
-        ) : null}
-        <Field data-invalid={!valid}>
-          <FieldLabel htmlFor="my-llm-from">{t("llmUsage:filters.from")}</FieldLabel>
-          <Input
-            id="my-llm-from"
-            type="date"
-            value={from}
-            aria-invalid={!valid}
-            onChange={(e) => setSearch({ from: e.target.value })}
-          />
-        </Field>
-        <Field data-invalid={!valid}>
-          <FieldLabel htmlFor="my-llm-to">{t("llmUsage:filters.to")}</FieldLabel>
-          <Input
-            id="my-llm-to"
-            type="date"
-            value={to}
-            aria-invalid={!valid}
-            onChange={(e) => setSearch({ to: e.target.value })}
-          />
-        </Field>
-      </FieldGroup>
-      <p className="-mt-3 text-xs text-muted-foreground">
-        {t("llmUsage:timezone", { tz: timeZone })}
-      </p>
+          <Field data-invalid={!valid}>
+            <FieldLabel htmlFor="my-llm-to">{t("llmUsage:filters.to")}</FieldLabel>
+            <Input
+              id="my-llm-to"
+              type="date"
+              value={to}
+              aria-invalid={!valid}
+              onChange={(e) => setSearch({ to: e.target.value })}
+            />
+          </Field>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("llmUsage:timezone", { tz: timeZone })}</p>
+      </div>
       {!valid ? <FieldError>{t("llmUsage:invalidRange")}</FieldError> : null}
       {valid && tenant ? (
         <>

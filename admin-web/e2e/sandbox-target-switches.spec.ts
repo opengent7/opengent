@@ -6,7 +6,8 @@ test.describe("sandbox target switches", () => {
   test("super admin stops offering a sandbox driver", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/settings?tab=sandbox");
-    const card = page.locator("[data-slot=card]").filter({ hasText: "沙箱平台驱动" });
+    const card = page.getByTestId("sandbox-driver-settings-card");
+    await expect(card.getByText("沙箱驱动管理", { exact: true })).toBeVisible();
     await expect(card.getByRole("switch", { name: "CubeSandbox" })).toBeChecked();
     await expect(card.getByRole("switch", { name: "Perplexity SPACE" })).toBeChecked();
     await expect(card.getByRole("switch", { name: "Vercel Sandbox" })).toBeChecked();
@@ -33,7 +34,8 @@ test.describe("sandbox target switches", () => {
       ],
     };
     await page.goto("./platform/settings?tab=sandbox");
-    const card = page.locator("[data-slot=card]").filter({ hasText: "沙箱平台驱动" });
+    const card = page.getByTestId("sandbox-driver-settings-card");
+    await expect(card.getByText("沙箱驱动管理", { exact: true })).toBeVisible();
     const driver = card.getByRole("switch", { name: "cloud-lab" });
     await expect(card.getByRole("switch", { name: "retired-lab" })).toBeDisabled();
     await driver.click();
@@ -185,7 +187,7 @@ test.describe("sandbox target switches", () => {
     await dialog.getByLabel("API Key").fill("good-key");
     await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_osb/);
-    await expect(page.getByText("机器设置", { exact: true })).toBeVisible();
+    await expect(page.getByText("沙箱行为与入口", { exact: true })).toBeVisible();
     await expect(page.getByRole("switch", { name: "严格账号校验" })).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
 
@@ -216,7 +218,7 @@ test.describe("sandbox target switches", () => {
     await page.getByLabel("保留快照份数").fill("3");
     await page.getByLabel("快照过期天数").fill("30");
     await expect(page.getByText("长期休眠的实例可能丢失数据")).toBeVisible();
-    await page.getByRole("combobox", { name: "规格与 Vercel 配比不符时" }).click();
+    await page.getByRole("combobox", { name: "规格与沙箱平台配比不符时" }).click();
     await page.getByRole("option", { name: "不调度到这里" }).click();
     await page.getByRole("button", { name: "保存" }).click();
     await expect

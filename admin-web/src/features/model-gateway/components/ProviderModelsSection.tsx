@@ -7,7 +7,7 @@ import {
   SearchIcon,
   XIcon,
 } from "~/components/icons";
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type MouseEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -19,7 +19,8 @@ import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import type { Protocol } from "~/features/model-gateway/api";
+import type { DetectProtocolsResponse, Protocol } from "~/features/model-gateway/api";
+import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { formatContextTokens } from "~/features/model-gateway/modelFamilies";
 import type { ProviderModelsController } from "~/features/model-gateway/useProviderModels";
@@ -41,7 +42,12 @@ type ProviderModelsSectionProps = {
   models: ProviderModelsController;
   fetchModelsPending: boolean;
   onFetchModelsClick: (e: MouseEvent<HTMLButtonElement>) => void;
-  children?: ReactNode;
+  autoGroupsEnabled?: boolean;
+  detectPending?: boolean;
+  onProbeSelectedModels?: (e: MouseEvent<HTMLButtonElement>) => void;
+  probeMatrixResult?: DetectProtocolsResponse | null;
+  probeStale?: boolean;
+  onUseDetected?: () => void;
 };
 
 export function ProviderModelsSection({
@@ -50,7 +56,12 @@ export function ProviderModelsSection({
   models,
   fetchModelsPending,
   onFetchModelsClick,
-  children,
+  autoGroupsEnabled = false,
+  detectPending = false,
+  onProbeSelectedModels,
+  probeMatrixResult = null,
+  probeStale = false,
+  onUseDetected,
 }: ProviderModelsSectionProps) {
   const {
     modelTab,
@@ -159,13 +170,41 @@ export function ProviderModelsSection({
             </ToggleGroupItem>
           </ToggleGroup>
           {selectedCount > 0 ? (
-            <Badge variant="secondary" className="tabular-nums">
-              {t("modelGateway:providerEditor.modelSelectedCount", {
-                count: selectedCount,
-              })}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary" className="tabular-nums">
+                {t("modelGateway:providerEditor.modelSelectedCount", {
+                  count: selectedCount,
+                })}
+              </Badge>
+              {onProbeSelectedModels ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={detectPending}
+                  onClick={onProbeSelectedModels}
+                >
+                  {detectPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <SearchIcon data-icon="inline-start" />
+                  )}
+                  {t("modelGateway:providerEditor.probeSelectedModels")}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </div>
+
+        {probeMatrixResult?.model_matrix &&
+        probeMatrixResult.model_matrix.length > 0 &&
+        onUseDetected ? (
+          <ProviderProbeResultsPanel
+            probeResult={probeMatrixResult}
+            probeStale={probeStale}
+            onUseDetected={onUseDetected}
+          />
+        ) : null}
 
         {mergedModels.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -510,8 +549,12 @@ export function ProviderModelsSection({
             />
             <span>{t("modelGateway:providerEditor.autoPublishRoutesLabel")}</span>
           </label>
+          {autoGroupsEnabled ? (
+            <p className="text-xs text-muted-foreground" data-testid="auto-groups-publish-note">
+              {t("modelGateway:providerEditor.autoPublishAutoGroupsNote")}
+            </p>
+          ) : null}
         </div>
-        {children}
       </div>
     </div>
   );

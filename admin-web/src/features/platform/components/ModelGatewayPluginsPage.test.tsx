@@ -38,7 +38,7 @@ const CPA: PlatformPlugin = {
   updated_at: "2026-10-24T08:00:00Z",
 };
 
-it("lists the platform catalog and denies a plugin only after typing its key", async () => {
+it("uses compact technical details, localizes capability labels, and requires typing key on deny when tenants have connections", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.modelGatewayPlugins, "listPlatform").mockResolvedValue({ items: [CPA] } as never);
   const deny = vi
@@ -58,13 +58,48 @@ it("lists the platform catalog and denies a plugin only after typing its key", a
   const card = await screen.findByTestId("plugin-cliproxyapi");
   expect(within(card).getByText("平台允许")).toBeInTheDocument();
   expect(within(card).getByText(/3 个租户有连接/)).toBeInTheDocument();
-  expect(within(card).getByLabelText("oauth: 不支持：尚未验证")).toBeInTheDocument();
+  expect(within(card).getByLabelText("oauth: 不支持：尚未验证")).toHaveTextContent("OAuth 登录");
+  expect(within(card).queryByTestId("plugin-digest-cliproxyapi")).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "技术信息" }));
+  expect(within(card).getByTestId("plugin-digest-cliproxyapi")).toBeVisible();
 
   await user.click(within(card).getByRole("button", { name: "禁止" }));
   const dialog = await screen.findByRole("alertdialog");
   const confirm = within(dialog).getByRole("button", { name: "禁止" });
   expect(confirm).toBeDisabled();
   await user.type(within(dialog).getByRole("textbox"), "cliproxyapi");
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(deny).toHaveBeenCalledWith({ path: { plugin: "mgp_00000000000000000000000002" } }),
+  );
+});
+
+it("allows denying without typing the plugin key when no tenant has connections", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGatewayPlugins, "listPlatform").mockResolvedValue({
+    items: [{ ...CPA, tenants_with_connections: 0 }],
+  } as never);
+  const deny = vi
+    .spyOn(api.modelGatewayPlugins, "deny")
+    .mockResolvedValue({ ...CPA, tenants_with_connections: 0, platform_status: "denied" } as never);
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        })
+      }
+    >
+      <PlatformModelGatewayPluginsSection />
+    </QueryClientProvider>,
+  );
+
+  const card = await screen.findByTestId("plugin-cliproxyapi");
+  await user.click(within(card).getByRole("button", { name: "禁止" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
+  const confirm = within(dialog).getByRole("button", { name: "禁止" });
+  expect(confirm).toBeEnabled();
   await user.click(confirm);
   await waitFor(() =>
     expect(deny).toHaveBeenCalledWith({ path: { plugin: "mgp_00000000000000000000000002" } }),

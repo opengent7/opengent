@@ -65,15 +65,18 @@ describe("tenant deletion grace period", () => {
 });
 
 describe("audit export date range", () => {
-  it("accepts server defaults and exactly 366 days", () => {
+  it("accepts server defaults, single-day inclusive ranges, and up to 366 inclusive days", () => {
     expect(exportRangeSchema.safeParse({ from: "", to: "" }).success).toBe(true);
-    expect(exportRangeSchema.safeParse({ from: "2024-01-01", to: "2025-01-01" }).success).toBe(
+    expect(exportRangeSchema.safeParse({ from: "2024-01-01", to: "2024-01-01" }).success).toBe(
+      true,
+    );
+    expect(exportRangeSchema.safeParse({ from: "2024-01-01", to: "2024-12-31" }).success).toBe(
       true,
     );
   });
   it.each([
+    { from: "2024-01-01", to: "2025-01-01" },
     { from: "2024-01-01", to: "2025-01-02" },
-    { from: "2024-01-01", to: "2024-01-01" },
     { from: "2024-01-02", to: "2024-01-01" },
     { from: "2024-01-01", to: "" },
     { from: "", to: "2024-01-01" },

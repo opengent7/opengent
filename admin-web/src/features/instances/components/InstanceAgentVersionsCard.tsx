@@ -7,7 +7,7 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { getSessionEpoch } from "~/features/auth/session";
@@ -114,24 +114,24 @@ export function InstanceAgentVersionsCard({
 
   return (
     <Card data-testid="instance-agent-versions-card">
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <CardTitle>{t("instances:agentVersions.title")}</CardTitle>
-        </div>
+      <CardHeader>
+        <CardTitle>{t("instances:agentVersions.title")}</CardTitle>
         {allowUpgrade && upgradableCount > 0 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={upgrade.isPending}
-            onClick={() => upgrade.mutate({})}
-          >
-            {upgrade.isPending ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RocketIcon data-icon="inline-start" />
-            )}
-            {t("instances:agentVersions.upgradeAll")}
-          </Button>
+          <CardAction>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={upgrade.isPending}
+              onClick={() => upgrade.mutate({})}
+            >
+              {upgrade.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RocketIcon data-icon="inline-start" />
+              )}
+              {t("instances:agentVersions.upgradeAll")}
+            </Button>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -143,7 +143,7 @@ export function InstanceAgentVersionsCard({
         ) : agents.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("instances:agentVersions.empty")}</p>
         ) : (
-          <div className="flex flex-col divide-y rounded-md border">
+          <div className="flex flex-col divide-y rounded-lg bg-muted/30">
             {agents.map((a) => {
               const retained = a.resolved_version || resolvedMap[a.agent_key];
               const latest = a.latest_version || a.default_version;

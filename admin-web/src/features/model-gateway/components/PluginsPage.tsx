@@ -9,7 +9,14 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -118,25 +125,23 @@ function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps
   const enabled = plugin.status === "enabled";
   return (
     <Card data-testid={`plugin-${plugin.plugin_key}`}>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-sm">{name}</CardTitle>
-            <PluginKindBadge kind={plugin.manifest.plugin_kind} />
-            <StatusBadge kind="gatewayPlugin" status={plugin.status} />
-            {plugin.status_source === "default" ? (
-              <span className="text-xs text-muted-foreground">
-                {t("pluginCatalog.defaultStatus")}
-              </span>
-            ) : null}
-            {denied ? <StatusBadge kind="gatewayPluginPlatform" status="denied" /> : null}
-          </div>
-          <CardDescription>
-            {t("pluginCatalog.connectionCount", { count: plugin.connection_count })}
-          </CardDescription>
-        </div>
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{name}</span>
+          <PluginKindBadge kind={plugin.manifest.plugin_kind} />
+          <StatusBadge kind="gatewayPlugin" status={plugin.status} />
+          {plugin.status_source === "default" ? (
+            <span className="text-xs font-normal text-muted-foreground">
+              {t("pluginCatalog.defaultStatus")}
+            </span>
+          ) : null}
+          {denied ? <StatusBadge kind="gatewayPluginPlatform" status="denied" /> : null}
+        </CardTitle>
+        <CardDescription>
+          {t("pluginCatalog.connectionCount", { count: plugin.connection_count })}
+        </CardDescription>
         {canManage ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <CardAction className="flex flex-wrap items-center gap-2">
             {enabled &&
             onAddConnector &&
             (EXTERNAL_PLUGIN_KEYS as readonly string[]).includes(plugin.plugin_key) ? (
@@ -161,7 +166,7 @@ function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps
                 {t("pluginCatalog.actions.enable")}
               </Button>
             )}
-          </div>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

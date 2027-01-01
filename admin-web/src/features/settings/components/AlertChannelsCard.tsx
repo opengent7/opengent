@@ -11,10 +11,10 @@ import {
 } from "~/components/icons";
 import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
-
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
@@ -25,6 +25,13 @@ import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -39,11 +46,13 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { Textarea } from "~/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { alertChannelsQuery, alertDeliveriesQuery, settingsKeys } from "~/features/settings/api";
 import {
+  type HeaderRow,
   HeadersEditorField,
-  parseCustomHeadersInput,
+  parseHeaderRows,
 } from "~/features/settings/components/HeadersEditorField";
 import { useEndpointProbe } from "~/features/settings/components/useEndpointProbe";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -184,10 +193,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
     <>
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BellIcon className="size-4" />
-            {t("settings:alerts.title")}
-          </CardTitle>
+          <CardTitle>{t("settings:alerts.title")}</CardTitle>
           <CardAction>
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
@@ -197,16 +203,19 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           {channels.isPending ? (
-            <div className="flex justify-center py-6">
-              <Spinner />
-            </div>
+            <Skeleton className="h-32" />
           ) : channels.isError ? (
             <ErrorAlert error={channels.error} onRetry={() => void channels.refetch()} />
           ) : items.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              <p className="font-medium text-foreground">{t("settings:alerts.empty")}</p>
-              <p className="mt-1 text-xs">{t("settings:alerts.emptyDescription")}</p>
-            </div>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <BellIcon />
+                </EmptyMedia>
+                <EmptyTitle>{t("settings:alerts.empty")}</EmptyTitle>
+                <EmptyDescription>{t("settings:alerts.emptyDescription")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -238,7 +247,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                   </Button>
                 ) : null}
               </div>
-              <div className="rounded-md border">
+              <div className="overflow-x-auto">
                 <Table
                   containerRef={channelsScroller}
                   containerClassName={
@@ -384,12 +393,14 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
           deliveries.isError ||
           deliveryRows.length > 0 ||
           activeDeliveryChannelFilter !== "__all__" ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-medium text-muted-foreground">
-                  {t("settings:alerts.deliveriesTitle")}
-                </h4>
-                {items.length > 1 ? (
+            <AdvancedSection
+              title={t("settings:alerts.deliveriesTitle")}
+              badge={deliveryRows.length > 0 ? String(deliveryRows.length) : undefined}
+              defaultOpen={false}
+              testId="alert-deliveries-section"
+            >
+              {items.length > 1 ? (
+                <div className="flex justify-end">
                   <OptionSelect
                     className="w-44"
                     label={t("settings:alerts.columns.channel")}
@@ -400,14 +411,14 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                     ]}
                     onChange={setDeliveryChannelFilter}
                   />
-                ) : null}
-              </div>
+                </div>
+              ) : null}
               {deliveries.isError ? (
                 <ErrorAlert error={deliveries.error} onRetry={() => void deliveries.refetch()} />
               ) : deliveries.isPending ? (
                 <Skeleton className="h-24" />
               ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <div className="overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -480,7 +491,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                       })}
                 </Button>
               ) : null}
-            </div>
+            </AdvancedSection>
           ) : null}
         </CardContent>
       </Card>
@@ -526,9 +537,13 @@ function AlertChannelDialog({
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [clearSecret, setClearSecret] = useState(false);
-  const [headersText, setHeadersText] = useState("");
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
   const [clearHeaders, setClearHeaders] = useState(false);
   const [recipientsText, setRecipientsText] = useState((initial?.recipients ?? []).join(", "));
+  const initialHasCustomEvents = (initial?.events?.length ?? 0) > 0;
+  const [eventMode, setEventMode] = useState<"all" | "custom">(
+    initialHasCustomEvents ? "custom" : "all",
+  );
   const [events, setEvents] = useState<AlertEventType[]>(initial?.events ?? []);
   const [nameTouched, setNameTouched] = useState(false);
   const [urlTouched, setUrlTouched] = useState(false);
@@ -561,12 +576,11 @@ function AlertChannelDialog({
   const parsedHeaders =
     !isWebhook || (!originChanged && clearHeaders)
       ? { headers: undefined, invalidLines: [] as number[], tooMany: false }
-      : parseCustomHeadersInput(headersText, { forbidOpenGentPrefix: true });
+      : parseHeaderRows(headerRows, { forbidOpenGentPrefix: true });
   const recipients = parseRecipients(recipientsText);
+  const invalidRecipients = recipients.filter((r) => !EMAIL_SCHEMA.safeParse(r).success);
   const recipientsValid =
-    recipients.length > 0 &&
-    recipients.length <= 20 &&
-    recipients.every((r) => EMAIL_SCHEMA.safeParse(r).success);
+    recipients.length > 0 && recipients.length <= 20 && invalidRecipients.length === 0;
   const secretTrimmed = secret.trim();
   const secretValid =
     (!originChanged && clearSecret) ||
@@ -575,8 +589,14 @@ function AlertChannelDialog({
   const recipientsInvalid = (recipientsTouched || recipientsText !== "") && !recipientsValid;
   const urlInvalid = (urlTrimmed !== "" || urlTouched) && !urlValid;
   const headersInvalid = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
+  const eventsValid = eventMode === "all" || events.length > 0;
+  const effectiveEvents = eventMode === "all" ? [] : events;
   const valid =
-    nameValid && secretValid && !headersInvalid && (isEmail ? recipientsValid : urlValid);
+    nameValid &&
+    secretValid &&
+    !headersInvalid &&
+    eventsValid &&
+    (isEmail ? recipientsValid : urlValid);
 
   const handleChannelTypeChange = (next: AlertChannelType) => {
     setChannelType(next);
@@ -586,7 +606,7 @@ function AlertChannelDialog({
       setUrl("");
       setSecret("");
       setClearSecret(false);
-      setHeadersText("");
+      setHeaderRows([]);
       setClearHeaders(false);
     } else {
       setRecipientsText("");
@@ -595,7 +615,7 @@ function AlertChannelDialog({
         setClearSecret(false);
       }
       if (next !== "webhook") {
-        setHeadersText("");
+        setHeaderRows([]);
         setClearHeaders(false);
       }
     }
@@ -640,7 +660,7 @@ function AlertChannelDialog({
           body: {
             name: name.trim(),
             enabled,
-            events,
+            events: effectiveEvents,
             ...(hasConfigChange ? { config } : {}),
           },
         });
@@ -651,7 +671,7 @@ function AlertChannelDialog({
           name: name.trim(),
           channel_type: channelType,
           enabled,
-          events,
+          events: effectiveEvents,
           config,
         },
       });
@@ -665,6 +685,7 @@ function AlertChannelDialog({
   const toggleEvent = (ev: AlertEventType, checked: boolean) => {
     setEvents((prev) => (checked ? [...prev, ev] : prev.filter((x) => x !== ev)));
   };
+  const hasHeaderEdits = headerRows.some((r) => r.key.trim() !== "" || r.value.trim() !== "");
   const dirty =
     name !== (initial?.name ?? "") ||
     channelType !== (initial?.channel_type ?? "webhook") ||
@@ -672,10 +693,10 @@ function AlertChannelDialog({
     url !== "" ||
     secret !== "" ||
     clearSecret ||
-    headersText !== "" ||
+    hasHeaderEdits ||
     clearHeaders ||
     recipientsText !== (initial?.recipients ?? []).join(", ") ||
-    JSON.stringify(events) !== JSON.stringify(initial?.events ?? []);
+    JSON.stringify(effectiveEvents) !== JSON.stringify(initial?.events ?? []);
   const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
 
   return (
@@ -737,7 +758,11 @@ function AlertChannelDialog({
                   <FieldError>
                     {recipients.length === 0
                       ? t("settings:alerts.recipientsRequired")
-                      : t("settings:alerts.recipientsInvalid")}
+                      : invalidRecipients.length > 0
+                        ? t("settings:alerts.recipientsInvalidList", {
+                            emails: invalidRecipients.join(", "),
+                          })
+                        : t("settings:alerts.recipientsInvalid")}
                   </FieldError>
                 ) : null}
               </Field>
@@ -757,7 +782,11 @@ function AlertChannelDialog({
                   {urlInvalid ? (
                     <FieldError>{t("settings:alerts.urlInvalid")}</FieldError>
                   ) : initial ? (
-                    <FieldDescription>{t("settings:alerts.urlKeepHint")}</FieldDescription>
+                    <FieldDescription>
+                      {initial.url_host
+                        ? t("settings:alerts.urlKeepHintWithHost", { host: initial.url_host })
+                        : t("settings:alerts.urlKeepHint")}
+                    </FieldDescription>
                   ) : null}
                 </Field>
                 {channelType !== "slack" ? (
@@ -800,33 +829,49 @@ function AlertChannelDialog({
                     label={t("settings:alerts.headers")}
                     existingNames={initial?.header_names ?? []}
                     originChanged={originChanged}
-                    value={headersText}
-                    onChange={setHeadersText}
+                    rows={headerRows}
+                    onRowsChange={setHeaderRows}
                     clearHeaders={clearHeaders}
                     onClearHeadersChange={setClearHeaders}
                     parsed={parsedHeaders}
-                    invalidMessage={t("settings:alerts.headersInvalid", {
-                      lines: parsedHeaders.invalidLines.join(", "),
-                    })}
+                    invalidMessage={t("settings:alerts.headersInvalidStructured")}
                     helpMessage={t("settings:alerts.headersHelp")}
                     tooManyMessage={t("settings:alerts.headersTooMany")}
                   />
                 ) : null}
               </>
             )}
-            <Field>
-              <FieldLabel>{t("settings:alerts.events")}</FieldLabel>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {ALERT_EVENTS.map((ev) => (
-                  <label key={ev} className="flex items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={events.includes(ev)}
-                      onCheckedChange={(c) => toggleEvent(ev, Boolean(c))}
-                    />
-                    <span>{t(`settings:alerts.eventNames.${ev}`)}</span>
-                  </label>
-                ))}
-              </div>
+            <Field data-invalid={!eventsValid || undefined}>
+              <FieldLabel>{t("settings:alerts.eventModeLabel")}</FieldLabel>
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                aria-label={t("settings:alerts.eventModeLabel")}
+                value={[eventMode]}
+                onValueChange={(v) => {
+                  const next = v[0] as "all" | "custom" | undefined;
+                  if (next) setEventMode(next);
+                }}
+              >
+                <ToggleGroupItem value="all">{t("settings:alerts.eventModeAll")}</ToggleGroupItem>
+                <ToggleGroupItem value="custom">
+                  {t("settings:alerts.eventModeCustom")}
+                </ToggleGroupItem>
+              </ToggleGroup>
+              {eventMode === "custom" ? (
+                <div className="grid gap-2 pt-1 sm:grid-cols-2">
+                  {ALERT_EVENTS.map((ev) => (
+                    <label key={ev} className="flex items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={events.includes(ev)}
+                        onCheckedChange={(c) => toggleEvent(ev, Boolean(c))}
+                      />
+                      <span>{t(`settings:alerts.eventNames.${ev}`)}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+              {!eventsValid ? <FieldError>{t("settings:alerts.eventsRequired")}</FieldError> : null}
             </Field>
             <Field
               orientation="horizontal"

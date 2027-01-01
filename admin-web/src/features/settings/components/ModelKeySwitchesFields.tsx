@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { HelpTip } from "~/components/HelpTip";
@@ -55,15 +56,41 @@ export function modelKeySwitchesBody(v: ModelKeySwitches) {
 export function ModelKeySwitchesFields({
   value,
   onChange,
+  maxTTLField,
+  hideLegend = false,
 }: {
   value: ModelKeySwitches;
   onChange: (next: ModelKeySwitches) => void;
+  maxTTLField?: ReactNode;
+  hideLegend?: boolean;
 }) {
   const { t } = useTranslation("gatewaySwitches");
+  const [limitTouched, setLimitTouched] = useState(false);
   const valid = memberLimitValid(value);
+  const showLimitError = !valid && (limitTouched || value.memberLimit.trim() !== "");
+
+  const memberLimitField = (
+    <Field data-invalid={showLimitError || undefined}>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel htmlFor="model-key-member-limit">{t("modelKeys.memberLimit")}</FieldLabel>
+        <HelpTip content={t("modelKeys.memberLimitHelp")} />
+      </div>
+      <Input
+        id="model-key-member-limit"
+        inputMode="numeric"
+        className="w-32 tabular-nums"
+        value={value.memberLimit}
+        aria-invalid={showLimitError || undefined}
+        onChange={(e) => onChange({ ...value, memberLimit: e.target.value.trim() })}
+        onBlur={() => setLimitTouched(true)}
+      />
+      {showLimitError ? <FieldError>{t("modelKeys.memberLimitInvalid")}</FieldError> : null}
+    </Field>
+  );
+
   return (
     <FieldSet>
-      <FieldLegend>{t("modelKeys.legend")}</FieldLegend>
+      {!hideLegend ? <FieldLegend>{t("modelKeys.legend")}</FieldLegend> : null}
       <FieldGroup>
         <Field>
           <div className="flex items-center gap-1.5">
@@ -82,34 +109,29 @@ export function ModelKeySwitchesFields({
             }}
           />
         </Field>
-        <Field orientation="horizontal">
-          <Switch
-            id="model-key-project-admins-loosen"
-            checked={value.projectAdminsLoosen}
-            onCheckedChange={(c) => onChange({ ...value, projectAdminsLoosen: c })}
-          />
-          <div className="flex items-center gap-1.5">
-            <FieldLabel htmlFor="model-key-project-admins-loosen">
-              {t("modelKeys.projectAdminsLoosen")}
-            </FieldLabel>
-            <HelpTip content={t("modelKeys.projectAdminsLoosenHelp")} />
+        {value.issuers === "project_admins" ? (
+          <Field orientation="horizontal">
+            <Switch
+              id="model-key-project-admins-loosen"
+              checked={value.projectAdminsLoosen}
+              onCheckedChange={(c) => onChange({ ...value, projectAdminsLoosen: c })}
+            />
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="model-key-project-admins-loosen">
+                {t("modelKeys.projectAdminsLoosen")}
+              </FieldLabel>
+              <HelpTip content={t("modelKeys.projectAdminsLoosenHelp")} />
+            </div>
+          </Field>
+        ) : null}
+        {maxTTLField ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {maxTTLField}
+            {memberLimitField}
           </div>
-        </Field>
-        <Field data-invalid={!valid || undefined}>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel htmlFor="model-key-member-limit">{t("modelKeys.memberLimit")}</FieldLabel>
-            <HelpTip content={t("modelKeys.memberLimitHelp")} />
-          </div>
-          <Input
-            id="model-key-member-limit"
-            inputMode="numeric"
-            className="w-32 tabular-nums"
-            value={value.memberLimit}
-            aria-invalid={!valid || undefined}
-            onChange={(e) => onChange({ ...value, memberLimit: e.target.value.trim() })}
-          />
-          {!valid ? <FieldError>{t("modelKeys.memberLimitInvalid")}</FieldError> : null}
-        </Field>
+        ) : (
+          memberLimitField
+        )}
       </FieldGroup>
     </FieldSet>
   );

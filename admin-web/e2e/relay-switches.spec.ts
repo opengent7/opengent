@@ -27,13 +27,22 @@ test.describe("relay switches", () => {
     await expect(page.getByText("公网中继", { exact: true })).toBeVisible();
     await page.getByRole("combobox", { name: "谁可以选择平台入口" }).click();
     await page.getByRole("option", { name: "只有超级管理员" }).click();
+    await expect(page.getByText(/只有超级管理员可以切换直连与公网中继/)).toBeVisible();
+    const renewalToggle = page
+      .getByTestId("relay-renewal-advanced")
+      .getByRole("button", { name: "中继证书续期" });
+    await expect(renewalToggle).toBeVisible();
+    if ((await renewalToggle.getAttribute("aria-expanded")) !== "true") {
+      await renewalToggle.click();
+    }
     const renewalSelect = page.getByRole("combobox", { name: "中继证书续期" });
     await renewalSelect.click();
     await page.getByRole("option", { name: "需要超级管理员批准" }).click();
-    await renewalSelect
-      .locator("xpath=ancestor::*[@data-slot='field']")
-      .getByRole("button", { name: "查看说明" })
-      .click();
+    await expect(
+      renewalSelect
+        .locator("xpath=ancestor::*[@data-slot='field']")
+        .getByRole("button", { name: "查看说明" }),
+    ).toHaveCount(0);
     await expect(page.getByText(/续期需要在下方批准/)).toBeVisible();
     const relayCard = page.locator("[data-slot=card]").filter({ hasText: "谁可以选择平台入口" });
     await relayCard.getByRole("button", { name: "保存" }).click();

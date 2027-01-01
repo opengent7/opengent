@@ -1,20 +1,74 @@
+import { PlusIcon, Trash2Icon } from "~/components/icons";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";
-import { Textarea } from "~/components/ui/textarea";
+import { Input } from "~/components/ui/input";
 import { isForbiddenMcpHeader } from "~/features/capabilities/secretFilter";
 
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
-// oxlint-disable-next-line no-control-regex -- Matches backend controlCharPattern to reject control chars.
-const CONTROL_RE = /[\x00-\x1f\x7f]/;
+
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export type HeaderRow = {
+  id: string;
+  key: string;
+  value: string;
+};
 
 export type ParsedHeadersResult = {
   headers: Record<string, string> | undefined;
   invalidLines: number[];
   tooMany: boolean;
 };
+
+function isValidHeaderPair(
+  k: string,
+  v: string,
+  options?: { forbidOpenGentPrefix?: boolean },
+): boolean {
+  return (
+    HEADER_NAME_RE.test(k) &&
+    !isForbiddenMcpHeader(k) &&
+    !(options?.forbidOpenGentPrefix && k.toLowerCase().startsWith("x-opengent-")) &&
+    v.length > 0 &&
+    v.length <= 1024 &&
+    !hasControlChar(v)
+  );
+}
+
+export function parseHeaderRows(
+  rows: readonly HeaderRow[],
+  options?: { forbidOpenGentPrefix?: boolean },
+): ParsedHeadersResult {
+  const out: Record<string, string> = {};
+  const invalidLines: number[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const k = rows[i]?.key.trim() ?? "";
+    const v = rows[i]?.value.trim() ?? "";
+    if (!k && !v) continue;
+    if (!isValidHeaderPair(k, v, options)) {
+      invalidLines.push(i + 1);
+      continue;
+    }
+    out[k] = v;
+  }
+  const count = Object.keys(out).length;
+  return {
+    headers: count > 0 ? out : undefined,
+    invalidLines,
+    tooMany: count > 10,
+  };
+}
 
 export function parseCustomHeadersInput(
   raw: string,
@@ -23,7 +77,7 @@ export function parseCustomHeadersInput(
   const lines = raw.split("\n");
   const out: Record<string, string> = {};
   const invalidLines: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i]?.trim() ?? "";
     if (!trimmed) continue;
     const idx = trimmed.indexOf(":");
@@ -33,14 +87,7 @@ export function parseCustomHeadersInput(
     }
     const k = trimmed.slice(0, idx).trim();
     const v = trimmed.slice(idx + 1).trim();
-    if (
-      !HEADER_NAME_RE.test(k) ||
-      isForbiddenMcpHeader(k) ||
-      (options?.forbidOpenGentPrefix && k.toLowerCase().startsWith("x-opengent-")) ||
-      !v ||
-      v.length > 1024 ||
-      CONTROL_RE.test(v)
-    ) {
+    if (!isValidHeaderPair(k, v, options)) {
       invalidLines.push(i + 1);
       continue;
     }
@@ -59,8 +106,8 @@ type HeadersEditorFieldProps = {
   label: string;
   existingNames: readonly string[];
   originChanged?: boolean;
-  value: string;
-  onChange: (value: string) => void;
+  rows: readonly HeaderRow[];
+  onRowsChange: (rows: HeaderRow[]) => void;
   clearHeaders: boolean;
   onClearHeadersChange: (clear: boolean) => void;
   parsed: ParsedHeadersResult;
@@ -74,8 +121,8 @@ export function HeadersEditorField({
   label,
   existingNames,
   originChanged = false,
-  value,
-  onChange,
+  rows,
+  onRowsChange,
   clearHeaders,
   onClearHeadersChange,
   parsed,
@@ -84,13 +131,24 @@ export function HeadersEditorField({
   tooManyMessage,
 }: HeadersEditorFieldProps) {
   const { t } = useTranslation("settings");
+  const nextId = useRef(rows.length + 1);
   const hasExisting = existingNames.length > 0;
   const invalid = parsed.invalidLines.length > 0 || parsed.tooMany;
   const effectiveClearDisabled = !originChanged && clearHeaders;
 
+  const updateRow = (rowId: string, patch: Partial<Pick<HeaderRow, "key" | "value">>) => {
+    onRowsChange(rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
+  };
+
+  const addRow = () => {
+    const newId = `${id}-${nextId.current}`;
+    nextId.current += 1;
+    onRowsChange([...rows, { id: newId, key: "", value: "" }]);
+  };
+
   return (
-    <Field data-invalid={invalid}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    <Field data-invalid={invalid || undefined}>
+      <FieldLabel>{label}</FieldLabel>
       {hasExisting ? (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span>{t("otlp.existingHeaders")}</span>
@@ -101,16 +159,54 @@ export function HeadersEditorField({
           ))}
         </div>
       ) : null}
-      <Textarea
-        id={id}
-        rows={3}
-        className="font-mono text-xs"
-        aria-invalid={invalid}
-        placeholder="Authorization: Bearer ..."
-        disabled={effectiveClearDisabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <div className="flex flex-col gap-2">
+        {rows.map((row, idx) => {
+          const rowInvalid = parsed.invalidLines.includes(idx + 1);
+          return (
+            <div key={row.id} className="flex items-center gap-2">
+              <Input
+                aria-label={t("otlp.headerKeyAria", { n: idx + 1 })}
+                className="w-40 shrink-0 font-mono text-xs sm:w-44"
+                placeholder={t("otlp.headerKeyPlaceholder")}
+                disabled={effectiveClearDisabled}
+                aria-invalid={rowInvalid || undefined}
+                value={row.key}
+                onChange={(e) => updateRow(row.id, { key: e.target.value })}
+              />
+              <Input
+                aria-label={t("otlp.headerValueAria", { n: idx + 1 })}
+                className="min-w-0 flex-1 font-mono text-xs"
+                placeholder={t("otlp.headerValuePlaceholder")}
+                disabled={effectiveClearDisabled}
+                aria-invalid={rowInvalid || undefined}
+                value={row.value}
+                onChange={(e) => updateRow(row.id, { value: e.target.value })}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={effectiveClearDisabled}
+                aria-label={t("otlp.removeHeaderAria", { n: idx + 1 })}
+                onClick={() => onRowsChange(rows.filter((r) => r.id !== row.id))}
+              >
+                <Trash2Icon />
+              </Button>
+            </div>
+          );
+        })}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          disabled={effectiveClearDisabled || rows.length >= 10}
+          onClick={addRow}
+        >
+          <PlusIcon data-icon="inline-start" />
+          {t("otlp.addHeader")}
+        </Button>
+      </div>
       {invalid ? (
         <FieldError>{parsed.tooMany ? tooManyMessage : invalidMessage}</FieldError>
       ) : (
@@ -129,7 +225,7 @@ export function HeadersEditorField({
             onCheckedChange={(c) => {
               const next = Boolean(c);
               onClearHeadersChange(next);
-              if (next) onChange("");
+              if (next) onRowsChange([]);
             }}
           />
           <span>{t("otlp.clearHeaders")}</span>

@@ -1,15 +1,16 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { GeneralCard } from "~/features/settings/components/GeneralCard";
-import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
 import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
 import { TenantExportCard } from "~/features/settings/components/TenantExportCard";
 import { SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
@@ -44,8 +45,14 @@ const loadSecurityTab = () =>
     const SecurityCard = m.SecurityCard;
     const keyFn = m.securityCardPolicyKey;
     return {
-      default: function LazySecurityCard({ tenant }: { tenant: Tenant }) {
-        return <SecurityCard key={keyFn(tenant)} tenant={tenant} />;
+      default: function LazySecurityCard({
+        tenant,
+        onDirtyChange,
+      }: {
+        tenant: Tenant;
+        onDirtyChange?: (dirty: boolean) => void;
+      }) {
+        return <SecurityCard key={keyFn(tenant)} tenant={tenant} onDirtyChange={onDirtyChange} />;
       },
     };
   });
@@ -61,11 +68,23 @@ const loadOtlpExportersCard = () =>
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
 
 export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
-  const { t } = useTranslation(["settings", "nav"]);
+  const { t } = useTranslation(["settings", "nav", "common"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/settings" });
   const access = useCurrentAccess();
   const query = useQuery(tenantQuery(tenant));
+  const [tabDirty, setTabDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<SettingsTab | null>(null);
   const deletingReadOnly = query.data?.status === "deleting" && !access?.isSuperAdmin;
+
+  const requestTabChange = (next: SettingsTab) => {
+    if (next === tab) return;
+    if (tabDirty) {
+      setPendingTab(next);
+      return;
+    }
+    void navigate({ search: { tab: next }, replace: true });
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.settings")} />
@@ -76,84 +95,100 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
       ) : deletingReadOnly ? (
         <TenantDangerCard tenant={query.data} />
       ) : (
-        <Tabs
-          value={tab}
-          onValueChange={(v) => void navigate({ search: { tab: v as SettingsTab }, replace: true })}
-        >
-          <TabsList variant="line">
-            {SETTINGS_TABS.map((x) => (
-              <TabsTrigger key={x} value={x}>
-                {t(`settings:tabs.${x}`)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="general" className="flex flex-col gap-6 pt-4">
-            <GeneralCard
-              key={JSON.stringify([
-                query.data.id,
-                query.data.name,
-                query.data.default_locale,
-                query.data.default_timezone,
-              ])}
-              tenant={query.data}
-            />
-            <MaintenanceWindowCard
-              key={JSON.stringify([query.data.maintenance_window, query.data.default_timezone])}
-              tenant={query.data}
-            />
-            <TenantExportCard tenant={query.data.slug} />
-            <TenantDangerCard tenant={query.data} />
-          </TabsContent>
-          <TabsContent value="branding" className="pt-4">
-            {tab === "branding" ? (
-              <LazyPanelBoundary
-                key={JSON.stringify([query.data.id, query.data.branding])}
-                load={loadBrandingCard}
-                componentProps={{ tenant: query.data }}
+        <>
+          <Tabs value={tab} onValueChange={(v) => requestTabChange(v as SettingsTab)}>
+            <TabsList variant="line">
+              {SETTINGS_TABS.map((x) => (
+                <TabsTrigger key={x} value={x}>
+                  {t(`settings:tabs.${x}`)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="general" className="flex flex-col gap-6 pt-4">
+              <GeneralCard
+                key={JSON.stringify([
+                  query.data.id,
+                  query.data.name,
+                  query.data.default_locale,
+                  query.data.default_timezone,
+                  query.data.maintenance_window,
+                ])}
+                tenant={query.data}
+                onDirtyChange={setTabDirty}
               />
-            ) : null}
-          </TabsContent>
-          <TabsContent value="sso" className="flex flex-col gap-6 pt-4">
-            {tab === "sso" ? (
-              <>
+              <TenantExportCard tenant={query.data.slug} />
+              <TenantDangerCard tenant={query.data} />
+            </TabsContent>
+            <TabsContent value="branding" className="pt-4">
+              {tab === "branding" ? (
                 <LazyPanelBoundary
-                  key={query.data.id}
-                  load={loadSSOCard}
-                  namespaces={SSO_TAB_NAMESPACES}
-                  componentProps={{ tenant: query.data }}
+                  key={JSON.stringify([query.data.id, query.data.branding])}
+                  load={loadBrandingCard}
+                  componentProps={{ tenant: query.data, onDirtyChange: setTabDirty }}
                 />
+              ) : null}
+            </TabsContent>
+            <TabsContent value="sso" className="flex flex-col gap-6 pt-4">
+              {tab === "sso" ? (
+                <>
+                  <LazyPanelBoundary
+                    key={query.data.id}
+                    load={loadSSOCard}
+                    namespaces={SSO_TAB_NAMESPACES}
+                    componentProps={{ tenant: query.data, onDirtyChange: setTabDirty }}
+                  />
+                  <LazyPanelBoundary
+                    load={loadEmailDomainsCard}
+                    namespaces={SSO_TAB_NAMESPACES}
+                    componentProps={{ tenantId: query.data.id, tenantSlug: query.data.slug }}
+                  />
+                </>
+              ) : null}
+            </TabsContent>
+            <TabsContent value="security" className="pt-4">
+              {tab === "security" ? (
                 <LazyPanelBoundary
-                  load={loadEmailDomainsCard}
-                  namespaces={SSO_TAB_NAMESPACES}
-                  componentProps={{ tenantId: query.data.id, tenantSlug: query.data.slug }}
+                  load={loadSecurityTab}
+                  namespaces={SECURITY_TAB_NAMESPACES}
+                  componentProps={{ tenant: query.data, onDirtyChange: setTabDirty }}
                 />
-              </>
-            ) : null}
-          </TabsContent>
-          <TabsContent value="security" className="pt-4">
-            {tab === "security" ? (
-              <LazyPanelBoundary
-                load={loadSecurityTab}
-                namespaces={SECURITY_TAB_NAMESPACES}
-                componentProps={{ tenant: query.data }}
-              />
-            ) : null}
-          </TabsContent>
-          <TabsContent value="integrations" className="flex flex-col gap-6 pt-4">
-            {tab === "integrations" ? (
-              <>
-                <LazyPanelBoundary
-                  load={loadAlertChannelsCard}
-                  componentProps={{ tenant: query.data.slug }}
-                />
-                <LazyPanelBoundary
-                  load={loadOtlpExportersCard}
-                  componentProps={{ tenant: query.data.slug }}
-                />
-              </>
-            ) : null}
-          </TabsContent>
-        </Tabs>
+              ) : null}
+            </TabsContent>
+            <TabsContent value="integrations" className="flex flex-col gap-6 pt-4">
+              {tab === "integrations" ? (
+                <>
+                  <LazyPanelBoundary
+                    load={loadAlertChannelsCard}
+                    componentProps={{ tenant: query.data.slug }}
+                  />
+                  <LazyPanelBoundary
+                    load={loadOtlpExportersCard}
+                    componentProps={{ tenant: query.data.slug }}
+                  />
+                </>
+              ) : null}
+            </TabsContent>
+          </Tabs>
+
+          <ConfirmDialog
+            open={pendingTab !== null}
+            onOpenChange={(open) => {
+              if (!open) setPendingTab(null);
+            }}
+            title={t("common:unsavedChanges.title")}
+            description={t("common:unsavedChanges.description")}
+            confirmLabel={t("common:unsavedChanges.discard")}
+            destructive
+            onConfirm={async () => {
+              const target = pendingTab;
+              setPendingTab(null);
+              setTabDirty(false);
+              if (target) {
+                void navigate({ search: { tab: target }, replace: true });
+              }
+            }}
+          />
+        </>
       )}
     </div>
   );

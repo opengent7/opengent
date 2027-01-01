@@ -13,7 +13,14 @@ import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { type CustomImage, customImageKeys, revisionsQuery } from "~/features/custom-images/api";
@@ -56,31 +63,35 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]">
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardHeader>
           <CardTitle className="flex items-center gap-2">
             {latest ? t("revisionTitle", { n: latest.revision }) : t("specTitle")}
             {latest ? <StatusBadge kind="imageRevision" status={latest.approval_status} /> : null}
           </CardTitle>
           {canManage ? (
-            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-              <PencilIcon data-icon="inline-start" />
-              {t("editSpec")}
-            </Button>
+            <CardAction>
+              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                <PencilIcon data-icon="inline-start" />
+                {t("editSpec")}
+              </Button>
+            </CardAction>
           ) : null}
         </CardHeader>
         <CardContent>{latest ? <SpecSummary spec={latest.spec} /> : null}</CardContent>
       </Card>
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
+        <CardHeader>
           <CardTitle>{t("preview.dockerfile")}</CardTitle>
           {latest?.dockerfile ? (
-            <CopyButton
-              value={latest.dockerfile}
-              label={t("preview.dockerfile")}
-              showLabel
-              variant="outline"
-              size="xs"
-            />
+            <CardAction>
+              <CopyButton
+                value={latest.dockerfile}
+                label={t("preview.dockerfile")}
+                showLabel
+                variant="outline"
+                size="xs"
+              />
+            </CardAction>
           ) : null}
         </CardHeader>
         <CardContent>
@@ -195,16 +206,21 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
             <CardContent>
               <SpecFields />
             </CardContent>
+            <CardFooter className="justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={save.isPending}
+                onClick={requestCancel}
+              >
+                {t("common:actions.cancel")}
+              </Button>
+              <Button type="submit" disabled={!isDirty || save.isPending}>
+                {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("customImages:saveRevision")}
+              </Button>
+            </CardFooter>
           </Card>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={requestCancel}>
-              {t("common:actions.cancel")}
-            </Button>
-            <Button type="submit" disabled={!isDirty || save.isPending}>
-              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("customImages:saveRevision")}
-            </Button>
-          </div>
         </div>
         <div className="min-w-0">
           <LiveSpecPreview tenant={tenant} control={form.control} />

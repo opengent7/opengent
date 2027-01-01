@@ -246,7 +246,7 @@ describe("AgentCatalogPage", () => {
     await waitFor(() => expect(syncSpy).toHaveBeenCalledWith({ path: { agent: "claude-code" } }));
   });
 
-  it("switches CLI delivery mode to managed and validates SemVer in AddVersionDialog", async () => {
+  it("confirms CLI delivery mode switch, hides package option when unused, and validates SemVer range & AddVersionDialog", async () => {
     mockCatalog({ cliSource: "image" });
     const updateSettings = vi.spyOn(api.platform, "updateAgentPackageSettings").mockResolvedValue({
       cli_source: "managed",
@@ -258,14 +258,37 @@ describe("AgentCatalogPage", () => {
     const user = userEvent.setup();
     renderWithQueryClient(<AgentCatalogPage />);
 
+    expect(await screen.findByTestId("agent-image-mode-note-claude-code")).toBeVisible();
+
+    const policyCard = screen.getByTestId("agent-policy-claude-code");
+    const rangeInput = within(policyCard).getByLabelText(i18n.t("platform:agents.policy.range"));
+    await user.clear(rangeInput);
+    await user.type(rangeInput, "not-a-semver!!");
+    expect(
+      within(policyCard).getByText(i18n.t("platform:agents.policy.rangeInvalid")),
+    ).toBeVisible();
+    expect(
+      within(policyCard).getByRole("button", { name: i18n.t("platform:agents.policy.save") }),
+    ).toBeDisabled();
+
     const deliveryCard = await screen.findByTestId("agent-cli-delivery-card");
     const modeSelect = await within(deliveryCard).findByRole("combobox", {
       name: i18n.t("platform:agents.cliSource.mode"),
     });
     await user.click(modeSelect);
+    expect(
+      screen.queryByRole("option", { name: i18n.t("platform:agents.cliSource.modes.package") }),
+    ).toBeNull();
     await user.click(
       await screen.findByRole("option", {
         name: i18n.t("platform:agents.cliSource.modes.managed"),
+      }),
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
+    const confirmDialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(confirmDialog).getByRole("button", {
+        name: i18n.t("platform:agents.cliSource.confirmAction"),
       }),
     );
     await waitFor(() =>
@@ -299,6 +322,7 @@ describe("AgentCatalogPage", () => {
     renderWithQueryClient(<AgentCatalogPage />);
 
     expect(await screen.findByTestId("agent-cli-source-ineffective")).toBeVisible();
+    expect(screen.getByTestId("agent-cli-source-deprecated")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
     const dialog = await screen.findByRole("dialog");
@@ -523,7 +547,9 @@ describe("AgentCatalogPage", () => {
         name: i18n.t("platform:agents.policy.autoPublishModes.off"),
       }),
     );
-    expect(cooldownInput).toBeDisabled();
+    expect(
+      within(policyCard).queryByLabelText(i18n.t("platform:agents.policy.cooldownHours")),
+    ).toBeNull();
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
     await waitFor(() =>
@@ -621,13 +647,18 @@ describe("AgentCatalogPage", () => {
     await user.click(screen.getByRole("tab", { name: /Cursor CLI/ }));
     const cursorPolicy = await screen.findByTestId("agent-policy-cursor");
     expect(
-      within(cursorPolicy).getByRole("switch", {
+      within(cursorPolicy).getByText(i18n.t("platform:agents.policy.syncNotSupportedNote")),
+    ).toBeVisible();
+    expect(
+      within(cursorPolicy).queryByRole("switch", {
         name: i18n.t("platform:agents.policy.autoDiscover"),
       }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toBeNull();
     expect(
-      within(cursorPolicy).getByRole("button", { name: i18n.t("platform:agents.policy.syncNow") }),
-    ).toBeDisabled();
+      within(cursorPolicy).queryByRole("button", {
+        name: i18n.t("platform:agents.policy.syncNow"),
+      }),
+    ).toBeNull();
   });
 
   it("isolates draftRange typing so the 200-row versions DataTable triggers 0 re-renders", async () => {

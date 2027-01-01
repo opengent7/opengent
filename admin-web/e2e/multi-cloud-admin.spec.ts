@@ -26,6 +26,11 @@ test.describe("multi-cloud admin workflows", () => {
 
     await expect(card.getByRole("button", { name: "正式启用多云" })).toBeDisabled();
 
+    await expect(card.getByRole("button", { name: "核销过渡记录" })).toHaveCount(0);
+    await card
+      .getByTestId("multi-cloud-maintenance-section")
+      .getByRole("button", { name: "应急核销与授权维护" })
+      .click();
     await card.getByRole("button", { name: "核销过渡记录" }).click();
     dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "所属租户" }).click();
@@ -51,11 +56,12 @@ test.describe("multi-cloud admin workflows", () => {
 
     await expect(card.getByRole("button", { name: "正式启用多云" })).toBeEnabled();
 
-    await card.getByRole("switch", { name: "Daytona" }).click();
-    await card.getByRole("button", { name: "应用熔断变更" }).click();
+    const driverCard = page.getByTestId("sandbox-driver-settings-card");
+    const daytonaRow = driverCard.getByTestId("sandbox-driver-row-daytona");
+    await daytonaRow.getByRole("button", { name: "熔断" }).click();
     dialog = page.getByRole("dialog");
     await dialog.getByLabel("变更原因").fill("Quarantine incident INC-99");
-    await dialog.getByRole("button", { name: "确认更新熔断" }).click();
+    await dialog.getByRole("button", { name: "熔断" }).click();
     await expect
       .poll(
         () =>
@@ -65,6 +71,7 @@ test.describe("multi-cloud admin workflows", () => {
         quarantined_drivers: ["daytona"],
         reason: "Quarantine incident INC-99",
       });
+    await expect(daytonaRow.getByText("已熔断", { exact: true })).toBeVisible();
 
     await card.getByRole("button", { name: "撤销新建授权" }).click();
     dialog = page.getByRole("dialog");
@@ -235,11 +242,45 @@ test.describe("multi-cloud admin workflows", () => {
         allow_point_in_time_snapshot: true,
       });
 
+    state.targets.push({
+      id: "tgt_sb3",
+      name: "cloud-sb-3",
+      type: "sandbox",
+      status: "ready",
+      visibility: "tenant",
+      project_ids: [],
+      labels: {},
+      min_sandbox_level: "standard",
+      nodes_ready: 0,
+      nodes_total: 0,
+      sandbox: {
+        driver: "daytona",
+        hosting: "saas",
+        egress_mode: "tunnel",
+        egress_modes: ["tunnel"],
+        capabilities: {
+          persistence: "disk",
+          hibernate: "pause",
+          egress: "tunnel",
+          hosting: "saas",
+          user_isolation: true,
+          custom_image: true,
+          max_run_seconds: 86400,
+        },
+      } as never,
+      created_at: "2026-12-20T00:00:00Z",
+    });
+
     await page.goto("./t/acme/instances?create=true");
-    const fallbackSwitch = page.getByRole("switch", { name: "首次创建允许跨沙箱机器自动回退" });
+    await expect(page.getByRole("combobox", { name: "项目" })).toContainText("Web");
+    const advancedToggle = page.getByRole("button", { name: "高级选项" });
+    const fallbackSwitch = page.getByRole("switch", { name: "开通失败时自动尝试其他可用沙箱机器" });
     await expect(page.getByRole("radio", { name: /Cloud Sandbox/ })).toBeVisible();
+    await expect(advancedToggle).toHaveCount(0);
     await expect(fallbackSwitch).toHaveCount(0);
     await page.getByRole("radio", { name: /Cloud Sandbox/ }).click();
+    await expect(advancedToggle).toBeVisible();
+    await advancedToggle.click();
     await expect(fallbackSwitch).toBeVisible();
     await fallbackSwitch.click();
     await expect(page.getByText("已开启（最多 4 台）")).toBeVisible();

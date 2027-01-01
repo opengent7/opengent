@@ -26,7 +26,6 @@ export function ProviderBaseUrlSection({
   detectPending,
   probeModel,
   onProbeModelChange,
-  hasSelectedModels,
   onDetectClick,
   probeError,
   probeResult,
@@ -41,14 +40,15 @@ export function ProviderBaseUrlSection({
   detectPending: boolean;
   probeModel: string;
   onProbeModelChange: (val: string) => void;
-  hasSelectedModels: boolean;
-  onDetectClick: (e: MouseEvent<HTMLButtonElement>, perModel: boolean) => void;
+  onDetectClick: (e: MouseEvent<HTMLButtonElement>) => void;
   probeError: unknown;
   probeResult: DetectProtocolsResponse | null;
   probeStale: boolean;
   onUseDetected: () => void;
 }) {
   const { t } = useTranslation(["modelGateway"]);
+  const showProtocolProbeResult =
+    probeResult !== null && !(probeResult.model_matrix && probeResult.model_matrix.length > 0);
 
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
@@ -89,7 +89,7 @@ export function ProviderBaseUrlSection({
             variant="outline"
             size="sm"
             disabled={detectPending}
-            onClick={(e) => onDetectClick(e, false)}
+            onClick={onDetectClick}
           >
             {detectPending ? (
               <Spinner data-icon="inline-start" />
@@ -106,15 +106,6 @@ export function ProviderBaseUrlSection({
             onChange={(e) => onProbeModelChange(e.target.value)}
             placeholder={t("modelGateway:providerEditor.probeModelPlaceholder")}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={detectPending || !hasSelectedModels}
-            onClick={(e) => onDetectClick(e, true)}
-          >
-            {t("modelGateway:providerEditor.probeSelectedModels")}
-          </Button>
         </div>
 
         {probeError ? (
@@ -124,7 +115,7 @@ export function ProviderBaseUrlSection({
           />
         ) : null}
 
-        {probeResult ? (
+        {showProtocolProbeResult ? (
           <ProviderProbeResultsPanel
             probeResult={probeResult}
             probeStale={probeStale}

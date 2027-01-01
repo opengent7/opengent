@@ -13,7 +13,12 @@ test.describe("sandbox instance switches", () => {
       card.getByRole("switch", { name: "强制重启时同时通知租户管理员" }),
     ).not.toBeChecked();
     await card.getByRole("switch", { name: "强制重启时同时通知租户管理员" }).click();
-    await card.getByRole("textbox", { name: "强制重启前提前提醒（分钟）" }).fill("15");
+    await card.getByRole("button", { name: "自定义", exact: true }).click();
+    const customInput = card.getByRole("textbox", { name: "自定义提前提醒时长（分钟）" });
+    await expect(customInput).toBeVisible();
+    await customInput.fill("20");
+    await card.getByRole("button", { name: "15 分钟", exact: true }).click();
+    await expect(customInput).toHaveCount(0);
     await card.getByRole("button", { name: "保存" }).click();
     await expect
       .poll(
@@ -29,6 +34,10 @@ test.describe("sandbox instance switches", () => {
   test("tenant admin chooses how upgrades apply on sandbox machines", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
+    await page
+      .getByTestId("security-advanced-section")
+      .getByRole("button", { name: "高阶隔离与兼容选项" })
+      .click();
     const select = page.getByRole("combobox", { name: "沙箱机器上的升级生效方式" });
     await expect(select).toContainText("重建后生效（默认）");
     await select.click();

@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheckIcon, FileSearchIcon } from "~/components/icons";
+import { CircleCheckIcon, FileSearchIcon, RefreshCwIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -18,6 +20,7 @@ import {
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -27,6 +30,10 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  type BackendCostSyncResult,
+  BackendCostSyncStatus,
+} from "~/features/model-gateway/components/BackendCostSyncCard";
 import { ReconcileOptions } from "~/features/model-gateway/components/ConnectionOptions";
 import {
   type GatewayProvider,
@@ -36,6 +43,9 @@ import {
   type ReconciliationReport,
   reconciliationQuery,
 } from "~/features/model-gateway/api";
+import { tenantQuery } from "~/features/tenants/api";
+import { llmUsageKeys } from "~/features/usage/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 import {
@@ -139,12 +149,15 @@ const DIFF_KINDS = [
   "cost_mismatch",
 ] as const satisfies readonly ReconciliationDiffKind[];
 
-const COUNTS = [
+const PRIMARY_COUNTS = [
   "matched",
   "token_mismatch",
   "cost_mismatch",
   "missing_on_backend",
   "missing_in_opengent",
+] as const satisfies readonly (keyof ReconciliationReport["counts"])[];
+
+const DIAGNOSTIC_COUNTS = [
   "untraced",
   "not_billed",
   "not_compared",
@@ -186,15 +199,29 @@ type ReconciliationCardProps = { tenant: string; provider: GatewayProvider };
 export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps) {
   const { t } = useTranslation("modelGateway");
   const qc = useQueryClient();
+  const tenantView = useQuery(tenantQuery(tenant));
   const caps = useQuery(providerCapabilitiesQuery(tenant, provider.id));
   const capability = caps.data?.items.find((c) => c.capability === "usage.reconcile");
   const supported = capability?.status === "supported";
+  const recording = tenantView.data?.security_policy.record_backend_cost === true;
   const today = todayUTC();
   const [range, setRange] = useState<Range>({ from: today, to: today });
   const [requested, setRequested] = useState<Range | null>(null);
+  const [costSyncResult, setCostSyncResult] = useState<BackendCostSyncResult | null>(null);
   const report = useQuery({
     ...reconciliationQuery(tenant, provider.id, requested?.from ?? "", requested?.to ?? ""),
     enabled: false,
+  });
+  const syncCosts = useApiMutation({
+    mutationFn: () =>
+      api.modelGateway.syncProviderBackendCosts({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id },
+        body: { from: range.from, to: range.to },
+      }),
+    invalidate: tenantView.data ? [llmUsageKeys.all(tenantView.data.id)] : [],
+    onSuccess: (res) => setCostSyncResult(res),
+    toastError: false,
   });
   const local = rangeError(range, today);
   const sameAsRequested = requested?.from === range.from && requested?.to === range.to;
@@ -229,7 +256,6 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
         <CardTitle>{t("external.reconcile.title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm">
-        <ReconcileOptions tenant={tenant} provider={provider} />
         {caps.isPending ? (
           <div
             className="flex flex-col gap-2"
@@ -249,6 +275,7 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
           </p>
         ) : (
           <>
+            <ReconcileOptions tenant={tenant} provider={provider} />
             <form
               className="flex flex-wrap items-start gap-3"
               noValidate
@@ -280,14 +307,36 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
                   </Field>
                 );
               })}
-              <Button type="submit" className="mt-6" disabled={!!local || report.isFetching}>
-                <FileSearchIcon data-icon="inline-start" />
-                {t("external.reconcile.generate")}
-              </Button>
+              <div className="mt-6 flex flex-wrap items-center gap-2">
+                <Button type="submit" disabled={!!local || report.isFetching}>
+                  <FileSearchIcon data-icon="inline-start" />
+                  {t("external.reconcile.generate")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!!local || !recording || syncCosts.isPending}
+                  onClick={() => syncCosts.mutate()}
+                >
+                  {syncCosts.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCwIcon data-icon="inline-start" />
+                  )}
+                  {t("backendCostSync.sync")}
+                </Button>
+              </div>
             </form>
             <p className="text-xs text-muted-foreground">
               {t("external.reconcile.rangeHelp", { days: MAX_DAYS, retention: RETENTION_DAYS })}
             </p>
+            <BackendCostSyncStatus
+              tenant={tenant}
+              recording={recording}
+              recordingLoaded={tenantView.isSuccess}
+              error={syncCosts.error}
+              result={costSyncResult}
+            />
             {requested === null ? (
               <p className="text-muted-foreground" data-testid="reconciliation-hint">
                 {t("external.reconcile.hint")}
@@ -341,16 +390,33 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
   return (
     <div className="flex flex-col gap-4" data-testid="reconciliation-report">
       <dl
-        className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-5"
         aria-label={t("external.reconcile.countsLabel")}
       >
-        {COUNTS.map((c) => (
+        {PRIMARY_COUNTS.map((c) => (
           <div key={c} className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">{t(`external.reconcile.counts.${c}`)}</dt>
             <dd className="text-xl font-medium tabular-nums">{formatNumber(r.counts[c])}</dd>
           </div>
         ))}
       </dl>
+      <AdvancedSection
+        title={t("external.reconcile.diagnosticsTitle")}
+        borderless
+        testId="reconciliation-diagnostics"
+      >
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {DIAGNOSTIC_COUNTS.map((c) => (
+            <div key={c} className="flex flex-col gap-1">
+              <dt className="text-xs text-muted-foreground">
+                {t(`external.reconcile.counts.${c}`)}
+              </dt>
+              <dd className="text-xl font-medium tabular-nums">{formatNumber(r.counts[c])}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-xs text-muted-foreground">{t("external.reconcile.countsHelp")}</p>
+      </AdvancedSection>
       <div className="flex flex-col gap-1 text-xs text-muted-foreground">
         <p>
           {t("external.reconcile.window", {
@@ -360,7 +426,6 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
           {t("listSeparator")}
           {t("external.reconcile.unit", { unit })}
         </p>
-        <p>{t("external.reconcile.countsHelp")}</p>
         {notices.map((n) => (
           <p key={n}>{n}</p>
         ))}

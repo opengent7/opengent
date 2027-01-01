@@ -28,7 +28,12 @@ const BASE_POLICY: PlatformT3Policy = {
   allow_worktree_layout_commands: true,
   allow_linked_environments: false,
   managed_settings: {},
-  allowed_setting_keys: ["defaultRuntimeMode", "defaultThreadEnvMode", "pullRequestMergeMethod"],
+  allowed_setting_keys: [
+    "defaultRuntimeMode",
+    "defaultThreadEnvMode",
+    "pullRequestMergeMethod",
+    "customUnknownSetting",
+  ],
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -68,18 +73,18 @@ describe("PlatformT3PolicyCard helpers", () => {
 });
 
 describe("PlatformT3PolicyCard", () => {
-  it("loads and updates platform T3 policy baseline including whitelisted managed settings", async () => {
+  it("loads and updates platform T3 policy with typed managed settings, locked local-browser, and ceiling clamping", async () => {
     vi.spyOn(api.platform, "getT3Policy").mockResolvedValue(BASE_POLICY);
     const update = vi.spyOn(api.platform, "updateT3Policy").mockResolvedValue({
       ...BASE_POLICY,
       organization: "Acme Corp",
       support_url: "https://help.acme.example",
-      max_runtime_mode_ceiling: "auto",
+      max_runtime_mode_ceiling: "auto-accept-edits",
       allowed_clients: ["local-browser", "remote"],
       allow_webhook_tasks: true,
       allow_linked_environments: true,
       managed_settings: {
-        defaultRuntimeMode: { value: "auto", locked: true },
+        defaultRuntimeMode: { value: "auto-accept-edits", locked: true },
       },
     });
     const user = userEvent.setup();
@@ -90,18 +95,17 @@ describe("PlatformT3PolicyCard", () => {
     const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
     expect(saveBtn).toBeDisabled();
 
+    const localBrowserCheckbox = screen.getByRole("checkbox", {
+      name: new RegExp(i18n.t("platform:t3Policy.clients.local-browser")),
+    });
+    expect(localBrowserCheckbox).toBeChecked();
+    expect(localBrowserCheckbox).toHaveAttribute("aria-disabled", "true");
+
     await user.clear(orgInput);
     await user.type(orgInput, "Acme Corp");
     await user.type(
       screen.getByLabelText(i18n.t("platform:t3Policy.supportUrl")),
       "https://help.acme.example",
-    );
-
-    await user.click(
-      screen.getByRole("combobox", { name: i18n.t("platform:t3Policy.maxRuntimeModeCeiling") }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: i18n.t("platform:t3Policy.runtimeModes.auto") }),
     );
 
     await user.click(
@@ -119,15 +123,24 @@ describe("PlatformT3PolicyCard", () => {
     );
 
     await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:t3Policy.managedSettings.title") }),
+    );
+    await user.click(
       screen.getByRole("button", { name: i18n.t("platform:t3Policy.managedSettings.addKey") }),
     );
-    const valInput = screen.getByLabelText(i18n.t("platform:t3Policy.managedSettings.valueLabel"));
-    expect(saveBtn).toBeDisabled();
-    await user.click(valInput);
-    await user.paste('"auto"');
+    expect(saveBtn).toBeEnabled();
     await user.click(
       screen.getByRole("switch", {
         name: i18n.t("platform:t3Policy.managedSettings.defaultOnly"),
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("combobox", { name: i18n.t("platform:t3Policy.maxRuntimeModeCeiling") }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("platform:t3Policy.runtimeModes.auto-accept-edits"),
       }),
     );
 
@@ -139,14 +152,14 @@ describe("PlatformT3PolicyCard", () => {
         body: {
           organization: "Acme Corp",
           support_url: "https://help.acme.example",
-          max_runtime_mode_ceiling: "auto",
+          max_runtime_mode_ceiling: "auto-accept-edits",
           allowed_clients: ["local-browser", "remote"],
           allow_webhook_tasks: true,
           allow_preview_tunnel: true,
           allow_worktree_layout_commands: true,
           allow_linked_environments: true,
           managed_settings: {
-            defaultRuntimeMode: { value: "auto", locked: true },
+            defaultRuntimeMode: { value: "auto-accept-edits", locked: true },
           },
         },
       }),
@@ -179,12 +192,12 @@ describe("PlatformT3PolicyCard", () => {
     );
   });
 
-  it("blocks saving on invalid support URL, empty clients, or invalid managed setting JSON", async () => {
+  it("blocks saving on invalid support URL, missing local-browser, or invalid fallback managed setting JSON", async () => {
     vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
       ...BASE_POLICY,
       allowed_clients: ["desktop"],
       managed_settings: {
-        defaultRuntimeMode: { value: "auto", locked: false },
+        customUnknownSetting: { value: true, locked: false },
       },
     });
     const update = vi.spyOn(api.platform, "updateT3Policy");
@@ -199,18 +212,12 @@ describe("PlatformT3PolicyCard", () => {
     expect(saveBtn).toBeDisabled();
     await user.clear(urlInput);
 
-    await user.click(
-      screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.desktop") }),
-    );
     expect(screen.getByTestId("platform-t3-policy-conflicts")).toHaveTextContent(
       i18n.t("platform:t3Policy.allowedClientsInvalid"),
     );
     expect(saveBtn).toBeDisabled();
-    await user.click(
-      screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.desktop") }),
-    );
 
-    const valInput = screen.getByLabelText(i18n.t("platform:t3Policy.managedSettings.valueLabel"));
+    const valInput = screen.getByLabelText("customUnknownSetting");
     await user.clear(valInput);
     await user.paste("{invalid");
     expect(

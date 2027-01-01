@@ -93,4 +93,42 @@ describe("QuotasPage ProjectQuotas debounced search", () => {
     unmount();
     client.clear();
   });
+
+  it("merges custom image quotas into TenantCard and formats storage with clear units", async () => {
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      plan_id: "pln_default",
+    } as never);
+    vi.spyOn(api.tenants, "listAvailablePlans").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.quotas, "getTenant").mockResolvedValue({
+      tenant: { limits: {}, usage: { cpu_millis: 0, memory_bytes: 0, storage_bytes: 0 } },
+      admin_member_defaults: {},
+      member_defaults: {},
+      images: {
+        custom_images: 3,
+        custom_images_limit: 20,
+        storage_bytes: 35 * 1024 * 1024,
+        storage_limit_gib: 50,
+        build_seconds: 900,
+        build_minutes_limit: 300,
+        build_period_start: "2026-10-01T00:00:00Z",
+      },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <QuotasPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    const section = await screen.findByTestId("tenant-image-quota-section");
+    expect(section).toHaveTextContent("35 MiB / 50 GiB");
+    expect(section).toHaveTextContent("3 / 20");
+    expect(section).toHaveTextContent("15 / 300");
+  });
 });

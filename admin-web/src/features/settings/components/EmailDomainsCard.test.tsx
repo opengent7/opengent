@@ -140,4 +140,25 @@ describe("EmailDomainsCard", () => {
     );
     expect(input).toHaveValue("");
   });
+
+  it("collapses DNS TXT records for verified domains, renders description once, and disables auto_join when SSO is disabled", async () => {
+    vi.spyOn(api.domains, "listTenant").mockResolvedValue({
+      items: [makeDomain(0), makeDomain(1)],
+    } as never);
+    vi.spyOn(api.tenants, "getSSO").mockResolvedValue({ enabled: false } as never);
+
+    renderWithQueryClient(<EmailDomainsCard tenantId="tnt_acme" tenantSlug="acme" />);
+
+    expect(await screen.findByText("dept-0.example.com")).toBeVisible();
+    expect(screen.getAllByText(i18n.t("settings:domains.description"))).toHaveLength(1);
+    expect(screen.getByTestId("domains-sso-disabled-alert")).toBeVisible();
+
+    expect(screen.queryByDisplayValue("_opengent.dept-0.example.com")).toBeNull();
+    expect(screen.getByDisplayValue("_opengent.dept-1.example.com")).toBeVisible();
+
+    const verifiedAutoJoin = screen.getAllByRole("switch", {
+      name: i18n.t("settings:domains.autoJoin"),
+    })[0]!;
+    expect(verifiedAutoJoin).toHaveAttribute("aria-disabled", "true");
+  });
 });

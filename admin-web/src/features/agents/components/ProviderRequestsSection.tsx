@@ -26,6 +26,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "~/components/ui/field";
@@ -43,13 +44,14 @@ import {
 } from "~/features/agents/api";
 import { configKeys } from "~/features/config/api";
 import { useMemberNames } from "~/features/projects/api";
-import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantKeys, tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
 
 type ProviderEnableRequest = components["schemas"]["ProviderEnableRequest"];
 type ApproveProviderEnableRequest = components["schemas"]["ApproveProviderEnableRequest"];
+type TenantSecurityPolicy = components["schemas"]["TenantSecurityPolicy"];
 
 type ProviderRequestsSectionProps = {
   tenant: string;
@@ -74,13 +76,61 @@ function ProviderRequestsScope({ tenant }: ProviderRequestsSectionProps) {
   const { t } = useTranslation("agents");
   const [status, setStatus] = useState<ProviderRequestStatusFilter>("pending");
   const [projectId, setProjectId] = useState<string | undefined>(undefined);
+  const tenantRes = useQuery({
+    ...tenantQuery(tenant),
+    retry: false,
+  });
+
+  const tenantData = tenantRes.data;
+  const allowMemberRequests = tenantData?.security_policy.allow_member_provider_requests ?? true;
+
+  const updateAllowRequests = useApiMutation({
+    mutationFn: (checked: boolean) => {
+      const targetTenant = tenantData?.slug ?? tenant;
+      const body: TenantSecurityPolicy = {
+        ...(tenantData?.security_policy ?? {
+          min_sandbox_level: "standard",
+          allow_member_capabilities: true,
+        }),
+        allow_member_provider_requests: checked,
+      };
+      return api.tenants.setSecurityPolicy({
+        path: { tenant: targetTenant },
+        body,
+      });
+    },
+    invalidate: [
+      tenantKeys.detail(tenant),
+      ...(tenantData && tenantData.slug !== tenant ? [tenantKeys.detail(tenantData.slug)] : []),
+    ],
+    success: t("providerRequests.allowMemberRequestsSaved"),
+  });
 
   return (
     <Card data-testid="provider-requests-section">
       <CardHeader>
         <CardTitle>{t("providerRequests.title")}</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
+        {tenantData ? (
+          <div className="rounded-lg bg-muted/30 p-3">
+            <Field orientation="horizontal">
+              <Switch
+                id="tenant-allow-member-provider-requests"
+                checked={allowMemberRequests}
+                disabled={updateAllowRequests.isPending}
+                onCheckedChange={(checked) => updateAllowRequests.mutate(checked)}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="tenant-allow-member-provider-requests">
+                  {t("providerRequests.allowMemberRequests")}
+                </FieldLabel>
+                <FieldDescription>{t("providerRequests.allowMemberRequestsHelp")}</FieldDescription>
+              </FieldContent>
+            </Field>
+          </div>
+        ) : null}
+
         <ProviderRequestsTableContent
           key={`${tenant}\u0000${projectId ?? ""}\u0000${status}`}
           tenant={tenant}
@@ -334,15 +384,16 @@ function ApproveProviderRequestDialog({
   const { t } = useTranslation(["agents", "common"]);
   const isPersonalLogin = req.requested_mode === "personal_login";
   const presetDomains = req.egress_preset_domains ?? [];
+  const hasPresetDomains = isPersonalLogin && presetDomains.length > 0;
   const [applyEgressPreset, setApplyEgressPreset] = useState(true);
-  const [egressToTenant, setEgressToTenant] = useState(true);
+  const [egressToTenant, setEgressToTenant] = useState(false);
   const [decisionReason, setDecisionReason] = useState("");
   const [error, setError] = useState<unknown>(null);
 
   const approve = useApiMutation({
     mutationFn: () => {
       const body: ApproveProviderEnableRequest = {};
-      if (isPersonalLogin) {
+      if (hasPresetDomains) {
         body.apply_egress_preset = applyEgressPreset;
         if (applyEgressPreset) {
           body.egress_to_tenant = egressToTenant;
@@ -419,30 +470,21 @@ function ApproveProviderRequestDialog({
             <p className="rounded-md bg-muted p-2.5 text-xs">{req.reason}</p>
           </div>
 
-          {isPersonalLogin ? (
+          {hasPresetDomains ? (
             <div className="flex flex-col gap-3 rounded-lg bg-muted/25 p-3">
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-foreground">
                   {t("agents:providerRequests.approveDialog.egressPresetTitle")}
                 </span>
-                {presetDomains.length > 0 ? (
-                  <ul
-                    data-testid="approve-egress-preset-domains"
-                    className="flex flex-wrap gap-1.5"
-                  >
-                    {presetDomains.map((domain) => (
-                      <li key={domain}>
-                        <Badge variant="outline" className="font-mono">
-                          {domain}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t("agents:providerRequests.approveDialog.egressPresetEmpty")}
-                  </p>
-                )}
+                <ul data-testid="approve-egress-preset-domains" className="flex flex-wrap gap-1.5">
+                  {presetDomains.map((domain) => (
+                    <li key={domain}>
+                      <Badge variant="outline" className="font-mono">
+                        {domain}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               <Field orientation="horizontal">
@@ -462,17 +504,28 @@ function ApproveProviderRequestDialog({
                 </FieldContent>
               </Field>
 
-              <Field orientation="horizontal">
-                <Switch
-                  id="approve-egress-to-tenant"
-                  checked={egressToTenant}
-                  disabled={!applyEgressPreset || approve.isPending}
-                  onCheckedChange={setEgressToTenant}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="approve-egress-to-tenant">
-                    {t("agents:providerRequests.approveDialog.egressToTenant")}
+              {applyEgressPreset ? (
+                <Field>
+                  <FieldLabel>
+                    {t("agents:providerRequests.approveDialog.egressScopeLabel")}
                   </FieldLabel>
+                  <ToggleGroup
+                    variant="outline"
+                    size="sm"
+                    aria-label={t("agents:providerRequests.approveDialog.egressScopeLabel")}
+                    value={[egressToTenant ? "tenant" : "project"]}
+                    onValueChange={(v) => {
+                      if (v[0] === "tenant") setEgressToTenant(true);
+                      else if (v[0] === "project") setEgressToTenant(false);
+                    }}
+                  >
+                    <ToggleGroupItem value="project" disabled={approve.isPending}>
+                      {t("agents:providerRequests.approveDialog.egressScopeProject")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="tenant" disabled={approve.isPending}>
+                      {t("agents:providerRequests.approveDialog.egressScopeTenant")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
                   <FieldDescription>
                     {egressToTenant
                       ? t("agents:providerRequests.approveDialog.egressToTenantHelpOn")
@@ -480,8 +533,8 @@ function ApproveProviderRequestDialog({
                           project: projectName,
                         })}
                   </FieldDescription>
-                </FieldContent>
-              </Field>
+                </Field>
+              ) : null}
             </div>
           ) : null}
 
@@ -530,7 +583,9 @@ type RejectDialogProps = {
 function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: RejectDialogProps) {
   const { t } = useTranslation(["agents", "common"]);
   const [reason, setReason] = useState("");
+  const [touched, setTouched] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const reasonInvalid = touched && reason.trim() === "";
 
   const reject = useApiMutation({
     mutationFn: () =>
@@ -560,19 +615,32 @@ function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: Rej
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}
           <p className="rounded-md bg-muted p-2.5 text-xs">{req.reason}</p>
-          <Field>
+          <Field data-invalid={reasonInvalid || undefined}>
             <FieldLabel htmlFor="reject-provider-request-reason">
               {t("agents:providerRequests.rejectDialog.reasonLabel")}
+              <span aria-hidden="true" className="text-destructive">
+                {" "}
+                *
+              </span>
             </FieldLabel>
             <Textarea
               id="reject-provider-request-reason"
               rows={3}
               maxLength={1000}
+              required
+              aria-invalid={reasonInvalid || undefined}
               placeholder={t("agents:providerRequests.rejectDialog.reasonPlaceholder")}
               value={reason}
               disabled={reject.isPending}
-              onChange={(e) => setReason(e.target.value)}
+              onBlur={() => setTouched(true)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (!touched) setTouched(true);
+              }}
             />
+            {reasonInvalid ? (
+              <FieldError>{t("agents:providerRequests.rejectDialog.reasonRequired")}</FieldError>
+            ) : null}
           </Field>
         </FieldGroup>
         <DialogFooter>
@@ -583,6 +651,8 @@ function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: Rej
             variant="destructive"
             disabled={reason.trim() === "" || reject.isPending}
             onClick={() => {
+              setTouched(true);
+              if (reason.trim() === "") return;
               setError(null);
               reject.mutate(undefined, { onError: setError });
             }}

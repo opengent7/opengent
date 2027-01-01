@@ -60,6 +60,7 @@ type UseProviderModelsOptions = {
   duplicateModels?: ManualDraftModel[];
   initialFetchModels: boolean;
   defaultAutoPublishRoutes: boolean;
+  autoGroupsEnabled?: boolean;
   baseApi: Protocol;
   currentDraftUrls: () => DraftUrls;
   officialUpstreamForDefaults?: GatewayPreset["upstream_provider"];
@@ -356,6 +357,7 @@ export function useProviderModels({
   duplicateModels,
   initialFetchModels,
   defaultAutoPublishRoutes,
+  autoGroupsEnabled = false,
   baseApi,
   currentDraftUrls,
   officialUpstreamForDefaults,
@@ -384,10 +386,11 @@ export function useProviderModels({
   const [editingCatalogEntry, setEditingCatalogEntry] = useState<CatalogEntry | null>(null);
   const [fetchModels, setFetchModels] = useState(initialFetchModels);
   const [fetchError, setFetchError] = useState<unknown>(null);
-  const [autoPublishRoutes, setAutoPublishRoutes] = useState(defaultAutoPublishRoutes);
+  const [autoPublishOverride, setAutoPublishOverride] = useState<boolean | null>(null);
+  const effectiveDefaultAutoPublish = defaultAutoPublishRoutes && !autoGroupsEnabled;
+  const autoPublishRoutes = autoPublishOverride ?? effectiveDefaultAutoPublish;
   const [baseline] = useState(() => ({
     fetchModels: initialFetchModels,
-    autoPublishRoutes: defaultAutoPublishRoutes,
     duplicateModels: duplicateModels ?? [],
   }));
 
@@ -594,7 +597,7 @@ export function useProviderModels({
   const modelsChanged = useModelsChanged(mergedModels, catalogQuery.data, baseline.duplicateModels);
   const isDirty =
     fetchModels !== baseline.fetchModels ||
-    autoPublishRoutes !== baseline.autoPublishRoutes ||
+    autoPublishRoutes !== effectiveDefaultAutoPublish ||
     modelsChanged;
 
   const deferredModelFilter = useDeferredValue(modelFilter);
@@ -708,7 +711,7 @@ export function useProviderModels({
     setFetchError,
     onClearDiscovered: () => setDiscoveredModels([]),
     autoPublishRoutes,
-    onAutoPublishRoutesChange: setAutoPublishRoutes,
+    onAutoPublishRoutesChange: (next: boolean) => setAutoPublishOverride(next),
     reconcileForUrls,
     applyPresetSelection,
     applyDetectedProtocols,

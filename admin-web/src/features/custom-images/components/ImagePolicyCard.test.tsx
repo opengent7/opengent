@@ -59,7 +59,7 @@ function setup() {
 beforeEach(() => mocks.access.mockReturnValue(null));
 afterEach(() => vi.restoreAllMocks());
 
-it("disables choices looser than the platform floor", async () => {
+it("disables choices looser than the platform floor and shows compact inline lock badges", async () => {
   vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(view());
   setup();
   expect(await screen.findByRole("button", { name: "高危及以上" })).toBeEnabled();
@@ -73,9 +73,10 @@ it("disables choices looser than the platform floor", async () => {
     "aria-disabled",
     "true",
   );
-  expect(
-    screen.getAllByText("高危及以上阻断, 含无修复版本, 禁止豁免").length,
-  ).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("平台下限：高危及以上")).toBeVisible();
+  expect(screen.getAllByText("平台下限要求")).toHaveLength(2);
+  expect(screen.queryByTestId("image-policy-clamped-notice")).toBeNull();
+  expect(screen.queryByRole("group", { name: "构建与发布" })).toBeNull();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });
 
@@ -100,7 +101,7 @@ it("saves a stricter policy", async () => {
   );
 });
 
-it("starts from the floor when the floor was raised after the tenant saved its policy", async () => {
+it("starts from the floor and displays a single clamped notice when the floor was raised", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(
     view({ scan_block_severity: "NONE", scan_block_unfixed: false, allow_scan_waiver: true }),
@@ -115,6 +116,7 @@ it("starts from the floor when the floor was raised after the tenant saved its p
   const high = await screen.findByRole("button", { name: "高危及以上" });
   expect(high).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("switch", { name: "允许豁免" })).not.toBeChecked();
+  expect(screen.getByTestId("image-policy-clamped-notice")).toBeVisible();
   const submit = screen.getByRole("button", { name: "保存" });
   expect(submit).toBeEnabled();
   await user.click(submit);
@@ -127,7 +129,7 @@ it("starts from the floor when the floor was raised after the tenant saved its p
   });
 });
 
-it("saves the build and rollout switches and shows the effective values", async () => {
+it("collapses advanced switches, enforces conditional visibility, and does not block save on hidden grace hours", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(
     view({
@@ -140,22 +142,31 @@ it("saves the build and rollout switches and shows the effective values", async 
   );
   const save = vi.spyOn(api.tenants, "setImagePolicy").mockResolvedValue(view());
   setup();
+
+  await user.click(await screen.findByRole("button", { name: "高级构建与发布规则" }));
   const region = await screen.findByRole("group", { name: "构建与发布" });
+
+  expect(within(region).queryByText("疑似密钥检测范围")).toBeNull();
+  expect(within(region).getByRole("switch", { name: "待审批的修订可以先构建" })).toBeVisible();
   expect(
-    within(region).getByText(/在线验证“每个修订的首个构建”，拉黑时回退到标准镜像，等待 24 小时/),
+    within(region).getByRole("switch", { name: "租户公用镜像必须设置验证项目" }),
   ).toBeVisible();
+
   await user.click(within(region).getByRole("switch", { name: "待审批的修订可以先构建" }));
-  await user.click(within(region).getByRole("button", { name: "仅文件内容" }));
-  await user.click(within(region).getByRole("button", { name: "不验证" }));
   await user.click(within(region).getByRole("switch", { name: "租户公用镜像必须设置验证项目" }));
-  await user.click(within(region).getByRole("button", { name: "保留原版本" }));
+  await user.click(within(region).getByRole("button", { name: "不验证" }));
+  expect(within(region).queryByRole("switch", { name: "租户公用镜像必须设置验证项目" })).toBeNull();
+
   const grace = within(region).getByLabelText("回退前等待（小时）");
   await user.clear(grace);
   await user.type(grace, "49");
   expect(within(region).getByText("必须是 1–48 之间的整数")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
-  await user.clear(grace);
-  await user.type(grace, "36");
+
+  await user.click(within(region).getByRole("button", { name: "保留原版本" }));
+  expect(within(region).queryByLabelText("回退前等待（小时）")).toBeNull();
+  expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+
   await user.click(within(region).getByRole("button", { name: "先构建，稍后升级" }));
   await user.click(within(region).getByRole("button", { name: "空闲时重启切换" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
@@ -165,14 +176,43 @@ it("saves the build and rollout switches and shows the effective values", async 
       body: {
         ...SCAN_BODY,
         build_before_approval: false,
-        secret_scan_scope: "files_only",
+        secret_scan_scope: "files_env_run",
         verification_mode: "never",
         require_tenant_image_verification: true,
         blocked_runtime_action: "stay",
-        blocked_runtime_grace_hours: 36,
+        blocked_runtime_grace_hours: 24,
         upgrade_when_image_not_ready: "wait",
         revision_rollout: "when_idle",
       },
+    }),
+  );
+});
+
+it("hides build_before_approval when require_project_approval is off and shows restore warning only when secret_scan_scope is files_only", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(
+    view({
+      require_project_approval: false,
+      secret_scan_scope: "files_only",
+    }),
+  );
+  const save = vi.spyOn(api.tenants, "setImagePolicy").mockResolvedValue(view());
+  setup();
+
+  const region = await screen.findByRole("group", { name: "构建与发布" });
+  expect(within(region).queryByRole("switch", { name: "待审批的修订可以先构建" })).toBeNull();
+  expect(within(region).getByText(/当前仅检测文件内容/)).toBeVisible();
+
+  await user.click(within(region).getByRole("button", { name: "文件、环境变量与构建命令" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: expect.objectContaining({
+        require_project_approval: false,
+        secret_scan_scope: "files_env_run",
+      }),
     }),
   );
 });
@@ -191,6 +231,7 @@ it("tightens switches to the platform limits raised after the tenant saved them"
     }),
   );
   setup();
+  expect(await screen.findByTestId("image-policy-clamped-notice")).toBeVisible();
   const region = await screen.findByRole("group", { name: "构建与发布" });
   expect(within(region).getByRole("button", { name: "不验证" })).toBeDisabled();
   expect(within(region).getByRole("button", { name: "每个修订的首个构建" })).toBeDisabled();
@@ -198,17 +239,14 @@ it("tightens switches to the platform limits raised after the tenant saved them"
     "aria-pressed",
     "true",
   );
-  expect(within(region).getByRole("button", { name: "保留原版本" })).toBeDisabled();
-  expect(within(region).getByRole("button", { name: "回退到标准镜像" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(within(region).queryByRole("button", { name: "保留原版本" })).toBeNull();
   expect(within(region).getByLabelText("回退前等待（小时）")).toHaveValue(12);
-  expect(within(region).getByText(/平台不允许保留原版本/)).toBeVisible();
+  expect(within(region).getByText("平台上限：12 小时")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
 });
 
 it("is read-only for super admins when the platform restricts them", async () => {
+  const user = userEvent.setup();
   const access: TenantAccess = {
     tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
     isSuperAdmin: true,
@@ -240,6 +278,7 @@ it("is read-only for super admins when the platform restricts them", async () =>
     "aria-disabled",
     "true",
   );
+  await user.click(screen.getByRole("button", { name: "高级构建与发布规则" }));
   expect(screen.getByRole("switch", { name: "待审批的修订可以先构建" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -248,6 +287,7 @@ it("is read-only for super admins when the platform restricts them", async () =>
 });
 
 it("disables policy controls while platform image settings are pending or fail for viaPlatform super admins", async () => {
+  const user = userEvent.setup();
   mocks.access.mockReturnValue({
     tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
     isSuperAdmin: true,
@@ -263,6 +303,7 @@ it("disables policy controls while platform image settings are pending or fail f
     "aria-disabled",
     "true",
   );
+  await user.click(screen.getByRole("button", { name: "高级构建与发布规则" }));
   expect(screen.getByRole("switch", { name: "待审批的修订可以先构建" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -278,7 +319,8 @@ it("explains the super admin read-only rejection", async () => {
     new OpenGentApiError(403, "PERMISSION_DENIED", "x", { reason: "super_admin_read_only" }),
   );
   setup();
-  await user.click(await screen.findByRole("switch", { name: "待审批的修订可以先构建" }));
+  await user.click(await screen.findByRole("button", { name: "高级构建与发布规则" }));
+  await user.click(screen.getByRole("switch", { name: "待审批的修订可以先构建" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(
     (await screen.findAllByText(/超级管理员在租户视图中只能查看，不能修改自定义镜像与镜像策略/))

@@ -508,11 +508,14 @@ function AddCliOverrideDialog({
           ) : (
             <>
               {BINARY_PLATFORMS.map((platform) => (
-                <Field key={platform}>
-                  <FieldLabel htmlFor={`cli-override-bin-${platform}`}>{platform}</FieldLabel>
-                  <div className="flex flex-col gap-2">
+                <div key={platform} className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3">
+                  <span className="font-mono text-xs font-medium text-foreground">{platform}</span>
+                  <Field>
+                    <FieldLabel htmlFor={`cli-override-bin-${platform}-url`}>
+                      {t("platform:agents.packages.urlLabel")}
+                    </FieldLabel>
                     <Input
-                      id={`cli-override-bin-${platform}`}
+                      id={`cli-override-bin-${platform}-url`}
                       className="font-mono"
                       maxLength={512}
                       placeholder="https://…"
@@ -520,7 +523,13 @@ function AddCliOverrideDialog({
                       value={binary[platform].url}
                       onChange={(e) => setRow(platform, "url", e.target.value)}
                     />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor={`cli-override-bin-${platform}-checksum`}>
+                      {t("platform:agents.packages.checksumLabel")}
+                    </FieldLabel>
                     <Input
+                      id={`cli-override-bin-${platform}-checksum`}
                       className="font-mono"
                       maxLength={512}
                       placeholder={t("platform:agents.packages.checksumPlaceholder")}
@@ -528,7 +537,13 @@ function AddCliOverrideDialog({
                       value={binary[platform].checksum ?? ""}
                       onChange={(e) => setRow(platform, "checksum", e.target.value)}
                     />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor={`cli-override-bin-${platform}-command`}>
+                      {t("platform:agents.packages.commandLabel")}
+                    </FieldLabel>
                     <Input
+                      id={`cli-override-bin-${platform}-command`}
                       className="font-mono"
                       maxLength={512}
                       placeholder={driver === "antigravity" ? "antigravity" : "bin/cli"}
@@ -536,8 +551,8 @@ function AddCliOverrideDialog({
                       value={binary[platform].command}
                       onChange={(e) => setRow(platform, "command", e.target.value)}
                     />
-                  </div>
-                </Field>
+                  </Field>
+                </div>
               ))}
               {pkgError ? (
                 <FieldError>{t(`platform:agents.packages.errors.${pkgError}`)}</FieldError>

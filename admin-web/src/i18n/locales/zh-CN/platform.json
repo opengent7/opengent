@@ -2,6 +2,8 @@
   "allTenants": "全部租户",
   "actionsFor": "{name} 的操作",
   "reason": "原因",
+  "discard": "放弃更改",
+  "requiredBadge": "必选",
   "unlimited": "不限",
   "invalidNumber": "请输入非负整数，留空表示不限",
   "quotaKeys": {
@@ -232,6 +234,11 @@
         "package": "已废弃。请改用“Runtime 镜像预装”或“启动时按版本范围安装”。"
       },
       "saved": "Agent CLI 来源已保存，实例下次启动时生效",
+      "deprecatedBanner": "旧版安装包挂载已废弃且仅支持 Docker / SSH，建议尽快切换为「Runtime 镜像预装」或「启动时按版本范围安装」。",
+      "confirmTitle": "修改内置 Agent CLI 来源？",
+      "confirmDescription": "确认将内置 Agent CLI 来源切换为「{mode}」？该变更将在所有租户的实例下次启动时生效。",
+      "confirmAction": "确认切换",
+      "imageModeCatalogNote": "当前内置 Agent CLI 来源为「Runtime 镜像预装」，实例优先使用默认 Runtime 镜像中预装的版本（紧急覆盖除外）；切换为「启动时按版本范围安装」后，下方版本范围与目录版本才会生效。",
       "ineffective": {
         "object_storage_not_configured": "设置未生效：平台没有配置对象存储，实例仍使用 Runtime 镜像预装的 CLI。",
         "generic": "设置未生效（{reason}），实例仍使用 Runtime 镜像预装的 CLI。"
@@ -250,6 +257,8 @@
       "range": "平台版本范围（SemVer）",
       "rangePlaceholder": ">=2.1.300 <3.0.0",
       "rangeHelp": "支持 >=、<、!=、^、~、||，留空表示不限。提高下限后，低于下限的实例会在下次启动时升级。",
+      "rangeInvalid": "请输入合法的 SemVer 版本范围，例如 >=2.1.300 <3.0.0。",
+      "syncNotSupportedNote": "该 Agent 不支持上游自动发现与自动发布，请在下方手动添加并发布版本。",
       "autoDiscover": "自动发现上游新版本",
       "autoDiscoverHelp": "每 6 小时检查一次 npm 源，自动登记范围内的新版本。",
       "autoDiscoverManifestHelp": "每 6 小时检查一次官方发布清单，自动登记范围内的新版本。",
@@ -334,9 +343,12 @@
       "integrity": "integrity",
       "integrityHelp": "npm registry 中该版本的 dist.integrity（sha512-…）",
       "url": "{platform} 下载地址",
+      "urlLabel": "下载地址",
       "checksum": "{platform} 校验摘要（SHA-256 / SHA-512）",
+      "checksumLabel": "校验摘要（SHA-256 / SHA-512）",
       "checksumPlaceholder": "64 位 SHA-256 或 128 位 SHA-512 小写十六进制",
       "command": "{platform} 命令路径",
+      "commandLabel": "命令路径",
       "errors": {
         "npmSpec": "必须是该 Agent 的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
         "integrity": "integrity 必须是 sha512-… 格式的 dist.integrity",
@@ -372,7 +384,6 @@
     "tabs": {
       "versions": "版本列表",
       "rollouts": "灰度发布",
-      "cli-overrides": "CLI 覆盖",
       "policy": "注册与校验策略"
     },
     "cliOverrides": {
@@ -560,6 +571,10 @@
       "requireGateBDowngradeWarning": "保存后立即生效：发布、设为默认与自动晋升不再要求端到端验证，也不再检查对话内容是否被保存。建议仅在使用旧镜像时临时关闭。",
       "confirmDisableGateB": "关闭端到端验证要求",
       "autoPromote": "验证通过后的晋升策略",
+      "autoPromoteSwitch": "验证通过后自动发布并设为默认",
+      "autoPromoteWithoutVerifyWarning": "「登记新版本时自动验证」当前已关闭，因此仅在手动触发并完成验证后才会自动晋升。",
+      "advancedVerificationTitle": "高级验证要求",
+      "advancedVerificationHelp": "默认要求同时通过自检与端到端验证后才允许发布与晋升。",
       "promoteModes": {
         "manual": "人工确认（默认）",
         "on_verified": "验证通过后自动发布并设为默认"
@@ -595,7 +610,10 @@
     "localEnvDomain": "控制台已对外开放，但实例环境域名仍是 localhost，外部客户端无法打开实例。请为单独的泛域名配置 DNS 与 TLS 证书，并在服务端修改 OPENGENT_ENV_DOMAIN。",
     "sameSiteTitle": "实例域名与控制台域名重叠",
     "sameSite": "实例内的页面可以读写控制台的部分 Cookie。请为实例使用独立的域名。",
-    "branding": "平台品牌"
+    "branding": "平台品牌与默认区域"
+  },
+  "securityOptions": {
+    "title": "平台安全与日志选项"
   },
   "desktop": {
     "title": "桌面端版本",
@@ -668,9 +686,21 @@
       "scheduled": "维护窗口内",
       "canary": "灰度发布"
     },
+    "strategyHelp": {
+      "on_next_start": "实例在下次启动或从休眠唤醒时升级。",
+      "when_idle": "实例进入空闲状态后自动执行升级。",
+      "scheduled": "在租户配置的维护窗口内执行升级。",
+      "canary": "先按比例灰度升级部分实例，失败率超过阈值时自动暂停。"
+    },
     "canary": "灰度比例（%）",
+    "canaryInvalid": "请输入 {min} 到 100 之间的整数。",
     "threshold": "失败率暂停阈值（%）",
+    "thresholdInvalid": "请输入 1 到 100 之间的整数。",
+    "defaultPromotionNotice": "创建后将立即把 {version} 设为新的平台默认版本，所有新建实例都会使用该版本。",
     "canarySummary": "灰度 {percent}%，失败阈值 {threshold}%",
+    "progress": "进度",
+    "progressSummary": "{applied} / {total} 已生效",
+    "progressBadge": "{label} {count}",
     "status": "状态",
     "pauseReason": "暂停原因：{reason}",
     "counts": {
@@ -758,8 +788,14 @@
       }
     },
     "ownerPick": "搜索并选择所有者",
+    "ownerPickSelectProject": "请先选择验证项目",
     "tenantPick": "搜索并选择租户",
     "ownerEmpty": "没有匹配的该租户成员",
+    "ownerEmptyProject": "所选项目中没有匹配的成员",
+    "clearAction": "清除验证配置",
+    "clearTitle": "清除 Runtime 验证配置？",
+    "clearDescription": "清除后将停用 Runtime 自动验证，直到重新配置验证租户、项目与所有者。",
+    "cleared": "Runtime 验证配置已清除",
     "noActiveProjectsTitle": "所选租户暂无活跃项目",
     "noActiveProjectsDescription": "验证需要在一个活跃项目中创建临时实例，请先为该租户创建或恢复项目。",
     "goTenantProjects": "前往该租户项目"
@@ -813,7 +849,13 @@
   },
   "imageBuild": {
     "deploymentTitle": "部署配置",
-    "deployment": "构建总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）在部署配置中修改，重启平台服务后生效，见 ops-image-build.md。构建机在资源池的机器详情中设置。",
+    "deployment": "构建总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）在部署配置中修改，重启平台服务后生效。构建机在资源池的机器详情中设置。",
+    "policyFloorCardTitle": "租户镜像策略底线与权限",
+    "policyFloorCardHelp": "设置全平台租户的漏洞扫描底线、在线验证下限及超级管理员镜像权限。",
+    "resourcesCardTitle": "构建资源与架构",
+    "resourcesCardHelp": "选择支持构建的架构与单次构建的基础资源配额。",
+    "advancedResourcesTitle": "高级构建限额、日志与节点回收",
+    "advancedResourcesHelp": "构建超时、磁盘与镜像层上限、日志保留、仓库令牌审计及节点镜像回收参数。",
     "limits": "限额",
     "fields": {
       "max_concurrent_per_tenant": "每租户并发构建",
@@ -843,7 +885,7 @@
     "maxGraceHours": "回退等待上限（小时）",
     "maxGraceHoursHelp": "租户设置的回退前等待时长不能超过该值。",
     "accessAudit": "权限与审计",
-    "accessAuditHelp": "设置超级管理员对租户镜像的权限，以及审计与通知。",
+    "accessAuditHelp": "设置超级管理员对租户镜像的权限与仓库令牌审计。",
     "superAdminAccess": "超级管理员在租户视图中的镜像权限",
     "superAdminAccessOptions": {
       "full": "与租户管理员相同",
@@ -892,6 +934,10 @@
   },
   "relay": {
     "title": "公网中继",
+    "notConfiguredBadge": "未配置",
+    "preconfigure": "预配置选项",
+    "collapse": "收起选项",
+    "renewalAdvancedTitle": "中继证书续期",
     "notConfigured": "本部署没有配置公网中继地址（tunnel.relay_entry），沙箱机器还不能选择中继。配置后，这里的设置才会生效。",
     "chooser": "谁可以选择平台入口",
     "choosers": {
@@ -939,12 +985,25 @@
     "empty": "没有可以放行的变量名。"
   },
   "sandboxDrivers": {
-    "title": "沙箱平台驱动",
+    "title": "沙箱驱动管理",
     "empty": "本部署没有可用的沙箱平台。",
-    "effect": "只影响之后新接入的机器。"
+    "effect": "只影响之后新接入的机器。",
+    "allowNewConnections": "允许新接入",
+    "newConnectionsPaused": "已暂停新接入",
+    "quarantineAction": "熔断",
+    "unquarantineAction": "解除熔断",
+    "manualQuarantineTitle": "手动熔断未注册驱动",
+    "manualQuarantineDescription": "在对应驱动的机器注册前提前将其加入熔断名单。",
+    "quarantineSingleTitle": "熔断驱动 {driver}？",
+    "unquarantineSingleTitle": "解除驱动 {driver} 的熔断？",
+    "quarantineSingleDescription": "立即拦截指向 {driver} 的新实例创建与跨机器迁移请求，不影响已运行的实例。",
+    "unquarantineSingleDescription": "解除后，使用 {driver} 的机器可重新接收新实例创建与跨机器迁移请求。"
   },
   "multiCloud": {
-    "title": "多云灰度与驱动熔断",
+    "title": "多云灰度",
+    "allBlockersZero": "所有阻断项计数均为 0。",
+    "showAllBlockers": "查看全部 9 项指标",
+    "showNonZeroBlockers": "仅显示非零项",
     "ledgerInstalledAt": "过渡账本启用时间：{when}",
     "states": {
       "disabled": "已关闭",
@@ -1036,6 +1095,7 @@
     "maintenance": {
       "title": "应急核销与授权维护",
       "description": "按需核销卡住的过渡账本记录，或撤销实例的一次性新建数据世代授权。",
+      "preferMachineHint": "建议优先在各机器详情页的「可回收资源」或使用 ogctl 核实记录 ID 后，再执行手动核销或撤销操作。",
       "unreconciledBadge": "{count} 条未核销"
     },
     "resolveTransition": {
@@ -1087,11 +1147,19 @@
     "driversEmpty": "当前没有支持个人订阅登录的驱动。",
     "egressDomains": "需要访问的官方域名（HTTPS 443）：{domains}",
     "noEgressDomains": "没有预设的出站域名",
+    "selectAll": "全选",
+    "clearAll": "清空",
+    "noDriversSelectedError": "开启个人订阅登录前，请至少选择一个允许的驱动。",
+    "disableTitle": "停用个人订阅登录？",
+    "disableDescription": "保存后会立即对所有租户停用个人订阅登录，已有的个人登录会话将失效。",
+    "confirmDisable": "确认停用",
     "saved": "个人订阅登录设置已保存"
   },
   "t3Policy": {
     "title": "平台 T3 受管策略",
     "description": "设置所有租户的 T3 默认值与权限上限。收紧后立即生效，受影响的运行中实例需要重启。",
+    "displaySectionTitle": "客户端展示信息",
+    "displaySectionHelp": "默认显示在各租户的 T3 Code 界面中，租户可按需覆盖。",
     "organization": "组织展示名",
     "organizationHelp": "T3 Code 中默认显示的组织名称。",
     "supportUrl": "支持链接",
@@ -1128,6 +1196,7 @@
     "managedSettings": {
       "title": "受管 T3 设置",
       "description": "为允许管理的 T3 设置指定默认值，或锁定为固定值。",
+      "countBadge": "已配置 {count} 项",
       "addKey": "添加配置键",
       "selectKey": "选择设置",
       "empty": "还没有受管设置。",

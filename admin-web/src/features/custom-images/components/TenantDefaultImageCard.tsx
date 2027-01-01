@@ -20,18 +20,93 @@ import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
-type TenantDefaultImageCardProps = {
-  tenant: Tenant;
-  onDirtyChange?: (dirty: boolean) => void;
-};
 
-const STANDARD = "__standard__";
+export const STANDARD_DEFAULT_IMAGE = "__standard__";
 
 export function tenantDefaultCandidates(images: readonly CustomImage[]): CustomImage[] {
   return images.filter(
     (x) => x.scope === "tenant" && x.status === "active" && x.published_revision !== undefined,
   );
 }
+
+type TenantDefaultImageFieldsProps = {
+  tenant: Tenant;
+  images: CustomImage[];
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+};
+
+export function TenantDefaultImageFields({
+  tenant,
+  images,
+  value,
+  disabled = false,
+  onChange,
+}: TenantDefaultImageFieldsProps) {
+  const { t } = useTranslation("customImages");
+  const candidates = tenantDefaultCandidates(images);
+  const current = images.find((x) => x.id === tenant.default_custom_image_id);
+  const unavailable =
+    tenant.default_custom_image_id !== undefined &&
+    !candidates.some((x) => x.id === tenant.default_custom_image_id);
+  const options = [
+    { value: STANDARD_DEFAULT_IMAGE, label: t("tenantDefault.standard") },
+    ...candidates.map((x) => ({
+      value: x.id,
+      label:
+        x.allowed_project_ids.length > 0
+          ? t("tenantDefault.limitedOption", {
+              name: x.name,
+              count: x.allowed_project_ids.length,
+            })
+          : `${x.name} (${x.key})`,
+    })),
+    ...(unavailable
+      ? [
+          {
+            value: tenant.default_custom_image_id!,
+            label: t("projectImages.unavailableOption", {
+              id: current?.name ?? tenant.default_custom_image_id,
+            }),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <FieldGroup>
+      {unavailable ? (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>{t("projectImages.unavailableTitle")}</AlertTitle>
+          <AlertDescription>{t("tenantDefault.unavailableHelp")}</AlertDescription>
+        </Alert>
+      ) : null}
+      <Field>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("tenantDefault.label")}</FieldLabel>
+          <HelpTip content={t("tenantDefault.help")} />
+        </div>
+        <OptionSelect
+          label={t("tenantDefault.label")}
+          value={value}
+          options={options}
+          disabled={disabled}
+          onChange={onChange}
+        />
+        {candidates.length === 0 ? (
+          <FieldDescription>{t("tenantDefault.noCandidates")}</FieldDescription>
+        ) : null}
+      </Field>
+    </FieldGroup>
+  );
+}
+
+type TenantDefaultImageCardProps = {
+  tenant: Tenant;
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
 export function TenantDefaultImageCard({ tenant, onDirtyChange }: TenantDefaultImageCardProps) {
   const { t } = useTranslation("customImages");
@@ -51,7 +126,7 @@ export function TenantDefaultImageCard({ tenant, onDirtyChange }: TenantDefaultI
         </CardContent>
       ) : (
         <TenantDefaultForm
-          key={tenant.default_custom_image_id ?? STANDARD}
+          key={tenant.default_custom_image_id ?? STANDARD_DEFAULT_IMAGE}
           tenant={tenant}
           images={query.data.items}
           onDirtyChange={onDirtyChange}
@@ -69,7 +144,7 @@ type TenantDefaultFormProps = {
 
 function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormProps) {
   const { t } = useTranslation(["customImages", "common"]);
-  const saved = tenant.default_custom_image_id ?? STANDARD;
+  const saved = tenant.default_custom_image_id ?? STANDARD_DEFAULT_IMAGE;
   const [value, setValue] = useState(saved);
   const [error, setError] = useState<unknown>(null);
   const [committed, setCommitted] = useState(saved);
@@ -78,39 +153,11 @@ function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormP
     onDirtyChange?.(unsaved);
     return () => onDirtyChange?.(false);
   }, [onDirtyChange, unsaved]);
-  const candidates = tenantDefaultCandidates(images);
-  const current = images.find((x) => x.id === tenant.default_custom_image_id);
-  const unavailable =
-    tenant.default_custom_image_id !== undefined &&
-    !candidates.some((x) => x.id === tenant.default_custom_image_id);
-  const options = [
-    { value: STANDARD, label: t("customImages:tenantDefault.standard") },
-    ...candidates.map((x) => ({
-      value: x.id,
-      label:
-        x.allowed_project_ids.length > 0
-          ? t("customImages:tenantDefault.limitedOption", {
-              name: x.name,
-              count: x.allowed_project_ids.length,
-            })
-          : `${x.name} (${x.key})`,
-    })),
-    ...(unavailable
-      ? [
-          {
-            value: tenant.default_custom_image_id!,
-            label: t("customImages:projectImages.unavailableOption", {
-              id: current?.name ?? tenant.default_custom_image_id,
-            }),
-          },
-        ]
-      : []),
-  ];
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.update({
         path: { tenant: tenant.slug },
-        body: { default_custom_image_id: value === STANDARD ? null : value },
+        body: { default_custom_image_id: value === STANDARD_DEFAULT_IMAGE ? null : value },
       }),
     invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
     success: t("customImages:tenantDefault.saved"),
@@ -119,32 +166,15 @@ function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormP
   });
   return (
     <>
-      <CardContent>
-        <FieldGroup>
-          {error ? <ErrorAlert error={error} message={defaultImageErrorMessage(error)} /> : null}
-          {unavailable ? (
-            <Alert>
-              <TriangleAlertIcon />
-              <AlertTitle>{t("customImages:projectImages.unavailableTitle")}</AlertTitle>
-              <AlertDescription>{t("customImages:tenantDefault.unavailableHelp")}</AlertDescription>
-            </Alert>
-          ) : null}
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("customImages:tenantDefault.label")}</FieldLabel>
-              <HelpTip content={t("customImages:tenantDefault.help")} />
-            </div>
-            <OptionSelect
-              label={t("customImages:tenantDefault.label")}
-              value={value}
-              options={options}
-              onChange={setValue}
-            />
-            {candidates.length === 0 ? (
-              <FieldDescription>{t("customImages:tenantDefault.noCandidates")}</FieldDescription>
-            ) : null}
-          </Field>
-        </FieldGroup>
+      <CardContent className="flex flex-col gap-4">
+        {error ? <ErrorAlert error={error} message={defaultImageErrorMessage(error)} /> : null}
+        <TenantDefaultImageFields
+          tenant={tenant}
+          images={images}
+          value={value}
+          disabled={save.isPending}
+          onChange={setValue}
+        />
       </CardContent>
       <CardFooter className="justify-end">
         <Button

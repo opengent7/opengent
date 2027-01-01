@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -51,11 +52,13 @@ import {
   ContentRoutingEditor,
   validateContentRouting,
 } from "~/features/model-gateway/components/ContentRoutingEditor";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { MemberModelPicker } from "~/features/model-gateway/components/MemberModelPicker";
 import { modelKeyKeys } from "~/features/model-keys/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { cn } from "~/lib/utils";
@@ -107,6 +110,7 @@ function routeGroupDraftSignature(d: RouteGroupDraft): string {
 }
 
 function TimeoutPresetField({
+  id,
   label,
   hint,
   presets,
@@ -114,9 +118,11 @@ function TimeoutPresetField({
   value,
   draft,
   placeholder,
+  unitLabel,
   onValueChange,
   onDraftChange,
 }: {
+  id: string;
   label: string;
   hint: string;
   presets: readonly { value: number; label: string }[];
@@ -124,12 +130,15 @@ function TimeoutPresetField({
   value: number;
   draft: string | null;
   placeholder: string;
+  unitLabel: string;
   onValueChange: (next: number) => void;
   onDraftChange: (next: string | null) => void;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <Label className="text-xs">{label}</Label>
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
       <div className="flex flex-wrap items-center gap-2">
         <ToggleGroup
           value={presets.some((p) => p.value === value) ? [String(value)] : []}
@@ -149,28 +158,33 @@ function TimeoutPresetField({
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <Input
-          type="number"
-          min={0}
-          max={max}
-          className="h-8 w-28 text-xs tabular-nums"
-          placeholder={placeholder}
-          value={draft ?? String(value)}
-          onChange={(e) => {
-            const raw = e.target.value;
-            onDraftChange(raw);
-            const parsed = Number.parseInt(raw, 10);
-            if (!Number.isNaN(parsed)) {
-              onValueChange(Math.min(max, Math.max(0, parsed)));
-            }
-          }}
-          onBlur={() => {
-            if (draft === null) return;
-            const parsed = Number.parseInt(draft, 10);
-            onValueChange(Number.isNaN(parsed) ? 0 : Math.min(max, Math.max(0, parsed)));
-            onDraftChange(null);
-          }}
-        />
+        <div className="flex items-center gap-1.5">
+          <Input
+            id={id}
+            type="number"
+            min={0}
+            max={max}
+            aria-label={`${label} (${unitLabel})`}
+            className="h-8 w-24 text-xs tabular-nums"
+            placeholder={placeholder}
+            value={draft ?? String(value)}
+            onChange={(e) => {
+              const raw = e.target.value;
+              onDraftChange(raw);
+              const parsed = Number.parseInt(raw, 10);
+              if (!Number.isNaN(parsed)) {
+                onValueChange(Math.min(max, Math.max(0, parsed)));
+              }
+            }}
+            onBlur={() => {
+              if (draft === null) return;
+              const parsed = Number.parseInt(draft, 10);
+              onValueChange(Number.isNaN(parsed) ? 0 : Math.min(max, Math.max(0, parsed)));
+              onDraftChange(null);
+            }}
+          />
+          <span className="text-xs text-muted-foreground">{unitLabel}</span>
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
@@ -262,7 +276,13 @@ export function RouteGroupEditorSheet({
   const isDirty = routeGroupDraftSignature(draft) !== baselineSignature;
 
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
+  const tenantDetail = useQuery(tenantQuery(tenant));
+  const contentRoutingOff =
+    tenantDetail.isSuccess && !tenantDetail.data?.security_policy.model_gateway_content_routing;
   const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
+  const hasContentRouting = Boolean(
+    contentRouting?.rules?.length || contentRouting?.decision_model?.provider_id,
+  );
 
   const renamingPublished =
     Boolean(initial?.published_revision_id) && modelSlug.trim() !== (initial?.model_slug ?? "");
@@ -818,14 +838,49 @@ export function RouteGroupEditorSheet({
                 <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   {t("modelGateway:routeEditor.manualPausedNotice")}
                 </p>
+              ) : contentRoutingOff && !hasContentRouting ? (
+                <div
+                  data-testid="content-routing-disabled-notice"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/30 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-medium text-foreground">
+                      {t("modelGateway:routeEditor.contentRoutingOffTitle")}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {t("modelGateway:routeEditor.contentRoutingOffDesc")}
+                    </span>
+                  </div>
+                  <GatewaySettingsButton
+                    tenant={tenant}
+                    focusSection="protection"
+                    label={t("modelGateway:policyOffNotice.action")}
+                    variant="outline"
+                    size="sm"
+                  />
+                </div>
               ) : (
-                <ContentRoutingEditor
-                  tenant={tenant}
-                  members={members}
-                  providerNames={providerNames}
-                  value={contentRouting}
-                  onChange={setContentRouting}
-                />
+                <AdvancedSection
+                  title={t("modelGateway:routeEditor.contentRoutingSectionTitle")}
+                  badge={
+                    contentRouting?.rules?.length
+                      ? t("modelGateway:routeEditor.rulesCount", {
+                          count: contentRouting.rules.length,
+                        })
+                      : undefined
+                  }
+                  borderless
+                  defaultOpen={hasContentRouting}
+                  testId="route-content-routing-section"
+                >
+                  <ContentRoutingEditor
+                    tenant={tenant}
+                    members={members}
+                    providerNames={providerNames}
+                    value={contentRouting}
+                    onChange={setContentRouting}
+                  />
+                </AdvancedSection>
               )}
             </div>
 
@@ -895,6 +950,7 @@ export function RouteGroupEditorSheet({
                   ) : null}
 
                   <TimeoutPresetField
+                    id="mrg-first-token-sec"
                     label={t("modelGateway:firstToken.label")}
                     hint={t("modelGateway:firstToken.hint")}
                     presets={[
@@ -907,11 +963,13 @@ export function RouteGroupEditorSheet({
                     value={firstTokenSec}
                     draft={firstTokenDraft}
                     placeholder={t("modelGateway:firstToken.custom")}
+                    unitLabel={t("modelGateway:routeEditor.unitSeconds")}
                     onValueChange={setFirstTokenSec}
                     onDraftChange={setFirstTokenDraft}
                   />
 
                   <TimeoutPresetField
+                    id="mrg-patience-sec"
                     label={t("modelGateway:patience.label")}
                     hint={t("modelGateway:patience.hint")}
                     presets={[
@@ -924,6 +982,7 @@ export function RouteGroupEditorSheet({
                     value={patienceSec}
                     draft={patienceDraft}
                     placeholder={t("modelGateway:patience.custom")}
+                    unitLabel={t("modelGateway:routeEditor.unitSeconds")}
                     onValueChange={setPatienceSec}
                     onDraftChange={setPatienceDraft}
                   />

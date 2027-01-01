@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { PencilIcon, RouteIcon, TriangleAlertIcon } from "~/components/icons";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -52,29 +52,45 @@ type RouteGroupDetailPageProps = {
 
 export function RouteGroupDetailPage(props: RouteGroupDetailPageProps) {
   const { t } = useTranslation("nav");
+  const back = (
+    <BackLink to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: props.tenant }}>
+      {t("items.routeGroups")}
+    </BackLink>
+  );
   return (
     <div className="flex flex-col gap-6">
-      <BackLink to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: props.tenant }}>
-        {t("items.routeGroups")}
-      </BackLink>
       <ModelGatewayGate>
-        <RouteGroupDetail {...props} />
+        <RouteGroupDetail {...props} back={back} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function RouteGroupDetail({ tenant, routeGroupId, tab, onTabChange }: RouteGroupDetailPageProps) {
+function RouteGroupDetail({
+  tenant,
+  routeGroupId,
+  tab,
+  onTabChange,
+  back,
+}: RouteGroupDetailPageProps & { back: ReactNode }) {
   const query = useQuery(routeGroupQuery(tenant, routeGroupId));
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-3" aria-busy="true">
+        {back}
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-40" />
       </div>
     );
   }
-  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError) {
+    return (
+      <>
+        {back}
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+      </>
+    );
+  }
   return (
     <RouteGroupView
       key={query.data.id}
@@ -82,20 +98,25 @@ function RouteGroupDetail({ tenant, routeGroupId, tab, onTabChange }: RouteGroup
       group={query.data}
       tab={tab}
       onTabChange={onTabChange}
+      back={back}
     />
   );
 }
 
 type GroupProps = { tenant: string; group: RouteGroup };
-type RouteGroupViewProps = GroupProps & Pick<RouteGroupDetailPageProps, "tab" | "onTabChange">;
+type RouteGroupViewProps = GroupProps &
+  Pick<RouteGroupDetailPageProps, "tab" | "onTabChange"> & { back: ReactNode };
 
-function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewProps) {
+function RouteGroupView({ tenant, group: g, tab, onTabChange, back }: RouteGroupViewProps) {
   const { t } = useTranslation("modelGateway");
   const [editing, setEditing] = useState(false);
 
   return (
     <>
-      <RouteGroupHeader tenant={tenant} group={g} onEdit={() => setEditing(true)} />
+      <div className="flex flex-col gap-2">
+        {back}
+        <RouteGroupHeader tenant={tenant} group={g} onEdit={() => setEditing(true)} />
+      </div>
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as RouteGroupTab)}>
         <TabsList variant="line">
           {ROUTE_GROUP_TABS.map((x) => (

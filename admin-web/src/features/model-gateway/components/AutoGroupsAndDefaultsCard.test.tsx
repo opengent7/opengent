@@ -126,6 +126,7 @@ describe("AutoGroupsAndDefaultsCard", () => {
     fireEvent.click(toggle);
 
     const saveBtn = screen.getByRole("button", { name: /保存|Save/i });
+    const addToast = vi.spyOn(toast, "add");
     fireEvent.click(saveBtn);
 
     await waitFor(() =>
@@ -142,7 +143,93 @@ describe("AutoGroupsAndDefaultsCard", () => {
         }),
       ),
     );
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "自动路由组与默认模型已保存" }),
+    );
     expect(listRouteGroups).toHaveBeenCalledTimes(0);
+  });
+
+  it("filters default model options by route group member protocol with an opt-in translated toggle and expandable strategies", async () => {
+    const user = userEvent.setup();
+    listRouteGroups.mockResolvedValueOnce({
+      items: [
+        {
+          id: "mrg_anth",
+          name: "Claude Sonnet",
+          model_slug: "claude-sonnet-4-5",
+          status: "published",
+          managed_mode: "auto",
+          allowed_project_ids: [],
+          members: [
+            {
+              id: "m1",
+              provider_id: "p1",
+              backend_model: "claude-sonnet-4-5",
+              protocol: "anthropic",
+              enabled: true,
+            },
+          ],
+        },
+        {
+          id: "mrg_resp",
+          name: "GPT Codex",
+          model_slug: "gpt-5.3-codex",
+          status: "published",
+          managed_mode: "auto",
+          allowed_project_ids: [],
+          members: [
+            {
+              id: "m2",
+              provider_id: "p2",
+              backend_model: "gpt-5.3-codex",
+              protocol: "responses",
+              enabled: true,
+            },
+          ],
+        },
+        {
+          id: "mrg_chat",
+          name: "DeepSeek Chat",
+          model_slug: "deepseek-v3",
+          status: "published",
+          managed_mode: "auto",
+          allowed_project_ids: [],
+          members: [
+            {
+              id: "m3",
+              provider_id: "p3",
+              backend_model: "deepseek-v3",
+              protocol: "chat",
+              enabled: true,
+            },
+          ],
+        },
+      ],
+    });
+    renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+
+    await user.click(screen.getByRole("combobox", { name: "默认策略" }));
+    expect(await screen.findByRole("option", { name: "按顺序" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "速度优先" })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "显示更多策略" }));
+    await user.click(screen.getByRole("combobox", { name: "默认策略" }));
+    expect(await screen.findByRole("option", { name: "速度优先" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    expect(await screen.findByRole("option", { name: "gpt-5.3-codex" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "deepseek-v3" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "claude-sonnet-4-5" })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    const includeTranslated = screen.getByRole("checkbox", { name: "包含经协议转换的模型" });
+    await user.click(includeTranslated);
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    expect(await screen.findByRole("option", { name: "deepseek-v3" })).toBeVisible();
+    expect(screen.getByRole("option", { name: "claude-sonnet-4-5" })).toBeVisible();
   });
 
   it("loads allRouteGroupsQuery lazily on keyboard focus and shares the cache across selectors", async () => {

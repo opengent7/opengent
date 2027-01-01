@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { LockIcon, TriangleAlertIcon } from "~/components/icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,15 +7,10 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "~/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -27,7 +23,6 @@ import {
 } from "~/features/custom-images/api";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { ImageSwitchesFields } from "~/features/custom-images/components/ImageSwitchesFields";
-import { PolicySummary } from "~/features/custom-images/components/PolicySummary";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import {
   BLOCK_THRESHOLDS,
@@ -43,6 +38,163 @@ import {
 } from "~/features/custom-images/switches";
 import { useImageWriteBlocked } from "~/features/custom-images/useImageAccess";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+export type PolicyState = TenantImagePolicy & TenantImageSwitches;
+
+export function toPolicyState(v: TenantImagePolicyView): PolicyState {
+  return {
+    require_project_approval: v.require_project_approval,
+    scan_block_severity: v.scan_block_severity,
+    scan_block_unfixed: v.scan_block_unfixed,
+    allow_scan_waiver: v.allow_scan_waiver,
+    ...switchesOf(v),
+  };
+}
+
+export function clampPolicyState(view: TenantImagePolicyView): PolicyState {
+  return clampSwitchesToFloor(
+    clampToFloor(toPolicyState(view), view.platform_floor),
+    view.switch_floor,
+  );
+}
+
+export function policyFormValid(p: PolicyState, view: TenantImagePolicyView): boolean {
+  return (
+    p.blocked_runtime_action !== "fallback" ||
+    graceHoursValid(p.blocked_runtime_grace_hours, view.switch_floor)
+  );
+}
+
+export function policyBodyForSubmit(p: PolicyState, view: TenantImagePolicyView): PolicyState {
+  if (
+    p.blocked_runtime_action !== "fallback" &&
+    !graceHoursValid(p.blocked_runtime_grace_hours, view.switch_floor)
+  ) {
+    return {
+      ...p,
+      blocked_runtime_grace_hours: clampSwitchesToFloor(switchesOf(view), view.switch_floor)
+        .blocked_runtime_grace_hours,
+    };
+  }
+  return p;
+}
+
+type ImagePolicyFieldsProps = {
+  view: TenantImagePolicyView;
+  value: PolicyState;
+  writeBlocked: boolean;
+  onChange: (next: PolicyState) => void;
+};
+
+export function ImagePolicyFields({
+  view,
+  value: p,
+  writeBlocked,
+  onChange,
+}: ImagePolicyFieldsProps) {
+  const { t } = useTranslation("customImages");
+  const floor = view.platform_floor;
+  const saved = toPolicyState(view);
+  const clamped = clampPolicyState(view);
+  const wasClamped = JSON.stringify(clamped) !== JSON.stringify(saved);
+  const switchesClamped =
+    JSON.stringify(clampSwitchesToFloor(switchesOf(view), view.switch_floor)) !==
+    JSON.stringify(switchesOf(view));
+
+  return (
+    <FieldGroup>
+      <ImageReadOnlyNote />
+      {wasClamped ? (
+        <Alert data-testid="image-policy-clamped-notice">
+          <TriangleAlertIcon className="text-warning-foreground" />
+          <AlertTitle>{t("imagePolicy.clampedNoticeTitle")}</AlertTitle>
+          <AlertDescription>{t("imagePolicy.clampedNoticeDescription")}</AlertDescription>
+        </Alert>
+      ) : null}
+      <Field orientation="horizontal">
+        <Switch
+          id="image-policy-approval"
+          checked={p.require_project_approval}
+          disabled={writeBlocked}
+          onCheckedChange={(c) => onChange({ ...p, require_project_approval: c })}
+        />
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="image-policy-approval">
+            {t("imagePolicy.requireApproval")}
+          </FieldLabel>
+          <HelpTip content={t("imagePolicy.requireApprovalHelp")} />
+        </div>
+      </Field>
+      <Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <FieldLabel>{t("imagePolicy.threshold")}</FieldLabel>
+            <HelpTip content={t("imagePolicy.thresholdHelp")} />
+          </div>
+          {floor.block_severity !== "NONE" ? (
+            <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+              <LockIcon data-icon="inline-start" />
+              {t("imagePolicy.floorThresholdBadge", {
+                threshold: t(`imagePolicy.thresholds.${floor.block_severity}`),
+              })}
+            </Badge>
+          ) : null}
+        </div>
+        <ToggleGroup
+          variant="outline"
+          size="sm"
+          aria-label={t("imagePolicy.threshold")}
+          value={[p.scan_block_severity]}
+          disabled={writeBlocked}
+          onValueChange={(v) =>
+            v[0] && onChange({ ...p, scan_block_severity: v[0] as BlockThreshold })
+          }
+        >
+          {BLOCK_THRESHOLDS.map((x) => {
+            const allowed = thresholdAllowed(x, floor.block_severity);
+            return (
+              <ToggleGroupItem
+                key={x}
+                value={x}
+                disabled={!allowed || writeBlocked}
+                title={allowed ? undefined : t("imagePolicy.belowFloor")}
+              >
+                {t(`imagePolicy.thresholds.${x}`)}
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
+      </Field>
+      <FloorSwitch
+        id="image-policy-unfixed"
+        label={t("imagePolicy.unfixed")}
+        help={t("imagePolicy.unfixedHelp")}
+        checked={p.scan_block_unfixed}
+        locked={floor.block_unfixed}
+        disabled={writeBlocked}
+        onChange={(c) => onChange({ ...p, scan_block_unfixed: c })}
+      />
+      <FloorSwitch
+        id="image-policy-waiver"
+        label={t("imagePolicy.waiver")}
+        help={t("imagePolicy.waiverHelp")}
+        checked={p.allow_scan_waiver}
+        locked={!floor.allow_waiver}
+        disabled={writeBlocked}
+        onChange={(c) => onChange({ ...p, allow_scan_waiver: c })}
+      />
+      <ImageSwitchesFields
+        value={p}
+        savedSecretScanScope={saved.secret_scan_scope}
+        requireProjectApproval={p.require_project_approval}
+        floor={view.switch_floor}
+        disabled={writeBlocked}
+        defaultOpen={switchesClamped}
+        onChange={(patch) => onChange({ ...p, ...patch })}
+      />
+    </FieldGroup>
+  );
+}
 
 type ImagePolicyCardProps = {
   tenant: string;
@@ -77,18 +229,6 @@ export function ImagePolicyCard({ tenant, onDirtyChange }: ImagePolicyCardProps)
   );
 }
 
-type PolicyState = TenantImagePolicy & TenantImageSwitches;
-
-function toPolicy(v: TenantImagePolicyView): PolicyState {
-  return {
-    require_project_approval: v.require_project_approval,
-    scan_block_severity: v.scan_block_severity,
-    scan_block_unfixed: v.scan_block_unfixed,
-    allow_scan_waiver: v.allow_scan_waiver,
-    ...switchesOf(v),
-  };
-}
-
 type PolicyFormProps = {
   tenant: string;
   view: TenantImagePolicyView;
@@ -97,12 +237,9 @@ type PolicyFormProps = {
 
 function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   const { t } = useTranslation(["customImages", "common", "settings"]);
-  const floor = view.platform_floor;
-  const saved = toPolicy(view);
+  const saved = toPolicyState(view);
   const writeBlocked = useImageWriteBlocked();
-  const [p, setP] = useState(() =>
-    clampSwitchesToFloor(clampToFloor(saved, floor), view.switch_floor),
-  );
+  const [p, setP] = useState(() => clampPolicyState(view));
   const [error, setError] = useState<unknown>(null);
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
   const [baseline, setBaseline] = useState(() => JSON.stringify(p));
@@ -111,9 +248,10 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
     onDirtyChange?.(unsaved);
     return () => onDirtyChange?.(false);
   }, [onDirtyChange, unsaved]);
-  const valid = graceHoursValid(p.blocked_runtime_grace_hours, view.switch_floor);
+  const valid = policyFormValid(p, view);
   const save = useApiMutation({
-    mutationFn: () => api.tenants.setImagePolicy({ path: { tenant }, body: p }),
+    mutationFn: () =>
+      api.tenants.setImagePolicy({ path: { tenant }, body: policyBodyForSubmit(p, view) }),
     invalidate: [customImageKeys.policy(tenant)],
     success: t("settings:saved"),
     toastError: false,
@@ -121,91 +259,9 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   });
   return (
     <>
-      <CardContent>
-        <FieldGroup>
-          <ImageReadOnlyNote />
-          {error ? <ErrorAlert error={error} message={imageErrorMessage(error, "policy")} /> : null}
-          <Alert>
-            <AlertTitle>{t("customImages:imagePolicy.floorTitle")}</AlertTitle>
-            <AlertDescription>
-              <p>
-                {t("customImages:imagePolicy.floorHelp")} <PolicySummary policy={floor} />
-              </p>
-              <p>
-                {t("customImages:imagePolicy.effective")} <PolicySummary policy={view.effective} />
-              </p>
-            </AlertDescription>
-          </Alert>
-          <Field orientation="horizontal">
-            <Switch
-              id="image-policy-approval"
-              checked={p.require_project_approval}
-              disabled={writeBlocked}
-              onCheckedChange={(c) => setP({ ...p, require_project_approval: c })}
-            />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="image-policy-approval">
-                {t("customImages:imagePolicy.requireApproval")}
-              </FieldLabel>
-              <HelpTip content={t("customImages:imagePolicy.requireApprovalHelp")} />
-            </div>
-          </Field>
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("customImages:imagePolicy.threshold")}</FieldLabel>
-              <HelpTip content={t("customImages:imagePolicy.thresholdHelp")} />
-            </div>
-            <ToggleGroup
-              variant="outline"
-              size="sm"
-              aria-label={t("customImages:imagePolicy.threshold")}
-              value={[p.scan_block_severity]}
-              disabled={writeBlocked}
-              onValueChange={(v) =>
-                v[0] && setP({ ...p, scan_block_severity: v[0] as BlockThreshold })
-              }
-            >
-              {BLOCK_THRESHOLDS.map((x) => {
-                const allowed = thresholdAllowed(x, floor.block_severity);
-                return (
-                  <ToggleGroupItem
-                    key={x}
-                    value={x}
-                    disabled={!allowed || writeBlocked}
-                    title={allowed ? undefined : t("customImages:imagePolicy.belowFloor")}
-                  >
-                    {t(`customImages:imagePolicy.thresholds.${x}`)}
-                  </ToggleGroupItem>
-                );
-              })}
-            </ToggleGroup>
-          </Field>
-          <FloorSwitch
-            id="image-policy-unfixed"
-            label={t("customImages:imagePolicy.unfixed")}
-            help={t("customImages:imagePolicy.unfixedHelp")}
-            checked={p.scan_block_unfixed}
-            locked={floor.block_unfixed}
-            disabled={writeBlocked}
-            onChange={(c) => setP({ ...p, scan_block_unfixed: c })}
-          />
-          <FloorSwitch
-            id="image-policy-waiver"
-            label={t("customImages:imagePolicy.waiver")}
-            help={t("customImages:imagePolicy.waiverHelp")}
-            checked={p.allow_scan_waiver}
-            locked={!floor.allow_waiver}
-            disabled={writeBlocked}
-            onChange={(c) => setP({ ...p, allow_scan_waiver: c })}
-          />
-          <ImageSwitchesFields
-            value={p}
-            floor={view.switch_floor}
-            effective={view.effective_switches}
-            disabled={writeBlocked}
-            onChange={(patch) => setP({ ...p, ...patch })}
-          />
-        </FieldGroup>
+      <CardContent className="flex flex-col gap-4">
+        {error ? <ErrorAlert error={error} message={imageErrorMessage(error, "policy")} /> : null}
+        <ImagePolicyFields view={view} value={p} writeBlocked={writeBlocked} onChange={setP} />
       </CardContent>
       <CardFooter className="justify-end">
         <Button
@@ -238,20 +294,18 @@ function FloorSwitch({ id, label, help, checked, locked, disabled, onChange }: F
   return (
     <Field orientation="horizontal" data-disabled={locked || disabled || undefined}>
       <Switch id={id} checked={checked} disabled={locked || disabled} onCheckedChange={onChange} />
-      {locked ? (
-        <FieldContent>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel htmlFor={id}>{label}</FieldLabel>
-            <HelpTip content={help} />
-          </div>
-          <FieldDescription>{t("imagePolicy.lockedByFloor")}</FieldDescription>
-        </FieldContent>
-      ) : (
+      <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor={id}>{label}</FieldLabel>
           <HelpTip content={help} />
         </div>
-      )}
+        {locked ? (
+          <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+            <LockIcon data-icon="inline-start" />
+            {t("imagePolicy.lockedByFloor")}
+          </Badge>
+        ) : null}
+      </div>
     </Field>
   );
 }

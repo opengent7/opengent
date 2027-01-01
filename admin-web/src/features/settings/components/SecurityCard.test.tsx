@@ -31,15 +31,38 @@ const BASE_TENANT = {
   created_at: "2026-12-04T08:00:00Z",
 } as components["schemas"]["Tenant"];
 
+function renderSecurityCard(tenant: components["schemas"]["Tenant"]) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const root = createRootRoute({
+    component: () => (
+      <QueryClientProvider client={client}>
+        <SecurityCard tenant={tenant} />
+      </QueryClientProvider>
+    ),
+  });
+  const gw = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/config/model-gateway",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([gw]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return render(<RouterProvider router={router} />);
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
-  it("keeps advanced section collapsed when only instance_model_gateway is false and scopes remount key to own fields", () => {
+  it("keeps advanced section collapsed for gateway-only flags and scopes remount key to own fields", async () => {
     const gatewayOffTenant = {
       ...BASE_TENANT,
       security_policy: {
         ...BASE_TENANT.security_policy,
         instance_model_gateway: false,
+        allow_direct_model_keys: false,
         model_gateway_loop_guard: true,
         model_gateway_unrouted_keys: "block_all" as const,
       },
@@ -52,16 +75,26 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
       }),
     ).not.toBe(securityCardPolicyKey(BASE_TENANT));
 
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <SecurityCard tenant={gatewayOffTenant} />
-      </QueryClientProvider>,
-    );
-    const advanced = screen.getByTestId("security-advanced-section");
+    renderSecurityCard(gatewayOffTenant);
+    const advanced = await screen.findByTestId("security-advanced-section");
     expect(advanced.querySelector("button")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("switch", { name: "允许直接注入供应商 API Key" })).toBeNull();
+  });
+
+  it("shows human-readable sandbox level descriptions and links to model gateway outside the save card", async () => {
+    const user = userEvent.setup();
+    renderSecurityCard(BASE_TENANT);
+
+    expect(
+      await screen.findByText("常规 Linux 容器隔离，启动最快，适合低风险开发任务。"),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "gVisor 沙箱 (gvisor)" }));
+    expect(screen.getByText("用户态内核拦截系统调用，兼顾性能与多租户安全隔离。")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Kata 虚拟机 (kata)" }));
+    expect(screen.getByText("独立轻量虚拟机内核隔离，适合高合规或不可信代码场景。")).toBeVisible();
+
+    const gwLink = screen.getByRole("link", { name: "前往模型网关" });
+    expect(gwLink).toHaveAttribute("href", "/t/acme/config/model-gateway");
   });
 
   it("defaults instance_model_gateway to on in GatewaySettingsForm and saves false when toggled off", async () => {
@@ -113,49 +146,6 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
         body: expect.objectContaining({ instance_model_gateway: false }),
       }),
     );
-  });
-
-  it("resolves blocking legacy provider names and renders a direct link when disabling direct keys fails", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(api.tenants, "setSecurityPolicy").mockRejectedValue(
-      new OpenGentApiError(409, "INVALID_STATE", "direct providers exist", {
-        model_provider_ids: ["mpr_1"],
-      }),
-    );
-    const listProviders = vi.spyOn(api.modelProviders, "list").mockResolvedValue({
-      items: [{ id: "mpr_1", name: "Legacy Claude" }],
-    } as never);
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    const root = createRootRoute({
-      component: () => (
-        <QueryClientProvider client={client}>
-          <SecurityCard tenant={BASE_TENANT} />
-        </QueryClientProvider>
-      ),
-    });
-    const legacy = createRoute({
-      getParentRoute: () => root,
-      path: "/t/$tenantSlug/config/model-providers",
-    });
-    const router = createRouter({
-      routeTree: root.addChildren([legacy]),
-      history: createMemoryHistory({ initialEntries: ["/"] }),
-    });
-    render(<RouterProvider router={router} />);
-
-    const advancedBtn = (await screen.findByTestId("security-advanced-section")).querySelector(
-      "button",
-    )!;
-    await user.click(advancedBtn);
-    await user.click(screen.getByRole("switch", { name: "允许直接注入供应商 API Key" }));
-    await user.click(screen.getByRole("button", { name: "保存" }));
-
-    expect(await screen.findByText(/Legacy Claude/)).toBeVisible();
-    expect(listProviders).toHaveBeenCalledTimes(1);
-    const link = screen.getByRole("link", { name: "前往兼容供应商" });
-    expect(link).toHaveAttribute("href", "/t/acme/config/model-providers");
   });
 
   it("shows a field-specific error when saving a platform-locked D-129 switch returns 409 INVALID_STATE", async () => {

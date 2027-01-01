@@ -55,9 +55,15 @@ describe("SandboxTargetSettingsEditor", () => {
     const retention = screen.getByLabelText(i18n.t("machines:targetSettings.snapshotRetention"));
     await user.clear(retention);
     await user.type(retention, "0");
+    expect(retention).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText(i18n.t("machines:targetSettings.snapshotRetentionInvalid")),
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
     await user.clear(retention);
     await user.type(retention, "10");
+    expect(retention).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByText(i18n.t("machines:targetSettings.effectWithSnapshots"))).toBeVisible();
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
@@ -68,9 +74,9 @@ describe("SandboxTargetSettingsEditor", () => {
     );
   });
 
-  it("warns when snapshots expire", async () => {
+  it("shows inline range error for expiration days, warns when snapshots expire, and omits snapshot effect sentence for non-snapshot drivers", async () => {
     const user = userEvent.setup();
-    wrap(
+    const { unmount } = wrap(
       <SandboxTargetSettingsEditor
         tenant="acme"
         targetId="tgt_vcl"
@@ -82,14 +88,40 @@ describe("SandboxTargetSettingsEditor", () => {
     expect(
       screen.queryByText(i18n.t("machines:targetSettings.snapshotExpiryRisk.title")),
     ).toBeNull();
+    expect(screen.getByText(i18n.t("machines:targetSettings.resourceShape"))).not.toHaveTextContent(
+      /Vercel/,
+    );
     const exp = screen.getByLabelText(i18n.t("machines:targetSettings.snapshotExpirationDays"));
     await user.clear(exp);
+    await user.type(exp, "400");
+    expect(exp).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText(i18n.t("machines:targetSettings.snapshotExpirationDaysInvalid")),
+    ).toBeVisible();
+    await user.clear(exp);
     await user.type(exp, "30");
+    expect(exp).not.toHaveAttribute("aria-invalid");
     expect(
       screen.getByText(i18n.t("machines:targetSettings.snapshotExpiryRisk.title")),
     ).toBeVisible();
     expect(
       screen.queryByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
     ).toBeNull();
+    unmount();
+
+    wrap(
+      <SandboxTargetSettingsEditor
+        tenant="acme"
+        targetId="tgt_e2b"
+        driver="e2b"
+        settings={{ strict_account_checks: false, custom_images: true }}
+        driverCustomImage
+      />,
+    );
+    await user.click(
+      screen.getByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
+    );
+    expect(screen.getByText(i18n.t("machines:targetSettings.effect"))).toBeVisible();
+    expect(screen.queryByText(i18n.t("machines:targetSettings.effectWithSnapshots"))).toBeNull();
   });
 });

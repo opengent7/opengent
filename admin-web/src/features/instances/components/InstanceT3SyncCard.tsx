@@ -1,10 +1,16 @@
 import type { components } from "@opengent/sdk";
-import { ShieldCheckIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
 import { Badge } from "~/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Instance = components["schemas"]["Instance"];
@@ -68,25 +74,24 @@ export function InstanceT3SyncCard({ instance }: InstanceT3SyncCardProps) {
   return (
     <Card>
       <CardHeader className="border-b">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <ShieldCheckIcon className="size-4 text-muted-foreground" />
-            <CardTitle>{t("t3.title")}</CardTitle>
-            {envStatus ? (
-              <Badge variant={envStatus === "applied" ? "secondary" : "outline"}>
-                {t(`t3.statuses.${envStatus}`)}
-              </Badge>
-            ) : null}
-            {policyBadge}
-          </div>
-          {instance.capability_sync_revision !== undefined &&
-          instance.capability_sync_revision > 0 ? (
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          <span>{t("t3.title")}</span>
+          {envStatus ? (
+            <Badge variant={envStatus === "applied" ? "secondary" : "outline"}>
+              {t(`t3.statuses.${envStatus}`)}
+            </Badge>
+          ) : null}
+          {policyBadge}
+        </CardTitle>
+        <CardDescription>{t("t3.adminMetadataNote")}</CardDescription>
+        {instance.capability_sync_revision !== undefined &&
+        instance.capability_sync_revision > 0 ? (
+          <CardAction>
             <Badge variant="outline" className="font-mono text-xs tabular-nums">
               {t("capabilities.syncRevision", { rev: instance.capability_sync_revision })}
             </Badge>
-          ) : null}
-        </div>
-        <CardDescription>{t("t3.adminMetadataNote")}</CardDescription>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2 text-xs">

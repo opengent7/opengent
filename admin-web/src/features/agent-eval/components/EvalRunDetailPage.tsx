@@ -113,7 +113,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
 
   if (detailQuery.isPending) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-40 w-full" />
       </div>
@@ -122,7 +122,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
 
   if (detailQuery.error || !run) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <BackLink to="/t/$tenantSlug/eval" params={{ tenantSlug: tenant }}>
           {t("agentEval:backToSuites")}
         </BackLink>
@@ -187,7 +187,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
         </div>
       </div>
 
-      <Card>
+      <Card className="pb-0">
         <CardHeader>
           <CardTitle className="text-sm">{t("agentEval:runDetail.armComparisonTitle")}</CardTitle>
           {runActive ? (
@@ -270,7 +270,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="pb-0">
         <CardHeader>
           <CardTitle className="text-sm">
             {t("agentEval:runDetail.trialsTitle", { count: trials.length })}

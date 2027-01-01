@@ -12,6 +12,10 @@ test.describe("model gateway switches", () => {
     const save = card.getByRole("button", { name: "保存" });
     await expect(save).toBeDisabled();
     await card.getByRole("switch", { name: "新租户默认允许模型 API Key" }).click();
+    await card
+      .getByTestId("mgw-base-defaults-advanced")
+      .getByRole("button", { name: "高级模型网关默认选项" })
+      .click();
     await card.getByRole("switch", { name: "审计每个模型 API Key 推理请求" }).click();
     await card.getByRole("combobox", { name: "推理强度取舍方向" }).click();
     await page.getByRole("option", { name: "取较低的（更省 Token、更快）" }).click();
@@ -40,15 +44,14 @@ test.describe("model gateway switches", () => {
       page.getByTestId("plugin-cliproxyapi").getByTestId("plugin-digest-mismatch"),
     ).toHaveCount(0);
     const cpa = page.getByTestId("plugin-cliproxyapi");
-    const select = cpa.getByRole("combobox", { name: "租户默认" });
-    await expect(select).toContainText("默认停用");
-    await select.click();
-    await page.getByRole("option", { name: "默认启用" }).click();
+    const toggle = cpa.getByRole("switch", { name: "租户默认" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm).toContainText("2 个租户");
     await confirm.getByRole("button", { name: "默认启用" }).click();
     await expect.poll(() => gw.plugins.cliproxyapi.tenant_default_status).toBe("enabled");
-    await expect(select).toContainText("默认启用");
+    await expect(toggle).toBeChecked();
     expect(gw.plugins.cliproxyapi.status).toBe("enabled");
   });
 
@@ -78,6 +81,7 @@ test.describe("model gateway switches", () => {
     const limit = drawer.getByLabel("每人有效 Key 数上限");
     await limit.fill("1001");
     await expect(drawer.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
     await limit.fill("5");
     await drawer.getByRole("button", { name: "保存", exact: true }).click();
     await expect
@@ -97,13 +101,13 @@ test.describe("model gateway switches", () => {
         writes.push(req.postDataJSON());
       }
     });
-    await page.goto("./t/acme/projects/prj_web?tab=quota");
-    const card = page.getByTestId("project-model-keys");
-    const select = card.getByRole("combobox", { name: "谁能签发" });
+    await page.goto("./t/acme/projects/prj_web?tab=overview");
+    const section = page.getByTestId("project-model-keys");
+    const select = section.getByRole("combobox", { name: "谁能签发" });
     await expect(select).toContainText("跟随租户策略");
     await select.click();
     await page.getByRole("option", { name: "只限项目管理员" }).click();
-    await card.getByRole("button", { name: "保存" }).click();
+    await page.getByRole("button", { name: "保存" }).click();
     await expect.poll(() => writes).toContainEqual({ model_key_issuers: "project_admins" });
   });
 
@@ -138,6 +142,10 @@ test.describe("model gateway switches", () => {
     });
     await page.goto("./t/acme/config/model-gateway?drawer=settings");
     const drawer = page.getByRole("dialog");
+    await expect(drawer.getByTestId("subscription-plugin-approvals")).toHaveCount(0);
+    await drawer
+      .getByRole("switch", { name: "允许通过 Magpie / OpenCode v1 插件接入供应商" })
+      .click();
     const box = drawer.getByTestId("subscription-plugin-approvals");
     const validIntegrity = `sha512-${"A".repeat(86)}==`;
     await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@*");

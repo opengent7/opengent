@@ -4,10 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type {
-  GatewayOperation,
-  GatewayProvider,
-  ProviderCapabilities,
+import { advanceSessionEpoch } from "~/features/auth/session";
+import {
+  type GatewayOperation,
+  type GatewayProvider,
+  modelGatewayKeys,
+  type ProviderCapabilities,
 } from "~/features/model-gateway/api";
 import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
@@ -175,7 +177,7 @@ it("shows why the capability is unavailable on a 409", async () => {
   expect(await within(dialog).findByText(/管理凭据缺少所需权限/)).toBeInTheDocument();
 });
 
-it("disables the button and explains why when tokens.issue is unsupported", async () => {
+it("disables the button and explains why when tokens.issue is unsupported without rendering a live switch", async () => {
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(
     caps("credential_scope_missing") as never,
   );
@@ -183,13 +185,15 @@ it("disables the button and explains why when tokens.issue is unsupported", asyn
   const rotate = vi.spyOn(api.modelGateway, "rotateProviderInferenceKey");
   renderCard();
   expect(await screen.findByTestId("key-rotation-unavailable")).toHaveTextContent("api_key:reveal");
+  expect(screen.queryByRole("switch", { name: "首次轮换后删除原有推理 Key" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "首次轮换后删除原有推理 Key" })).toBeNull();
   const button = screen.getByRole("button", { name: "轮换推理 Key" });
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription(/不能轮换推理 Key/);
   expect(rotate).not.toHaveBeenCalled();
 });
 
-it("tells that the original key is kept when the connection says so", async () => {
+it("keeps delete-original-key checkbox inside the rotation confirm dialog and updates it on confirm", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
   vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({
@@ -201,11 +205,68 @@ it("tells that the original key is kept when the connection says so", async () =
       }),
     ],
   } as never);
+  const update = vi
+    .spyOn(api.modelGateway, "updateProvider")
+    .mockResolvedValue({ ...PROVIDER, rotation_delete_original_key: true });
+  const rotate = vi
+    .spyOn(api.modelGateway, "rotateProviderInferenceKey")
+    .mockResolvedValue(op() as never);
   renderCard({ ...PROVIDER, rotation_delete_original_key: false });
   expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent("原有 Key 被保留");
-  expect(screen.getByRole("switch", { name: "首次轮换后删除原有推理 Key" })).not.toBeChecked();
+  expect(screen.queryByRole("switch", { name: "首次轮换后删除原有推理 Key" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "轮换推理 Key" }));
-  expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-    "保留原有 Key（按连接设置不删除）",
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("保留原有 Key（按连接设置不删除）");
+  const checkbox = within(dialog).getByRole("checkbox", { name: "首次轮换后删除原有推理 Key" });
+  expect(checkbox).not.toBeChecked();
+  await user.click(checkbox);
+  expect(checkbox).toBeChecked();
+  expect(dialog).not.toHaveTextContent("保留原有 Key（按连接设置不删除）");
+  await user.click(within(dialog).getByRole("button", { name: "轮换推理 Key" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { provider: PROVIDER.id },
+      body: { rotation_delete_original_key: true },
+    }),
   );
+  await waitFor(() => expect(rotate).toHaveBeenCalledTimes(1));
+});
+
+it("aborts cache writes and key rotation if session epoch advances while updateProvider is pending", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
+  vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({ items: [] } as never);
+  let resolveUpdate!: (val: GatewayProvider) => void;
+  const update = vi.spyOn(api.modelGateway, "updateProvider").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveUpdate = resolve;
+      }),
+  );
+  const rotate = vi
+    .spyOn(api.modelGateway, "rotateProviderInferenceKey")
+    .mockResolvedValue(op() as never);
+
+  const { queryClient } = renderWithQueryClient(
+    <KeyRotationCard
+      tenant="acme"
+      provider={{ ...PROVIDER, rotation_delete_original_key: false }}
+    />,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "轮换推理 Key" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("checkbox", { name: "首次轮换后删除原有推理 Key" }));
+  await user.click(within(dialog).getByRole("button", { name: "轮换推理 Key" }));
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+
+  advanceSessionEpoch();
+  queryClient.clear();
+  resolveUpdate({ ...PROVIDER, rotation_delete_original_key: true });
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(rotate).not.toHaveBeenCalled();
+  expect(queryClient.getQueryData(modelGatewayKeys.provider("acme", PROVIDER.id))).toBeUndefined();
 });

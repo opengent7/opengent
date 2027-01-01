@@ -19,7 +19,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { useSecondTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyContent,
@@ -259,7 +259,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
   const recoveringLabel = t("modelGateway:routeHealth.recovering");
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="grid flex-1 gap-3 sm:grid-cols-4">
           <Card size="sm">
@@ -449,8 +449,8 @@ function RouteGroupHealthCard({
 
   return (
     <Card data-testid={`health-overview-group-${item.route_group_id}`}>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <CardHeader className={visibleCooling.length > 0 ? "border-b" : undefined}>
+        <CardTitle className="flex flex-wrap items-center gap-2">
           {summary.status === "healthy" ? (
             <CircleCheckIcon className="size-4 text-success-foreground" />
           ) : summary.status === "offline" || summary.status === "cooling" ? (
@@ -475,9 +475,9 @@ function RouteGroupHealthCard({
           <Badge variant="outline" className={cn("text-xs", statusBadgeClass(summary.status))}>
             {t(`modelGateway:healthOverview.status.${summary.status}`)}
           </Badge>
-        </div>
+        </CardTitle>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <CardAction className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted-foreground tabular-nums">
             {t("modelGateway:healthOverview.inflightSummary", {
               inflight: summary.inflight,
@@ -510,15 +510,15 @@ function RouteGroupHealthCard({
           >
             {t("modelGateway:healthOverview.inspect")}
           </Button>
-        </div>
+        </CardAction>
       </CardHeader>
 
       {visibleCooling.length > 0 ? (
-        <CardContent className="flex flex-col gap-2 border-t pt-3">
+        <CardContent className="flex flex-col gap-2">
           {visibleCooling.map(({ member, account }) => (
             <div
               key={`${member.provider_id}-${member.backend_model}-${account.account_id}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 px-3 py-2 text-xs"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{member.provider_name}</span>

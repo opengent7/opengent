@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -22,12 +23,21 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
@@ -95,10 +105,8 @@ const loadVisibilityEditor = () =>
   import("~/features/machines/components/VisibilityEditor").then((m) => ({
     default: m.VisibilityEditor,
   }));
-const loadBuilderCard = () =>
-  import("~/features/machines/components/BuilderCard").then((m) => ({
-    default: m.BuilderCard,
-  }));
+
+type TargetRole = NonNullable<Target["role"]>;
 
 type TargetDetailPageProps = {
   tenant: string;
@@ -330,7 +338,14 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           <TabsContent value="settings" className="pt-4">
             {current === "settings" ? (
               <SettingsCard
-                key={query.data.id}
+                key={JSON.stringify({
+                  id: query.data.id,
+                  name: query.data.name,
+                  level: query.data.min_sandbox_level,
+                  labels: query.data.labels,
+                  role: query.data.role ?? "instances",
+                  build: query.data.build_enabled ?? false,
+                })}
                 tenant={tenant}
                 target={query.data}
                 hasNodes={hasNodes}
@@ -461,13 +476,26 @@ function SettingsCard({
   const [name, setName] = useState(target.name);
   const [level, setLevel] = useState(target.min_sandbox_level);
   const [labelsText, setLabelsText] = useState(formatLabels(target.labels));
+  const [role, setRole] = useState<TargetRole>(target.role ?? "instances");
+  const [buildEnabled, setBuildEnabled] = useState(target.build_enabled ?? false);
   const [deleting, setDeleting] = useState(false);
   const labels = parseLabels(labelsText);
   const editableSandboxLevel = pool || target.type === "docker" || target.type === "kubernetes";
+  const showBuilder = superAdmin && (target.type === "docker" || target.type === "kubernetes");
   const sandboxLevelOptions = pool ? POOL_SANDBOX_LEVELS : SANDBOX_LEVELS;
   const sandboxHasInstances =
     target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0;
   const deleteDisabled = nodesDeleteBlocked || sandboxHasInstances;
+  const initialLabelsText = formatLabels(target.labels);
+  const roleChanged = showBuilder && pool && role !== (target.role ?? "instances");
+  const buildEnabledChanged =
+    showBuilder && !pool && buildEnabled !== (target.build_enabled ?? false);
+  const dirty =
+    name.trim() !== target.name ||
+    labelsText !== initialLabelsText ||
+    (editableSandboxLevel && level !== target.min_sandbox_level) ||
+    roleChanged ||
+    buildEnabledChanged;
   const update = useApiMutation({
     mutationFn: () =>
       api.targets.update({
@@ -477,10 +505,13 @@ function SettingsCard({
           name: name.trim(),
           labels: labels.labels,
           ...(editableSandboxLevel ? { min_sandbox_level: level } : {}),
+          ...(roleChanged ? { role } : {}),
+          ...(buildEnabledChanged ? { build_enabled: buildEnabled } : {}),
         },
       }),
     invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:saved"),
+    toastError: false,
   });
   const remove = useApiMutation({
     mutationFn: () =>
@@ -493,80 +524,146 @@ function SettingsCard({
   return (
     <div className="flex flex-col gap-6">
       <Card>
-        <CardHeader>
-          <CardTitle>{t("machines:tabs.settings")}</CardTitle>
-          <CardDescription>
-            {t("machines:settingsDescription", {
-              level: t(`machines:sandboxLevels.${target.min_sandbox_level}`, {
-                defaultValue: target.min_sandbox_level,
-              }),
-            })}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <Field data-invalid={name.trim() === ""}>
-              <FieldLabel htmlFor="target-edit-name">{t("machines:fields.name")}</FieldLabel>
-              <Input
-                id="target-edit-name"
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            {editableSandboxLevel ? (
-              <Field>
-                <FieldLabel>{t("machines:fields.minSandbox")}</FieldLabel>
-                <OptionSelect
-                  label={t("machines:fields.minSandbox")}
-                  value={level}
-                  options={sandboxLevelOptions.map((x) => ({
-                    value: x,
-                    label: t(`machines:sandboxLevels.${x}`, { defaultValue: x }),
-                  }))}
-                  onChange={(v) => {
-                    if (v === "standard" || v === "gvisor" || v === "kata") setLevel(v);
-                  }}
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (dirty && name.trim() !== "" && labels.invalid.length === 0 && !update.isPending) {
+              update.mutate();
+            }
+          }}
+        >
+          <CardHeader>
+            <CardTitle>{t("machines:tabs.settings")}</CardTitle>
+            <CardDescription>
+              {t("machines:settingsDescription", {
+                level: t(`machines:sandboxLevels.${target.min_sandbox_level}`, {
+                  defaultValue: target.min_sandbox_level,
+                }),
+              })}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <FieldGroup>
+              {update.error ? (
+                <ErrorAlert
+                  error={update.error}
+                  message={
+                    isApiError(update.error, "INVALID_STATE")
+                      ? t("machines:builder.errors.INVALID_STATE")
+                      : undefined
+                  }
                 />
-                <FieldDescription>
-                  {pool ? t("machines:pool.sandboxHelp") : t("machines:minSandboxHelp")}
-                </FieldDescription>
-              </Field>
-            ) : null}
-            <Field data-invalid={labels.invalid.length > 0}>
-              <FieldLabel htmlFor="target-edit-labels">{t("machines:fields.labels")}</FieldLabel>
-              <Textarea
-                id="target-edit-labels"
-                rows={2}
-                value={labelsText}
-                onChange={(e) => setLabelsText(e.target.value)}
-              />
-              <FieldDescription>{t("machines:labelsHelp")}</FieldDescription>
-              {labels.invalid.length > 0 ? (
-                <FieldError>
-                  {t("machines:validation.labels", { items: labels.invalid.join(", ") })}
-                </FieldError>
               ) : null}
-            </Field>
-          </FieldGroup>
-        </CardContent>
-        <CardFooter className="justify-end">
-          <Button
-            disabled={name.trim() === "" || labels.invalid.length > 0 || update.isPending}
-            onClick={() => update.mutate()}
-          >
-            {update.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </CardFooter>
+              <Field data-invalid={name.trim() === ""}>
+                <FieldLabel htmlFor="target-edit-name">{t("machines:fields.name")}</FieldLabel>
+                <Input
+                  id="target-edit-name"
+                  maxLength={100}
+                  value={name}
+                  disabled={update.isPending}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+              {editableSandboxLevel ? (
+                <Field>
+                  <FieldLabel>{t("machines:fields.minSandbox")}</FieldLabel>
+                  <OptionSelect
+                    label={t("machines:fields.minSandbox")}
+                    value={level}
+                    disabled={update.isPending}
+                    options={sandboxLevelOptions.map((x) => ({
+                      value: x,
+                      label: t(`machines:sandboxLevels.${x}`, { defaultValue: x }),
+                    }))}
+                    onChange={(v) => {
+                      if (v === "standard" || v === "gvisor" || v === "kata") setLevel(v);
+                    }}
+                  />
+                  <FieldDescription>
+                    {pool ? t("machines:pool.sandboxHelp") : t("machines:minSandboxHelp")}
+                  </FieldDescription>
+                </Field>
+              ) : null}
+              <Field data-invalid={labels.invalid.length > 0}>
+                <FieldLabel htmlFor="target-edit-labels">{t("machines:fields.labels")}</FieldLabel>
+                <Textarea
+                  id="target-edit-labels"
+                  rows={2}
+                  value={labelsText}
+                  disabled={update.isPending}
+                  onChange={(e) => setLabelsText(e.target.value)}
+                />
+                <FieldDescription>{t("machines:labelsHelp")}</FieldDescription>
+                {labels.invalid.length > 0 ? (
+                  <FieldError>
+                    {t("machines:validation.labels", { items: labels.invalid.join(", ") })}
+                  </FieldError>
+                ) : null}
+              </Field>
+              {showBuilder ? (
+                <div className="flex flex-col gap-3 border-t pt-4">
+                  <p className="text-sm font-medium">{t("machines:builder.title")}</p>
+                  {target.type === "kubernetes" ? (
+                    <FieldDescription>{t("machines:builder.kubernetesHelp")}</FieldDescription>
+                  ) : null}
+                  {pool ? (
+                    <Field>
+                      <FieldLabel>{t("machines:builder.role")}</FieldLabel>
+                      <ToggleGroup
+                        variant="outline"
+                        aria-label={t("machines:builder.role")}
+                        value={[role]}
+                        disabled={update.isPending}
+                        onValueChange={(v) => {
+                          const next = v[0] as TargetRole | undefined;
+                          if (next) setRole(next);
+                        }}
+                      >
+                        <ToggleGroupItem value="instances">
+                          {t("machines:builder.roles.instances")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="builder">
+                          {t("machines:builder.roles.builder")}
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                      <FieldDescription>{t(`machines:builder.roleHelp.${role}`)}</FieldDescription>
+                    </Field>
+                  ) : (
+                    <Field orientation="horizontal">
+                      <Switch
+                        id="target-build-enabled"
+                        checked={buildEnabled}
+                        disabled={update.isPending}
+                        onCheckedChange={setBuildEnabled}
+                      />
+                      <FieldContent>
+                        <FieldLabel htmlFor="target-build-enabled">
+                          {t("machines:builder.buildEnabled")}
+                        </FieldLabel>
+                        <FieldDescription>
+                          {t("machines:builder.buildEnabledHelp")}
+                        </FieldDescription>
+                      </FieldContent>
+                    </Field>
+                  )}
+                </div>
+              ) : null}
+            </FieldGroup>
+          </CardContent>
+          <CardFooter className="justify-end">
+            <Button
+              type="submit"
+              disabled={
+                !dirty || name.trim() === "" || labels.invalid.length > 0 || update.isPending
+              }
+            >
+              {update.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("common:actions.save")}
+            </Button>
+          </CardFooter>
+        </form>
       </Card>
-      {superAdmin && (target.type === "docker" || target.type === "kubernetes") ? (
-        <LazyPanelBoundary
-          key={target.id}
-          load={loadBuilderCard}
-          componentProps={{ tenant, target, pool }}
-        />
-      ) : null}
       <Card className="ring-destructive/40">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>

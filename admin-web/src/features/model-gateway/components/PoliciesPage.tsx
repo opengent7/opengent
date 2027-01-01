@@ -70,10 +70,20 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
   const [localTab, setLocalTab] = useState<PoliciesTab>("rules");
+  const [piiDirty, setPiiDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<PoliciesTab | null>(null);
   const activeTab: PoliciesTab = canManage ? (tab ?? localTab) : "rules";
-  const setTab = (next: PoliciesTab) => {
+  const commitTab = (next: PoliciesTab) => {
     setLocalTab(next);
     onTabChange?.(next);
+  };
+  const setTab = (next: PoliciesTab) => {
+    if (next === activeTab) return;
+    if (activeTab === "pii" && piiDirty) {
+      setPendingTab(next);
+      return;
+    }
+    commitTab(next);
   };
 
   const [editing, setEditing] = useState<GatewayPolicy | "new" | null>(null);
@@ -328,7 +338,7 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
             {rulesContent}
           </TabsContent>
           <TabsContent value="pii" className="pt-4">
-            <PIIMaskingSection tenant={tenant} />
+            <PIIMaskingSection tenant={tenant} onDirtyChange={setPiiDirty} />
           </TabsContent>
         </Tabs>
       ) : (
@@ -377,6 +387,23 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={pendingTab !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingTab(null);
+        }}
+        title={t("common:unsavedChanges.title")}
+        description={t("common:unsavedChanges.description")}
+        confirmLabel={t("common:unsavedChanges.discard")}
+        destructive
+        onConfirm={async () => {
+          const target = pendingTab;
+          setPendingTab(null);
+          setPiiDirty(false);
+          if (target) commitTab(target);
+        }}
+      />
     </div>
   );
 }

@@ -117,11 +117,21 @@ const ok = (r: ReconciliationReport): Reconciliation => ({
   report: r,
 });
 
-function renderCard() {
+function renderCard(recordBackendCost = false) {
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "tnt_acme",
+    slug: "acme",
+    name: "Acme",
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      record_backend_cost: recordBackendCost,
+    },
+  } as never);
   renderWithQueryClient(<ReconciliationCard tenant="acme" provider={PROVIDER} />);
 }
 
-it("reads only when asked and shows the counts and differences", async () => {
+it("reads only when asked and splits counts into primary mismatches and collapsible diagnostics", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
   const read = vi
@@ -129,15 +139,22 @@ it("reads only when asked and shows the counts and differences", async () => {
     .mockResolvedValue(ok(report()) as never);
   renderCard();
   expect(await screen.findByTestId("reconciliation-hint")).toBeInTheDocument();
+  expect(screen.getByTestId("reconcile-options")).toBeInTheDocument();
   expect(screen.getByLabelText("起始日期（UTC）")).toHaveValue("2026-10-25");
   expect(screen.getByLabelText("结束日期（UTC）")).toHaveValue("2026-10-25");
+  expect(await screen.findByTestId("backend-cost-sync-off")).toBeVisible();
+  expect(screen.getByRole("button", { name: "打开模型网关设置" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "同步后端费用" })).toBeDisabled();
   expect(read).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole("button", { name: "生成报告" }));
   const counts = await screen.findByLabelText("对账计数");
   expect(within(counts).getByText("一致").nextSibling).toHaveTextContent("1,225");
   expect(within(counts).getByText("OpenGent 缺失").nextSibling).toHaveTextContent("2");
-  expect(within(counts).getByText("未计费的失败尝试").nextSibling).toHaveTextContent("4");
+  expect(within(counts).queryByText("未计费的失败尝试")).toBeNull();
+  const diagSection = screen.getByTestId("reconciliation-diagnostics");
+  await user.click(within(diagSection).getByRole("button", { name: "诊断计数（5 项）" }));
+  expect(within(diagSection).getByText("未计费的失败尝试").nextSibling).toHaveTextContent("4");
   expect(read).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { provider: "mgw_napi" },
@@ -162,6 +179,32 @@ it("reads only when asked and shows the counts and differences", async () => {
   await user.click(screen.getByRole("button", { name: "生成报告" }));
   await screen.findByLabelText("对账计数");
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("syncs backend actual costs using the shared UTC date range when record_backend_cost is on", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
+  const syncSpy = vi.spyOn(api.modelGateway, "syncProviderBackendCosts").mockResolvedValue({
+    ok: true,
+    recorded: 12,
+    unmatched: 1,
+    backend_records: 13,
+    unit: "quota_points",
+    backend_truncated: false,
+  } as never);
+  renderCard(true);
+
+  const syncBtn = await screen.findByRole("button", { name: "同步后端费用" });
+  expect(syncBtn).toBeEnabled();
+  expect(screen.queryByTestId("backend-cost-sync-off")).toBeNull();
+
+  await user.click(syncBtn);
+  expect(await screen.findByTestId("backend-cost-sync-result")).toHaveTextContent("12");
+  expect(syncSpy).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_napi" },
+    body: { from: "2026-10-25", to: "2026-10-25" },
+  });
 });
 
 it("filters the differences by kind", async () => {
@@ -240,7 +283,7 @@ it("shows the class of a failed read and a request error", async () => {
   expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
-it("explains why no report can be generated and does not call the backend", async () => {
+it("explains why no report can be generated, hides ReconcileOptions, and does not call the backend", async () => {
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
   const read = vi.spyOn(api.modelGateway, "getProviderReconciliation");
   renderCard();
@@ -248,6 +291,7 @@ it("explains why no report can be generated and does not call the backend", asyn
   expect(await screen.findByTestId("reconciliation-unavailable")).toHaveTextContent(
     "连接未达到需要的管理级别",
   );
+  expect(screen.queryByTestId("reconcile-options")).toBeNull();
   expect(screen.queryByRole("button", { name: "生成报告" })).not.toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
 });

@@ -14,7 +14,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
@@ -82,8 +82,10 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
               <span className="font-mono text-sm">{operation.id}</span>
               <CopyButton value={operation.id} label={operation.id} />
               <StatusBadge kind="operation" status={operation.status} />
-              <CancelWaitingButton tenant={tenant} operation={operation} />
             </CardTitle>
+            <CardAction>
+              <CancelWaitingButton tenant={tenant} operation={operation} />
+            </CardAction>
           </CardHeader>
           <CardContent>
             <dl className="grid gap-4 text-sm sm:grid-cols-2">

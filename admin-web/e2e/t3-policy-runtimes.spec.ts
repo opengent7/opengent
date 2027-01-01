@@ -3,27 +3,36 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./mockApi";
 
 test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => {
-  test("manages platform T3 policy baseline on /platform/runtimes?tab=policy", async ({ page }) => {
+  test("manages platform T3 policy baseline on /platform/settings?tab=security", async ({
+    page,
+  }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./");
-    await page.getByRole("link", { name: "Runtime 版本" }).click();
-    await page.getByRole("tab", { name: "注册与校验策略" }).click();
+    await page.getByRole("link", { name: "设置", exact: true }).click();
+    await page.getByRole("tab", { name: "安全与策略" }).click();
 
     const card = page.getByTestId("platform-t3-policy-card");
     await expect(card).toBeVisible();
+    await expect(card.getByText("客户端展示信息", { exact: true })).toBeVisible();
     await card.getByLabel("组织展示名").fill("OpenGent Enterprise");
     await card.getByLabel("支持链接").fill("https://support.opengent.example");
     await card.getByRole("combobox", { name: "最高运行权限上限" }).click();
     await page.getByRole("option", { name: /自动执行/ }).click();
-    await card.getByRole("checkbox", { name: "本地浏览器" }).click();
-    await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
     await expect(page.getByRole("listbox")).toHaveCount(0);
-    await card.getByRole("button", { name: "恢复所需客户端形态" }).press("Enter");
-    await expect(card.getByRole("checkbox", { name: "本地浏览器" })).toBeChecked();
+
+    const localBrowser = card.getByRole("checkbox", { name: /本地浏览器/ });
+    await expect(localBrowser).toBeChecked();
+    await expect(localBrowser).toBeDisabled();
+    await expect(card.getByText("必选", { exact: true })).toBeVisible();
     await card.getByRole("switch", { name: "允许关联环境（linkedEnvironments）" }).click();
 
+    await card.getByRole("button", { name: "受管 T3 设置" }).click();
     await card.getByRole("button", { name: "添加配置键" }).click();
-    await card.getByLabel("JSON 值").fill('"auto"');
+    const defaultModeSelect = card.getByRole("combobox", { name: "默认运行权限" });
+    await expect(defaultModeSelect).toContainText("自动执行");
+    await defaultModeSelect.click();
+    await expect(page.getByRole("option", { name: "完全访问" })).toHaveCount(0);
+    await page.getByRole("option", { name: "自动执行" }).click();
     await card.getByRole("switch", { name: "仅默认值" }).click();
 
     await card.getByRole("button", { name: "保存" }).click();
@@ -182,5 +191,53 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     expect(state.writes.some((w) => w.key.includes("/t3-policy"))).toBe(false);
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/login/);
+  });
+
+  test("adapts T3 policy, platform policy, and account password cards to full container width", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockApi(page, { persona: "superAdmin" });
+
+    await page.goto("./t/acme/agents?tab=t3-policy");
+    const section = page.getByTestId("tenant-t3-policy-section");
+    const card = section.locator("[data-slot=card]").first();
+    const title = card.locator("[data-slot=card-title]").first();
+    const preview = section.getByTestId("t3-policy-preview-button");
+    const fieldGroup = card.locator("[data-slot=card-content] > [data-slot=field-group]").first();
+    await expect(preview).toBeVisible();
+
+    const [cardBox, titleBox, previewBox, groupBox] = await Promise.all([
+      card.boundingBox(),
+      title.boundingBox(),
+      preview.boundingBox(),
+      fieldGroup.boundingBox(),
+    ]);
+    expect(cardBox && titleBox && previewBox && groupBox).toBeTruthy();
+    expect(cardBox!.width).toBeGreaterThan(950);
+    expect(groupBox!.width).toBeGreaterThan(cardBox!.width - 64);
+    expect(previewBox!.x).toBeGreaterThan(titleBox!.x + titleBox!.width);
+    expect(Math.abs(previewBox!.y - titleBox!.y)).toBeLessThan(24);
+    expect(previewBox!.width).toBeLessThan(cardBox!.width * 0.35);
+
+    await page.goto("./platform/settings?tab=security");
+    const platformCard = page.getByTestId("platform-t3-policy-card");
+    const platformGroup = platformCard
+      .locator("[data-slot=card-content] > [data-slot=field-group]")
+      .first();
+    await expect(platformGroup).toBeVisible();
+    const [pCardBox, pGroupBox] = await Promise.all([
+      platformCard.boundingBox(),
+      platformGroup.boundingBox(),
+    ]);
+    expect(pCardBox && pGroupBox).toBeTruthy();
+    expect(pGroupBox!.width).toBeGreaterThan(pCardBox!.width - 64);
+
+    await page.goto("./account/password");
+    const passwordCard = page.locator("[data-slot=card]").first();
+    await expect(passwordCard).toBeVisible();
+    const pwCardBox = await passwordCard.boundingBox();
+    expect(pwCardBox).toBeTruthy();
+    expect(pwCardBox!.width).toBeGreaterThan(950);
   });
 });

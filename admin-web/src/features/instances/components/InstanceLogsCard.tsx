@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { instanceLogsQuery } from "~/features/instances/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -23,7 +23,7 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
   if (instance.state !== "running") {
     return (
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
+        <CardHeader>
           <CardTitle>{t("instances:logs.title")}</CardTitle>
         </CardHeader>
         <CardContent>
@@ -93,10 +93,10 @@ function RunningInstanceLogsCard({ tenant, instanceId }: { tenant: string; insta
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-4">
+      <CardHeader>
         <CardTitle>{t("instances:logs.title")}</CardTitle>
         {requested ? (
-          <div className="flex items-center gap-1">
+          <CardAction className="flex items-center gap-1">
             {query.data && query.data.lines.length > 0 ? (
               <CopyButton value={query.data.lines.join("\n")} label={t("instances:logs.title")} />
             ) : null}
@@ -109,7 +109,7 @@ function RunningInstanceLogsCard({ tenant, instanceId }: { tenant: string; insta
               <RefreshCwIcon />
               {t("instances:logs.refresh")}
             </Button>
-          </div>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent>{body}</CardContent>

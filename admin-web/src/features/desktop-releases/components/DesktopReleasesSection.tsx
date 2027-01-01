@@ -17,7 +17,14 @@ import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -29,6 +36,7 @@ import {
 } from "~/features/desktop-releases/api";
 import { desktopPolicySchema } from "~/features/desktop-releases/schema";
 import { runtimesQuery } from "~/features/platform/api";
+import { useReportDirty } from "~/features/platform/components/SettingsCardForm";
 import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -124,12 +132,14 @@ export function DesktopReleasesSection() {
         </Alert>
       ) : null}
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardHeader>
           <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("platform:desktop.register")}
-          </Button>
+          <CardAction>
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("platform:desktop.register")}
+            </Button>
+          </CardAction>
         </CardHeader>
         <CardContent>
           <DataTable
@@ -199,23 +209,34 @@ export function DesktopReleasesSection() {
         <ErrorAlert error={policies.error} onRetry={() => void policies.refetch()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
-          {policies.data.items.map((policy) => (
-            <ChannelPolicyForm
-              key={`${policy.channel}:${policy.recommended_version}:${policy.minimum_version}`}
-              policy={policy}
-            />
-          ))}
+          {policies.data.items.map((policy) => {
+            const channelVersions = [
+              ...new Set(
+                (releases.data ?? [])
+                  .filter((r) => r.channel === policy.channel)
+                  .map((r) => r.version),
+              ),
+            ];
+            return (
+              <ChannelPolicyForm
+                key={`${policy.channel}:${policy.recommended_version}:${policy.minimum_version}`}
+                policy={policy}
+                versions={channelVersions}
+              />
+            );
+          })}
         </div>
       )}
     </section>
   );
 }
 
-function ChannelPolicyForm({ policy }: { policy: Policy }) {
+function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: readonly string[] }) {
   const { t } = useTranslation(["platform", "common"]);
   const {
     register,
     handleSubmit,
+    reset,
     formState: { isDirty, errors },
   } = useForm<PolicyUpdate>({
     resolver: zodResolver(desktopPolicySchema),
@@ -224,6 +245,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
       minimum_version: policy.minimum_version,
     },
   });
+  useReportDirty(isDirty);
   const save = useApiMutation({
     mutationFn: (body: PolicyUpdate) =>
       api.desktopReleases.updatePolicy({ path: { channel: policy.channel }, body }),
@@ -231,6 +253,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
     success: t("platform:desktop.saved"),
     toastError: false,
   });
+  const listId = `desktop-${policy.channel}-versions`;
   return (
     <form
       onSubmit={handleSubmit((values) => save.mutate(values))}
@@ -255,6 +278,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               </FieldLabel>
               <Input
                 id={`desktop-${policy.channel}-recommended`}
+                list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.recommended_version)}
                 {...register("recommended_version")}
                 disabled={save.isPending}
@@ -268,6 +292,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               </FieldLabel>
               <Input
                 id={`desktop-${policy.channel}-minimum`}
+                list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.minimum_version)}
                 {...register("minimum_version")}
                 disabled={save.isPending}
@@ -275,6 +300,13 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               />
               <FieldError errors={[errors.minimum_version]} />
             </Field>
+            {versions.length > 0 ? (
+              <datalist id={listId}>
+                {versions.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            ) : null}
             <Field>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor={`desktop-${policy.channel}-url`}>
@@ -294,7 +326,20 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
             </Field>
           </FieldGroup>
         </CardContent>
-        <CardFooter className="justify-end">
+        <CardFooter className="justify-end gap-2">
+          {isDirty ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={() => {
+                reset();
+                save.reset();
+              }}
+            >
+              {t("platform:discard")}
+            </Button>
+          ) : null}
           <Button type="submit" disabled={!isDirty || save.isPending}>
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}

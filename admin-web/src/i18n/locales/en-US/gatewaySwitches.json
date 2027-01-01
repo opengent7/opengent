@@ -12,6 +12,14 @@
     "effortRoundingHelp": "Which level to use when the upstream model doesn't support the requested reasoning effort and the next higher and lower levels are equally near. Connections can override this.",
     "effortUp": "Round up (default, favours answer quality)",
     "effortDown": "Round down (fewer tokens, faster)",
+    "baseDefaultsAdvanced": "Advanced gateway defaults",
+    "baseDefaultsAdvancedHelp": "Reasoning effort rounding, personal token permissions, and per-request key auditing.",
+    "baseDefaultsModifiedBadge": "{count} customized",
+    "sections": {
+      "contentCapture": "Content capture & diagnostics",
+      "guardrails": "Guardrail policy extensions",
+      "subscriptionsAndPlugins": "Subscriptions & community plugins"
+    },
     "d129Heading": "Features tenants must also turn on (off by default)",
     "d129Hint": "These features are off by default and work only when both the platform and the tenant turn them on. Plaintext secrets, API keys and tokens are never stored or shown.",
     "allowBodyCapture": "Allow tenants to capture request and response content",
@@ -35,13 +43,23 @@
     "disableSubscriptionProvidersTitle": "Turn off subscription accounts for all tenants?",
     "disableSubscriptionProvidersWarning": "Saving immediately disables the ChatGPT / GitHub Copilot connections of all tenants, deletes their OAuth credentials and cancels pending sign-ins.",
     "confirmDisableSubscriptionProviders": "Disable & purge credentials",
-    "bodyCaptureMaxBytes": "Stored content limit (bytes)",
-    "bodyCaptureMaxBytesHelp": "Maximum bytes stored for the request and for the response; the rest is cut off (1024–65536, default 16384).",
-    "bodyCaptureMaxBytesInvalid": "Enter a whole number between 1024 and 65536.",
+    "destructiveDisableTitle": "Turn off switches and purge stored data?",
+    "destructiveDisableLead": "Saving immediately purges data or credentials for all tenants:",
+    "confirmDestructiveDisable": "Confirm & purge",
+    "destructiveItems": {
+      "allow_body_capture": "Delete all stored request and response content, including eval content.",
+      "allow_pii_audit_records": "Delete all stored PII masking records across all tenants.",
+      "allow_upstream_error_echo": "Delete all stored upstream error details across all tenants.",
+      "allow_tenant_subscription_plugin_approval": "Disable routes of tenant-approved community subscription plugins not on the platform allowlist and delete their OAuth credentials.",
+      "allow_subscription_providers": "Disable all ChatGPT / GitHub Copilot connections across all tenants, delete their OAuth credentials, and cancel pending sign-ins."
+    },
+    "bodyCaptureMaxBytes": "Stored content limit (KiB)",
+    "bodyCaptureMaxBytesHelp": "Maximum KiB stored per request and per response; the rest is cut off (1–64 KiB, default 16 KiB).",
+    "bodyCaptureMaxBytesInvalid": "Enter a whole number between 1 and 64.",
     "bodyCaptureRetentionDays": "Captured content retention (days)",
     "bodyCaptureRetentionDaysHelp": "Captured content expires after this many days (1–30, default 7). PII masking records and upstream error details use the same period.",
     "bodyCaptureRetentionDaysInvalid": "Enter a whole number between 1 and 30.",
-    "bodyCaptureOffHint": "Turn on \"Allow tenants to capture request and response content\" above to change these.",
+    "bodyCaptureOffHint": "Turn on content capture, PII masking records, or upstream error details above to adjust retention.",
     "providerPluginAllowedSpecs": "Allowed Magpie provider plugins",
     "providerPluginAllowedSpecsHelp": "An empty list blocks all plugins. Use @scope/pkg, @scope/pkg@1.2.3, github:owner/repo, or wildcards @scope/*, github:owner/* and *. Wildcards don't cover community subscription sign-in plugins; list those one by one.",
     "providerPluginAllowedSpecsPlaceholder": "@opencode/*\ngithub:yetone/magpie-plugin-example",
@@ -56,7 +74,11 @@
     "toast": "Updated the tenant default of {name}",
     "confirmTitle": "Change the tenant default of {name}?",
     "confirmEnable": "{count, plural, =0 {Tenants} one {# tenant} other {# tenants}} that never configured this plugin can use {name} and create connections from the next request. External services are run by third parties and may log requests, so review them first.",
+    "confirmEnableNative": "{count, plural, =0 {Tenants} one {# tenant} other {# tenants}} that never configured this plugin can use {name} and create connections from the next request.",
     "confirmDisable": "{count, plural, =0 {Tenants} one {# tenant} other {# tenants}} that never configured this plugin can no longer use {name} connections from the next request. Connections and history are kept."
+  },
+  "pluginDeny": {
+    "descriptionNoConnections": "No tenant currently uses {name}. Denying it prevents tenants from enabling it until allowed again."
   },
   "integrity": {
     "title": "Digest check failed: plugin disabled",

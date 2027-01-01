@@ -47,10 +47,6 @@ const loadProjectLlmBudgetCard = () =>
   import("~/features/projects/components/ProjectLlmBudgetCard").then((m) => ({
     default: m.ProjectLlmBudgetCard,
   }));
-const loadProjectModelKeysCard = () =>
-  import("~/features/projects/components/ProjectModelKeysCard").then((m) => ({
-    default: m.ProjectModelKeysCard,
-  }));
 const loadProjectCapabilitiesTab = () =>
   import("~/features/projects/components/ProjectCapabilitiesTab").then((m) => ({
     default: m.ProjectCapabilitiesTab,
@@ -121,9 +117,8 @@ export function ProjectDetailPage({
   const hasDirty = dirtySources.length > 0;
   const [dirtyCallbacks] = useState(() => ({
     overview: (dirty: boolean) => dispatchDirty({ source: "overview", dirty }),
-    modelDefaults: (dirty: boolean) => dispatchDirty({ source: "modelDefaults", dirty }),
+    quota: (dirty: boolean) => dispatchDirty({ source: "quota", dirty }),
     budget: (dirty: boolean) => dispatchDirty({ source: "budget", dirty }),
-    modelKeys: (dirty: boolean) => dispatchDirty({ source: "modelKeys", dirty }),
     lifecycle: (dirty: boolean) => dispatchDirty({ source: "lifecycle", dirty }),
     images: (dirty: boolean) => dispatchDirty({ source: "images", dirty }),
   }));
@@ -177,7 +172,6 @@ export function ProjectDetailPage({
               tenant={tenant}
               project={query.data}
               onDirtyChange={dirtyCallbacks.overview}
-              onModelDefaultsDirtyChange={dirtyCallbacks.modelDefaults}
             />
           </TabsContent>
           <TabsContent value="members" className="pt-4">
@@ -229,7 +223,11 @@ export function ProjectDetailPage({
                 <LazyPanelBoundary
                   load={loadProjectQuotaTab}
                   namespaces={QUOTA_TAB_NAMESPACES}
-                  componentProps={{ tenant, project: query.data }}
+                  componentProps={{
+                    tenant,
+                    project: query.data,
+                    onDirtyChange: dirtyCallbacks.quota,
+                  }}
                 />
                 <LazyPanelBoundary
                   load={loadProjectLlmBudgetCard}
@@ -238,16 +236,6 @@ export function ProjectDetailPage({
                     tenant,
                     project: query.data,
                     onDirtyChange: dirtyCallbacks.budget,
-                  }}
-                />
-                <LazyPanelBoundary
-                  key={query.data.model_key_issuers}
-                  load={loadProjectModelKeysCard}
-                  namespaces={QUOTA_TAB_NAMESPACES}
-                  componentProps={{
-                    tenant,
-                    project: query.data,
-                    onDirtyChange: dirtyCallbacks.modelKeys,
                   }}
                 />
               </>

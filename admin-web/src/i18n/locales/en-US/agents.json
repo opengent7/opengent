@@ -90,6 +90,9 @@
     "defaultModelSelectAria": "{name} default model selection",
     "defaultModelPlaceholder": "Leave empty for default, or enter model slug",
     "defaultModelComboPlaceholder": "Leave blank to follow the default, or pick / type a model slug",
+    "defaultModelInheritedPlaceholder": "Leave blank to inherit ({model})",
+    "defaultModelPrecedence": "Leave blank to inherit route group or project default models; setting a value overrides only this agent.",
+    "defaultModelPrecedenceWithInherited": "Inherits tenant default: {model}. Leave blank for route group or project defaults; setting a value overrides only this agent.",
     "defaultModelNoMatch": "No published route group matches; save to use the typed slug",
     "saveDefaultModel": "Save",
     "saveDefaultModelAria": "Save {name} default model",
@@ -99,6 +102,7 @@
     "nonGateway": {
       "title": "Drivers without the model gateway",
       "description": "These drivers do not use the model gateway and are disabled by default. They can be enabled only when both the platform and tenant personal login policies allow them.",
+      "compactSummary": "{count} non-gateway drivers (personal login not enabled)",
       "expand": "Show drivers without the model gateway",
       "collapse": "Collapse",
       "statusReadOnly": "Model gateway mode not supported (requires the personal login policy)",
@@ -119,13 +123,15 @@
   "t3Policy": {
     "title": "T3 managed policy",
     "description": "Set the T3 startup baseline for instances: max runtime mode, allowed clients, feature switches and managed settings. Tenant settings never exceed the platform ceiling.",
-    "startupBaselineNotice": "After saving changes, running instances must restart to apply the new policy. Use Preview policy.json to inspect what takes effect.",
+    "startupBaselineNotice": "After saving changes, running instances must restart to apply the new policy. Use Preview effective policy to inspect what takes effect.",
     "saved": "T3 managed policy saved",
     "reset": "Reset changes",
     "none": "Not set",
     "platformCeiling": "Platform ceiling: {value}",
     "platformAllowedClients": "Platform allowed: {clients}",
     "platformBlockedBadge": "Blocked by platform",
+    "requiredBadge": "Required",
+    "orgSectionTitle": "Organization display & support",
     "effectiveValue": "Effective: {value}",
     "states": {
       "enabled": "Enabled",
@@ -168,7 +174,7 @@
     },
     "limits": {
       "title": "T3 feature switches",
-      "description": "Tri-state overrides of the platform defaults. When the platform ceiling is disabled, choosing Enabled has no effect.",
+      "description": "Turn off to disable a feature for this tenant. Features disabled by the platform cannot be enabled.",
       "clampedByPlatform": "Limited to disabled by the platform ceiling.",
       "items": {
         "allow_webhook_tasks": {
@@ -204,8 +210,8 @@
       "removeAria": "Remove {key}"
     },
     "preview": {
-      "open": "Preview policy.json",
-      "title": "policy.json preview",
+      "open": "Preview effective policy",
+      "title": "Effective policy preview",
       "description": "Inspect the policy content, digests and load status that instances will apply.",
       "instanceLabel": "Preview scope / Instance ID (optional)",
       "instancePlaceholder": "Leave blank for the tenant template, or pick / enter an instance ID",
@@ -268,6 +274,18 @@
       "platformSetting": "Platform value {key}: {value} ({state})",
       "platformInvalid": "Ask a platform administrator to fix the platform policy and allow Local browser."
     },
+    "conflictFields": {
+      "platform_policy": "Platform policy",
+      "organization": "Organization display name",
+      "support_url": "Support URL",
+      "max_runtime_mode": "Max runtime mode",
+      "allowed_clients": "Allowed clients",
+      "allow_webhook_tasks": "Webhook tasks",
+      "allow_preview_tunnel": "Preview tunnel",
+      "allow_worktree_layout_commands": "Custom worktree layout commands",
+      "allow_linked_environments": "Linked external environments",
+      "managed_settings": "Managed settings"
+    },
     "reasons": {
       "invalid_platform_policy": "Invalid platform policy",
       "empty_intersection": "No clients in common with the platform",
@@ -281,8 +299,101 @@
       "https_required": "Valid HTTPS URL required"
     }
   },
+  "t3ManagedSettings": {
+    "boolEnabled": "Enabled",
+    "boolDisabled": "Disabled",
+    "unset": "Unset (client default)",
+    "jsonPlaceholder": "e.g. true or \"value\"",
+    "invalidValue": "Invalid value for this setting.",
+    "exceedsCeiling": "Cannot exceed the maximum runtime permission ceiling.",
+    "keys": {
+      "defaultRuntimeMode": {
+        "label": "Default runtime mode",
+        "description": "Default permission level for new threads, bounded by the max runtime mode ceiling.",
+        "options": {
+          "approval-required": "Approval required",
+          "auto-accept-edits": "Auto-accept edits",
+          "auto": "Auto",
+          "full-access": "Full access"
+        }
+      },
+      "defaultThreadEnvMode": {
+        "label": "Default thread workspace mode",
+        "description": "Whether new threads start in the main checkout or an isolated worktree.",
+        "options": {
+          "local": "Main workspace (local)",
+          "worktree": "Isolated worktree"
+        }
+      },
+      "pullRequestMergeMethod": {
+        "label": "Pull request merge method",
+        "description": "Default merge method when merging pull requests from T3.",
+        "options": {
+          "merge": "Merge commit",
+          "squash": "Squash and merge",
+          "rebase": "Rebase and merge",
+          "fast-forward": "Fast-forward"
+        }
+      },
+      "worktreeSubmodules": {
+        "label": "Worktree submodule initialization",
+        "description": "How Git submodules are initialized when creating worktrees.",
+        "options": {
+          "recursive": "Initialize recursively",
+          "top-level": "Top-level only",
+          "none": "Do not initialize"
+        }
+      },
+      "branchNamingMode": {
+        "label": "Branch naming mode",
+        "description": "Naming strategy when automatically creating branches.",
+        "options": {
+          "static": "Static",
+          "semantic": "Semantic",
+          "custom": "Custom"
+        }
+      },
+      "branchNamePrefix": {
+        "label": "Branch name prefix",
+        "description": "Optional prefix prepended to auto-created branch names.",
+        "placeholder": "e.g. feat/"
+      },
+      "responseStreamingMode": {
+        "label": "Response streaming mode",
+        "description": "How assistant responses stream in the T3 interface.",
+        "options": {
+          "turn": "By turn",
+          "paragraph": "By paragraph"
+        }
+      },
+      "removeAgentCreditsOnMerge": {
+        "label": "Remove agent credits on merge",
+        "description": "Omit AI co-author credits from merge commit messages."
+      },
+      "newWorktreesStartFromOrigin": {
+        "label": "Start new worktrees from origin",
+        "description": "Base newly created worktrees on the remote origin branch by default."
+      },
+      "promptSuggestionsEnabled": {
+        "label": "Prompt suggestions",
+        "description": "Show follow-up prompt suggestions in the composer."
+      },
+      "reviewGuidesEnabled": {
+        "label": "Review guides",
+        "description": "Load repository review guides during code review."
+      },
+      "workflowsEnabled": {
+        "label": "Workflows",
+        "description": "Allow running custom workflows in T3."
+      },
+      "threadGroupsEnabled": {
+        "label": "Thread groups",
+        "description": "Allow grouping threads in the sidebar."
+      }
+    }
+  },
   "personalLogin": {
-    "title": "Personal subscription login & member requests",
+    "title": "Personal subscription login",
     "platformDisabledTitle": "Platform master switch is off",
     "platformDisabledDescription": "A super admin has not enabled personal subscription login at the platform level. It cannot be enabled for this tenant while the platform switch is off.",
     "platformDisabledCanTurnOff": "This tenant previously had personal login enabled; you can still turn it off and save.",
@@ -296,10 +407,13 @@
     "egressDomains": "Preset egress domains (HTTPS 443): {domains}",
     "allowMemberRequests": "Allow project members to request enabling providers",
     "allowMemberRequestsHelp": "When enabled, members can request disabled model gateway or personal login providers from the client, for tenant admin review (on by default).",
-    "saved": "Personal login and member request policy saved"
+    "saved": "Personal subscription login policy saved"
   },
   "providerRequests": {
     "title": "Provider enable request queue",
+    "allowMemberRequests": "Allow project members to request enabling providers",
+    "allowMemberRequestsHelp": "When enabled, members can request disabled model gateway or personal login providers from the client for tenant admin review.",
+    "allowMemberRequestsSaved": "Member request setting saved",
     "fields": {
       "provider": "Provider",
       "mode": "Mode",
@@ -343,6 +457,9 @@
       "applyEgressPreset": "Apply official egress domain preset rules",
       "applyEgressPresetHelp": "Creates outbound allow rules for the official login and API domains above so personal subscription login works in sandboxes.",
       "egressToTenant": "Apply as tenant-wide egress rules",
+      "egressScopeLabel": "Egress rule scope",
+      "egressScopeProject": "Requesting project only",
+      "egressScopeTenant": "Entire tenant",
       "egressToTenantHelpOn": "Creates tenant-wide egress rules available to all projects in this tenant.",
       "egressToTenantHelpOff": "Creates project-scoped egress rules bound only to {project}.",
       "decisionReason": "Decision note (optional)",
@@ -352,7 +469,8 @@
       "title": "Reject provider enable request",
       "description": "Reject the request to enable {provider} ({mode}). The reason will be sent to the requester.",
       "reasonLabel": "Rejection reason",
-      "reasonPlaceholder": "Enter a rejection reason (required)…"
+      "reasonPlaceholder": "Enter a rejection reason (required)…",
+      "reasonRequired": "Enter a rejection reason"
     }
   }
 }

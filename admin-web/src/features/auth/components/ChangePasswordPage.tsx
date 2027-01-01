@@ -35,7 +35,7 @@ type ChangePasswordCardProps = { forced: boolean; inShell?: boolean; redirectTo?
 export function AccountPasswordPage() {
   const { t } = useTranslation("auth");
   return (
-    <div className="flex max-w-lg flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("changePassword.title")} />
       <ChangePasswordFormCard forced={false} inShell />
     </div>
@@ -114,7 +114,7 @@ export function ChangePasswordFormCard({
             </CardDescription>
           </CardHeader>
         )}
-        <CardContent className={inShell ? "pt-6" : undefined}>
+        <CardContent>
           <FieldGroup>
             {error ? <ErrorAlert error={error} /> : null}
             <Field data-invalid={Boolean(errors.current)}>
@@ -154,7 +154,7 @@ export function ChangePasswordFormCard({
             </Field>
           </FieldGroup>
         </CardContent>
-        <CardFooter className={inShell ? "justify-end gap-2" : "flex justify-between gap-2"}>
+        <CardFooter className={inShell ? "justify-end" : "justify-between"}>
           {inShell ? null : forced ? (
             <Button type="button" variant="ghost" onClick={onSignOut}>
               {t("common:actions.signOut")}

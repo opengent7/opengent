@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -34,6 +35,7 @@ import {
   usesSandboxTrafficUrl,
   type SandboxInput,
 } from "~/features/machines/components/SandboxTargetFields";
+import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxTargetSettingsEditor";
 import { VercelTargetOptions } from "~/features/machines/components/VercelTargetOptions";
 import {
   isStaleSandboxRevision,
@@ -112,8 +114,12 @@ function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSan
 
 export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEditorProps) {
   const { t, i18n } = useTranslation(["machines", "common"]);
+  const queryClient = useQueryClient();
   const sb = target.sandbox!;
   const [value, setValue] = useState<SandboxInput>(() => initialSandboxInput(sb));
+  const [editingSaasMeta, setEditingSaasMeta] = useState(
+    () => sb.hosting === "saas" && (sb.region.trim() === "" || sb.data_processor.trim() === ""),
+  );
   const [error, setError] = useState<unknown>(null);
   const driversQuery = useQuery(sandboxDriversQuery(tenant));
   const fetched = (driversQuery.data?.selectable ?? []).filter((d) => d.hosting.length > 0);
@@ -131,6 +137,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
         ...fetched,
       ];
   const driver = drivers.find((d) => d.driver === value.driver);
+  const selectedUnsupported = driversQuery.data?.unsupported.find((d) => d.driver === value.driver);
   const addressingLocked = sb.running_instances > 0;
   const set = (patch: Partial<SandboxInput>) => setValue((prev) => ({ ...prev, ...patch }));
   const transportError = value.endpoint && sandboxTransportError(value);
@@ -144,6 +151,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
     JSON.stringify(value.schema) !== JSON.stringify(driver?.configuration_schema) &&
     (value.schema !== undefined || !isBuiltinDriver(value.driver));
   const unavailable =
+    Boolean(selectedUnsupported) ||
     !driver?.hosting.includes(value.hosting) ||
     schemaChanged ||
     (!isBuiltinDriver(value.driver) && sb.configuration_revision === undefined) ||
@@ -153,6 +161,16 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
     !unavailable &&
     (driversQuery.isSuccess || value.driver === sb.driver) &&
     sandboxInputValid(needsAck ? value : { ...value, acknowledged: true }, driver);
+
+  const defaultSaasEndpoint =
+    value.hosting === "saas" ? saasDefaults[value.driver as Driver["driver"]]?.endpoint : undefined;
+  const hideSaasEndpointUnderAdvanced = Boolean(defaultSaasEndpoint);
+  const endpointCustomOrInvalid =
+    Boolean(transportError) ||
+    value.endpoint.trim() === "" ||
+    (defaultSaasEndpoint !== undefined && value.endpoint !== defaultSaasEndpoint);
+  const saasHasMeta = value.region.trim() !== "" && value.dataProcessor.trim() !== "";
+  const showSaasMetaInputs = value.hosting === "saas" && (!saasHasMeta || editingSaasMeta);
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -168,7 +186,6 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   });
 
   const errorMessageOverride = (() => {
-    if (isStaleSandboxRevision(error)) return t("machines:sandbox.stale");
     if (!isApiError(error, "INVALID_STATE")) return undefined;
     const reason = error.details?.reason;
     if (reason === "target_has_instances") return t("machines:sandbox.errors.targetHasInstances");
@@ -176,14 +193,31 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
     return undefined;
   })();
 
+  const reloadTarget = () => {
+    setError(null);
+    void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, target.id) });
+  };
+
+  const endpointField = (
+    <Field data-invalid={Boolean(transportError) || undefined}>
+      <FieldLabel htmlFor="sandbox-edit-endpoint">{t("machines:sandbox.endpoint")}</FieldLabel>
+      <Input
+        id="sandbox-edit-endpoint"
+        className="font-mono"
+        maxLength={500}
+        disabled={save.isPending || addressingLocked}
+        aria-invalid={Boolean(transportError) || undefined}
+        placeholder={sandboxEndpointPlaceholder(value.driver, value.hosting)}
+        value={value.endpoint}
+        onChange={(e) => set({ endpoint: e.target.value.trim() })}
+      />
+      {transportError ? <FieldError>{t(transportError)}</FieldError> : null}
+    </Field>
+  );
+
   return (
     <div className="flex flex-col gap-4 rounded-lg border bg-muted/20 p-4">
       {driversQuery.isPending ? <p role="status">{t("machines:sandbox.loading")}</p> : null}
-      {driversQuery.data?.unsupported.map((d) => (
-        <p key={d.driver} role="alert">
-          {d.display_name || d.driver} {t("machines:sandbox.unsupported")}
-        </p>
-      ))}
       {driversQuery.isError ? (
         <ErrorAlert
           title={t("machines:sandbox.driversLoadError")}
@@ -195,8 +229,19 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
           }
         />
       ) : null}
-      {unavailable ? <p role="alert">{t("machines:sandbox.unsupported")}</p> : null}
-      {error ? <ErrorAlert error={error} message={errorMessageOverride} /> : null}
+      {unavailable ? (
+        <p role="alert">
+          {selectedUnsupported
+            ? `${selectedUnsupported.display_name || selectedUnsupported.driver} `
+            : ""}
+          {t("machines:sandbox.unsupported")}
+        </p>
+      ) : null}
+      {isStaleSandboxRevision(error) ? (
+        <SandboxStaleRevisionAlert error={error} onReload={reloadTarget} />
+      ) : error ? (
+        <ErrorAlert error={error} message={errorMessageOverride} />
+      ) : null}
       <FieldGroup>
         <Field>
           <FieldLabel>{t("machines:sandbox.driver")}</FieldLabel>
@@ -211,12 +256,17 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
               if (next) {
                 const patch = applyDriverSwitch(value, next);
                 const nextHosting = patch.hosting ?? value.hosting;
+                const nextRegion = (patch.region ?? value.region).trim();
+                const nextProcessor = (patch.dataProcessor ?? value.dataProcessor).trim();
                 const sameSaas =
                   nextHosting === "saas" &&
                   sb.hosting === "saas" &&
                   next.driver === sb.driver &&
-                  (patch.region ?? value.region).trim() === sb.region &&
-                  (patch.dataProcessor ?? value.dataProcessor).trim() === sb.data_processor;
+                  nextRegion === sb.region &&
+                  nextProcessor === sb.data_processor;
+                setEditingSaasMeta(
+                  nextHosting === "saas" && (nextRegion === "" || nextProcessor === ""),
+                );
                 set({
                   ...patch,
                   acknowledged: sameSaas,
@@ -262,6 +312,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
                       value.driver === sb.driver &&
                       nextRegion.trim() === sb.region &&
                       nextDataProcessor.trim() === sb.data_processor;
+                    setEditingSaasMeta(nextRegion.trim() === "" || nextDataProcessor.trim() === "");
                     set({
                       hosting: "saas",
                       sandboxUrl: "",
@@ -275,6 +326,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
                       acknowledged: sameSaas,
                     });
                   } else {
+                    setEditingSaasMeta(false);
                     set({
                       hosting: "self-hosted",
                       ...(defaults && value.endpoint === defaults.endpoint
@@ -299,19 +351,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             </ToggleGroup>
           </Field>
         ) : null}
-        <Field>
-          <FieldLabel htmlFor="sandbox-edit-endpoint">{t("machines:sandbox.endpoint")}</FieldLabel>
-          <Input
-            id="sandbox-edit-endpoint"
-            className="font-mono"
-            maxLength={500}
-            disabled={save.isPending || addressingLocked}
-            placeholder={sandboxEndpointPlaceholder(value.driver, value.hosting)}
-            value={value.endpoint}
-            onChange={(e) => set({ endpoint: e.target.value.trim() })}
-          />
-          {transportError ? <FieldError>{t(transportError)}</FieldError> : null}
-        </Field>
+        {!hideSaasEndpointUnderAdvanced ? endpointField : null}
         {(value.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(value.driver)) &&
         value.hosting !== "saas" ? (
           <Field>
@@ -428,52 +468,128 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             <FieldError>{t("machines:sandbox.concurrencyInvalid")}</FieldError>
           ) : null}
         </Field>
+        {hideSaasEndpointUnderAdvanced ? (
+          <AdvancedSection
+            title={t("machines:wizard.advanced")}
+            badge={transportError ? t("machines:wizard.advancedHasErrors") : undefined}
+            defaultOpen={endpointCustomOrInvalid}
+            forceOpen={Boolean(transportError) || value.endpoint.trim() === ""}
+          >
+            {endpointField}
+          </AdvancedSection>
+        ) : null}
         {value.hosting === "saas" ? (
-          <>
-            <Field data-invalid={regionInvalid}>
-              <FieldLabel htmlFor="sandbox-edit-region">{t("machines:sandbox.region")}</FieldLabel>
-              <Input
-                id="sandbox-edit-region"
-                maxLength={100}
-                disabled={save.isPending}
-                aria-invalid={regionInvalid}
-                value={value.region}
-                onChange={(e) => set({ region: e.target.value, acknowledged: false })}
-              />
-              {regionInvalid ? (
-                <FieldError>{t("machines:sandbox.regionRequired")}</FieldError>
-              ) : null}
-            </Field>
-            <Field data-invalid={processorInvalid}>
-              <FieldLabel htmlFor="sandbox-edit-processor">
-                {t("machines:sandbox.dataProcessor")}
-              </FieldLabel>
-              <Input
-                id="sandbox-edit-processor"
-                maxLength={200}
-                disabled={save.isPending}
-                aria-invalid={processorInvalid}
-                value={value.dataProcessor}
-                onChange={(e) => set({ dataProcessor: e.target.value, acknowledged: false })}
-              />
-              {processorInvalid ? (
-                <FieldError>{t("machines:sandbox.dataProcessorRequired")}</FieldError>
-              ) : null}
-            </Field>
+          <div className="flex flex-col gap-3 rounded-md border bg-background/60 p-3">
+            {showSaasMetaInputs ? (
+              <div className="flex flex-col gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field data-invalid={regionInvalid || undefined}>
+                    <FieldLabel htmlFor="sandbox-edit-region">
+                      {t("machines:sandbox.region")}
+                    </FieldLabel>
+                    <Input
+                      id="sandbox-edit-region"
+                      maxLength={100}
+                      disabled={save.isPending}
+                      aria-invalid={regionInvalid || undefined}
+                      value={value.region}
+                      onChange={(e) => {
+                        setEditingSaasMeta(true);
+                        set({ region: e.target.value, acknowledged: false });
+                      }}
+                    />
+                    {regionInvalid ? (
+                      <FieldError>{t("machines:sandbox.regionRequired")}</FieldError>
+                    ) : null}
+                  </Field>
+                  <Field data-invalid={processorInvalid || undefined}>
+                    <FieldLabel htmlFor="sandbox-edit-processor">
+                      {t("machines:sandbox.dataProcessor")}
+                    </FieldLabel>
+                    <Input
+                      id="sandbox-edit-processor"
+                      maxLength={200}
+                      disabled={save.isPending}
+                      aria-invalid={processorInvalid || undefined}
+                      value={value.dataProcessor}
+                      onChange={(e) => {
+                        setEditingSaasMeta(true);
+                        set({ dataProcessor: e.target.value, acknowledged: false });
+                      }}
+                    />
+                    {processorInvalid ? (
+                      <FieldError>{t("machines:sandbox.dataProcessorRequired")}</FieldError>
+                    ) : null}
+                  </Field>
+                </div>
+                {saasHasMeta ? (
+                  <div>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      disabled={save.isPending}
+                      onClick={() => setEditingSaasMeta(false)}
+                    >
+                      {t("machines:sandbox.saasAckDone")}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {needsAck ? (
               <Field orientation="horizontal">
                 <Checkbox
                   id="sandbox-edit-ack"
                   checked={value.acknowledged}
-                  disabled={save.isPending}
+                  disabled={save.isPending || !saasHasMeta}
                   onCheckedChange={(c) => set({ acknowledged: c === true })}
                 />
-                <FieldLabel htmlFor="sandbox-edit-ack" className="font-normal">
-                  {t("machines:sandbox.acknowledge")}
-                </FieldLabel>
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <FieldLabel htmlFor="sandbox-edit-ack" className="font-normal">
+                    {saasHasMeta
+                      ? t("machines:sandbox.saasAckSummary", {
+                          processor: value.dataProcessor.trim(),
+                          region: value.region.trim(),
+                        })
+                      : t("machines:sandbox.acknowledge")}
+                  </FieldLabel>
+                  {saasHasMeta && !showSaasMetaInputs ? (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      disabled={save.isPending}
+                      onClick={() => setEditingSaasMeta(true)}
+                    >
+                      {t("machines:sandbox.saasAckEdit")}
+                    </Button>
+                  ) : null}
+                </div>
               </Field>
+            ) : !showSaasMetaInputs ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  {t("machines:sandbox.saasMetaSummary", {
+                    processor: value.dataProcessor.trim(),
+                    region: value.region.trim(),
+                  })}
+                </span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  disabled={save.isPending}
+                  onClick={() => setEditingSaasMeta(true)}
+                >
+                  {t("machines:sandbox.saasAckEdit")}
+                </Button>
+              </div>
             ) : null}
-          </>
+          </div>
         ) : null}
       </FieldGroup>
       <p className="text-xs text-muted-foreground">{t("machines:sandbox.configRecheckHint")}</p>

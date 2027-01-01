@@ -179,9 +179,15 @@ describe("ModelSyncCard virtualization and bounded batch add", () => {
         expect.objectContaining({
           type: "warning",
           title: expect.stringMatching(/7.*3/),
+          description: expect.stringContaining("model-0001"),
         }),
       ),
     );
+    const failureAlert = await screen.findByTestId("model-sync-batch-failures");
+    expect(failureAlert).toHaveTextContent("model-0001");
+    expect(failureAlert).toHaveTextContent("model-0005");
+    expect(failureAlert).toHaveTextContent("model-0009");
+    expect(failureAlert).toHaveTextContent("boom");
     expect(createSpy).toHaveBeenCalledTimes(10);
 
     createSpy.mockRejectedValue(new Error("all failed"));
@@ -193,8 +199,22 @@ describe("ModelSyncCard virtualization and bounded batch add", () => {
         expect.objectContaining({
           type: "error",
           title: expect.stringMatching(/0.*10/),
+          description: expect.stringContaining("all failed"),
         }),
       ),
     );
+  });
+
+  it("renders nothing when provider.fetch_models is false", () => {
+    const syncSpy = vi.spyOn(api.modelGateway, "getProviderModelSync");
+    const { container } = renderWithQueryClient(
+      <ModelSyncCard
+        tenant="acme"
+        provider={{ ...PROVIDER, fetch_models: false }}
+        onAdd={vi.fn()}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(syncSpy).not.toHaveBeenCalled();
   });
 });

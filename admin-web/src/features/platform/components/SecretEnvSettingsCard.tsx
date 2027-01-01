@@ -17,7 +17,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Settings = components["schemas"]["SecretEnvSettings"];
 type SecretEnvFormProps = { settings: Settings };
 
-const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
+export const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] as const;
 
 export const secretEnvSettingsQuery = () =>
   queryOptions({
@@ -47,9 +47,20 @@ function SecretEnvForm({ settings }: SecretEnvFormProps) {
       api.platform.updateSecretEnvSettings({ body: { bindable_t3code_env_names: allowed } }),
     invalidate: [secretEnvSettingsKey()],
     success: t("settings:saved"),
+    toastError: false,
   });
   return (
-    <SettingsCardForm canSave={dirty} saving={save.isPending} onSave={() => save.mutate()}>
+    <SettingsCardForm
+      canSave={dirty}
+      canReset={dirty}
+      saving={save.isPending}
+      error={save.error}
+      onSave={() => save.mutate()}
+      onReset={() => {
+        setAllowed(settings.bindable_t3code_env_names);
+        save.reset();
+      }}
+    >
       <FieldGroup>
         <p className="text-xs text-muted-foreground">{t("platform:secretEnv.description")}</p>
         {settings.candidates.length === 0 ? (

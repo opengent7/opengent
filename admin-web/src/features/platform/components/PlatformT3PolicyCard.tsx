@@ -5,8 +5,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { Badge } from "~/components/ui/badge";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -21,6 +22,17 @@ import {
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
+import { T3ManagedSettingValueInput } from "~/features/agents/components/T3ManagedSettingValueInput";
+import {
+  allowedRuntimeModesForCeiling,
+  defaultT3ManagedSettingText,
+  parseT3ManagedSettingDraft,
+} from "~/features/agents/t3ManagedSettings";
+import {
+  handleSupportUrlPaste,
+  trimSupportUrl,
+  isValidSupportUrl as validateSupportUrl,
+} from "~/features/agents/t3PolicyValidation";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, platformT3PolicyQuery } from "~/features/platform/api";
 import {
@@ -30,11 +42,6 @@ import {
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { sameSet } from "~/lib/utils";
-import {
-  handleSupportUrlPaste,
-  trimSupportUrl,
-  isValidSupportUrl as validateSupportUrl,
-} from "~/features/agents/t3PolicyValidation";
 
 type PlatformT3Policy = components["schemas"]["PlatformT3Policy"];
 type T3RuntimeMode = components["schemas"]["T3RuntimeMode"];
@@ -112,7 +119,7 @@ type PlatformT3PolicyFormProps = {
 };
 
 export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
-  const { t } = useTranslation(["platform", "common", "agents"]);
+  const { t, i18n } = useTranslation(["platform", "common", "agents"]);
   const [organization, setOrganization] = useState(policy.organization);
   const [supportUrl, setSupportUrl] = useState(policy.support_url);
   const [maxRuntimeMode, setMaxRuntimeMode] = useState<T3RuntimeMode>(
@@ -142,7 +149,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
 
   const parsedEntries = entries.map((entry) => ({
     entry,
-    parsed: parseManagedSettingValue(entry.valueText),
+    parsed: parseT3ManagedSettingDraft(entry.key, entry.valueText, maxRuntimeMode),
   }));
   const entriesValid = parsedEntries.every((item) => item.parsed.ok);
 
@@ -202,7 +209,25 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
     toastError: false,
   });
 
+  const handleCeilingChange = (nextCeiling: T3RuntimeMode) => {
+    setMaxRuntimeMode(nextCeiling);
+    const allowed = allowedRuntimeModesForCeiling(nextCeiling);
+    setEntries((prev) =>
+      prev.map((entry) => {
+        if (entry.key !== "defaultRuntimeMode") return entry;
+        const parsed = parseT3ManagedSettingDraft(entry.key, entry.valueText);
+        if (parsed.ok && typeof parsed.value === "string" && !allowed.includes(parsed.value)) {
+          return { ...entry, valueText: JSON.stringify(nextCeiling) };
+        }
+        return entry;
+      }),
+    );
+  };
+
   const toggleClient = (client: T3PolicyClient, checked: boolean) => {
+    if (client === "local-browser" && !checked && allowedClients.includes("local-browser")) {
+      return;
+    }
     setAllowedClients((prev) =>
       checked
         ? prev.includes(client)
@@ -214,16 +239,47 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
 
   const addSettingEntry = () => {
     if (!selectedAddKey) return;
-    setEntries((prev) => [...prev, { key: selectedAddKey, valueText: "", locked: false }]);
+    setEntries((prev) => [
+      ...prev,
+      {
+        key: selectedAddKey,
+        valueText: defaultT3ManagedSettingText(selectedAddKey, maxRuntimeMode),
+        locked: false,
+      },
+    ]);
     setPendingKey("");
   };
+
+  const handleReset = () => {
+    setOrganization(policy.organization);
+    setSupportUrl(policy.support_url);
+    setMaxRuntimeMode(policy.max_runtime_mode_ceiling);
+    setAllowedClients(policy.allowed_clients);
+    setAllowWebhookTasks(policy.allow_webhook_tasks);
+    setAllowPreviewTunnel(policy.allow_preview_tunnel);
+    setAllowWorktreeLayoutCommands(policy.allow_worktree_layout_commands);
+    setAllowLinkedEnvironments(policy.allow_linked_environments);
+    setEntries(serializeManagedSettings(policy.managed_settings ?? {}));
+    setPendingKey("");
+    save.reset();
+  };
+
+  const settingLabel = (key: string) =>
+    t(`agents:t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
+
+  const settingDescription = (key: string) =>
+    i18n.exists(`agents:t3ManagedSettings.keys.${key}.description`)
+      ? t(`agents:t3ManagedSettings.keys.${key}.description` as never)
+      : undefined;
 
   return (
     <SettingsCardForm
       canSave={canSave}
+      canReset={dirty}
       saving={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}
+      onReset={handleReset}
     >
       <p className="text-xs text-muted-foreground">{t("platform:t3Policy.description")}</p>
       {conflicts.length > 0 || policy.runnable === false || !clientsValid ? (
@@ -261,44 +317,6 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
         </Alert>
       ) : null}
       <FieldGroup>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel htmlFor="platform-t3-org">{t("platform:t3Policy.organization")}</FieldLabel>
-            <Input
-              id="platform-t3-org"
-              maxLength={128}
-              required
-              aria-invalid={!trimmedOrg}
-              disabled={save.isPending}
-              value={organization}
-              onChange={(e) => setOrganization(e.target.value)}
-            />
-            <FieldDescription>{t("platform:t3Policy.organizationHelp")}</FieldDescription>
-          </Field>
-          <Field data-invalid={!supportUrlValid}>
-            <FieldLabel htmlFor="platform-t3-support-url">
-              {t("platform:t3Policy.supportUrl")}
-            </FieldLabel>
-            <Input
-              id="platform-t3-support-url"
-              className="font-mono"
-              placeholder={t("platform:t3Policy.supportUrlPlaceholder")}
-              aria-invalid={!supportUrlValid}
-              aria-describedby={!supportUrlValid ? "platform-url-error" : undefined}
-              disabled={save.isPending}
-              value={supportUrl}
-              onPaste={(event) => handleSupportUrlPaste(event, setSupportUrl)}
-              onChange={(e) => setSupportUrl(e.target.value)}
-            />
-            <FieldDescription>{t("platform:t3Policy.supportUrlHelp")}</FieldDescription>
-            {!supportUrlValid ? (
-              <FieldError id="platform-url-error">
-                {t("platform:t3Policy.supportUrlInvalid")}
-              </FieldError>
-            ) : null}
-          </Field>
-        </div>
-
         <Field>
           <FieldLabel>{t("platform:t3Policy.maxRuntimeModeCeiling")}</FieldLabel>
           <OptionSelect
@@ -310,7 +328,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
               value: mode,
               label: t(`platform:t3Policy.runtimeModes.${mode}`),
             }))}
-            onChange={(value) => setMaxRuntimeMode(value as T3RuntimeMode)}
+            onChange={(value) => handleCeilingChange(value as T3RuntimeMode)}
           />
           <FieldDescription>{t("platform:t3Policy.maxRuntimeModeCeilingHelp")}</FieldDescription>
         </Field>
@@ -321,17 +339,26 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
           <div className="flex flex-wrap gap-4">
             {POLICY_CLIENTS.map((client) => {
               const id = `platform-t3-client-${client}`;
+              const checked = allowedClients.includes(client);
+              const lockedRequired = client === "local-browser" && checked;
               return (
                 <Field key={client} orientation="horizontal" className="w-fit">
                   <Checkbox
                     id={id}
-                    disabled={save.isPending}
-                    checked={allowedClients.includes(client)}
+                    disabled={save.isPending || lockedRequired}
+                    checked={checked}
                     aria-invalid={!clientsValid}
                     aria-describedby={!clientsValid ? "platform-client-error" : undefined}
-                    onCheckedChange={(checked) => toggleClient(client, checked === true)}
+                    onCheckedChange={(value) => toggleClient(client, value === true)}
                   />
-                  <FieldLabel htmlFor={id}>{t(`platform:t3Policy.clients.${client}`)}</FieldLabel>
+                  <FieldLabel htmlFor={id} className="flex items-center gap-1.5">
+                    <span>{t(`platform:t3Policy.clients.${client}`)}</span>
+                    {lockedRequired ? (
+                      <Badge variant="secondary" className="text-xs font-normal">
+                        {t("platform:requiredBadge")}
+                      </Badge>
+                    ) : null}
+                  </FieldLabel>
                 </Field>
               );
             })}
@@ -415,39 +442,43 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 border-t pt-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium text-foreground">
-                {t("platform:t3Policy.managedSettings.title")}
-              </span>
-              <p className="text-xs text-muted-foreground">
-                {t("platform:t3Policy.managedSettings.description")}
-              </p>
+        <AdvancedSection
+          title={t("platform:t3Policy.managedSettings.title")}
+          description={t("platform:t3Policy.managedSettings.description")}
+          badge={
+            entries.length > 0
+              ? t("platform:t3Policy.managedSettings.countBadge", { count: entries.length })
+              : undefined
+          }
+          defaultOpen={entries.length > 0}
+          forceOpen={!entriesValid}
+          testId="platform-t3-managed-settings"
+        >
+          {remainingKeys.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <OptionSelect
+                label={t("platform:t3Policy.managedSettings.selectKey")}
+                className="w-full sm:w-72"
+                disabled={save.isPending}
+                value={selectedAddKey}
+                options={remainingKeys.map((key) => ({
+                  value: key,
+                  label: settingLabel(key),
+                }))}
+                onChange={setPendingKey}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!selectedAddKey || save.isPending}
+                onClick={addSettingEntry}
+              >
+                <PlusIcon data-icon="inline-start" />
+                {t("platform:t3Policy.managedSettings.addKey")}
+              </Button>
             </div>
-            {remainingKeys.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <OptionSelect
-                  label={t("platform:t3Policy.managedSettings.selectKey")}
-                  className="w-64"
-                  disabled={save.isPending}
-                  value={selectedAddKey}
-                  options={remainingKeys.map((key) => ({ value: key, label: key }))}
-                  onChange={setPendingKey}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!selectedAddKey || save.isPending}
-                  onClick={addSettingEntry}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  {t("platform:t3Policy.managedSettings.addKey")}
-                </Button>
-              </div>
-            ) : null}
-          </div>
+          ) : null}
 
           {entries.length === 0 ? (
             <p className="text-xs text-muted-foreground">
@@ -457,81 +488,143 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
             </p>
           ) : (
             <div className="flex flex-col gap-2">
-              {parsedEntries.map(({ entry, parsed }, idx) => (
-                <div
-                  key={entry.key}
-                  className="flex flex-col gap-2 rounded-lg border bg-card p-3 sm:flex-row sm:items-start sm:justify-between"
-                >
-                  <div className="flex flex-1 flex-col gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="font-mono text-xs">
-                        {entry.key}
-                      </Badge>
+              {parsedEntries.map(({ entry, parsed }, idx) => {
+                const labelText = settingLabel(entry.key);
+                const descText = settingDescription(entry.key);
+                const errorMessage = !parsed.ok
+                  ? parsed.reason === "ceiling"
+                    ? t("agents:t3ManagedSettings.exceedsCeiling")
+                    : parsed.reason === "value"
+                      ? t("agents:t3ManagedSettings.invalidValue")
+                      : t("platform:t3Policy.managedSettings.valueInvalid")
+                  : null;
+                return (
+                  <div
+                    key={entry.key}
+                    className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="flex flex-1 flex-col gap-2">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-foreground">{labelText}</span>
+                          {labelText !== entry.key ? (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {entry.key}
+                            </span>
+                          ) : null}
+                        </div>
+                        {descText ? (
+                          <span className="text-xs text-muted-foreground">{descText}</span>
+                        ) : null}
+                      </div>
+                      <Field data-invalid={!parsed.ok}>
+                        <T3ManagedSettingValueInput
+                          id={`platform-t3-setting-${entry.key}`}
+                          settingKey={entry.key}
+                          valueText={entry.valueText}
+                          maxRuntimeMode={maxRuntimeMode}
+                          disabled={save.isPending}
+                          invalid={!parsed.ok}
+                          ariaLabel={labelText}
+                          onChangeText={(nextVal) => {
+                            setEntries((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, valueText: nextVal } : item,
+                              ),
+                            );
+                          }}
+                        />
+                        {errorMessage ? <FieldError>{errorMessage}</FieldError> : null}
+                      </Field>
                     </div>
-                    <Field data-invalid={!parsed.ok}>
-                      <FieldLabel htmlFor={`platform-t3-setting-${entry.key}`}>
-                        {t("platform:t3Policy.managedSettings.valueLabel")}
-                      </FieldLabel>
-                      <Input
-                        id={`platform-t3-setting-${entry.key}`}
-                        className="font-mono text-xs"
-                        placeholder={t("platform:t3Policy.managedSettings.valuePlaceholder")}
-                        aria-invalid={!parsed.ok}
+                    <div className="flex items-center gap-3 pt-1 sm:pt-2">
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id={`platform-t3-setting-locked-${entry.key}`}
+                          disabled={save.isPending}
+                          checked={entry.locked}
+                          onCheckedChange={(checked) => {
+                            setEntries((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, locked: checked } : item,
+                              ),
+                            );
+                          }}
+                        />
+                        <FieldLabel htmlFor={`platform-t3-setting-locked-${entry.key}`}>
+                          {t(
+                            entry.locked
+                              ? "platform:t3Policy.managedSettings.locked"
+                              : "platform:t3Policy.managedSettings.defaultOnly",
+                          )}
+                        </FieldLabel>
+                      </div>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
                         disabled={save.isPending}
-                        value={entry.valueText}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setEntries((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, valueText: nextVal } : item,
-                            ),
-                          );
-                        }}
-                      />
-                      {!parsed.ok ? (
-                        <FieldError>
-                          {t("platform:t3Policy.managedSettings.valueInvalid")}
-                        </FieldError>
-                      ) : null}
-                    </Field>
-                  </div>
-                  <div className="flex items-center gap-3 pt-1 sm:pt-6">
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        id={`platform-t3-setting-locked-${entry.key}`}
-                        disabled={save.isPending}
-                        checked={entry.locked}
-                        onCheckedChange={(checked) => {
-                          setEntries((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, locked: checked } : item,
-                            ),
-                          );
-                        }}
-                      />
-                      <FieldLabel htmlFor={`platform-t3-setting-locked-${entry.key}`}>
-                        {t(
-                          entry.locked
-                            ? "platform:t3Policy.managedSettings.locked"
-                            : "platform:t3Policy.managedSettings.defaultOnly",
-                        )}
-                      </FieldLabel>
+                        aria-label={`${t("platform:t3Policy.managedSettings.remove")} ${entry.key}`}
+                        onClick={() => setEntries((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2Icon />
+                      </Button>
                     </div>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={save.isPending}
-                      aria-label={`${t("platform:t3Policy.managedSettings.remove")} ${entry.key}`}
-                      onClick={() => setEntries((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      <Trash2Icon />
-                    </Button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
+        </AdvancedSection>
+
+        <div className="flex flex-col gap-3 border-t pt-4">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-foreground">
+              {t("platform:t3Policy.displaySectionTitle")}
+            </span>
+            <p className="text-xs text-muted-foreground">
+              {t("platform:t3Policy.displaySectionHelp")}
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="platform-t3-org">
+                {t("platform:t3Policy.organization")}
+              </FieldLabel>
+              <Input
+                id="platform-t3-org"
+                maxLength={128}
+                required
+                aria-invalid={!trimmedOrg}
+                disabled={save.isPending}
+                value={organization}
+                onChange={(e) => setOrganization(e.target.value)}
+              />
+              <FieldDescription>{t("platform:t3Policy.organizationHelp")}</FieldDescription>
+            </Field>
+            <Field data-invalid={!supportUrlValid}>
+              <FieldLabel htmlFor="platform-t3-support-url">
+                {t("platform:t3Policy.supportUrl")}
+              </FieldLabel>
+              <Input
+                id="platform-t3-support-url"
+                className="font-mono"
+                placeholder={t("platform:t3Policy.supportUrlPlaceholder")}
+                aria-invalid={!supportUrlValid}
+                aria-describedby={!supportUrlValid ? "platform-url-error" : undefined}
+                disabled={save.isPending}
+                value={supportUrl}
+                onPaste={(event) => handleSupportUrlPaste(event, setSupportUrl)}
+                onChange={(e) => setSupportUrl(e.target.value)}
+              />
+              <FieldDescription>{t("platform:t3Policy.supportUrlHelp")}</FieldDescription>
+              {!supportUrlValid ? (
+                <FieldError id="platform-url-error">
+                  {t("platform:t3Policy.supportUrlInvalid")}
+                </FieldError>
+              ) : null}
+            </Field>
+          </div>
         </div>
       </FieldGroup>
     </SettingsCardForm>

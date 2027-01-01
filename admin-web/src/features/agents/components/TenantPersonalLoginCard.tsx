@@ -52,7 +52,7 @@ export function TenantPersonalLoginCard({ tenant }: TenantPersonalLoginCardProps
       </CardHeader>
       {tenantRes.isPending || providersRes.isPending ? (
         <CardContent>
-          <Skeleton className="h-44" />
+          <Skeleton className="h-32" />
         </CardContent>
       ) : tenantRes.isError ? (
         <CardContent>
@@ -101,12 +101,10 @@ export function TenantPersonalLoginForm({
   const initialSelectedDrivers = (policy.personal_login_drivers ?? []).filter((d) =>
     platformAllowedDrivers.includes(d),
   );
-  const initialAllowMemberRequests = policy.allow_member_provider_requests ?? true;
 
   const [allowPersonalLogin, setAllowPersonalLogin] = useState(initialAllowPersonalLogin);
   const [selectedDrivers, setSelectedDrivers] =
     useState<ProviderDriverKind[]>(initialSelectedDrivers);
-  const [allowMemberRequests, setAllowMemberRequests] = useState(initialAllowMemberRequests);
   const [mutationError, setMutationError] = useState<unknown>(null);
 
   const providerByDriver = new Map<ProviderDriverKind, TenantProvider>();
@@ -116,10 +114,11 @@ export function TenantPersonalLoginForm({
     }
   }
 
+  const effectiveSelectedDrivers = allowPersonalLogin ? selectedDrivers : [];
+  const initialEffectiveDrivers = initialAllowPersonalLogin ? initialSelectedDrivers : [];
   const dirty =
     allowPersonalLogin !== initialAllowPersonalLogin ||
-    !sameSet(selectedDrivers, initialSelectedDrivers) ||
-    allowMemberRequests !== initialAllowMemberRequests;
+    !sameSet(effectiveSelectedDrivers, initialEffectiveDrivers);
 
   const invalidateKeys = [
     tenantKeys.detail(tenant),
@@ -131,7 +130,6 @@ export function TenantPersonalLoginForm({
     mutationFn: () => {
       const body: TenantSecurityPolicy = {
         ...tenantData.security_policy,
-        allow_member_provider_requests: allowMemberRequests,
       };
       if (platformEnabled) {
         body.allow_personal_provider_login = allowPersonalLogin;
@@ -164,6 +162,20 @@ export function TenantPersonalLoginForm({
         : prev.filter((item) => item !== driver),
     );
   };
+
+  if (!platformEnabled && !initialAllowPersonalLogin) {
+    return (
+      <CardContent>
+        <Alert data-testid="platform-personal-login-disabled-banner">
+          <TriangleAlertIcon className="text-warning-foreground" />
+          <AlertTitle>{t("agents:personalLogin.platformDisabledTitle")}</AlertTitle>
+          <AlertDescription>
+            {t("agents:personalLogin.platformDisabledDescription")}
+          </AlertDescription>
+        </Alert>
+      </CardContent>
+    );
+  }
 
   return (
     <>
@@ -212,80 +224,63 @@ export function TenantPersonalLoginForm({
             </FieldContent>
           </Field>
 
-          <div className="flex flex-col gap-3 border-t pt-4">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-foreground">
-                {t("agents:personalLogin.driversLabel")}
-              </span>
-              <p className="text-xs text-muted-foreground">
-                {t("agents:personalLogin.driversDescription")}
-              </p>
-            </div>
-
-            {platformAllowedDrivers.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("agents:personalLogin.driversEmpty")}
-              </p>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {platformAllowedDrivers.map((driver) => {
-                  const meta = providerByDriver.get(driver);
-                  const displayName = meta?.display_name ?? driver;
-                  const domains = meta?.personal_login_egress_domains ?? [];
-                  const id = `tenant-personal-login-driver-${driver}`;
-                  return (
-                    <Field
-                      key={driver}
-                      orientation="horizontal"
-                      data-testid={`tenant-personal-login-driver-${driver}`}
-                      className="rounded-lg bg-muted/30 p-3"
-                    >
-                      <Checkbox
-                        id={id}
-                        checked={selectedDrivers.includes(driver)}
-                        disabled={save.isPending || !platformEnabled}
-                        onCheckedChange={(value) => toggleDriver(driver, value === true)}
-                      />
-                      <FieldContent>
-                        <FieldLabel htmlFor={id} className="flex flex-wrap items-center gap-2">
-                          <span>{displayName}</span>
-                          <Badge variant="outline" className="font-mono text-xs font-normal">
-                            {driver}
-                          </Badge>
-                        </FieldLabel>
-                        {domains.length > 0 ? (
-                          <FieldDescription className="font-mono break-words">
-                            {t("agents:personalLogin.egressDomains", {
-                              domains: domains.join(", "),
-                            })}
-                          </FieldDescription>
-                        ) : null}
-                      </FieldContent>
-                    </Field>
-                  );
-                })}
+          {allowPersonalLogin ? (
+            <div className="flex flex-col gap-3 border-t pt-4">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-foreground">
+                  {t("agents:personalLogin.driversLabel")}
+                </span>
+                <p className="text-xs text-muted-foreground">
+                  {t("agents:personalLogin.driversDescription")}
+                </p>
               </div>
-            )}
-          </div>
 
-          <div className="border-t pt-4">
-            <Field orientation="horizontal">
-              <Switch
-                id="tenant-allow-member-provider-requests"
-                checked={allowMemberRequests}
-                disabled={save.isPending}
-                onCheckedChange={setAllowMemberRequests}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="tenant-allow-member-provider-requests">
-                  {t("agents:personalLogin.allowMemberRequests")}
-                </FieldLabel>
-                <FieldDescription>
-                  {t("agents:personalLogin.allowMemberRequestsHelp")}
-                </FieldDescription>
-              </FieldContent>
-            </Field>
-          </div>
+              {platformAllowedDrivers.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("agents:personalLogin.driversEmpty")}
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {platformAllowedDrivers.map((driver) => {
+                    const meta = providerByDriver.get(driver);
+                    const displayName = meta?.display_name ?? driver;
+                    const domains = meta?.personal_login_egress_domains ?? [];
+                    const id = `tenant-personal-login-driver-${driver}`;
+                    return (
+                      <Field
+                        key={driver}
+                        orientation="horizontal"
+                        data-testid={`tenant-personal-login-driver-${driver}`}
+                        className="rounded-lg bg-muted/30 p-3"
+                      >
+                        <Checkbox
+                          id={id}
+                          checked={selectedDrivers.includes(driver)}
+                          disabled={save.isPending || !platformEnabled || !allowPersonalLogin}
+                          onCheckedChange={(value) => toggleDriver(driver, value === true)}
+                        />
+                        <FieldContent>
+                          <FieldLabel htmlFor={id} className="flex flex-wrap items-center gap-2">
+                            <span>{displayName}</span>
+                            <Badge variant="outline" className="font-mono text-xs font-normal">
+                              {driver}
+                            </Badge>
+                          </FieldLabel>
+                          {domains.length > 0 ? (
+                            <FieldDescription className="font-mono break-words">
+                              {t("agents:personalLogin.egressDomains", {
+                                domains: domains.join(", "),
+                              })}
+                            </FieldDescription>
+                          ) : null}
+                        </FieldContent>
+                      </Field>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">

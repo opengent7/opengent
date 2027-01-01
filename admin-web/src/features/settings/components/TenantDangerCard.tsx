@@ -10,7 +10,6 @@ import type { z } from "zod";
 import { setCurrentTenant } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
-import { platformKeys } from "~/features/platform/api";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
@@ -22,11 +21,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { meKeys } from "~/features/auth/api";
+import { platformKeys } from "~/features/platform/api";
 import { useCancelTenantDeletion, useDeleteTenant } from "~/features/settings/api";
 import { deleteTenantSchema, deletionRemainingDays } from "~/features/settings/schema";
 import { tenantKeys } from "~/features/tenants/api";
@@ -105,9 +105,13 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
   const schema = deleteTenantSchema(tenant.slug);
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    mode: "onChange",
+    mode: "all",
     defaultValues: { confirm_slug: "", reason: "" },
   });
+  const reasonInvalid = Boolean(
+    (form.formState.touchedFields.reason || form.formState.dirtyFields.reason) &&
+    form.formState.errors.reason,
+  );
   const remove = useDeleteTenant(tenant, async (deleted) => {
     queryClient.setQueryData(tenantKeys.detail(tenant.slug), deleted);
     queryClient.setQueryData(tenantKeys.detail(tenant.id), deleted);
@@ -145,9 +149,24 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
         </DialogHeader>
         <form onSubmit={form.handleSubmit((values) => remove.mutate(values))}>
           <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="delete-reason">{t("settings:danger.reason")}</FieldLabel>
-              <Textarea id="delete-reason" maxLength={500} {...form.register("reason")} />
+            <Field data-invalid={reasonInvalid || undefined}>
+              <FieldLabel htmlFor="delete-reason">
+                {t("settings:danger.reason")}
+                <span aria-hidden="true" className="text-destructive">
+                  {" "}
+                  *
+                </span>
+              </FieldLabel>
+              <Textarea
+                id="delete-reason"
+                maxLength={500}
+                required
+                aria-invalid={reasonInvalid || undefined}
+                {...form.register("reason")}
+              />
+              {reasonInvalid ? (
+                <FieldError>{t("settings:danger.reasonRequired")}</FieldError>
+              ) : null}
             </Field>
             <Field>
               <div className="flex items-center justify-between gap-2">

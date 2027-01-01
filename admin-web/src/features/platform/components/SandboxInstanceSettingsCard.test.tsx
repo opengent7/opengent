@@ -21,7 +21,7 @@ const DEFAULTS = {
   egress_reapply_on_startup: false,
 };
 
-it("saves the forced-restart notifications and the startup re-apply switch", async () => {
+it("saves forced-restart preset or custom minutes and the startup re-apply switch", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.platform, "getSandboxInstanceSettings").mockResolvedValue(DEFAULTS);
   const save = vi
@@ -33,13 +33,16 @@ it("saves the forced-restart notifications and the startup re-apply switch", asy
   const saveButton = screen.getByRole("button", { name: "保存" });
   expect(saveButton).toBeDisabled();
   await user.click(notify);
-  const minutes = screen.getByRole("textbox", { name: "强制重启前提前提醒（分钟）" });
+
+  await user.click(screen.getByRole("button", { name: "自定义" }));
+  const minutes = screen.getByRole("textbox", { name: "自定义提前提醒时长（分钟）" });
   await user.clear(minutes);
   await user.type(minutes, "999");
   expect(screen.getByText("请输入 0–240 之间的整数。")).toBeVisible();
   expect(saveButton).toBeDisabled();
-  await user.clear(minutes);
-  await user.type(minutes, "15");
+
+  await user.click(screen.getByRole("button", { name: "15 分钟" }));
+  expect(screen.queryByRole("textbox", { name: "自定义提前提醒时长（分钟）" })).toBeNull();
   expect(screen.queryByRole("switch", { name: "平台启动时重新下发出站规则" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "高级运维选项" }));
   await user.click(screen.getByRole("switch", { name: "平台启动时重新下发出站规则" }));

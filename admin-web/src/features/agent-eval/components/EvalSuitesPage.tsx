@@ -168,7 +168,7 @@ export function EvalSuitesPage({ tenant, projectId }: EvalSuitesPageProps) {
         <ErrorAlert error={suitesQuery.error} onRetry={() => void suitesQuery.refetch()} />
       ) : null}
 
-      <Card>
+      <Card className="gap-0 py-0">
         <CardContent className="p-0">
           {suitesQuery.isPending ? (
             <div className="flex flex-col gap-3 p-6">

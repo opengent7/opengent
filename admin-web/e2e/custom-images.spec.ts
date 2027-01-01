@@ -173,14 +173,16 @@ test.describe("custom images", () => {
     images.policy.scan_block_severity = "HIGH";
     images.policy.allow_scan_waiver = false;
     await page.goto("./t/acme/settings?tab=images");
-    await expect(page.getByRole("button", { name: "仅严重" })).toBeDisabled();
-    await expect(page.getByRole("switch", { name: "允许豁免" })).toHaveAttribute(
+    const sheet = page.getByRole("dialog", { name: "镜像默认与策略" });
+    await expect(sheet.getByRole("button", { name: "仅严重" })).toBeDisabled();
+    await expect(sheet.getByRole("switch", { name: "允许豁免" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    const policy = page.getByRole("region", { name: "自定义镜像策略" });
+    const policy = sheet.getByRole("region", { name: "自定义镜像策略" });
     await policy.getByRole("button", { name: "中危及以上" }).click();
-    await policy.getByRole("button", { name: "保存" }).click();
+    await expect(sheet.getByRole("button", { name: "保存" })).toHaveCount(1);
+    await sheet.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("设置已保存")).toBeVisible();
     expect(images.writes.find((w) => w.key === "PUT /tenants/acme/image-policy")?.body).toEqual({
       require_project_approval: true,
@@ -207,18 +209,21 @@ test.describe("custom images", () => {
       blocked_runtime_max_grace_hours: 48,
     };
     await page.goto("./t/acme/settings?tab=images");
-    const switches = page.getByRole("group", { name: "构建与发布" });
+    const sheet = page.getByRole("dialog", { name: "镜像默认与策略" });
+    await sheet.getByRole("button", { name: "高级构建与发布规则" }).click();
+    const switches = sheet.getByRole("group", { name: "构建与发布" });
     await expect(switches.getByRole("button", { name: "不验证" })).toBeDisabled();
     await switches.getByRole("switch", { name: "待审批的修订可以先构建" }).click();
     await switches.getByRole("button", { name: "每次构建" }).click();
-    await switches.getByRole("button", { name: "保留原版本" }).click();
     await switches.getByLabel("回退前等待（小时）").fill("72");
     await expect(switches.getByText("必须是 1–48 之间的整数")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "保存" })).toBeDisabled();
     await switches.getByLabel("回退前等待（小时）").fill("36");
+    await switches.getByRole("button", { name: "保留原版本" }).click();
+    await expect(switches.getByLabel("回退前等待（小时）")).toHaveCount(0);
     await switches.getByRole("button", { name: "先构建，稍后升级" }).click();
     await switches.getByRole("button", { name: "空闲时重启切换" }).click();
-    const policy = page.getByRole("region", { name: "自定义镜像策略" });
-    await policy.getByRole("button", { name: "保存" }).click();
+    await sheet.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("设置已保存")).toBeVisible();
     expect(
       images.writes.find((w) => w.key === "PUT /tenants/acme/image-policy")?.body,
@@ -231,8 +236,25 @@ test.describe("custom images", () => {
       revision_rollout: "when_idle",
     });
     await expect(
-      switches.getByText("在线验证“每次构建”，拉黑时保留原版本，等待 36 小时"),
-    ).toBeVisible();
+      switches.getByRole("switch", { name: "待审批的修订可以先构建" }),
+    ).not.toBeChecked();
+    await expect(switches.getByRole("button", { name: "每次构建" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(switches.getByRole("button", { name: "保留原版本" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(switches.getByRole("button", { name: "先构建，稍后升级" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(switches.getByRole("button", { name: "空闲时重启切换" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(sheet.getByRole("button", { name: "保存" })).toBeDisabled();
   });
 
   test("the tenant default image applies to projects without a default", async ({ page }) => {
@@ -241,11 +263,12 @@ test.describe("custom images", () => {
     const { image } = seedBlockedImage(images);
     image.published_revision = 1;
     await page.goto("./t/acme/settings?tab=images");
-    const card = page.getByRole("region", { name: "租户默认镜像" });
+    const sheet = page.getByRole("dialog", { name: "镜像默认与策略" });
+    const card = sheet.getByRole("region", { name: "租户默认镜像" });
     await card.getByRole("combobox", { name: "默认镜像" }).click();
     await page.getByRole("option", { name: `${image.name} (${image.key})` }).click();
-    await card.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByText("租户默认镜像已保存")).toBeVisible();
+    await sheet.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("设置已保存")).toBeVisible();
     expect(images.writes.find((w) => w.key === "PATCH /tenants/acme")?.body).toEqual({
       default_custom_image_id: image.id,
     });
@@ -287,8 +310,8 @@ test.describe("custom images", () => {
     await page.getByRole("switch", { name: "允许租户在 Runtime 被拉黑时保留原版本" }).click();
     await page.getByLabel("回退等待上限（小时）").fill("72");
     await page.getByRole("button", { name: "只读" }).click();
-    await page.getByRole("switch", { name: "逐次审计仓库令牌的签发" }).click();
     await page.getByTestId("image-build-advanced-ops").getByRole("button").first().click();
+    await page.getByRole("switch", { name: "逐次审计仓库令牌的签发" }).click();
     await page.getByLabel("SSH：rootfs 不再被引用后保留（小时）").fill("0");
     await expect(page.getByText("必须是 1–8760 之间的整数")).toBeVisible();
     await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -408,14 +431,19 @@ test.describe("custom images", () => {
     await expect(page.getByRole("button", { name: "构建", exact: true })).toHaveCount(0);
     await page.getByRole("tab", { name: "设置" }).click();
     const saveButtons = page.getByRole("button", { name: "保存" });
-    await expect(saveButtons).toHaveCount(2);
+    await expect(saveButtons).toHaveCount(1);
     await expect(saveButtons.first()).toBeDisabled();
-    await expect(saveButtons.nth(1)).toBeDisabled();
 
     await page.goto("./t/acme/settings?tab=images");
-    const policy = page.getByRole("region", { name: "自定义镜像策略" });
+    const sheet = page.getByRole("dialog", { name: "镜像默认与策略" });
+    const policy = sheet.getByRole("region", { name: "自定义镜像策略" });
     await expect(policy.getByText("只读", { exact: true })).toBeVisible();
-    await expect(policy.getByRole("button", { name: "保存" })).toBeDisabled();
+    await expect(
+      policy.getByRole("switch", { name: "项目自用镜像的修订需要审批" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    const sheetSave = sheet.getByRole("button", { name: "保存" });
+    await expect(sheetSave).toHaveCount(1);
+    await expect(sheetSave).toBeDisabled();
   });
 
   test("project admins see the menu but cannot create tenant-wide images", async ({ page }) => {

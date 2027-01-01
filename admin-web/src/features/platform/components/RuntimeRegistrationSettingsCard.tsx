@@ -1,15 +1,23 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, runtimeRegistrationSettingsQuery } from "~/features/platform/api";
 import {
   QuerySettingsCard,
@@ -71,21 +79,34 @@ export function RuntimeRegistrationSettingsForm({
       }),
     invalidate: [platformKeys.runtimeRegistrationSettings()],
     success: t("settings:saved"),
+    toastError: false,
   });
+
+  const handleReset = () => {
+    setAutoVerify(settings.auto_verify_on_register);
+    setAutoPromote(settings.auto_promote);
+    setRequireGateB(initialRequireGateB);
+    save.reset();
+  };
+
   return (
     <>
       <SettingsCardForm
         canSave={dirty}
+        canReset={dirty}
         saving={save.isPending}
+        error={confirmDisableGateB ? null : save.error}
         onSave={() => {
           if (disablingGateB) {
+            save.reset();
             setConfirmDisableGateB(true);
             return;
           }
           save.mutate();
         }}
+        onReset={handleReset}
       >
-        <p className="mb-4 text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {t("platform:runtimes.registrationSettings.description")}
         </p>
         <FieldGroup>
@@ -93,65 +114,87 @@ export function RuntimeRegistrationSettingsForm({
             <Switch
               id="runtime-registration-auto-verify"
               checked={autoVerify}
+              disabled={save.isPending}
               onCheckedChange={setAutoVerify}
             />
-            <div className="flex items-center gap-1.5">
+            <FieldContent>
               <FieldLabel htmlFor="runtime-registration-auto-verify">
                 {t("platform:runtimes.registrationSettings.autoVerify")}
               </FieldLabel>
-              <HelpTip content={t("platform:runtimes.registrationSettings.autoVerifyHelp")} />
-            </div>
+              <FieldDescription>
+                {t("platform:runtimes.registrationSettings.autoVerifyHelp")}
+              </FieldDescription>
+            </FieldContent>
           </Field>
+
           <Field orientation="horizontal">
             <Switch
-              id="runtime-registration-require-gate-b"
-              checked={requireGateB}
-              onCheckedChange={setRequireGateB}
+              id="runtime-registration-auto-promote"
+              checked={autoPromote === "on_verified"}
+              disabled={save.isPending}
+              onCheckedChange={(on) => setAutoPromote(on ? "on_verified" : "manual")}
             />
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="runtime-registration-require-gate-b">
-                {t("platform:runtimes.registrationSettings.requireGateB")}
+            <FieldContent>
+              <FieldLabel htmlFor="runtime-registration-auto-promote">
+                {t("platform:runtimes.registrationSettings.autoPromoteSwitch")}
               </FieldLabel>
-              <HelpTip content={t("platform:runtimes.registrationSettings.requireGateBHelp")} />
-            </div>
+              <FieldDescription>
+                {t(`platform:runtimes.registrationSettings.promoteHelp.${autoPromote}`)}
+              </FieldDescription>
+            </FieldContent>
           </Field>
-          {initialRequireGateB && !requireGateB ? (
-            <Alert variant="destructive" data-testid="runtime-gate-b-downgrade-warning">
+
+          {!autoVerify && autoPromote === "on_verified" ? (
+            <Alert data-testid="runtime-auto-promote-without-verify-warning">
+              <TriangleAlertIcon />
               <AlertDescription className="text-xs">
-                {t("platform:runtimes.registrationSettings.requireGateBDowngradeWarning")}
+                {t("platform:runtimes.registrationSettings.autoPromoteWithoutVerifyWarning")}
               </AlertDescription>
             </Alert>
           ) : null}
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel>{t("platform:runtimes.registrationSettings.autoPromote")}</FieldLabel>
-              <HelpTip
-                content={t(`platform:runtimes.registrationSettings.promoteHelp.${autoPromote}`)}
+
+          <AdvancedSection
+            title={t("platform:runtimes.registrationSettings.advancedVerificationTitle")}
+            description={t("platform:runtimes.registrationSettings.advancedVerificationHelp")}
+            defaultOpen={!initialRequireGateB}
+            forceOpen={!requireGateB}
+            testId="runtime-registration-advanced"
+          >
+            <Field orientation="horizontal">
+              <Switch
+                id="runtime-registration-require-gate-b"
+                checked={requireGateB}
+                disabled={save.isPending}
+                onCheckedChange={setRequireGateB}
               />
-            </div>
-            <OptionSelect
-              label={t("platform:runtimes.registrationSettings.autoPromote")}
-              className="w-80"
-              value={autoPromote}
-              options={(["manual", "on_verified"] as const).map((mode) => ({
-                value: mode,
-                label: t(`platform:runtimes.registrationSettings.promoteModes.${mode}`),
-              }))}
-              onChange={(value) =>
-                setAutoPromote(value === "on_verified" ? "on_verified" : "manual")
-              }
-            />
-          </Field>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="runtime-registration-require-gate-b">
+                  {t("platform:runtimes.registrationSettings.requireGateB")}
+                </FieldLabel>
+                <HelpTip content={t("platform:runtimes.registrationSettings.requireGateBHelp")} />
+              </div>
+            </Field>
+            {initialRequireGateB && !requireGateB ? (
+              <Alert variant="destructive" data-testid="runtime-gate-b-downgrade-warning">
+                <AlertDescription className="text-xs">
+                  {t("platform:runtimes.registrationSettings.requireGateBDowngradeWarning")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+          </AdvancedSection>
         </FieldGroup>
       </SettingsCardForm>
       <ConfirmDialog
         open={confirmDisableGateB}
-        onOpenChange={setConfirmDisableGateB}
+        onOpenChange={(open) => {
+          setConfirmDisableGateB(open);
+          if (!open) save.reset();
+        }}
         title={t("platform:runtimes.registrationSettings.requireGateBDowngradeTitle")}
         description={t("platform:runtimes.registrationSettings.requireGateBDowngradeWarning")}
+        error={save.error ? <ErrorAlert error={save.error} /> : null}
         confirmLabel={t("platform:runtimes.registrationSettings.confirmDisableGateB")}
         destructive
-        typeToConfirm="gate_b"
         onConfirm={() => save.mutateAsync()}
       />
     </>

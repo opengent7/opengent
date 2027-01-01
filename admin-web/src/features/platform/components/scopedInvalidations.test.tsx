@@ -167,8 +167,7 @@ describe("scoped tenantKeys.root invalidations (180 -> targeted subset)", () => 
         <PluginTenantDefaultField plugin={SAMPLE_PLUGIN} name="CLIProxyAPI" />
       </QueryClientProvider>,
     );
-    await user.click(screen.getByRole("combobox", { name: "租户默认" }));
-    await user.click(await screen.findByRole("option", { name: "默认启用" }));
+    await user.click(screen.getByRole("switch", { name: "租户默认" }));
     await user.click(await screen.findByRole("button", { name: "默认启用" }));
     await waitFor(() => expect(invalidatedKeys(client1, keys1)).toHaveLength(10));
     expect(invalidatedKeys(client1, keys1).every((k) => k[2] === "model-gateway")).toBe(true);
@@ -248,10 +247,26 @@ describe("scoped tenantKeys.root invalidations (180 -> targeted subset)", () => 
       allow_personal_provider_login: false,
       allowed_personal_login_drivers: [],
     });
-    vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({ items: [] });
+    vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({
+      items: [
+        {
+          driver: "claudeAgent",
+          display_name: "Claude Code",
+          category: "gateway",
+          agent_key: "claude-code",
+          supported_protocols: ["anthropic"],
+          default_protocol: "anthropic",
+          preinstalled_by_default: true,
+          default_enabled: true,
+          lock_fields: [],
+          supports_personal_login: true,
+          personal_login_egress_domains: ["api.anthropic.com"],
+        },
+      ],
+    });
     vi.spyOn(api.platform, "updateProviderPolicy").mockResolvedValue({
       allow_personal_provider_login: true,
-      allowed_personal_login_drivers: [],
+      allowed_personal_login_drivers: ["claudeAgent"],
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const keys = seed180TenantQueries(client);
@@ -263,6 +278,9 @@ describe("scoped tenantKeys.root invalidations (180 -> targeted subset)", () => 
     );
     await user.click(
       await screen.findByRole("switch", { name: i18n.t("platform:providerPolicy.masterSwitch") }),
+    );
+    await user.click(
+      within(screen.getByTestId("platform-driver-option-claudeAgent")).getByRole("checkbox"),
     );
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
@@ -407,6 +425,9 @@ describe("scoped instanceKeys invalidations (71 instance queries -> exact affect
       <QueryClientProvider client={client}>
         <TenantT3PolicySection tenant="acme" />
       </QueryClientProvider>,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
     );
     const org = await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization"));
     await user.type(org, "Acme");

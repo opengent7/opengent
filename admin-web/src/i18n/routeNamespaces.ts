@@ -89,7 +89,7 @@ function projectDetailNamespaces(params: URLSearchParams): Namespace[] {
       list.push("config", "customImages");
       return list;
     default:
-      list.push("modelGateway");
+      list.push("modelGateway", "gatewaySwitches");
       return list;
   }
 }
@@ -98,7 +98,7 @@ function platformSettingsNamespaces(params: URLSearchParams): Namespace[] {
   const tab = params.get("tab") || "general";
   switch (tab) {
     case "security":
-      return ["platform", "settings", "visibilitySwitches"];
+      return ["platform", "agents", "settings", "visibilitySwitches"];
     case "gateway":
       return ["platform", "settings", "gatewaySwitches", "modelGateway"];
     case "sandbox":
@@ -201,7 +201,9 @@ function appRouteExtras(p: string, params: URLSearchParams): readonly Namespace[
     if (sub === "/config/route-groups") {
       return ["modelGateway", "gatewaySwitches", "projects", "settings"];
     }
-    if (sub.startsWith("/config/route-groups/")) return ["modelGateway", "projects"];
+    if (sub.startsWith("/config/route-groups/")) {
+      return ["modelGateway", "gatewaySwitches", "projects", "settings"];
+    }
     if (
       sub === "/config/model-gateway" ||
       sub.startsWith("/config/model-gateway/") ||

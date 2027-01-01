@@ -236,6 +236,9 @@
   },
   "sandbox": {
     "title": "Sandbox platform",
+    "behaviorAndEntryTitle": "Sandbox behavior and entry",
+    "behaviorAndEntrySaved": "Sandbox behavior and entry saved",
+    "saasMetaSummary": "Processor: {processor}, region: {region}",
     "driver": "Driver",
     "driverHelp": "Sandbox drivers enabled on this platform.",
     "driverOptions": "Driver-specific options",
@@ -582,9 +585,10 @@
     }
   },
   "targetSettings": {
-    "title": "Machine settings",
-    "saved": "Machine settings saved",
-    "effect": "Strict account checks apply immediately; other settings affect later scheduling. Vercel snapshot settings apply when each instance next starts or wakes.",
+    "title": "Sandbox behavior",
+    "saved": "Sandbox behavior saved",
+    "effect": "Strict account checks apply immediately; other settings affect later scheduling.",
+    "effectWithSnapshots": "Strict account checks apply immediately; other settings affect later scheduling. Snapshot settings apply when each instance next starts or wakes.",
     "strictAccountChecks": "Strict account checks",
     "strictAccountChecksHelp": {
       "off": "Default. Account conditions the platform cannot confirm (Daytona network tier, write:registries, Vercel plan) only show a warning, and the machine stays usable.",
@@ -602,20 +606,22 @@
     },
     "customImagesDisabled": "An administrator turned off custom images on this machine. Instances using them are not scheduled here.",
     "snapshotRetention": "Snapshots to keep",
-    "snapshotRetentionHelp": "How many recent snapshots to keep per instance (1–10, default 1). Older ones are deleted immediately. More snapshots cost more Vercel storage.",
+    "snapshotRetentionHelp": "How many recent snapshots to keep per instance (1–10, default 1). Older ones are deleted immediately. More snapshots use more platform snapshot storage.",
+    "snapshotRetentionInvalid": "Enter a whole number between 1 and 10.",
     "snapshotExpirationDays": "Snapshot expiration (days)",
     "snapshotExpirationDaysHelp": "Days after last use before a snapshot expires (0–365). Default 0, never expires.",
+    "snapshotExpirationDaysInvalid": "Enter a whole number between 0 and 365.",
     "snapshotExpiryRisk": {
       "title": "Long-hibernated instances may lose data",
       "description": "Once its snapshot expires, an instance cannot wake and can only be rebuilt from an OpenGent snapshot. Turn on scheduled snapshots as well."
     },
-    "resourceShape": "Sizes that don't match Vercel's ratios",
+    "resourceShape": "Sizes that don't match platform ratios",
     "resourceShapes": {
       "round_up": "Round up (default)",
       "reject": "Do not schedule here"
     },
     "resourceShapeHelp": {
-      "round_up": "Vercel only offers 1 or an even number of vCPUs with 2 GB each. Instances get the smallest combination that fits the size. Billing follows the actual vCPUs; quotas still count the size.",
+      "round_up": "Some sandbox platforms only offer specific vCPU and memory ratios. Instances get the smallest combination that fits the size. Billing follows actual allocated resources; quotas still count the selected size.",
       "reject": "Sizes that don't match are not scheduled here. The instance fails for lack of capacity, and the message shows the rounded-up resources. Existing instances still start."
     },
     "driverNotOffered": {

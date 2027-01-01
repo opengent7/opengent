@@ -8,8 +8,10 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
+import { getSessionEpoch } from "~/features/auth/session";
 import {
   type GatewayOperation,
   type GatewayProvider,
@@ -19,7 +21,6 @@ import {
   providerCapabilitiesQuery,
   providerOperationsQuery,
 } from "~/features/model-gateway/api";
-import { RotationOriginalKeyOption } from "~/features/model-gateway/components/ConnectionOptions";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -40,6 +41,8 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   const current = (watchId ? op.data : undefined) ?? latest;
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<unknown>(null);
+  const savedDeleteOriginal = provider.rotation_delete_original_key ?? true;
+  const [deleteOriginalKey, setDeleteOriginalKey] = useState(savedDeleteOriginal);
 
   const finished = op.data && !operationInProgress(op.data.status) ? op.data : null;
   useEffect(() => {
@@ -53,14 +56,29 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   }, [finished, qc, tenant, provider.id]);
 
   const rotate = useApiMutation({
-    mutationFn: () =>
-      api.modelGateway.rotateProviderInferenceKey({
+    mutationFn: async (nextDeleteOriginal: boolean) => {
+      const epoch = getSessionEpoch();
+      if (nextDeleteOriginal !== savedDeleteOriginal) {
+        const updated = await api.modelGateway.updateProvider({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { provider: provider.id },
+          body: { rotation_delete_original_key: nextDeleteOriginal },
+        });
+        if (getSessionEpoch() !== epoch) return null;
+        qc.setQueryData(modelGatewayKeys.provider(tenant, provider.id), updated);
+        void qc.invalidateQueries({ queryKey: modelGatewayKeys.providers(tenant) });
+      }
+      if (getSessionEpoch() !== epoch) return null;
+      return api.modelGateway.rotateProviderInferenceKey({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id },
-      }),
-    success: t("modelGateway:keyRotation.accepted", { name: provider.name }),
+      });
+    },
+    success: (o) =>
+      o ? t("modelGateway:keyRotation.accepted", { name: provider.name }) : undefined,
     toastError: false,
     onSuccess: (o) => {
+      if (!o) return;
       qc.setQueryData(modelGatewayKeys.operation(tenant, o.id), o);
       setActiveId(o.id);
       void qc.invalidateQueries({ queryKey: modelGatewayKeys.operations(tenant, provider.id) });
@@ -70,24 +88,26 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
 
   return (
     <Card data-testid="key-rotation-card">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+      <CardHeader>
         <CardTitle>{t("modelGateway:keyRotation.title")}</CardTitle>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!supported || busy}
-          aria-describedby={caps.isSuccess && !supported ? "key-rotation-unavailable" : undefined}
-          onClick={() => {
-            setConfirmError(null);
-            setConfirming(true);
-          }}
-        >
-          <KeyRoundIcon data-icon="inline-start" />
-          {t("modelGateway:keyRotation.rotate")}
-        </Button>
+        <CardAction>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!supported || busy}
+            aria-describedby={caps.isSuccess && !supported ? "key-rotation-unavailable" : undefined}
+            onClick={() => {
+              setDeleteOriginalKey(savedDeleteOriginal);
+              setConfirmError(null);
+              setConfirming(true);
+            }}
+          >
+            <KeyRoundIcon data-icon="inline-start" />
+            {t("modelGateway:keyRotation.rotate")}
+          </Button>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
-        <RotationOriginalKeyOption tenant={tenant} provider={provider} />
         {caps.isPending ? null : caps.isError ? (
           <ErrorAlert error={caps.error} />
         ) : !supported ? (
@@ -121,9 +141,9 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
           <>
             {t("modelGateway:keyRotation.confirmIntro")}
             <ol className="mt-2 list-decimal pl-5 text-left">
-              {(provider.rotation_delete_original_key === false
-                ? (["create", "verify", "store", "revoke", "keep"] as const)
-                : (["create", "verify", "store", "revoke"] as const)
+              {(deleteOriginalKey
+                ? (["create", "verify", "store", "revoke"] as const)
+                : (["create", "verify", "store", "revoke", "keep"] as const)
               ).map((step) => (
                 <li key={step}>{t(`modelGateway:keyRotation.steps.${step}`)}</li>
               ))}
@@ -143,13 +163,36 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
         onConfirm={async () => {
           setConfirmError(null);
           try {
-            await rotate.mutateAsync();
+            await rotate.mutateAsync(deleteOriginalKey);
           } catch (err) {
             setConfirmError(err);
             throw err;
           }
         }}
-      />
+      >
+        {supported ? (
+          <div className="flex flex-col gap-1 rounded-md border bg-muted/20 p-3">
+            <label
+              htmlFor="rotation-delete-original-key"
+              className="flex cursor-pointer items-center gap-2 text-xs font-medium"
+            >
+              <Checkbox
+                id="rotation-delete-original-key"
+                checked={deleteOriginalKey}
+                onCheckedChange={(c) => setDeleteOriginalKey(Boolean(c))}
+              />
+              <span>{t("modelGateway:connectionOptions.deleteOriginalKey")}</span>
+            </label>
+            <p className="pl-6 text-xs text-muted-foreground">
+              {t(
+                deleteOriginalKey
+                  ? "modelGateway:connectionOptions.deleteOriginalKeyOn"
+                  : "modelGateway:connectionOptions.deleteOriginalKeyOff",
+              )}
+            </p>
+          </div>
+        ) : null}
+      </ConfirmDialog>
     </Card>
   );
 }

@@ -235,4 +235,183 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("gates locked D-129 and content fields, converts KiB to wire bytes, previews UTC window, reorders preferred providers, and renders inline field errors", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      security_policy: {
+        model_gateway_content_routing: false,
+      },
+    } as never);
+    const createSpy = vi.spyOn(api.modelGatewayPolicies, "create").mockResolvedValue(POLICY);
+    const providers = [
+      { id: "mgw_a", name: "Provider Alpha" },
+      { id: "mgw_b", name: "Provider Beta" },
+    ];
+    renderWithQueryClient(
+      <PolicyDialog
+        open
+        tenant="acme"
+        policy={null}
+        projects={[]}
+        providers={providers as never[]}
+        routeGroups={[]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const nameInput = await screen.findByLabelText("策略名称");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getAllByText("请输入有效的策略名称（1–80 个可打印字符）。")).toHaveLength(1);
+    expect(screen.getByText("请至少选择一项拒绝或护栏/路由动作。")).toBeVisible();
+
+    await user.type(nameInput, "Order and KiB Policy");
+    expect(await screen.findByTestId("policy-sys-prompt-locked")).toBeVisible();
+    expect(screen.queryByLabelText("系统提示词正文")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /更多条件/ }));
+    expect(await screen.findByTestId("policy-content-routing-locked")).toBeVisible();
+    expect(screen.getByTestId("policy-regex-locked")).toBeVisible();
+    expect(screen.queryByLabelText(/提示词正则条件/)).toBeNull();
+
+    await user.type(screen.getByLabelText("请求体大于（KiB，可选）"), "64");
+    await user.type(screen.getByLabelText("开始小时（UTC）"), "22");
+    await user.type(screen.getByLabelText("结束小时（UTC）"), "6");
+    expect(screen.getByTestId("policy-local-window-preview")).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "添加优先连接" }));
+    await user.click(await screen.findByRole("option", { name: "Provider Alpha" }));
+    await user.click(screen.getByRole("combobox", { name: "添加优先连接" }));
+    await user.click(await screen.findByRole("option", { name: "Provider Beta" }));
+    await user.click(screen.getByRole("button", { name: "上移优先连接 Provider Beta" }));
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0]?.[0].body).toMatchObject({
+      name: "Order and KiB Policy",
+      conditions: {
+        request_bytes_gt: 65536,
+        time_window_utc: { start_hour: 22, end_hour: 6 },
+      },
+      actions: {
+        prefer_provider_ids: ["mgw_b", "mgw_a"],
+      },
+    });
+  });
+
+  it.each([
+    { label: "sub-KiB 100 bytes", initialBytes: 100, wantBytes: 100 },
+    { label: "non-multiple 1500 bytes", initialBytes: 1500, wantBytes: 1500 },
+    { label: "exact 1024 bytes", initialBytes: 1024, wantBytes: 1024 },
+    { label: "unset bytes", initialBytes: undefined, wantBytes: undefined },
+  ])(
+    "preserves untouched request_bytes_gt on unrelated policy edit ($label)",
+    async ({ initialBytes, wantBytes }) => {
+      const user = userEvent.setup();
+      vi.spyOn(api.tenants, "get").mockResolvedValue({
+        id: "tnt_acme",
+        slug: "acme",
+        name: "Acme",
+        status: "active",
+        plan_id: "pln_free",
+        quota_overrides: {},
+        quotas: {},
+        default_locale: "zh-CN",
+        default_timezone: "Asia/Shanghai",
+        branding: {},
+        security_policy: { min_sandbox_level: "standard", allow_member_capabilities: false },
+        created_at: "2026-12-01T00:00:00Z",
+      });
+      const updateSpy = vi.spyOn(api.modelGatewayPolicies, "update").mockResolvedValue({} as never);
+
+      renderWithQueryClient(
+        <PolicyDialog
+          open
+          tenant="acme"
+          policy={{
+            id: "mgp_1",
+            tenant_id: "tnt_acme",
+            name: "Original Name",
+            description: "",
+            enabled: true,
+            priority: 100,
+            mode: "enforce",
+            conditions: initialBytes !== undefined ? { request_bytes_gt: initialBytes } : {},
+            actions: { deny: true },
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-01T00:00:00Z",
+          }}
+          projects={[]}
+          providers={[]}
+          routeGroups={[]}
+          onClose={vi.fn()}
+        />,
+      );
+
+      const nameInput = await screen.findByLabelText("策略名称");
+      await user.type(nameInput, " v2");
+      await user.click(screen.getByRole("button", { name: "保存" }));
+
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+      expect(updateSpy.mock.calls[0]?.[0].body.conditions?.request_bytes_gt).toBe(wantBytes);
+    },
+  );
+
+  it("shows exact bytes hint for non-KiB initial value and keeps dirty when editing 1500 -> 2 KiB -> 1 KiB (1024)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      plan_id: "pln_free",
+      quota_overrides: {},
+      quotas: {},
+      default_locale: "zh-CN",
+      default_timezone: "Asia/Shanghai",
+      branding: {},
+      security_policy: { min_sandbox_level: "standard", allow_member_capabilities: false },
+      created_at: "2026-12-01T00:00:00Z",
+    });
+    const updateSpy = vi.spyOn(api.modelGatewayPolicies, "update").mockResolvedValue({} as never);
+
+    renderWithQueryClient(
+      <PolicyDialog
+        open
+        tenant="acme"
+        policy={{
+          id: "mgp_1",
+          tenant_id: "tnt_acme",
+          name: "Exact Bytes",
+          description: "",
+          enabled: true,
+          priority: 100,
+          mode: "enforce",
+          conditions: { request_bytes_gt: 1500 },
+          actions: { deny: true },
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+        }}
+        projects={[]}
+        providers={[]}
+        routeGroups={[]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(/1500/)).toBeVisible();
+    const kibInput = screen.getByLabelText("请求体大于（KiB，可选）");
+    await user.clear(kibInput);
+    await user.type(kibInput, "2");
+    await user.clear(kibInput);
+    await user.type(kibInput, "1");
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy.mock.calls[0]?.[0].body.conditions?.request_bytes_gt).toBe(1024);
+  });
 });

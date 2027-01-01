@@ -2,6 +2,8 @@
   "allTenants": "All tenants",
   "actionsFor": "Actions for {name}",
   "reason": "Reason",
+  "discard": "Discard",
+  "requiredBadge": "Required",
   "unlimited": "Unlimited",
   "invalidNumber": "Enter a non-negative integer, or leave empty for unlimited",
   "quotaKeys": {
@@ -232,6 +234,11 @@
         "package": "Deprecated. Switch to \"Preinstalled in the Runtime image\" or \"Install by version range at start\"."
       },
       "saved": "Agent CLI source saved. It applies when instances next start",
+      "deprecatedBanner": "Legacy package mount is deprecated and only supports Docker / SSH. Switch to Runtime image preinstalled or install by version range.",
+      "confirmTitle": "Change built-in agent CLI source?",
+      "confirmDescription": "Switch built-in agent CLI source to \"{mode}\"? This applies to all tenants on their next instance start.",
+      "confirmAction": "Switch source",
+      "imageModeCatalogNote": "Platform CLI source is set to Runtime image preinstalled. Instances use the version preinstalled in the default Runtime image unless an emergency CLI override is added; catalog version ranges apply when switched to install by version range.",
       "ineffective": {
         "object_storage_not_configured": "This setting has no effect because object storage is not configured. Instances use the CLI preinstalled in the Runtime image.",
         "generic": "This setting has no effect ({reason}). Instances use the CLI preinstalled in the Runtime image."
@@ -250,6 +257,8 @@
       "range": "Platform version range (SemVer)",
       "rangePlaceholder": ">=2.1.300 <3.0.0",
       "rangeHelp": "Supports >=, <, !=, ^, ~ and ||. Leave empty for no limit. If you raise the lower bound, older instances upgrade on their next start.",
+      "rangeInvalid": "Enter a valid SemVer range, e.g. >=2.1.300 <3.0.0.",
+      "syncNotSupportedNote": "This agent does not support automatic upstream discovery or publishing; add and publish versions manually below.",
       "autoDiscover": "Auto-discover upstream versions",
       "autoDiscoverHelp": "Checks the npm registry every 6 hours and adds new versions in the range.",
       "autoDiscoverManifestHelp": "Checks the official release manifest every 6 hours and adds new versions in the range.",
@@ -334,9 +343,12 @@
       "integrity": "Integrity",
       "integrityHelp": "The version's dist.integrity from the npm registry (sha512-…)",
       "url": "{platform} download URL",
+      "urlLabel": "Download URL",
       "checksum": "{platform} checksum (SHA-256 / SHA-512)",
+      "checksumLabel": "Checksum (SHA-256 / SHA-512)",
       "checksumPlaceholder": "64-char SHA-256 or 128-char SHA-512 lowercase hex",
       "command": "{platform} command path",
+      "commandLabel": "Command path",
       "errors": {
         "npmSpec": "Must be the agent's package plus this version, e.g. @qwen-code/qwen-code@0.5.0",
         "integrity": "Integrity must be a sha512-… dist.integrity value",
@@ -372,7 +384,6 @@
     "tabs": {
       "versions": "Versions",
       "rollouts": "Rollouts",
-      "cli-overrides": "CLI overrides",
       "policy": "Registration & verification"
     },
     "cliOverrides": {
@@ -560,6 +571,10 @@
       "requireGateBDowngradeWarning": "Takes effect when saved: publishing, making default and promotion no longer require end-to-end verification, including the check that conversation content is not stored. Turn it off only temporarily for older images.",
       "confirmDisableGateB": "Turn off requirement",
       "autoPromote": "Promotion after verification passes",
+      "autoPromoteSwitch": "Auto-publish & make default after verification passes",
+      "autoPromoteWithoutVerifyWarning": "Auto-verify on register is off, so automatic promotion only runs when you verify a version manually.",
+      "advancedVerificationTitle": "Advanced verification requirements",
+      "advancedVerificationHelp": "End-to-end verification is required by default before publishing or promoting.",
       "promoteModes": {
         "manual": "Manual confirmation (default)",
         "on_verified": "Auto-publish & make default when verified"
@@ -595,7 +610,10 @@
     "localEnvDomain": "The console is public, but the instance environment domain is still localhost, so remote clients can't open instances. Set up DNS and a TLS certificate for a separate wildcard domain, then update OPENGENT_ENV_DOMAIN on the server.",
     "sameSiteTitle": "Instance domain overlaps the console domain",
     "sameSite": "Pages inside instances can read or set some console cookies. Use a separate domain for instances.",
-    "branding": "Platform branding"
+    "branding": "Platform branding & regional defaults"
+  },
+  "securityOptions": {
+    "title": "Platform security & log options"
   },
   "desktop": {
     "title": "Desktop releases",
@@ -668,9 +686,21 @@
       "scheduled": "Maintenance window",
       "canary": "Canary"
     },
+    "strategyHelp": {
+      "on_next_start": "Instances upgrade the next time they start or wake from hibernation.",
+      "when_idle": "Instances upgrade automatically after they become idle.",
+      "scheduled": "Instances upgrade during their configured maintenance window.",
+      "canary": "Upgrades a percentage of eligible instances first and pauses automatically if failures exceed the threshold."
+    },
     "canary": "Canary percentage (%)",
+    "canaryInvalid": "Enter a whole number between {min} and 100.",
     "threshold": "Failure pause threshold (%)",
+    "thresholdInvalid": "Enter a whole number between 1 and 100.",
+    "defaultPromotionNotice": "Creating this rollout immediately sets {version} as the new platform default for all new instances.",
     "canarySummary": "Canary {percent}%, failure threshold {threshold}%",
+    "progress": "Progress",
+    "progressSummary": "{applied} / {total} applied",
+    "progressBadge": "{label} {count}",
     "status": "Status",
     "pauseReason": "Pause reason: {reason}",
     "counts": {
@@ -758,8 +788,14 @@
       }
     },
     "ownerPick": "Search and pick an owner",
+    "ownerPickSelectProject": "Select a project first",
     "tenantPick": "Search and pick a tenant",
     "ownerEmpty": "No matching members of this tenant",
+    "ownerEmptyProject": "No matching members in the selected project",
+    "clearAction": "Clear configuration",
+    "clearTitle": "Clear Runtime verification configuration?",
+    "clearDescription": "Automatic Runtime verification will be disabled until a verification tenant, project, and owner are configured again.",
+    "cleared": "Runtime verification configuration cleared",
     "noActiveProjectsTitle": "No active projects in this tenant",
     "noActiveProjectsDescription": "Verification creates a temporary instance in an active project. Create or unarchive a project in this tenant first.",
     "goTenantProjects": "Open tenant projects"
@@ -813,7 +849,13 @@
   },
   "imageBuild": {
     "deploymentTitle": "Deployment configuration",
-    "deployment": "Change the build switch (image_build.enabled), registry, sandboxed-builder requirement and vulnerability database source (image_build.trivy_db_repository) in the deployment configuration, then restart the platform. See ops-image-build.md. Set builders in the pool machine details.",
+    "deployment": "Change the build switch (image_build.enabled), registry, sandboxed-builder requirement and vulnerability database source (image_build.trivy_db_repository) in the deployment configuration, then restart the platform. Configure builders in pool machine details.",
+    "policyFloorCardTitle": "Tenant image policy floor & access",
+    "policyFloorCardHelp": "Set minimum vulnerability scan and verification floors for all tenants, plus super admin image access.",
+    "resourcesCardTitle": "Build resources & architectures",
+    "resourcesCardHelp": "Choose target architectures and core build quotas per build job.",
+    "advancedResourcesTitle": "Advanced build limits, logs & node cleanup",
+    "advancedResourcesHelp": "Timeouts, disk and layer limits, log retention, registry token auditing, and node image cleanup.",
     "limits": "Limits",
     "fields": {
       "max_concurrent_per_tenant": "Concurrent builds per tenant",
@@ -843,7 +885,7 @@
     "maxGraceHours": "Maximum fallback wait (hours)",
     "maxGraceHoursHelp": "Tenants cannot wait longer than this before falling back.",
     "accessAudit": "Access & audit",
-    "accessAuditHelp": "Set super admin access to tenant images, auditing and notifications.",
+    "accessAuditHelp": "Set super admin access to tenant images and registry token auditing.",
     "superAdminAccess": "Super admin image access in tenant views",
     "superAdminAccessOptions": {
       "full": "Same as tenant admins",
@@ -892,6 +934,10 @@
   },
   "relay": {
     "title": "Public relay",
+    "notConfiguredBadge": "Not configured",
+    "preconfigure": "Pre-configure",
+    "collapse": "Hide options",
+    "renewalAdvancedTitle": "Certificate renewal",
     "notConfigured": "This deployment has no public relay address (tunnel.relay_entry), so sandbox machines can't select the relay. These settings apply once it is configured.",
     "chooser": "Who can choose the platform entry",
     "choosers": {
@@ -939,12 +985,25 @@
     "empty": "No variable names can be allowed."
   },
   "sandboxDrivers": {
-    "title": "Sandbox platform drivers",
+    "title": "Sandbox driver management",
     "empty": "This deployment has no sandbox platforms.",
-    "effect": "Only affects machines connected afterwards."
+    "effect": "Only affects machines connected afterwards.",
+    "allowNewConnections": "Allow new connections",
+    "newConnectionsPaused": "New connections paused",
+    "quarantineAction": "Quarantine",
+    "unquarantineAction": "Remove quarantine",
+    "manualQuarantineTitle": "Quarantine unregistered driver",
+    "manualQuarantineDescription": "Block a driver key before any machine with that driver registers.",
+    "quarantineSingleTitle": "Quarantine driver {driver}?",
+    "unquarantineSingleTitle": "Remove quarantine for {driver}?",
+    "quarantineSingleDescription": "New creations and cross-machine migrations targeting {driver} will be blocked immediately. Existing running instances are not disconnected.",
+    "unquarantineSingleDescription": "Machines using {driver} can accept new creations and migrations again."
   },
   "multiCloud": {
-    "title": "Multi-cloud rollout and driver quarantine",
+    "title": "Multi-cloud rollout",
+    "allBlockersZero": "All blocker counters are 0.",
+    "showAllBlockers": "Show all 9 counters",
+    "showNonZeroBlockers": "Show non-zero only",
     "ledgerInstalledAt": "Ledger active since {when}",
     "states": {
       "disabled": "Disabled",
@@ -1036,6 +1095,7 @@
     "maintenance": {
       "title": "Emergency reconciliation tools",
       "description": "Manually reconcile stuck transition records or revoke a one-time fresh-create grant.",
+      "preferMachineHint": "Prefer per-machine Reclaimable resources or ogctl to inspect record IDs before using manual reconciliation tools.",
       "unreconciledBadge": "{count, plural, one {# unreconciled} other {# unreconciled}}"
     },
     "resolveTransition": {
@@ -1087,11 +1147,19 @@
     "driversEmpty": "No drivers supporting personal subscription login are available.",
     "egressDomains": "Official domains it needs (HTTPS 443): {domains}",
     "noEgressDomains": "No preset egress domains",
+    "selectAll": "Select all",
+    "clearAll": "Clear",
+    "noDriversSelectedError": "Select at least one driver before enabling personal subscription login.",
+    "disableTitle": "Disable personal subscription login?",
+    "disableDescription": "Saving immediately disables personal subscription login for all tenants. Existing personal sessions stop working.",
+    "confirmDisable": "Disable personal login",
     "saved": "Personal login settings saved"
   },
   "t3Policy": {
     "title": "Platform T3 managed policy",
     "description": "Set T3 defaults and permission limits for all tenants. Tighter limits apply immediately, and affected running instances need a restart.",
+    "displaySectionTitle": "Client display info",
+    "displaySectionHelp": "Shown in the T3 Code interface for all tenants unless overridden.",
     "organization": "Organization name",
     "organizationHelp": "Default organization name shown in T3 Code.",
     "supportUrl": "Support URL",
@@ -1128,6 +1196,7 @@
     "managedSettings": {
       "title": "Managed T3 settings",
       "description": "Set defaults for the T3 settings you can manage, or lock them to a value.",
+      "countBadge": "{count} configured",
       "addKey": "Add setting key",
       "selectKey": "Select setting",
       "empty": "No managed settings yet.",

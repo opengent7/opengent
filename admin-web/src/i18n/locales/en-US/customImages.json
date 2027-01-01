@@ -528,6 +528,7 @@
     "ownerHelp": "Must be a member of the project, for example yourself.",
     "instanceClass": "Instance size",
     "defaultClass": "Project default size",
+    "ownerRequired": "Choose an instance owner for the selected verification project",
     "clear": "Clear"
   },
   "imagePolicy": {
@@ -549,6 +550,9 @@
     "waiverHelp": "Tenant admins can waive a single blocked build with a reason. Scan failures cannot be waived.",
     "floorTitle": "Platform floor",
     "floorHelp": "Set by super admins; the tenant policy cannot be looser:",
+    "floorThresholdBadge": "Platform floor: {threshold}",
+    "clampedNoticeTitle": "Platform floor was raised",
+    "clampedNoticeDescription": "Some saved settings were looser than the current platform floor and have been tightened automatically. Review and save to apply.",
     "lockedByFloor": "Required by the platform floor",
     "belowFloor": "looser than the platform floor",
     "effective": "Enforced:"
@@ -563,6 +567,7 @@
   },
   "imageSwitches": {
     "title": "Build and rollout",
+    "advancedTitle": "Advanced build & rollout rules",
     "floorTitle": "Platform limits",
     "floorHelp": "Set by super admins; tenant settings cannot be looser:",
     "floorSummary": "verification at least \"{mode}\", {stay, select, yes {staying on the old version allowed} other {staying on the old version not allowed}}, wait at most {hours} h",
@@ -576,7 +581,9 @@
       "files_only": "Files only"
     },
     "secretScanScopeHelp": "Recipes with suspected secrets cannot be saved. File contents are always checked.",
+    "secretScanScopeWeakWarning": "Currently scanning files only, which may miss secrets in environment variables or build commands. Restore \"Files, environment and commands\" when possible.",
     "verificationMode": "Online verification frequency",
+    "verificationFloorBadge": "Platform floor: {mode}",
     "verificationModes": {
       "never": "Never",
       "first_build_per_revision": "First build per revision",
@@ -593,6 +600,7 @@
     "blockedActionHelp": "Applies when the custom image has no usable build on the recommended version. Staying keeps instances on the blocked Runtime until the image is ready.",
     "stayNotAllowed": "The platform does not allow staying on the old version.",
     "graceHours": "Wait before falling back (hours)",
+    "graceMaxBadge": "Platform limit: {max} h",
     "graceHoursHelp": "Waits for the build on the recommended version, up to {max} hours. A failed build falls back immediately.",
     "graceHoursRange": "Must be an integer between {min} and {max}",
     "upgradeNotReady": "When the image is not ready for a Runtime upgrade",
@@ -672,7 +680,7 @@
     "standard": "Platform standard image (not set)",
     "limitedOption": "{name} ({count, plural, one {# project only} other {# projects only}})",
     "help": "Only published, non-deprecated tenant-wide images can be chosen. Images limited to some projects apply only to those projects. Existing instances are not affected.",
-    "noCandidates": "There are no published tenant-wide images yet. Create and publish one in the Images tab.",
+    "noCandidates": "There are no published tenant-wide images yet. Create and publish a tenant-wide image first.",
     "unavailableHelp": "The image is deprecated or no longer published, so new instances use the platform standard image. Choose another image or clear it.",
     "saved": "Tenant default image saved"
   },
@@ -690,8 +698,9 @@
   },
   "quota": {
     "title": "Custom image quotas",
+    "subsectionTitle": "Custom images",
     "customImages": "Images",
-    "storage": "Image storage (GiB, added content only)",
+    "storage": "Image storage (added content only)",
     "buildMinutes": "Build minutes per month",
     "period": "Build minutes are counted from {date} (UTC). Automatic rebuilds do not count."
   }

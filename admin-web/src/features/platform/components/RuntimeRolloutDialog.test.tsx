@@ -74,4 +74,35 @@ describe("RuntimeRolloutDialog", () => {
     expect(addToast).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("shows default-promotion notice, inline strategy description, and inline field errors for invalid canary percent", async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(<RuntimeRolloutDialog versions={[RUNTIME]} onClose={vi.fn()} />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByTestId("rollout-default-promotion-notice")).toHaveTextContent(
+      "0.5.0",
+    );
+    expect(
+      within(dialog).getByText(i18n.t("platform:rollouts.strategyHelp.on_next_start")),
+    ).toBeVisible();
+
+    await user.click(
+      within(dialog).getByRole("combobox", { name: i18n.t("platform:rollouts.strategy") }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("platform:rollouts.strategies.canary") }),
+    );
+    expect(within(dialog).getByText(i18n.t("platform:rollouts.strategyHelp.canary"))).toBeVisible();
+
+    const canaryInput = within(dialog).getByLabelText(i18n.t("platform:rollouts.canary"));
+    await user.clear(canaryInput);
+    await user.type(canaryInput, "150");
+    expect(
+      within(dialog).getByText(i18n.t("platform:rollouts.canaryInvalid", { min: 1 })),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: i18n.t("platform:rollouts.create") }),
+    ).toBeDisabled();
+  });
 });

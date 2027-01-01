@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CopyIcon, PlayIcon, PlusIcon, RocketIcon } from "~/components/icons";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -32,7 +32,6 @@ import {
 import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
-import { ImageVerificationCard } from "~/features/custom-images/components/ImageVerificationCard";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
 import { SpecTab } from "~/features/custom-images/components/SpecTab";
 import { imageErrorMessage } from "~/features/custom-images/errors";
@@ -57,20 +56,26 @@ type CustomImageDetailPageProps = {
 export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
   const { t } = useTranslation("nav");
   const query = useQuery(customImageQuery(props.tenant, props.imageId));
+  const back = (
+    <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }}>
+      {t("items.customImages")}
+    </BackLink>
+  );
   return (
     <div className="flex flex-col gap-6">
-      <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }}>
-        {t("items.customImages")}
-      </BackLink>
       {query.isPending ? (
         <div className="flex flex-col gap-3" aria-busy="true">
+          {back}
           <Skeleton className="h-7 w-48" />
           <Skeleton className="h-40" />
         </div>
       ) : query.isError ? (
-        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+        <>
+          {back}
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+        </>
       ) : (
-        <ImageView {...props} image={query.data} />
+        <ImageView {...props} image={query.data} back={back} />
       )}
     </div>
   );
@@ -81,7 +86,8 @@ function ImageView({
   image,
   tab,
   onTabChange,
-}: CustomImageDetailPageProps & { image: CustomImage }) {
+  back,
+}: CustomImageDetailPageProps & { image: CustomImage; back: ReactNode }) {
   const { t } = useTranslation(["customImages", "common"]);
   const canManage = useCanManageImage(image);
   const canViewBuilds = useCanViewImageBuilds(image);
@@ -91,13 +97,16 @@ function ImageView({
   const current = tabs.includes(tab) ? tab : "spec";
   return (
     <>
-      <ImageHeader
-        tenant={tenant}
-        image={image}
-        canManage={canManage}
-        onBuild={() => setBuilding({})}
-        onReviewPending={() => onTabChange("revisions")}
-      />
+      <div className="flex flex-col gap-2">
+        {back}
+        <ImageHeader
+          tenant={tenant}
+          image={image}
+          canManage={canManage}
+          onBuild={() => setBuilding({})}
+          onReviewPending={() => onTabChange("revisions")}
+        />
+      </div>
       <ImageReadOnlyNote />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ImageTab)}>
         <TabsList variant="line">
@@ -140,18 +149,7 @@ function ImageView({
         ) : null}
         {canViewBuilds ? (
           <TabsContent value="settings" className="flex flex-col gap-6 pt-4">
-            <ImageSettingsCard
-              key={image.updated_at}
-              tenant={tenant}
-              image={image}
-              readOnly={!canManage}
-            />
-            <ImageVerificationCard
-              key={`verification:${image.updated_at}`}
-              tenant={tenant}
-              image={image}
-              readOnly={!canManage}
-            />
+            <ImageSettingsCard key={image.id} tenant={tenant} image={image} readOnly={!canManage} />
           </TabsContent>
         ) : null}
       </Tabs>

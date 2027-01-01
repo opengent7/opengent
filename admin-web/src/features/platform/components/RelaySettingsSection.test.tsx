@@ -35,7 +35,7 @@ function setup() {
   );
 }
 
-it("saves who may choose the platform entry and the renewal mode", async () => {
+it("shows always-visible inline descriptions, tucks renewal mode in advanced section, and saves settings", async () => {
   vi.spyOn(api.platform, "getRelaySettings").mockResolvedValue({
     platform_entry_chooser: "tenant_admin",
     cert_renewal: "auto",
@@ -52,13 +52,13 @@ it("saves who may choose the platform entry and the renewal mode", async () => {
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("combobox", { name: "谁可以选择平台入口" }));
   await user.click(await screen.findByRole("option", { name: "按套餐" }));
-  const chooserField = screen
-    .getByRole("combobox", { name: "谁可以选择平台入口" })
-    .closest('[data-slot="field"]') as HTMLElement;
-  await user.click(within(chooserField).getByRole("button", { name: "查看说明" }));
-  expect(await screen.findByText(/套餐允许公网中继的租户/)).toBeVisible();
+  expect(screen.getByText(/套餐允许公网中继的租户/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "中继证书续期" }));
   await user.click(screen.getByRole("combobox", { name: "中继证书续期" }));
   await user.click(await screen.findByRole("option", { name: "需要超级管理员批准" }));
+  expect(screen.getByText(/批准后一小时内取得新证书/)).toBeVisible();
+
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({
@@ -67,7 +67,7 @@ it("saves who may choose the platform entry and the renewal mode", async () => {
   );
 });
 
-it("lists renewal requests, highlights an expiring one and approves it", async () => {
+it("collapses into a compact notice banner when relay is not configured and lists renewal requests", async () => {
   vi.spyOn(api.platform, "getRelaySettings").mockResolvedValue({
     platform_entry_chooser: "tenant_admin",
     cert_renewal: "manual",
@@ -81,7 +81,13 @@ it("lists renewal requests, highlights an expiring one and approves it", async (
     .mockResolvedValue(renewal({ status: "approved" }));
   const user = userEvent.setup();
   setup();
-  expect(await screen.findByText(/没有配置公网中继地址/)).toBeVisible();
+  expect(await screen.findByTestId("relay-settings-collapsed")).toBeVisible();
+  expect(screen.getByText(/没有配置公网中继地址/)).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "谁可以选择平台入口" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "预配置选项" }));
+  expect(screen.getByRole("combobox", { name: "谁可以选择平台入口" })).toBeVisible();
+
   const row = (await screen.findByText("relay-hk")).closest("tr")!;
   expect(within(row).getByText("待批准")).toBeVisible();
   expect(within(row).getByText("即将到期")).toBeVisible();

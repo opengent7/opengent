@@ -63,6 +63,7 @@
   },
   "overview": {
     "general": "基本信息",
+    "settingsTitle": "项目设置",
     "meta": "ID {id}，创建于 {created}",
     "danger": "危险操作",
     "dangerDescription": "归档会停止项目中的实例；删除不可撤销。"
@@ -112,11 +113,16 @@
     "title": "项目默认模型覆盖",
     "inherit": "继承租户默认（{value}）",
     "inheritAuto": "继承租户默认（自动）",
+    "unavailableOption": "{value}（当前不可用）",
     "placeholder": "留空以继承租户默认（{value}）",
     "placeholderAuto": "留空以继承租户默认"
   },
+  "quota": {
+    "editHelp": "留空表示不限；填 0 表示禁止创建或使用。自定义镜像数只计本项目自用的镜像。"
+  },
   "llmBudget": {
     "title": "项目 LLM 预算控制",
+    "description": "留空表示不限。",
     "budgetUsdDaily": "每日 USD 预算上限",
     "budgetUsdMonthly": "每月 USD 预算上限",
     "budgetTokensDaily": "每日 Token 上限",
@@ -126,6 +132,10 @@
     "usageTokensDaily": "今日 Token：{used}",
     "usageLimit": "上限 {limit}",
     "saved": "项目 LLM 预算已保存",
+    "invalidDailyUsd": "请留空（不限），或输入 $0.0001–$1,000,000。",
+    "invalidMonthlyUsd": "请留空（不限），或输入 $0.0001–$10,000,000。",
+    "dailyExceedsMonthly": "每日 USD 上限不能大于每月 USD 上限。",
+    "invalidDailyTokens": "请留空（不限），或输入 0–100,000,000,000 的整数。",
     "invalidBounds": "请留空/填 0（不限）或在范围内输入：每日 USD $0.0001–$1,000,000，每月 USD $0.0001–$10,000,000，每日 Token 0–100,000,000,000。"
   }
 }

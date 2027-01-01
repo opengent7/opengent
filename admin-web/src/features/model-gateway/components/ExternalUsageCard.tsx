@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
@@ -286,23 +286,25 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
 
   return (
     <Card data-testid="external-usage-card">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+      <CardHeader>
         <CardTitle>{t("modelGateway:external.title")}</CardTitle>
         {anyRead ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              for (const kind of ["quota", "usage", "pricing", "routes"] as const) {
-                void qc.invalidateQueries({
-                  queryKey: modelGatewayKeys.external(tenant, provider.id, kind),
-                });
-              }
-            }}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            {t("modelGateway:external.refresh")}
-          </Button>
+          <CardAction>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                for (const kind of ["quota", "usage", "pricing", "routes"] as const) {
+                  void qc.invalidateQueries({
+                    queryKey: modelGatewayKeys.external(tenant, provider.id, kind),
+                  });
+                }
+              }}
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              {t("modelGateway:external.refresh")}
+            </Button>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-5 text-sm">

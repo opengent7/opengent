@@ -9,7 +9,14 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { SearchInput } from "~/components/SearchInput";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { instanceCapabilitiesQuery, instanceKeys } from "~/features/instances/api";
@@ -106,27 +113,27 @@ export function InstanceCapabilitiesCard({
   return (
     <Card>
       <CardHeader className="border-b">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle>{t("instances:capabilities.title")}</CardTitle>
-            {query.data?.managed_only ? (
-              <Badge variant="secondary">{t("instances:capabilities.managedOnly")}</Badge>
-            ) : null}
-            {instance.capability_sync_revision !== undefined &&
-            instance.capability_sync_revision > 0 ? (
-              <Badge variant="outline" className="font-mono text-xs tabular-nums">
-                {t("instances:capabilities.syncRevision", {
-                  rev: instance.capability_sync_revision,
-                })}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          <span>{t("instances:capabilities.title")}</span>
+          {query.data?.managed_only ? (
+            <Badge variant="secondary">{t("instances:capabilities.managedOnly")}</Badge>
+          ) : null}
+        </CardTitle>
         <CardDescription>
           {query.data?.managed_only
             ? t("instances:capabilities.managedOnlyDescription")
             : t("instances:capabilities.description")}
         </CardDescription>
+        {instance.capability_sync_revision !== undefined &&
+        instance.capability_sync_revision > 0 ? (
+          <CardAction>
+            <Badge variant="outline" className="font-mono text-xs tabular-nums">
+              {t("instances:capabilities.syncRevision", {
+                rev: instance.capability_sync_revision,
+              })}
+            </Badge>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {query.isPending ? (

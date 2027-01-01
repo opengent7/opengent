@@ -20,18 +20,35 @@ test.describe("visibility, log and provider test switches", () => {
       .toMatchObject({ hide_tenant_egress_rules: true, targets_require_project_membership: true });
   });
 
-  test("super admin turns on log redaction", async ({ page }) => {
+  test("super admin toggles log redaction off and back on", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });
     const state = await mockVisibilitySwitches(page);
     await page.goto("./platform/settings?tab=security");
-    const card = page.locator("[data-slot=card]").filter({ hasText: "实例日志" });
+    const card = page.getByTestId("platform-security-options-card");
+    await expect(card.getByText("实例日志", { exact: true })).toBeVisible();
     const toggle = card.getByRole("switch", { name: "替换日志中的 Key 与令牌" });
-    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeChecked();
     await toggle.click();
     await card.getByRole("button", { name: "保存" }).click();
     await expect
-      .poll(() => state.writes.find((w) => w.key === "PUT /platform/instance-log-settings")?.body)
-      .toEqual({ redact_secrets: true });
+      .poll(() =>
+        state.writes
+          .filter((w) => w.key === "PUT /platform/instance-log-settings")
+          .map((w) => w.body),
+      )
+      .toEqual([{ redact_secrets: false }]);
+    await expect(toggle).not.toBeChecked();
+
+    await toggle.click();
+    await card.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() =>
+        state.writes
+          .filter((w) => w.key === "PUT /platform/instance-log-settings")
+          .map((w) => w.body),
+      )
+      .toEqual([{ redact_secrets: false }, { redact_secrets: true }]);
+    await expect(toggle).toBeChecked();
   });
 
   test("tenant admin remembers provider test results and sees the status column", async ({

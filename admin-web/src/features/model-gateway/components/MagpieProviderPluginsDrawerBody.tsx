@@ -23,7 +23,14 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Empty,
@@ -497,14 +504,14 @@ export function MagpieProviderPluginsPanel({
       ) : null}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v === "catalog" ? "catalog" : "installed")}>
-        <TabsList>
+        <TabsList variant="line">
           <TabsTrigger value="installed">
             {t("modelGateway:magpiePlugins.tabs.installed", { count: installedItems.length })}
           </TabsTrigger>
           <TabsTrigger value="catalog">{t("modelGateway:magpiePlugins.tabs.catalog")}</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="installed" className="mt-4 flex flex-col gap-4">
+        <TabsContent value="installed" className="flex flex-col gap-4 pt-4">
           {installedItems.length === 0 ? (
             <Empty>
               <EmptyHeader>
@@ -524,50 +531,48 @@ export function MagpieProviderPluginsPanel({
               const safeWebsite = safeHttpsUrl(plugin.website);
               return (
                 <Card key={plugin.id}>
-                  <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pb-3">
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <CardTitle className="text-sm">{name}</CardTitle>
-                        <Badge
-                          variant={
-                            plugin.status === "ready"
-                              ? "secondary"
-                              : plugin.status === "error"
-                                ? "destructive"
-                                : "outline"
-                          }
-                        >
-                          {t(`modelGateway:magpiePlugins.installed.status.${plugin.status}`)}
+                  <CardHeader>
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                      <span>{name}</span>
+                      <Badge
+                        variant={
+                          plugin.status === "ready"
+                            ? "secondary"
+                            : plugin.status === "error"
+                              ? "destructive"
+                              : "outline"
+                        }
+                      >
+                        {t(`modelGateway:magpiePlugins.installed.status.${plugin.status}`)}
+                      </Badge>
+                      {plugin.resolved_version ? (
+                        <Badge variant="outline" className="font-mono text-xs">
+                          v{plugin.resolved_version}
                         </Badge>
-                        {plugin.resolved_version ? (
-                          <Badge variant="outline" className="font-mono text-xs">
-                            v{plugin.resolved_version}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                        <span>{plugin.spec}</span>
-                        {plugin.package_digest ? (
-                          <span title={plugin.package_digest}>
-                            {plugin.package_digest.slice(0, 19)}…
-                          </span>
-                        ) : null}
-                        {safeWebsite ? (
-                          <a
-                            href={safeWebsite}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={t("modelGateway:magpiePlugins.websiteLink", { name })}
-                            title={safeWebsite}
-                            className="inline-flex items-center gap-0.5 text-primary hover:underline"
-                          >
-                            <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                          </a>
-                        ) : null}
-                      </CardDescription>
-                    </div>
+                      ) : null}
+                    </CardTitle>
+                    <CardDescription className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                      <span>{plugin.spec}</span>
+                      {plugin.package_digest ? (
+                        <span title={plugin.package_digest}>
+                          {plugin.package_digest.slice(0, 19)}…
+                        </span>
+                      ) : null}
+                      {safeWebsite ? (
+                        <a
+                          href={safeWebsite}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={t("modelGateway:magpiePlugins.websiteLink", { name })}
+                          title={safeWebsite}
+                          className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                        >
+                          <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                        </a>
+                      ) : null}
+                    </CardDescription>
                     {canManage ? (
-                      <div className="flex items-center gap-2">
+                      <CardAction className="flex items-center gap-2">
                         <Switch
                           aria-label={name}
                           checked={!disabled}
@@ -590,7 +595,7 @@ export function MagpieProviderPluginsPanel({
                         >
                           <Trash2Icon className="size-4 text-destructive" />
                         </Button>
-                      </div>
+                      </CardAction>
                     ) : null}
                   </CardHeader>
                   <CardContent className="flex flex-col gap-3">
@@ -780,7 +785,7 @@ export function MagpieProviderPluginsPanel({
           )}
         </TabsContent>
 
-        <TabsContent value="catalog" className="mt-4 flex flex-col gap-4">
+        <TabsContent value="catalog" className="flex flex-col gap-4 pt-4">
           {canManage ? (
             <div className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3.5">
               <div className="flex gap-2">

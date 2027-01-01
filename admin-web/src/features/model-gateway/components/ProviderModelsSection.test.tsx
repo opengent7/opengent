@@ -222,4 +222,28 @@ describe("ProviderModelsSection progressive family batching", () => {
     await user.click(screen.getByRole("button", { name: "移除 deepseek-v4-1-flash-1017 的别名" }));
     expect(onModelSlugChange).toHaveBeenLastCalledWith("deepseek-v4-1-flash-1017", "");
   });
+
+  it("shows the auto-groups explanatory note and selected-model probe action when provided", async () => {
+    const user = userEvent.setup();
+    const onProbeSelectedModels = vi.fn();
+    render(
+      <ProviderModelsSection
+        editing={false}
+        baseApi="chat"
+        models={makeModelsController([{ id: "gpt-5", protocols: ["chat"], selected: true }], {
+          autoPublishRoutes: false,
+        })}
+        autoGroupsEnabled
+        fetchModelsPending={false}
+        onFetchModelsClick={vi.fn()}
+        onProbeSelectedModels={onProbeSelectedModels}
+      />,
+    );
+
+    expect(screen.getByTestId("auto-groups-publish-note")).toBeVisible();
+    const probeBtn = screen.getByRole("button", { name: "逐个检测已选模型" });
+    expect(probeBtn).toBeVisible();
+    await user.click(probeBtn);
+    expect(onProbeSelectedModels).toHaveBeenCalledOnce();
+  });
 });

@@ -29,7 +29,7 @@ export const exportRangeSchema = z
     return (
       Number.isFinite(start) &&
       Number.isFinite(end) &&
-      end > start &&
-      end - start <= 366 * 86_400_000
+      end >= start &&
+      end - start <= 365 * 86_400_000
     );
   });

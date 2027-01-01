@@ -3,7 +3,6 @@ import {
   CheckIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  FolderGit2Icon,
   PlusIcon,
   SearchIcon,
   TriangleAlertIcon,
@@ -17,14 +16,22 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
+import { Skeleton } from "~/components/ui/skeleton";
 import { marketplaceQuery } from "~/features/capabilities/api";
 import {
   type CustomMcpPrefill,
@@ -240,18 +247,21 @@ export function CapabilityDiscoverSection({
       {query.isError ? (
         <ErrorAlert error={query.error} />
       ) : query.isPending ? (
-        <div className="flex justify-center py-8">
-          <Spinner />
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <Skeleton className="h-40" />
+          <Skeleton className="h-40" />
+          <Skeleton className="h-40" />
         </div>
       ) : entries.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center gap-1 py-8 text-center">
-            <p className="text-sm font-medium">{t("capabilities:marketplace.emptyTitle")}</p>
-            <p className="text-xs text-muted-foreground">
-              {t("capabilities:marketplace.emptyDescription")}
-            </p>
-          </CardContent>
-        </Card>
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("capabilities:marketplace.emptyTitle")}</EmptyTitle>
+            <EmptyDescription>{t("capabilities:marketplace.emptyDescription")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         <>
           <div
@@ -264,29 +274,26 @@ export function CapabilityDiscoverSection({
             {entries.map((entry) =>
               entry.kind === "repo" ? (
                 <Card key={`repo:${entry.repo}`} className="flex flex-col justify-between">
-                  <CardHeader className="pb-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <CardTitle className="flex items-center gap-1.5 truncate text-sm">
-                          <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate">{entry.repo}</span>
-                        </CardTitle>
-                        <p className="text-xs text-muted-foreground">
-                          {t("capabilities:discover.repoSkillCount", { count: entry.items.length })}
-                        </p>
-                      </div>
-                      {entry.items.every((it) => it.installed) ? (
+                  <CardHeader>
+                    <CardTitle className="truncate text-sm">{entry.repo}</CardTitle>
+                    {entry.items.every((it) => it.installed) ? (
+                      <CardAction>
                         <Badge variant="secondary" className="shrink-0 gap-1">
                           <CheckIcon className="size-3" />
                           {t("capabilities:marketplace.installed")}
                         </Badge>
-                      ) : null}
-                    </div>
-                    <CardDescription className="line-clamp-2 text-xs">
-                      {entry.items.map((x) => x.title).join(", ")}
+                      </CardAction>
+                    ) : null}
+                    <CardDescription className="flex flex-col gap-1 text-xs">
+                      <span>
+                        {t("capabilities:discover.repoSkillCount", { count: entry.items.length })}
+                      </span>
+                      <span className="line-clamp-2">
+                        {entry.items.map((x) => x.title).join(", ")}
+                      </span>
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="pb-2">
+                  <CardContent>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="text-xs">
                         {t("capabilities:discover.repoBadge")}
@@ -298,7 +305,7 @@ export function CapabilityDiscoverSection({
                       ) : null}
                     </div>
                   </CardContent>
-                  <CardFooter className="justify-between gap-2 border-t pt-3">
+                  <CardFooter className="justify-between">
                     <RepoExternalLink
                       url={`https://github.com/${entry.repo}`}
                       label={t("capabilities:marketplace.repoLink")}
@@ -318,26 +325,22 @@ export function CapabilityDiscoverSection({
                 </Card>
               ) : (
                 <Card key={entry.item.id} className="flex flex-col justify-between">
-                  <CardHeader className="pb-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <CardTitle className="truncate text-sm">{entry.item.title}</CardTitle>
-                        <p className="truncate font-mono text-xs text-muted-foreground">
-                          {entry.item.suggested_name}
-                        </p>
-                      </div>
-                      {entry.item.installed ? (
+                  <CardHeader>
+                    <CardTitle className="truncate text-sm">{entry.item.title}</CardTitle>
+                    {entry.item.installed ? (
+                      <CardAction>
                         <Badge variant="secondary" className="shrink-0 gap-1">
                           <CheckIcon className="size-3" />
                           {t("capabilities:marketplace.installed")}
                         </Badge>
-                      ) : null}
-                    </div>
-                    <CardDescription className="line-clamp-2 text-xs">
-                      {entry.item.description}
+                      </CardAction>
+                    ) : null}
+                    <CardDescription className="flex flex-col gap-1 text-xs">
+                      <span className="truncate font-mono">{entry.item.suggested_name}</span>
+                      <span className="line-clamp-2">{entry.item.description}</span>
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="pb-2">
+                  <CardContent>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {entry.item.match ? (
                         <Badge variant="secondary" className="text-xs">
@@ -376,7 +379,7 @@ export function CapabilityDiscoverSection({
                       ) : null}
                     </div>
                   </CardContent>
-                  <CardFooter className="justify-between gap-2 border-t pt-3">
+                  <CardFooter className="justify-between">
                     <RepoExternalLink
                       url={entry.item.repository_url || entry.item.homepage_url}
                       label={t("capabilities:marketplace.repoLink")}

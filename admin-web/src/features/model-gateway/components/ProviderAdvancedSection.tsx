@@ -1,10 +1,11 @@
 import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
+import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Switch } from "~/components/ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { AUTH_HEADERS, type Protocol, type ProviderAuthHeader } from "~/features/model-gateway/api";
 import { EffortRoundingField } from "~/features/model-gateway/components/EffortRoundingField";
 import type { ProviderAdvancedController } from "~/features/model-gateway/useProviderAdvancedSettings";
@@ -31,6 +32,8 @@ type ProviderAdvancedSectionProps = {
   endpoints: ProviderEndpointsProps;
   isSubscriptionProvider?: boolean;
 };
+
+const DEFAULT_AUTH_SENTINEL = "__default__";
 
 export function ProviderAdvancedSection({
   tenant,
@@ -60,10 +63,6 @@ export function ProviderAdvancedSection({
     onModelSyncChange,
     autoDisableMissing,
     onAutoDisableMissingChange,
-    disableOnEmptyList,
-    onDisableOnEmptyListChange,
-    notifyEmail,
-    onNotifyEmailChange,
   } = advanced;
   const {
     showMoreEndpoints,
@@ -80,46 +79,49 @@ export function ProviderAdvancedSection({
     defaultPlaceholderForProtocol,
   } = endpoints;
   const { t } = useTranslation("modelGateway");
+
+  const trimmedRate = priceRateInput.trim();
+  const parsedRate = Number(trimmedRate || "1");
+  const priceRateInvalid =
+    !countFree &&
+    trimmedRate !== "" &&
+    (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100);
+
   return (
-    <>
-      <div className="border-t pt-2">
+    <div className="flex flex-col gap-3">
+      <div className="border-t pt-3">
         <button
           type="button"
           className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          aria-expanded={showAdvanced}
           onClick={onToggleAdvanced}
         >
-          <span>{t("providerEditor.advanced")}</span>
           {showAdvanced ? (
             <ChevronDownIcon className="size-3.5" />
           ) : (
             <ChevronRightIcon className="size-3.5" />
           )}
+          <span>{t("providerEditor.advanced")}</span>
         </button>
         {showAdvanced ? (
-          <div className="mt-3 flex flex-col gap-4 rounded-lg border bg-muted/15 p-3.5">
+          <div className="mt-3 flex flex-col gap-4 rounded-lg border bg-muted/15 p-4">
             {!isSubscriptionProvider ? (
-              <div className="flex flex-col gap-1.5">
-                <Label className="text-xs">{t("authHeader.label")}</Label>
-                <ToggleGroup
-                  value={[authHeader]}
-                  onValueChange={(vals) => {
-                    if (vals[0] !== undefined && vals[0] !== authHeader) {
-                      onAuthHeaderChange(vals[0] as ProviderAuthHeader);
-                    }
+              <Field>
+                <FieldLabel className="text-xs">{t("authHeader.label")}</FieldLabel>
+                <OptionSelect
+                  label={t("authHeader.label")}
+                  value={authHeader || DEFAULT_AUTH_SENTINEL}
+                  options={AUTH_HEADERS.map((ah) => ({
+                    value: ah || DEFAULT_AUTH_SENTINEL,
+                    label: t(`authHeader.${ah || "default"}` as never),
+                  }))}
+                  onChange={(v) => {
+                    const next = (v === DEFAULT_AUTH_SENTINEL ? "" : v) as ProviderAuthHeader;
+                    if (next !== authHeader) onAuthHeaderChange(next);
                   }}
-                  variant="outline"
-                  size="sm"
-                  spacing={1}
-                  className="flex-wrap"
-                >
-                  {AUTH_HEADERS.map((ah) => (
-                    <ToggleGroupItem key={ah || "default"} value={ah}>
-                      {t(`authHeader.${ah || "default"}` as never)}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                />
                 <p className="text-xs text-muted-foreground">{t("authHeader.hint")}</p>
-              </div>
+              </Field>
             ) : null}
 
             <div className="flex flex-col gap-1.5">
@@ -137,10 +139,10 @@ export function ProviderAdvancedSection({
             <EffortRoundingField value={effortRounding} onChange={onEffortRoundingChange} />
 
             <div className="flex flex-col gap-3 border-t pt-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="mgw-ed-price-rate" className="text-xs">
+              <Field data-invalid={priceRateInvalid || undefined}>
+                <FieldLabel htmlFor="mgw-ed-price-rate" className="text-xs">
                   {t("providerEditor.priceRateLabel")}
-                </Label>
+                </FieldLabel>
                 <Input
                   id="mgw-ed-price-rate"
                   type="number"
@@ -150,10 +152,14 @@ export function ProviderAdvancedSection({
                   className="h-8 w-36 tabular-nums"
                   value={priceRateInput}
                   disabled={countFree}
+                  aria-invalid={priceRateInvalid || undefined}
                   onChange={(e) => onPriceRateInputChange(e.target.value)}
                 />
                 <p className="text-xs text-muted-foreground">{t("providerEditor.priceRateHint")}</p>
-              </div>
+                {priceRateInvalid ? (
+                  <FieldError>{t("providerEditor.priceRateError")}</FieldError>
+                ) : null}
+              </Field>
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-2">
                   <Switch
@@ -218,48 +224,25 @@ export function ProviderAdvancedSection({
                   {t("modelSync.autoDisable")}
                 </Label>
               </div>
-              {autoDisableMissing ? (
-                <div className="flex flex-col gap-2 pl-6">
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      id="mgw-ed-empty"
-                      checked={disableOnEmptyList}
-                      onCheckedChange={onDisableOnEmptyListChange}
-                    />
-                    <Label htmlFor="mgw-ed-empty" className="text-xs font-normal">
-                      {t("modelSync.disableOnEmpty")}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      id="mgw-ed-mail"
-                      checked={notifyEmail}
-                      onCheckedChange={onNotifyEmailChange}
-                    />
-                    <Label htmlFor="mgw-ed-mail" className="text-xs font-normal">
-                      {t("modelSync.notifyEmail")}
-                    </Label>
-                  </div>
-                </div>
-              ) : null}
             </div>
           </div>
         ) : null}
       </div>
 
       {!isSubscriptionProvider ? (
-        <div className="border-t pt-2">
+        <div className="border-t pt-3">
           <button
             type="button"
             className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            aria-expanded={showMoreEndpoints}
             onClick={onToggleMoreEndpoints}
           >
-            <span>{t("providerEditor.moreEndpoints")}</span>
             {showMoreEndpoints ? (
               <ChevronDownIcon className="size-3.5" />
             ) : (
               <ChevronRightIcon className="size-3.5" />
             )}
+            <span>{t("providerEditor.moreEndpoints")}</span>
           </button>
           {showMoreEndpoints ? (
             <div className="mt-2.5 flex flex-col gap-2.5">
@@ -317,6 +300,6 @@ export function ProviderAdvancedSection({
           ) : null}
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

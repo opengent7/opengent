@@ -121,6 +121,61 @@ describe("CustomImagesPage policy drawer", () => {
     await waitFor(() => expect(changes.at(-1)?.tab).toBe("images"));
   });
 
+  it("saves both tenant default image and image policy with a single sticky SheetFooter Save button", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cim_1",
+          key: "java-21",
+          name: "Java 21",
+          description: "",
+          scope: "tenant",
+          status: "active",
+          published_revision: 1,
+          latest_revision: 1,
+          pending_revisions: 0,
+          auto_rebuild: true,
+          allowed_project_ids: [],
+          verification: {},
+          created_at: "2026-10-23T08:00:00Z",
+          updated_at: "2026-10-23T08:00:00Z",
+        },
+      ],
+    } as never);
+    const updateTenant = vi.spyOn(api.tenants, "update").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      default_custom_image_id: "cim_1",
+    } as never);
+    const setPolicy = vi.spyOn(api.tenants, "setImagePolicy").mockResolvedValue(POLICY);
+
+    setup({ tab: "policy" });
+
+    const defaultSelect = await screen.findByRole("combobox", { name: "默认镜像" });
+    await user.click(defaultSelect);
+    await user.click(await screen.findByRole("option", { name: "Java 21 (java-21)" }));
+    await user.click(screen.getByRole("button", { name: "中危及以上" }));
+
+    const saveButtons = screen.getAllByRole("button", { name: "保存" });
+    expect(saveButtons).toHaveLength(1);
+    await user.click(saveButtons[0]!);
+
+    await waitFor(() =>
+      expect(updateTenant).toHaveBeenCalledWith({
+        path: { tenant: "acme" },
+        body: { default_custom_image_id: "cim_1" },
+      }),
+    );
+    await waitFor(() =>
+      expect(setPolicy).toHaveBeenCalledWith({
+        path: { tenant: "acme" },
+        body: expect.objectContaining({ scan_block_severity: "MEDIUM" }),
+      }),
+    );
+  });
+
   it("hides the drawer entry for members who cannot manage policy", async () => {
     mocks.access.mockReturnValue({ ...ADMIN, tenantRole: "member" });
     setup({ tab: "policy" });

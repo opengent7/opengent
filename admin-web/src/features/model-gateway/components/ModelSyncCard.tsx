@@ -5,6 +5,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  XIcon,
 } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,14 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -139,6 +147,11 @@ type ModelSyncCardProps = {
   onAdd: (model: UpstreamModel) => void;
 };
 
+type BatchAddFailure = {
+  id: string;
+  reason: string;
+};
+
 async function runBatchAddModels(args: {
   tenant: string;
   providerId: string;
@@ -146,12 +159,15 @@ async function runBatchAddModels(args: {
   protocols: Protocol[];
   queryClient: ReturnType<typeof useQueryClient>;
   setBatchAdding: (v: boolean) => void;
+  setBatchFailures: (failures: BatchAddFailure[]) => void;
   clearSelected: () => void;
   formatTitle: (added: number, failed: number) => string;
+  formatMore: (count: number) => string;
 }): Promise<void> {
   args.setBatchAdding(true);
+  args.setBatchFailures([]);
   let added = 0;
-  let failed = 0;
+  const failures: BatchAddFailure[] = [];
   try {
     await runWithConcurrency(args.targets, BATCH_ADD_CONCURRENCY, async (m) => {
       try {
@@ -168,11 +184,16 @@ async function runBatchAddModels(args: {
           },
         });
         added++;
-      } catch {
-        failed++;
+      } catch (err) {
+        const reason =
+          err instanceof Error && !("code" in err)
+            ? err.message
+            : gatewayErrorMessage(err, "modelSave");
+        failures.push({ id: m.id, reason });
       }
     });
     args.clearSelected();
+    args.setBatchFailures(failures);
     await Promise.all([
       args.queryClient.invalidateQueries({
         queryKey: modelGatewayKeys.models(args.tenant, args.providerId),
@@ -181,9 +202,20 @@ async function runBatchAddModels(args: {
         args.queryClient.invalidateQueries(filter),
       ),
     ]);
+    const preview = failures
+      .slice(0, 3)
+      .map((f) => `${f.id}: ${f.reason}`)
+      .join("; ");
+    const description =
+      failures.length === 0
+        ? undefined
+        : failures.length > 3
+          ? `${preview}; ${args.formatMore(failures.length - 3)}`
+          : preview;
     toast.add({
-      type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
-      title: args.formatTitle(added, failed),
+      type: failures.length === 0 ? "success" : added > 0 ? "warning" : "error",
+      title: args.formatTitle(added, failures.length),
+      description,
     });
   } finally {
     args.setBatchAdding(false);
@@ -194,9 +226,13 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
-  const query = useQuery(modelSyncQuery(tenant, provider.id));
+  const query = useQuery({
+    ...modelSyncQuery(tenant, provider.id),
+    enabled: provider.fetch_models !== false,
+  });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [batchAdding, setBatchAdding] = useState(false);
+  const [batchFailures, setBatchFailures] = useState<BatchAddFailure[]>([]);
 
   const defaultProtocols = (): Protocol[] => {
     const out: Protocol[] = [];
@@ -235,11 +271,13 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
       protocols: defaultProtocols(),
       queryClient,
       setBatchAdding,
+      setBatchFailures,
       clearSelected: () => setSelectedIds(new Set()),
       formatTitle: (added, failed) =>
         failed === 0
           ? t("modelGateway:modelSync.batchAdded", { count: added })
           : t("modelGateway:modelSync.batchAddedPartial", { added, failed }),
+      formatMore: (count) => t("modelGateway:modelSync.batchFailedMore", { count }),
     });
   };
   const resultText = (result: SyncResult) => {
@@ -289,40 +327,47 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
     },
   });
 
+  if (provider.fetch_models === false) return null;
+
   const s = query.data;
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1.5">
-          <CardTitle>{t("modelGateway:modelSync.title")}</CardTitle>
-          <CardDescription>
-            {t(
-              provider.model_sync === "on"
-                ? "modelGateway:modelSync.periodicOn"
-                : "modelGateway:modelSync.periodicOff",
-            )}
-            {t("modelGateway:listSeparator")}
-            {t(
-              provider.auto_disable_missing
-                ? "modelGateway:modelSync.autoDisableOn"
-                : "modelGateway:modelSync.autoDisableOff",
-            )}
-            {provider.auto_disable_missing && provider.disable_on_empty_list
-              ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.disableOnEmptyOn")
-              : null}
-            {provider.auto_disable_missing && provider.notify_email
-              ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.notifyEmailOn")
-              : null}
-          </CardDescription>
-        </div>
-        <Button variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
-          {sync.isPending ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" />
+      <CardHeader>
+        <CardTitle>{t("modelGateway:modelSync.title")}</CardTitle>
+        <CardDescription>
+          {t(
+            provider.model_sync === "on"
+              ? "modelGateway:modelSync.periodicOn"
+              : "modelGateway:modelSync.periodicOff",
           )}
-          {t("modelGateway:modelSync.syncNow")}
-        </Button>
+          {t("modelGateway:listSeparator")}
+          {t(
+            provider.auto_disable_missing
+              ? "modelGateway:modelSync.autoDisableOn"
+              : "modelGateway:modelSync.autoDisableOff",
+          )}
+          {provider.auto_disable_missing && provider.disable_on_empty_list
+            ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.disableOnEmptyOn")
+            : null}
+          {provider.auto_disable_missing && provider.notify_email
+            ? t("modelGateway:listSeparator") + t("modelGateway:modelSync.notifyEmailOn")
+            : null}
+        </CardDescription>
+        <CardAction>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={sync.isPending}
+            onClick={() => sync.mutate()}
+          >
+            {sync.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
+            {t("modelGateway:modelSync.syncNow")}
+          </Button>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 text-sm">
         {query.isPending ? (
@@ -441,6 +486,42 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                     })()
                   : null}
               </div>
+              {batchFailures.length > 0 ? (
+                <Alert variant="destructive" data-testid="model-sync-batch-failures">
+                  <AlertTitle className="flex items-center justify-between gap-2">
+                    <span>
+                      {t("modelGateway:modelSync.batchFailedHeading", {
+                        count: batchFailures.length,
+                      })}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("common:actions.close")}
+                      onClick={() => setBatchFailures([])}
+                    >
+                      <XIcon className="size-3.5" />
+                    </Button>
+                  </AlertTitle>
+                  <AlertDescription>
+                    <ul className="flex flex-col gap-1 text-xs">
+                      {batchFailures.slice(0, 5).map((f) => (
+                        <li key={f.id}>
+                          <span className="font-mono">{f.id}</span>: {f.reason}
+                        </li>
+                      ))}
+                      {batchFailures.length > 5 ? (
+                        <li>
+                          {t("modelGateway:modelSync.batchFailedMore", {
+                            count: batchFailures.length - 5,
+                          })}
+                        </li>
+                      ) : null}
+                    </ul>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {s.truncated ? (
                 <span className="text-xs text-muted-foreground">
                   {t("modelGateway:modelSync.truncated")}

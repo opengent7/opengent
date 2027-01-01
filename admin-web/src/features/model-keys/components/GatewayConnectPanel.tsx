@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "~/components/icons";
+import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,18 +25,15 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
   };
 
   return (
-    <Card data-testid="gateway-connect-panel">
+    <Card className="gap-0 py-0" data-testid="gateway-connect-panel">
       <CardHeader className="p-0">
         <button
           type="button"
           aria-expanded={open}
-          className="flex w-full items-center justify-between gap-3 rounded-xl px-6 py-3.5 text-left transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex w-full items-center justify-between gap-3 rounded-xl px-(--card-spacing) py-3.5 text-left transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           onClick={() => setOpen((v) => !v)}
         >
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-            <CardTitle className="text-sm">{t("connect.title")}</CardTitle>
-          </span>
+          <CardTitle className="min-w-0 flex-1 text-sm">{t("connect.title")}</CardTitle>
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground">
             {open ? (
               <ChevronDownIcon className="size-4" aria-hidden="true" />
@@ -48,7 +45,7 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
       </CardHeader>
 
       {open ? (
-        <CardContent className="flex flex-col gap-4 border-t pt-4">
+        <CardContent className="flex flex-col gap-4 border-t py-(--card-spacing)">
           <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
             {(
               [
@@ -60,10 +57,7 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
                   : []),
               ] as const
             ).map(([key, label, url]) => (
-              <div
-                key={key}
-                className="flex flex-col gap-1 rounded-lg border bg-muted/20 px-3 py-2"
-              >
+              <div key={key} className="flex flex-col gap-1 rounded-lg bg-muted/30 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-muted-foreground">{label}</span>
                   <CopyButton
@@ -97,7 +91,7 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
               ] as const
             ).map(([key, label, code]) => (
               <TabsContent key={key} value={key} className="pt-2">
-                <div className="relative rounded-lg border bg-muted/30 p-3">
+                <div className="relative rounded-lg bg-muted/30 p-3">
                   <div className="absolute top-2 right-2">
                     <CopyButton
                       value={code}

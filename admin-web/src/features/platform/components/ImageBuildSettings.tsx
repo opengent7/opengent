@@ -6,23 +6,16 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import { Checkbox } from "~/components/ui/checkbox";
-import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { Switch } from "~/components/ui/switch";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { BLOCK_THRESHOLDS, type BlockThreshold } from "~/features/custom-images/scan";
 import { imageBuildSettingsQuery, platformKeys } from "~/features/platform/api";
-import { ImageBuildSwitchCards } from "~/features/platform/components/ImageBuildSwitchCards";
 import {
-  IMAGE_BUILD_LIMITS,
-  IMAGE_BUILD_PLATFORMS,
+  ImageBuildPolicyFloorCard,
+  ImageBuildResourcesCard,
+} from "~/features/platform/components/ImageBuildSwitchCards";
+import {
   type ImageBuildSettingsForm,
   imageBuildSettingsErrors,
   switchRangeErrors,
@@ -46,7 +39,7 @@ export function ImageBuildSettings() {
       {query.isPending ? (
         <Skeleton className="h-96" aria-busy="true" />
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <SettingsForm key={JSON.stringify(query.data)} settings={query.data} />
       )}
@@ -55,7 +48,7 @@ export function ImageBuildSettings() {
 }
 
 function SettingsForm({ settings }: { settings: Settings }) {
-  const { t } = useTranslation(["platform", "settings", "common", "customImages"]);
+  const { t } = useTranslation(["platform", "settings", "common"]);
   const saved = withSwitchDefaults(settings);
   const [v, setV] = useState<ImageBuildSettingsForm>(saved);
   const errors = imageBuildSettingsErrors(v);
@@ -74,134 +67,34 @@ function SettingsForm({ settings }: { settings: Settings }) {
     success: t("settings:saved"),
     toastError: false,
   });
+
+  const handleReset = () => {
+    setV(saved);
+    save.reset();
+  };
+
   return (
     <div className="flex flex-col gap-6">
-      {save.error ? <ErrorAlert error={save.error} /> : null}
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("platform:imageBuild.limits")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {IMAGE_BUILD_LIMITS.map((k) => (
-              <Field key={k} data-invalid={Boolean(errors[k])}>
-                <FieldLabel htmlFor={`ibs-${k}`}>{t(`platform:imageBuild.fields.${k}`)}</FieldLabel>
-                <Input
-                  id={`ibs-${k}`}
-                  type="number"
-                  min={1}
-                  inputMode="numeric"
-                  className="tabular-nums"
-                  aria-invalid={Boolean(errors[k])}
-                  value={Number.isFinite(v[k]) ? v[k] : ""}
-                  onChange={(e) =>
-                    setV({
-                      ...v,
-                      [k]: e.target.value.trim() === "" ? Number.NaN : Number(e.target.value),
-                    })
-                  }
-                />
-                {errors[k] ? (
-                  <FieldError>{t(`platform:imageBuild.errors.${errors[k]}`)}</FieldError>
-                ) : null}
-              </Field>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("platform:imageBuild.platforms")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            {IMAGE_BUILD_PLATFORMS.map((p) => (
-              <Field key={p} orientation="horizontal">
-                <Checkbox
-                  id={`ibs-platform-${p}`}
-                  checked={v.platforms.includes(p)}
-                  onCheckedChange={(checked) =>
-                    setV({
-                      ...v,
-                      platforms: checked
-                        ? IMAGE_BUILD_PLATFORMS.filter((x) => x === p || v.platforms.includes(x))
-                        : v.platforms.filter((x) => x !== p),
-                    })
-                  }
-                />
-                <FieldLabel htmlFor={`ibs-platform-${p}`} className="font-mono">
-                  {p}
-                </FieldLabel>
-              </Field>
-            ))}
-            {errors.platforms ? (
-              <FieldError>{t(`platform:imageBuild.errors.${errors.platforms}`)}</FieldError>
-            ) : null}
-          </FieldGroup>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("platform:imageBuild.floor")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <Field>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel>{t("platform:imageBuild.minSeverity")}</FieldLabel>
-                <HelpTip content={t("platform:imageBuild.minSeverityHelp")} />
-              </div>
-              <ToggleGroup
-                variant="outline"
-                size="sm"
-                aria-label={t("platform:imageBuild.minSeverity")}
-                value={[v.scan_min_block_severity]}
-                onValueChange={(x) =>
-                  x[0] && setV({ ...v, scan_min_block_severity: x[0] as BlockThreshold })
-                }
-              >
-                {BLOCK_THRESHOLDS.map((x) => (
-                  <ToggleGroupItem key={x} value={x}>
-                    {t(`customImages:imagePolicy.thresholds.${x}`)}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </Field>
-            <Field orientation="horizontal">
-              <Switch
-                id="ibs-block-unfixed"
-                checked={v.scan_block_unfixed}
-                onCheckedChange={(c) => setV({ ...v, scan_block_unfixed: c })}
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="ibs-block-unfixed">
-                  {t("platform:imageBuild.blockUnfixed")}
-                </FieldLabel>
-                <HelpTip content={t("platform:imageBuild.blockUnfixedHelp")} />
-              </div>
-            </Field>
-            <Field orientation="horizontal">
-              <Switch
-                id="ibs-allow-waiver"
-                checked={v.allow_scan_waiver}
-                onCheckedChange={(c) => setV({ ...v, allow_scan_waiver: c })}
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="ibs-allow-waiver">
-                  {t("platform:imageBuild.allowWaiver")}
-                </FieldLabel>
-                <HelpTip content={t("platform:imageBuild.allowWaiverHelp")} />
-              </div>
-            </Field>
-          </FieldGroup>
-        </CardContent>
-      </Card>
-      <ImageBuildSwitchCards value={v} errors={rangeErrors} onChange={setV} />
-      <div className="flex justify-end">
-        <Button disabled={!dirty || invalid || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
+      <ImageBuildPolicyFloorCard value={v} rangeErrors={rangeErrors} onChange={setV} />
+      <ImageBuildResourcesCard
+        value={v}
+        limitErrors={errors}
+        rangeErrors={rangeErrors}
+        onChange={setV}
+      />
+      <div className="sticky bottom-0 z-10 flex flex-col gap-3 rounded-xl bg-card px-5 py-3 shadow-xs ring-1 ring-border">
+        {save.error ? <ErrorAlert error={save.error} /> : null}
+        <div className="flex justify-end gap-2">
+          {dirty ? (
+            <Button type="button" variant="outline" disabled={save.isPending} onClick={handleReset}>
+              {t("platform:discard")}
+            </Button>
+          ) : null}
+          <Button disabled={!dirty || invalid || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </div>
       </div>
     </div>
   );

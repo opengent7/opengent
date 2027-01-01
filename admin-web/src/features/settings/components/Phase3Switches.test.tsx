@@ -15,11 +15,11 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
 
   const cont = screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" });
   const routing = screen.getByRole("switch", { name: "按内容自动路由（规则与决策模型）" });
+  const pii = screen.getByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" });
 
   expect(cont).not.toBeChecked();
   expect(routing).not.toBeChecked();
-  expect(screen.queryByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" })).toBeNull();
-  expect(screen.getByText("自动脱敏敏感信息（仅内存处理）")).toBeVisible();
+  expect(pii).not.toBeChecked();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
   await user.click(cont);
