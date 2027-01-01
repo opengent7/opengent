@@ -62,7 +62,9 @@ it("consolidates into 2 cards without raw doc filenames and saves limits, archit
   expect(screen.getByTestId("image-build-resources-card")).toBeVisible();
   expect(screen.queryByText(/ops-image-build\.md/)).toBeNull();
   const concurrent = screen.getByLabelText("每租户并发构建");
-  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  const saveButton = screen.getByRole("button", { name: "保存" });
+  expect(saveButton).toBeDisabled();
+  expect(saveButton.closest(".sticky")).toBeNull();
   await user.clear(concurrent);
   await user.type(concurrent, "3");
   await user.click(screen.getByRole("checkbox", { name: "linux/arm64" }));
