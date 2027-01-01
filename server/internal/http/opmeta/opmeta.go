@@ -556,7 +556,7 @@ func AuditResourceType(tag, operationID string) string {
 	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy",
 		"GetPlatformT3Policy", "UpdatePlatformT3Policy",
 		"UpdateAgentPackageSettings", "UpdateImageBuildSettings", "UpdateInstanceLogSettings",
-		"UpdateModelGatewaySettings", "UpdateRelaySettings", "UpdateRuntimeRegistrationSettings",
+		"UpdateModelGatewaySettings", "UpdateRelaySettings", "UpdateRuntimeRegistrationSettings", "UpdateRuntimeVerificationSettings",
 		"UpdateSandboxDriverSettings", "UpdateSandboxInstanceSettings", "UpdateSecretEnvSettings",
 		"GetMultiCloudRollout", "UpdateMultiCloudRollout", "ResolveMultiCloudTransition", "ClearMultiCloudFreshCreateGrant":
 		return "platform_settings"

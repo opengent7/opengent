@@ -2059,6 +2059,11 @@ func (r *PlatformResource) UpdateRuntimeRegistrationSettings(ctx context.Context
 	return doJSON[gen.RuntimeRegistrationSettings](r.c.raw.UpdateRuntimeRegistrationSettings(ctx, nil, body, reqEditors...))
 }
 
+// UpdateRuntimeVerificationSettings 调用 updateRuntimeVerificationSettings（PUT /platform/runtime-verification-settings）。
+func (r *PlatformResource) UpdateRuntimeVerificationSettings(ctx context.Context, body gen.UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
+	return doJSON[gen.SystemSettings](r.c.raw.UpdateRuntimeVerificationSettings(ctx, nil, body, reqEditors...))
+}
+
 // UpdateSandboxDriverSettings 调用 updateSandboxDriverSettings（PUT /platform/sandbox-driver-settings）。
 func (r *PlatformResource) UpdateSandboxDriverSettings(ctx context.Context, body gen.UpdateSandboxDriverSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxDriverSettings, error) {
 	return doJSON[gen.SandboxDriverSettings](r.c.raw.UpdateSandboxDriverSettings(ctx, nil, body, reqEditors...))
@@ -2854,6 +2859,11 @@ func (r *TenantsResource) TestSSO(ctx context.Context, tenant gen.TenantPath, re
 	return doJSON[gen.SSOTestResult](r.c.raw.TestTenantSSO(ctx, tenant, nil, reqEditors...))
 }
 
+// TestSSODraft 调用 testTenantSSODraft（POST /tenants/{tenant}/sso:test-draft）。
+func (r *TenantsResource) TestSSODraft(ctx context.Context, tenant gen.TenantPath, body gen.TestTenantSSODraftJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SSOTestResult, error) {
+	return doJSON[gen.SSOTestResult](r.c.raw.TestTenantSSODraft(ctx, tenant, nil, body, reqEditors...))
+}
+
 // Update 调用 updateTenant（PATCH /tenants/{tenant}）。
 func (r *TenantsResource) Update(ctx context.Context, tenant gen.TenantPath, body gen.UpdateTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	return doJSON[gen.Tenant](r.c.raw.UpdateTenant(ctx, tenant, nil, body, reqEditors...))
@@ -3336,6 +3346,7 @@ var operationTable = map[string]struct {
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
 	"testTenantOtlpExporter":                   {"POST", "/telemetry/otlp-exporters/{exporter}:test", true},
 	"testTenantSSO":                            {"POST", "/tenants/{tenant}/sso:test", true},
+	"testTenantSSODraft":                       {"POST", "/tenants/{tenant}/sso:test-draft", true},
 	"transferInstance":                         {"POST", "/instances/{instance}:transfer", true},
 	"unarchiveProject":                         {"POST", "/projects/{project}:unarchive", true},
 	"uncordonNode":                             {"POST", "/targets/{target}/nodes/{node}:uncordon", true},
@@ -3376,6 +3387,7 @@ var operationTable = map[string]struct {
 	"updateProjectMember":                      {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                      {"PUT", "/platform/relay-settings", true},
 	"updateRuntimeRegistrationSettings":        {"PUT", "/platform/runtime-registration-settings", true},
+	"updateRuntimeVerificationSettings":        {"PUT", "/platform/runtime-verification-settings", true},
 	"updateSandboxDriverSettings":              {"PUT", "/platform/sandbox-driver-settings", true},
 	"updateSandboxInstanceSettings":            {"PATCH", "/platform/sandbox-instance-settings", true},
 	"updateSecret":                             {"PATCH", "/secrets/{secret}", true},

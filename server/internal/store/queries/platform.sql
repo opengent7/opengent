@@ -74,6 +74,9 @@ LIMIT sqlc.arg('page_limit');
 -- name: SetInstanceLogSettings :one
 UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING *;
 
+-- name: SetRuntimeVerificationSettings :one
+UPDATE platform_settings SET verification = $1, updated_at = now() WHERE id = 'default' RETURNING *;
+
 -- name: GetRuntimeRegistrationSettings :one
 SELECT runtime_registration FROM platform_settings WHERE id = 'default';
 

@@ -188,6 +188,42 @@ func (s *PlatformService) UpdateSettings(ctx context.Context, in SystemSettingsU
 	return out, nil
 }
 
+func (s *PlatformService) UpdateRuntimeVerificationSettings(ctx context.Context, v *VerificationSettings) (*SystemSettings, error) {
+	var out *SystemSettings
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+		raw := []byte("{}")
+		if v != nil {
+			if err := validateVerificationSettings(ctx, q, *v); err != nil {
+				return err
+			}
+			var err error
+			raw, err = json.Marshal(v)
+			if err != nil {
+				return err
+			}
+		}
+		row, err := q.SetRuntimeVerificationSettings(ctx, raw)
+		if err != nil {
+			return err
+		}
+		params := map[string]any{"configured": v != nil}
+		if v != nil {
+			params["verification"] = v
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			ActorRole: "super_admin", Action: "updateRuntimeVerificationSettings", ResourceType: "platform_settings", ResourceID: "runtime_verification", Params: params,
+		}); err != nil {
+			return err
+		}
+		out, err = s.settingsView(row)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("update runtime verification settings: %w", err)
+	}
+	return out, nil
+}
+
 func (s *PlatformService) PublicBranding(ctx context.Context) (domain.Branding, string, error) {
 	row, err := s.store.Queries().GetPlatformSettings(ctx)
 	if err != nil {

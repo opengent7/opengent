@@ -169,6 +169,8 @@ type ClientInterfaceExtended interface {
 	TestModelGatewayPiiMasking(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestModelGatewayPiiMaskingWithBody(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestTenantOtlpExporter(ctx context.Context, exporter string, params *TestTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	TestTenantSSODraft(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	TestTenantSSODraftWithBody(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateAlertChannel(ctx context.Context, channel string, params *UpdateAlertChannelParams, body UpdateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateAlertChannelWithBody(ctx context.Context, channel string, params *UpdateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateGatewayMcpServer(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -195,6 +197,8 @@ type ClientInterfaceExtended interface {
 	UpdateProjectLlmBudgetWithBody(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateRuntimeRegistrationSettings(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, body UpdateRuntimeRegistrationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateRuntimeRegistrationSettingsWithBody(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateRuntimeVerificationSettings(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateRuntimeVerificationSettingsWithBody(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateSubagent(ctx context.Context, subagent string, params *UpdateSubagentParams, body UpdateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateSubagentWithBody(ctx context.Context, subagent string, params *UpdateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateTenantOtlpExporter(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, body UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -368,6 +372,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	TestModelGatewayPiiMaskingWithBodyWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error)
 	TestModelGatewayPiiMaskingWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error)
 	TestTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *TestTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*TestTenantOtlpExporterResp, error)
+	TestTenantSSODraftWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestTenantSSODraftResp, error)
+	TestTenantSSODraftWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody, reqEditors ...RequestEditorFn) (*TestTenantSSODraftResp, error)
 	UpdateAlertChannelWithBodyWithResponse(ctx context.Context, channel string, params *UpdateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAlertChannelResp, error)
 	UpdateAlertChannelWithResponse(ctx context.Context, channel string, params *UpdateAlertChannelParams, body UpdateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAlertChannelResp, error)
 	UpdateGatewayMcpServerWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
@@ -394,6 +400,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	UpdateProjectLlmBudgetWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error)
 	UpdateRuntimeRegistrationSettingsWithBodyWithResponse(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRuntimeRegistrationSettingsResp, error)
 	UpdateRuntimeRegistrationSettingsWithResponse(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, body UpdateRuntimeRegistrationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRuntimeRegistrationSettingsResp, error)
+	UpdateRuntimeVerificationSettingsWithBodyWithResponse(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRuntimeVerificationSettingsResp, error)
+	UpdateRuntimeVerificationSettingsWithResponse(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRuntimeVerificationSettingsResp, error)
 	UpdateSubagentWithBodyWithResponse(ctx context.Context, subagent string, params *UpdateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSubagentResp, error)
 	UpdateSubagentWithResponse(ctx context.Context, subagent string, params *UpdateSubagentParams, body UpdateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSubagentResp, error)
 	UpdateTenantOtlpExporterWithBodyWithResponse(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantOtlpExporterResp, error)
@@ -1811,6 +1819,24 @@ func (c *ClientWithResponses) TestTenantOtlpExporter(ctx context.Context, export
 	return ext.TestTenantOtlpExporter(ctx, exporter, params, reqEditors...)
 }
 
+// TestTenantSSODraft delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) TestTenantSSODraft(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.TestTenantSSODraft(ctx, tenant, params, body, reqEditors...)
+}
+
+// TestTenantSSODraftWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) TestTenantSSODraftWithBody(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.TestTenantSSODraftWithBody(ctx, tenant, params, contentType, body, reqEditors...)
+}
+
 // UpdateAlertChannel delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) UpdateAlertChannel(ctx context.Context, channel string, params *UpdateAlertChannelParams, body UpdateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -2043,6 +2069,24 @@ func (c *ClientWithResponses) UpdateRuntimeRegistrationSettingsWithBody(ctx cont
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateRuntimeRegistrationSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// UpdateRuntimeVerificationSettings delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateRuntimeVerificationSettings(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateRuntimeVerificationSettings(ctx, params, body, reqEditors...)
+}
+
+// UpdateRuntimeVerificationSettingsWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateRuntimeVerificationSettingsWithBody(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateRuntimeVerificationSettingsWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // UpdateSubagent delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

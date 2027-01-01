@@ -316,3 +316,36 @@ func FuzzRedactSecrets(f *testing.F) {
 		}
 	})
 }
+
+func TestParseInstanceLogSettings(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     []byte
+		want    bool
+		wantErr bool
+	}{
+		{"nil defaults on", nil, true, false},
+		{"empty defaults on", []byte(""), true, false},
+		{"empty json object defaults on", []byte("{}"), true, false},
+		{"explicit false preserved", []byte(`{"redact_secrets":false}`), false, false},
+		{"explicit true preserved", []byte(`{"redact_secrets":true}`), true, false},
+		{"malformed json errors", []byte(`{"redact_secrets":`), false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseInstanceLogSettings(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q", string(tc.raw))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.RedactSecrets != tc.want {
+				t.Fatalf("ParseInstanceLogSettings(%q) = %v, want %v", string(tc.raw), got.RedactSecrets, tc.want)
+			}
+		})
+	}
+}

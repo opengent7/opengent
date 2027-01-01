@@ -282,6 +282,91 @@ func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	return &SSOTestResult{OK: true, AuthorizationEndpoint: provider.Endpoint().AuthURL}, nil
 }
 
+type SSOTestDraftInput struct {
+	Protocol     string
+	Issuer       string
+	ClientID     string
+	OrgID        string
+	AgentID      string
+	ClientSecret *string
+}
+
+func (s *SSOService) TestDraft(ctx context.Context, in SSOTestDraftInput) (*SSOTestResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.SSOManage); err != nil {
+		return nil, err
+	}
+	cfg := SSOConfigInput{
+		Protocol: strings.TrimSpace(in.Protocol),
+		Issuer:   in.Issuer,
+		ClientID: strings.TrimSpace(in.ClientID),
+		OrgID:    in.OrgID,
+		AgentID:  in.AgentID,
+	}
+	if err := normalizeSSOProtocolInput(&cfg, false, s.development); err != nil {
+		return nil, err
+	}
+	if cfg.Protocol != ssoProtocolOIDC && (cfg.ClientID == "" || len(cfg.ClientID) > 256) {
+		return nil, invalidArgument("client_id", errors.New("client_id must be 1-256 characters"))
+	}
+	if in.ClientSecret != nil && len(*in.ClientSecret) > 1024 {
+		return nil, invalidArgument("client_secret", errors.New("client_secret is too long"))
+	}
+	var resolvedSecret string
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if cfg.Protocol != ssoProtocolOIDC {
+			if in.ClientSecret != nil && *in.ClientSecret != "" {
+				resolvedSecret = *in.ClientSecret
+			} else {
+				existing, err := q.GetTenantSSOProvider(ctx, sc.TenantID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return invalidArgument("client_secret", errors.New("client_secret is required"))
+				}
+				if err != nil {
+					return err
+				}
+				if existing.Protocol != cfg.Protocol || existing.ClientID != cfg.ClientID {
+					return invalidArgument("client_secret", errors.New("client_secret is required when changing protocol or client_id"))
+				}
+				rawSecret, err := s.box.Open(existing.ClientSecretEnc, "tenant_sso:"+sc.TenantID)
+				if err != nil {
+					return fmt.Errorf("decrypt client secret for %s: %w", sc.TenantID, err)
+				}
+				resolvedSecret = string(rawSecret)
+			}
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "testTenantSSODraft", ResourceType: "tenant", ResourceID: sc.TenantID,
+			Params: map[string]any{"protocol": cfg.Protocol},
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("test sso draft of %s: %w", sc.TenantID, err)
+	}
+	if cfg.Protocol != ssoProtocolOIDC {
+		prov, err := s.domesticProviderWithSecret(cfg.Protocol, cfg.ClientID, resolvedSecret, cfg.AgentID, sc.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if err := prov.CheckCredentials(ctx); err != nil {
+			s.logger.InfoContext(ctx, "sso draft credential check failed", "protocol", cfg.Protocol)
+			return &SSOTestResult{Error: "the identity provider rejected the app credentials"}, nil
+		}
+		return &SSOTestResult{OK: true, AuthorizationEndpoint: prov.AuthEndpoint()}, nil
+	}
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), cfg.Issuer)
+	if err != nil {
+		return &SSOTestResult{Error: "OIDC discovery failed"}, nil
+	}
+	return &SSOTestResult{OK: true, AuthorizationEndpoint: provider.Endpoint().AuthURL}, nil
+}
+
 type SSOError struct {
 	Reason string
 	cause  error

@@ -168,10 +168,11 @@ type ModelKeyModel struct {
 }
 
 func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID string) ([]ModelKeyModel, error) {
-	tenantID, userID, err := s.caller(ctx, false)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
+	tenantID, userID := sc.TenantID, p.UserID
 	if projectID == "" {
 		return nil, invalidArgument("project_id", errors.New("project_id is required"))
 	}
@@ -181,8 +182,13 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 		if err != nil {
 			return err
 		}
+		if err := authz.CanProject(p, role, authz.ProjectRead); err != nil {
+			return err
+		}
 		if role == "" {
-			return errs.NotFound("project")
+			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); err != nil {
+				return notFoundOr(err, "project")
+			}
 		}
 		routes, err := listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, virtualKeyGatewayProtocols)
 		if err != nil {

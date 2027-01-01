@@ -181,6 +181,7 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["POST", "/platform/relay-cert-renewals/{renewal}:reject"],
   ["PUT", "/platform/relay-settings"],
   ["PUT", "/platform/runtime-registration-settings"],
+  ["PUT", "/platform/runtime-verification-settings"],
   ["PUT", "/platform/sandbox-driver-settings"],
   ["PATCH", "/platform/sandbox-instance-settings"],
   ["PUT", "/platform/secret-env-settings"],
@@ -280,6 +281,7 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["PUT", "/tenants/{tenant}/security-policy"],
   ["PUT", "/tenants/{tenant}/sso"],
   ["POST", "/tenants/{tenant}/sso:test"],
+  ["POST", "/tenants/{tenant}/sso:test-draft"],
 ];
 
 /** 契约声明了 security: [] 的公开/无会话操作（方法与路径模板）：401 不触发会话自动刷新或 onSessionExpired。 */

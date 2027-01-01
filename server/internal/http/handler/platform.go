@@ -64,6 +64,16 @@ func (a *API) UpdateSystemSettings(ctx context.Context, req gen.UpdateSystemSett
 	return gen.UpdateSystemSettings200JSONResponse(systemSettingsDTO(st)), nil
 }
 
+func (a *API) UpdateRuntimeVerificationSettings(ctx context.Context, req gen.UpdateRuntimeVerificationSettingsRequestObject) (gen.UpdateRuntimeVerificationSettingsResponseObject, error) {
+	st, err := requireBody(req.Body, func(b *gen.UpdateRuntimeVerificationSettingsJSONRequestBody) (*service.SystemSettings, error) {
+		return a.Platform.UpdateRuntimeVerificationSettings(ctx, verificationSettingsFrom(b.Verification))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateRuntimeVerificationSettings200JSONResponse(systemSettingsDTO(st)), nil
+}
+
 func (a *API) GetPublicBranding(ctx context.Context, _ gen.GetPublicBrandingRequestObject) (gen.GetPublicBrandingResponseObject, error) {
 	b, locale, err := a.Platform.PublicBranding(ctx)
 	if err != nil {

@@ -529,7 +529,7 @@ export interface paths {
      * @description 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
      *     （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
      *     与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
-     *     模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+     *     模型列表（D-098）。`project_id` 必填，调用者须为该项目成员或具备项目管理权限（否则 `NOT_FOUND`）。不检查签发策略。
      *     错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
      */
     get: operations["listMyModelKeyModels"];
@@ -3046,6 +3046,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/tenants/{tenant}/sso:test-draft": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 测试未保存的租户单点登录草稿配置
+     * @description 租户管理员。使用草稿参数测试 OIDC 发现或飞书/钉钉/企业微信应用凭据，不持久化草稿配置且不记录明文密钥。
+     *     当国内协议未传入新 `client_secret` 时，仅在协议与 `client_id` 均与已保存配置一致时复用已保存的加密密钥；否则返回 `INVALID_ARGUMENT`。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`NOT_FOUND`。
+     */
+    post: operations["testTenantSSODraft"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/auth/native/authorizations": {
     parameters: {
       query?: never;
@@ -4695,7 +4720,7 @@ export interface paths {
      *     2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
      *     `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
      *     （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-     *     对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+     *     对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认开启）开启时，
      *     返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
      *     `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
      *     读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
@@ -8701,7 +8726,7 @@ export interface paths {
     };
     /**
      * 实例日志设置
-     * @description 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+     * @description 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认开启。
      *     错误码：`PERMISSION_DENIED`。
      */
     get: operations["getInstanceLogSettings"];
@@ -8934,6 +8959,28 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     put: operations["updateRuntimeRegistrationSettings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/runtime-verification-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * 修改或清除 Runtime 验证配置
+     * @description 超级管理员，写审计（`updateRuntimeVerificationSettings`）。只更新平台 Runtime 验证目标（不影响平台品牌、语言与时区）；
+     *     `verification` 为 null 或省略时清除已保存的验证配置。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updateRuntimeVerificationSettings"];
     post?: never;
     delete?: never;
     options?: never;
@@ -12572,6 +12619,10 @@ export interface components {
       owner_id: string;
       instance_class?: string;
     };
+    RuntimeVerificationSettingsUpdate: {
+      /** @description Runtime 验证目标配置；null 或省略时清除已保存的配置 */
+      verification?: components["schemas"]["RuntimeVerificationSettings"] | null;
+    };
     RuntimeVerificationSummary: {
       id: string;
       /** @enum {string} */
@@ -12893,6 +12944,19 @@ export interface components {
      * @enum {string}
      */
     SSOProtocol: "oidc" | "feishu" | "dingtalk" | "wecom";
+    SSOTestDraftInput: {
+      /** @description 省略时为 `oidc`。 */
+      protocol?: components["schemas"]["SSOProtocol"];
+      /** @description OIDC 必填；国内协议忽略 */
+      issuer?: string;
+      /** @description 国内协议必填；OIDC 可选 */
+      client_id?: string;
+      org_id?: string;
+      /** @description 企业微信必填 */
+      agent_id?: string;
+      /** @description 国内协议可选；省略时仅在协议与 client_id 与已保存配置一致时复用已保存的加密密钥 */
+      client_secret?: string;
+    };
     SSOConfigInput: {
       /** @description 省略时为 `oidc`。 */
       protocol?: components["schemas"]["SSOProtocol"];
@@ -28749,6 +28813,54 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  testTenantSSODraft: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "protocol": "oidc",
+         *       "issuer": "https://login.acme.com",
+         *       "client_id": "opengent"
+         *     }
+         */
+        "application/json": components["schemas"]["SSOTestDraftInput"];
+      };
+    };
+    responses: {
+      /** @description 测试结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true,
+           *       "authorization_endpoint": "https://login.acme.com/authorize"
+           *     }
+           */
+          "application/json": components["schemas"]["SSOTestResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   createNativeAuthorization: {
     parameters: {
       query?: never;
@@ -42194,7 +42306,7 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "redact_secrets": false
+           *       "redact_secrets": true
            *     }
            */
           "application/json": components["schemas"]["InstanceLogSettings"];
@@ -42880,6 +42992,62 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["RuntimeRegistrationSettings"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateRuntimeVerificationSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "verification": {
+         *         "tenant_id": "tnt_01jabcdefghjkmnpqrstvwxyz0",
+         *         "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+         *         "owner_id": "usr_01jabcdefghjkmnpqrstvwxyz0"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["RuntimeVerificationSettingsUpdate"];
+      };
+    };
+    responses: {
+      /** @description 更新后的系统设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "verification": {
+           *         "tenant_id": "tnt_01jabcdefghjkmnpqrstvwxyz0",
+           *         "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+           *         "owner_id": "usr_01jabcdefghjkmnpqrstvwxyz0"
+           *       },
+           *       "branding": {
+           *         "display_name": "OpenGent"
+           *       },
+           *       "default_locale": "zh-CN",
+           *       "default_timezone": "Asia/Shanghai",
+           *       "public_url": "https://opengent.example.com",
+           *       "env_domain": "env.opengent.example.com",
+           *       "updated_at": "2026-10-01T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["SystemSettings"];
         };
       };
       400: components["responses"]["Error"];

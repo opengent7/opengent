@@ -22222,6 +22222,12 @@ type RuntimeVerificationSettings struct {
 	TenantId      string  `json:"tenant_id"`
 }
 
+// RuntimeVerificationSettingsUpdate defines model for RuntimeVerificationSettingsUpdate.
+type RuntimeVerificationSettingsUpdate struct {
+	// Verification Runtime 验证目标配置；null 或省略时清除已保存的配置
+	Verification *RuntimeVerificationSettings `json:"verification,omitempty"`
+}
+
 // RuntimeVerificationSummary defines model for RuntimeVerificationSummary.
 type RuntimeVerificationSummary struct {
 	FinishedAt *time.Time                       `json:"finished_at,omitempty"`
@@ -22399,6 +22405,25 @@ type SSOProtocol string
 type SSORoute struct {
 	RequireSso bool   `json:"require_sso"`
 	TenantSlug string `json:"tenant_slug"`
+}
+
+// SSOTestDraftInput defines model for SSOTestDraftInput.
+type SSOTestDraftInput struct {
+	// AgentId 企业微信必填
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// ClientId 国内协议必填；OIDC 可选
+	ClientId *string `json:"client_id,omitempty"`
+
+	// ClientSecret 国内协议可选；省略时仅在协议与 client_id 与已保存配置一致时复用已保存的加密密钥
+	ClientSecret *string `json:"client_secret,omitempty"`
+
+	// Issuer OIDC 必填；国内协议忽略
+	Issuer *string `json:"issuer,omitempty"`
+	OrgId  *string `json:"org_id,omitempty"`
+
+	// Protocol 省略时为 `oidc`。
+	Protocol *SSOProtocol `json:"protocol,omitempty"`
 }
 
 // SSOTestResult defines model for SSOTestResult.
@@ -28262,6 +28287,12 @@ type UpdateRuntimeRegistrationSettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateRuntimeVerificationSettingsParams defines parameters for UpdateRuntimeVerificationSettings.
+type UpdateRuntimeVerificationSettingsParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateSandboxDriverSettingsParams defines parameters for UpdateSandboxDriverSettings.
 type UpdateSandboxDriverSettingsParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -29447,6 +29478,12 @@ type TestTenantSSOParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// TestTenantSSODraftParams defines parameters for TestTenantSSODraft.
+type TestTenantSSODraftParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetDailyUsageParams defines parameters for GetDailyUsage.
 type GetDailyUsageParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
@@ -30060,6 +30097,9 @@ type UpdateRelaySettingsJSONRequestBody = RelaySettings
 // UpdateRuntimeRegistrationSettingsJSONRequestBody defines body for UpdateRuntimeRegistrationSettings for application/json ContentType.
 type UpdateRuntimeRegistrationSettingsJSONRequestBody = UpdateRuntimeRegistrationSettingsRequest
 
+// UpdateRuntimeVerificationSettingsJSONRequestBody defines body for UpdateRuntimeVerificationSettings for application/json ContentType.
+type UpdateRuntimeVerificationSettingsJSONRequestBody = RuntimeVerificationSettingsUpdate
+
 // UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
 type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
 
@@ -30265,6 +30305,9 @@ type SetTenantSecurityPolicyJSONRequestBody = TenantSecurityPolicy
 
 // PutTenantSSOJSONRequestBody defines body for PutTenantSSO for application/json ContentType.
 type PutTenantSSOJSONRequestBody = SSOConfigInput
+
+// TestTenantSSODraftJSONRequestBody defines body for TestTenantSSODraft for application/json ContentType.
+type TestTenantSSODraftJSONRequestBody = SSOTestDraftInput
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -31309,6 +31352,9 @@ type ServerInterface interface {
 	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
 	// (PUT /platform/runtime-registration-settings)
 	UpdateRuntimeRegistrationSettings(c *gin.Context, params UpdateRuntimeRegistrationSettingsParams)
+	// UpdateRuntimeVerificationSettings 修改或清除 Runtime 验证配置
+	// (PUT /platform/runtime-verification-settings)
+	UpdateRuntimeVerificationSettings(c *gin.Context, params UpdateRuntimeVerificationSettingsParams)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(c *gin.Context)
@@ -31793,6 +31839,9 @@ type ServerInterface interface {
 	// TestTenantSSO 测试租户 OIDC
 	// (POST /tenants/{tenant}/sso/_actions/test)
 	TestTenantSSO(c *gin.Context, tenant TenantPath, params TestTenantSSOParams)
+	// TestTenantSSODraft 测试未保存的租户单点登录草稿配置
+	// (POST /tenants/{tenant}/sso/_actions/test-draft)
+	TestTenantSSODraft(c *gin.Context, tenant TenantPath, params TestTenantSSODraftParams)
 	// GetDailyUsage 每日用量
 	// (GET /usage/daily)
 	GetDailyUsage(c *gin.Context, params GetDailyUsageParams)
@@ -51707,6 +51756,46 @@ func (siw *ServerInterfaceWrapper) UpdateRuntimeRegistrationSettings(c *gin.Cont
 	siw.Handler.UpdateRuntimeRegistrationSettings(c, params)
 }
 
+// UpdateRuntimeVerificationSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRuntimeVerificationSettings(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateRuntimeVerificationSettingsParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateRuntimeVerificationSettings(c, params)
+}
+
 // GetSandboxDriverSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxDriverSettings(c *gin.Context) {
 
@@ -60439,6 +60528,55 @@ func (siw *ServerInterfaceWrapper) TestTenantSSO(c *gin.Context) {
 	siw.Handler.TestTenantSSO(c, tenant, params)
 }
 
+// TestTenantSSODraft operation middleware
+func (siw *ServerInterfaceWrapper) TestTenantSSODraft(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TestTenantSSODraftParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.TestTenantSSODraft(c, tenant, params)
+}
+
 // GetDailyUsage operation middleware
 func (siw *ServerInterfaceWrapper) GetDailyUsage(c *gin.Context) {
 
@@ -61478,6 +61616,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/tenants/:tenant/sso", wrapper.GetTenantSSO)
 	router.PUT(options.BaseURL+"/tenants/:tenant/sso", wrapper.PutTenantSSO)
 	router.POST(options.BaseURL+"/tenants/:tenant/sso/_actions/test", wrapper.TestTenantSSO)
+	router.POST(options.BaseURL+"/tenants/:tenant/sso/_actions/test-draft", wrapper.TestTenantSSODraft)
 	router.POST(options.BaseURL+"/auth/native/authorizations", wrapper.CreateNativeAuthorization)
 	router.POST(options.BaseURL+"/auth/native/token", wrapper.ExchangeNativeAuthorization)
 	router.GET(options.BaseURL+"/auth/oidc/:tenant_slug/authorize", wrapper.OidcAuthorize)
@@ -61755,6 +61894,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/platform/t3-policy", wrapper.UpdatePlatformT3Policy)
 	router.GET(options.BaseURL+"/platform/runtime-registration-settings", wrapper.GetRuntimeRegistrationSettings)
 	router.PUT(options.BaseURL+"/platform/runtime-registration-settings", wrapper.UpdateRuntimeRegistrationSettings)
+	router.PUT(options.BaseURL+"/platform/runtime-verification-settings", wrapper.UpdateRuntimeVerificationSettings)
 	router.GET(options.BaseURL+"/platform/cli-overrides", wrapper.ListRuntimeCliOverrides)
 	router.POST(options.BaseURL+"/platform/cli-overrides", wrapper.CreateRuntimeCliOverride)
 	router.DELETE(options.BaseURL+"/platform/cli-overrides/:override", wrapper.DeleteRuntimeCliOverride)
@@ -69849,6 +69989,29 @@ func (response UpdateRuntimeRegistrationSettings200JSONResponse) VisitUpdateRunt
 	return err
 }
 
+type UpdateRuntimeVerificationSettingsRequestObject struct {
+	Params UpdateRuntimeVerificationSettingsParams
+	Body   *UpdateRuntimeVerificationSettingsJSONRequestBody
+}
+
+type UpdateRuntimeVerificationSettingsResponseObject interface {
+	VisitUpdateRuntimeVerificationSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateRuntimeVerificationSettings200JSONResponse SystemSettings
+
+func (response UpdateRuntimeVerificationSettings200JSONResponse) VisitUpdateRuntimeVerificationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSandboxDriverSettingsRequestObject struct {
 }
 
@@ -73505,6 +73668,30 @@ func (response TestTenantSSO200JSONResponse) VisitTestTenantSSOResponse(w http.R
 	return err
 }
 
+type TestTenantSSODraftRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Params TestTenantSSODraftParams
+	Body   *TestTenantSSODraftJSONRequestBody
+}
+
+type TestTenantSSODraftResponseObject interface {
+	VisitTestTenantSSODraftResponse(w http.ResponseWriter) error
+}
+
+type TestTenantSSODraft200JSONResponse SSOTestResult
+
+func (response TestTenantSSODraft200JSONResponse) VisitTestTenantSSODraftResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDailyUsageRequestObject struct {
 	Params GetDailyUsageParams
 }
@@ -74798,6 +74985,9 @@ type StrictServerInterface interface {
 	// UpdateRuntimeRegistrationSettings 修改 Runtime 自动登记设置
 	// (PUT /platform/runtime-registration-settings)
 	UpdateRuntimeRegistrationSettings(ctx context.Context, request UpdateRuntimeRegistrationSettingsRequestObject) (UpdateRuntimeRegistrationSettingsResponseObject, error)
+	// UpdateRuntimeVerificationSettings 修改或清除 Runtime 验证配置
+	// (PUT /platform/runtime-verification-settings)
+	UpdateRuntimeVerificationSettings(ctx context.Context, request UpdateRuntimeVerificationSettingsRequestObject) (UpdateRuntimeVerificationSettingsResponseObject, error)
 	// GetSandboxDriverSettings 平台提供的沙箱驱动
 	// (GET /platform/sandbox-driver-settings)
 	GetSandboxDriverSettings(ctx context.Context, request GetSandboxDriverSettingsRequestObject) (GetSandboxDriverSettingsResponseObject, error)
@@ -75282,6 +75472,9 @@ type StrictServerInterface interface {
 	// TestTenantSSO 测试租户 OIDC
 	// (POST /tenants/{tenant}/sso/_actions/test)
 	TestTenantSSO(ctx context.Context, request TestTenantSSORequestObject) (TestTenantSSOResponseObject, error)
+	// TestTenantSSODraft 测试未保存的租户单点登录草稿配置
+	// (POST /tenants/{tenant}/sso/_actions/test-draft)
+	TestTenantSSODraft(ctx context.Context, request TestTenantSSODraftRequestObject) (TestTenantSSODraftResponseObject, error)
 	// GetDailyUsage 每日用量
 	// (GET /usage/daily)
 	GetDailyUsage(ctx context.Context, request GetDailyUsageRequestObject) (GetDailyUsageResponseObject, error)
@@ -85458,6 +85651,39 @@ func (sh *strictHandler) UpdateRuntimeRegistrationSettings(ctx *gin.Context, par
 	}
 }
 
+// UpdateRuntimeVerificationSettings operation middleware
+func (sh *strictHandler) UpdateRuntimeVerificationSettings(ctx *gin.Context, params UpdateRuntimeVerificationSettingsParams) {
+	var request UpdateRuntimeVerificationSettingsRequestObject
+
+	request.Params = params
+
+	var body UpdateRuntimeVerificationSettingsJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRuntimeVerificationSettings(ctx, request.(UpdateRuntimeVerificationSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRuntimeVerificationSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateRuntimeVerificationSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateRuntimeVerificationSettingsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetSandboxDriverSettings operation middleware
 func (sh *strictHandler) GetSandboxDriverSettings(ctx *gin.Context) {
 	var request GetSandboxDriverSettingsRequestObject
@@ -90219,6 +90445,40 @@ func (sh *strictHandler) TestTenantSSO(ctx *gin.Context, tenant TenantPath, para
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(TestTenantSSOResponseObject); ok {
 		if err := validResponse.VisitTestTenantSSOResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestTenantSSODraft operation middleware
+func (sh *strictHandler) TestTenantSSODraft(ctx *gin.Context, tenant TenantPath, params TestTenantSSODraftParams) {
+	var request TestTenantSSODraftRequestObject
+
+	request.Tenant = tenant
+	request.Params = params
+
+	var body TestTenantSSODraftJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.TestTenantSSODraft(ctx, request.(TestTenantSSODraftRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestTenantSSODraft")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(TestTenantSSODraftResponseObject); ok {
+		if err := validResponse.VisitTestTenantSSODraftResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

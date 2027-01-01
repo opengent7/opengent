@@ -380,6 +380,7 @@ from ._models import (
     RuntimeRolloutList,
     RuntimeVerification,
     RuntimeVerificationOverride,
+    RuntimeVerificationSettingsUpdate,
     RuntimeVersion,
     SandboxCheck,
     SandboxCredential,
@@ -420,6 +421,7 @@ from ._models import (
     SSOConfig,
     SSOConfigInput,
     SSORoute,
+    SSOTestDraftInput,
     SSOTestResult,
     StartEvalRunRequest,
     StartModelGatewayDeviceSigninRequest,
@@ -4042,6 +4044,18 @@ class PlatformResource:
             body=body,
         )
 
+    def update_runtime_verification_settings(
+        self, *, body: RuntimeVerificationSettingsUpdate, idempotency_key: Unset | str = UNSET
+    ) -> SystemSettings:
+        """updateRuntimeVerificationSettings (PUT /platform/runtime-verification-settings)."""
+        return self._c._call(
+            "PUT",
+            "/platform/runtime-verification-settings",
+            SystemSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def update_sandbox_driver_settings(
         self, *, body: SandboxDriverSettings, idempotency_key: Unset | str = UNSET
     ) -> SandboxDriverSettings:
@@ -5193,6 +5207,18 @@ class TenantsResource:
         """testTenantSSO (POST /tenants/{tenant}/sso:test)."""
         return self._c._call(
             "POST", f"/tenants/{_q(tenant)}/sso:test", SSOTestResult, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    def test_sso_draft(
+        self, tenant: str, *, body: SSOTestDraftInput, idempotency_key: Unset | str = UNSET
+    ) -> SSOTestResult:
+        """testTenantSSODraft (POST /tenants/{tenant}/sso:test-draft)."""
+        return self._c._call(
+            "POST",
+            f"/tenants/{_q(tenant)}/sso:test-draft",
+            SSOTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def update(self, tenant: str, *, body: TenantUpdate, idempotency_key: Unset | str = UNSET) -> Tenant:
@@ -8875,6 +8901,18 @@ class AsyncPlatformResource:
             body=body,
         )
 
+    async def update_runtime_verification_settings(
+        self, *, body: RuntimeVerificationSettingsUpdate, idempotency_key: Unset | str = UNSET
+    ) -> SystemSettings:
+        """updateRuntimeVerificationSettings (PUT /platform/runtime-verification-settings)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/runtime-verification-settings",
+            SystemSettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def update_sandbox_driver_settings(
         self, *, body: SandboxDriverSettings, idempotency_key: Unset | str = UNSET
     ) -> SandboxDriverSettings:
@@ -10062,6 +10100,18 @@ class AsyncTenantsResource:
             "POST", f"/tenants/{_q(tenant)}/sso:test", SSOTestResult, headers={"Idempotency-Key": idempotency_key}
         )
 
+    async def test_sso_draft(
+        self, tenant: str, *, body: SSOTestDraftInput, idempotency_key: Unset | str = UNSET
+    ) -> SSOTestResult:
+        """testTenantSSODraft (POST /tenants/{tenant}/sso:test-draft)."""
+        return await self._c._call(
+            "POST",
+            f"/tenants/{_q(tenant)}/sso:test-draft",
+            SSOTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def update(self, tenant: str, *, body: TenantUpdate, idempotency_key: Unset | str = UNSET) -> Tenant:
         """updateTenant (PATCH /tenants/{tenant})."""
         return await self._c._call(
@@ -10291,6 +10341,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getTenantSSO": ("GET", "/tenants/{tenant}/sso"),
     "putTenantSSO": ("PUT", "/tenants/{tenant}/sso"),
     "testTenantSSO": ("POST", "/tenants/{tenant}/sso:test"),
+    "testTenantSSODraft": ("POST", "/tenants/{tenant}/sso:test-draft"),
     "createNativeAuthorization": ("POST", "/auth/native/authorizations"),
     "exchangeNativeAuthorization": ("POST", "/auth/native/token"),
     "oidcAuthorize": ("GET", "/auth/oidc/{tenant_slug}/authorize"),
@@ -10571,6 +10622,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updatePlatformT3Policy": ("PUT", "/platform/t3-policy"),
     "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
     "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
+    "updateRuntimeVerificationSettings": ("PUT", "/platform/runtime-verification-settings"),
     "listRuntimeCliOverrides": ("GET", "/platform/cli-overrides"),
     "createRuntimeCliOverride": ("POST", "/platform/cli-overrides"),
     "deleteRuntimeCliOverride": ("DELETE", "/platform/cli-overrides/{override}"),

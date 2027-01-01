@@ -1731,6 +1731,7 @@ type Querier interface {
 	SetRelaySettings(ctx context.Context, relay []byte) ([]byte, error)
 	SetRolloutPendingRuntime(ctx context.Context, arg SetRolloutPendingRuntimeParams) (AgentInstance, error)
 	SetRolloutWaitingAttribution(ctx context.Context, arg SetRolloutWaitingAttributionParams) (AgentInstance, error)
+	SetRuntimeVerificationSettings(ctx context.Context, verification []byte) (PlatformSetting, error)
 	SetRuntimeVersionT3Metadata(ctx context.Context, arg SetRuntimeVersionT3MetadataParams) (RuntimeVersion, error)
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error)

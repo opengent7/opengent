@@ -9589,6 +9589,11 @@ class RuntimeVerificationSettings(_ExtraModel[Any]):
 
 
 @define
+class RuntimeVerificationSettingsUpdate(_ExtraModel[Any]):
+    verification: Unset | RuntimeVerificationSettings | None = UNSET
+
+
+@define
 class RuntimeVerificationSummary(_ExtraModel[Any]):
     id: str
     status: RuntimeVerificationSummaryStatus
@@ -9692,6 +9697,16 @@ class SSOConfigInput(_ExtraModel[Any]):
 class SSORoute(_ExtraModel[Any]):
     tenant_slug: str
     require_sso: bool
+
+
+@define
+class SSOTestDraftInput(_ExtraModel[Any]):
+    protocol: Unset | SSOProtocol = UNSET
+    issuer: Unset | str = UNSET
+    client_id: Unset | str = UNSET
+    org_id: Unset | str = UNSET
+    agent_id: Unset | str = UNSET
+    client_secret: Unset | str = UNSET
 
 
 @define
@@ -12297,6 +12312,7 @@ __all__ = [
     "RuntimeVerificationOverride",
     "RuntimeVerificationReport",
     "RuntimeVerificationSettings",
+    "RuntimeVerificationSettingsUpdate",
     "RuntimeVerificationStatus",
     "RuntimeVerificationSummary",
     "RuntimeVerificationSummaryStatus",
@@ -12314,6 +12330,7 @@ __all__ = [
     "SSOConfigInputDefaultRole",
     "SSOProtocol",
     "SSORoute",
+    "SSOTestDraftInput",
     "SSOTestResult",
     "SandboxCapabilities",
     "SandboxCapabilitiesEgress",
