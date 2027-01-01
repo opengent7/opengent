@@ -13,6 +13,20 @@ import {
   listTestsFromFiles,
   listTestsFromPackageMeta,
 } from "./ci/list-go-tests.mjs";
+import {
+  WEB_E2E_DURATIONS,
+  WEB_UNIT_DURATIONS,
+  assignShards,
+  discoverFiles,
+  escapePlaywrightFileRegex,
+  parseFileList,
+} from "./ci/web-shard.mjs";
+import {
+  extractZipSafely,
+  parseNextLink,
+  selectLatestArtifact,
+  waitForWorkflowArtifact,
+} from "./ci/wait-workflow-artifact.mjs";
 
 
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
@@ -2055,6 +2069,306 @@ exit 0
     assert.equal(tOnlyHeavy.status, 0, `pr-fast all-heavy failed: ${tOnlyHeavy.stderr}`);
     assert.ok(!tOnlyHeavy.stdout.includes("PKG github.com/opengent7/opengent/server/test"), "must not fall through to whole server/test pkg");
     assert.ok(tOnlyHeavy.stdout.includes("SVC TestSvcFast"));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("web-shard.mjs parses unit/e2e lists, balances real admin-web suites with zero drops/dups, groups substring collisions, and anchors Playwright regex", async () => {
+  const unitRaw = [
+    "note: You are running `vp test` as a Vite+ built-in command.",
+    "[node] src/compilerBailouts.test.ts",
+    "[jsdom] src/api/errors.test.ts",
+    "[jsdom] src/api/errors.test.ts",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseFileList(unitRaw, "unit"), [
+    "src/api/errors.test.ts",
+    "src/compilerBailouts.test.ts",
+  ]);
+
+  const e2eRaw = [
+    "Listing tests:",
+    "  [chromium] › a11y.spec.ts:59:7 › WCAG AA (light) › login",
+    "  [chromium] › a11y.spec.ts:59:7 › WCAG AA (light) › dashboard",
+    "  [chromium] › nested/sub.spec.ts:10:3 › nested",
+    "Total: 3 tests in 2 files",
+  ].join("\n");
+  assert.deepEqual(parseFileList(e2eRaw, "e2e"), [
+    "e2e/a11y.spec.ts",
+    "e2e/nested/sub.spec.ts",
+  ]);
+
+  // Real admin-web E2E specs: disjoint full cover across 6 shards, balanced tightly around a11y.spec.ts.
+  const adminWebRoot = join(repoRoot, "admin-web");
+  const e2eFiles = discoverFiles(adminWebRoot, "e2e");
+  assert.ok(e2eFiles.length >= 25, `expected >= 25 e2e specs, got ${e2eFiles.length}`);
+  const e2eBuckets = assignShards(e2eFiles, 6, WEB_E2E_DURATIONS, 15.0);
+  const e2eAssigned = e2eBuckets.flatMap((b) => b.files).sort();
+  assert.deepEqual(e2eAssigned, e2eFiles);
+  const e2eLoads = e2eBuckets.map((b) => b.load);
+  assert.ok(Math.max(...e2eLoads) - Math.min(...e2eLoads) < 25, `e2e shards imbalanced: ${e2eLoads}`);
+
+  // Real admin-web unit tests: disjoint full cover across 4 shards, balanced tightly.
+  const unitFiles = discoverFiles(adminWebRoot, "unit");
+  assert.ok(unitFiles.length >= 250, `expected >= 250 unit test files, got ${unitFiles.length}`);
+  const unitBuckets = assignShards(unitFiles, 4, WEB_UNIT_DURATIONS, 1.3, { groupSubstrings: true });
+  const unitAssigned = unitBuckets.flatMap((b) => b.files).sort();
+  assert.deepEqual(unitAssigned, unitFiles);
+  const unitLoads = unitBuckets.map((b) => b.load);
+  assert.ok(Math.max(...unitLoads) - Math.min(...unitLoads) < 10, `unit shards imbalanced: ${unitLoads}`);
+
+  // Substring-colliding unit paths stay in the same shard so Vitest filters cannot double-run across shards.
+  const colliding = ["src/a/foo.test.ts", "src/a/foo.test.tsx", "src/b/bar.test.ts"];
+  const colBuckets = assignShards(colliding, 2, { "src/a/foo.test.ts": 10, "src/a/foo.test.tsx": 10, "src/b/bar.test.ts": 1 }, 1, {
+    groupSubstrings: true,
+  });
+  const shardOfTs = colBuckets.findIndex((b) => b.files.includes("src/a/foo.test.ts"));
+  const shardOfTsx = colBuckets.findIndex((b) => b.files.includes("src/a/foo.test.tsx"));
+  assert.equal(shardOfTs, shardOfTsx);
+
+  // Anchored Playwright regex prevents prefix/suffix collisions.
+  const rx = new RegExp(escapePlaywrightFileRegex("e2e/model-gateway.spec.ts"));
+  assert.ok(rx.test("/repo/admin-web/e2e/model-gateway.spec.ts"));
+  assert.ok(rx.test("e2e/model-gateway.spec.ts"));
+  assert.ok(!rx.test("/repo/admin-web/e2e/model-gateway-switches.spec.ts"));
+  assert.ok(!rx.test("/repo/admin-web/e2e/nested/model-gateway.spec.ts"));
+
+  // Empty stdin fails closed (exit 1).
+  const webShardScript = join(repoRoot, "scripts/ci/web-shard.mjs");
+  const work = mkdtempSync(join(tmpdir(), "og-web-shard-"));
+  try {
+    const emptyFile = join(work, "empty.txt");
+    writeFileSync(emptyFile, "note: only banner\n");
+    const rEmpty = await spawnAsync(process.execPath, [
+      webShardScript,
+      "--mode",
+      "unit",
+      "--files-from",
+      emptyFile,
+      "--shard",
+      "1",
+      "--total",
+      "4",
+    ]);
+    assert.notEqual(rEmpty.status, 0, "empty unit discovery must fail closed");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("wait-workflow-artifact.mjs handles polling, pagination, 302 auth stripping, fail-fast, re-runs, and zip safety", async () => {
+  assert.equal(parseNextLink(null), null);
+  assert.equal(
+    parseNextLink('<https://api.github.com/items?page=2>; rel="next", <https://api.github.com/items?page=5>; rel="last"'),
+    "https://api.github.com/items?page=2",
+  );
+  assert.equal(parseNextLink('<https://api.github.com/items?page=1>; rel="prev"'), null);
+
+  const makeRes = (status, body, headers = {}) => {
+    const h = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: (k) => h.get(k.toLowerCase()) ?? null },
+      json: async () => body,
+      text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+      arrayBuffer: async () => (Buffer.isBuffer(body) ? body : Buffer.from(String(body))),
+    };
+  };
+
+  // 1) Normal run: paginated jobs + queued->completed + artifact lag + 302 redirect strips Authorization.
+  const work = mkdtempSync(join(tmpdir(), "og-wait-art-"));
+  try {
+    let poll = 0;
+    let artPoll = 0;
+    const seenAuth = [];
+    const destDir = join(work, "dist-ok");
+    const fetchMock = async (url, init = {}) => {
+      seenAuth.push({ url, auth: init.headers?.Authorization ?? null });
+      if (url.includes("/attempts/1/jobs?per_page=100") && !url.includes("page=2")) {
+        poll++;
+        return makeRes(
+          200,
+          { jobs: [{ id: 1, name: "other-job", status: "completed", conclusion: "success" }] },
+          { link: '<https://api.github.com/repos/o/r/actions/runs/99/attempts/1/jobs?per_page=100&page=2>; rel="next"' },
+        );
+      }
+      if (url.includes("page=2")) {
+        return makeRes(200, {
+          jobs: [
+            poll === 1
+              ? { id: 2, name: "web-build", status: "in_progress", conclusion: null, run_attempt: 1 }
+              : { id: 2, name: "web-build", status: "completed", conclusion: "success", run_attempt: 1 },
+          ],
+        });
+      }
+      if (url.includes("/artifacts?")) {
+        artPoll++;
+        return makeRes(200, {
+          artifacts:
+            artPoll === 1
+              ? []
+              : [
+                  {
+                    id: 500,
+                    name: "admin-web-dist",
+                    expired: false,
+                    created_at: "2026-12-31T10:00:00Z",
+                    archive_download_url: "https://api.github.com/repos/o/r/actions/artifacts/500/zip",
+                  },
+                ],
+        });
+      }
+      if (url === "https://api.github.com/repos/o/r/actions/artifacts/500/zip") {
+        return makeRes(302, "", { location: "https://blob.storage.example/signed-zip?sig=abc" });
+      }
+      if (url === "https://blob.storage.example/signed-zip?sig=abc") {
+        return makeRes(200, Buffer.from("PK-fake-zip-bytes"));
+      }
+      throw new Error(`unexpected url: ${url}`);
+    };
+
+    let now = 1_000_000;
+    const res = await waitForWorkflowArtifact({
+      repo: "o/r",
+      runId: "99",
+      runAttempt: 1,
+      jobName: "web-build",
+      artifactName: "admin-web-dist",
+      destDir,
+      requireFile: "index.html",
+      token: "ghs_secret_token",
+      pollMs: 10,
+      timeoutMs: 5_000,
+      fetchImpl: fetchMock,
+      sleepImpl: async (ms) => {
+        now += ms;
+      },
+      nowImpl: () => now,
+      extractImpl: (_zip, dest) => {
+        mkdirSync(dest, { recursive: true });
+        writeFileSync(join(dest, "index.html"), "<!doctype html>ok");
+      },
+      logImpl: () => {},
+    });
+    assert.equal(res.artifactId, 500);
+    assert.equal(res.carriedOver, false);
+    const storageReq = seenAuth.find((r) => r.url.startsWith("https://blob.storage.example/"));
+    assert.ok(storageReq, "expected fetch to redirected storage URL");
+    assert.equal(storageReq.auth, null, "Authorization header must NEVER be forwarded to redirect storage target");
+
+    // 2) Fail-fast on failure/cancelled/skipped upstream conclusions.
+    for (const conclusion of ["failure", "cancelled", "timed_out", "skipped"]) {
+      await assert.rejects(
+        () =>
+          waitForWorkflowArtifact({
+            repo: "o/r",
+            runId: "99",
+            runAttempt: 1,
+            jobName: "web-build",
+            artifactName: "admin-web-dist",
+            destDir: join(work, `dist-${conclusion}`),
+            token: "tok",
+            pollMs: 10,
+            timeoutMs: 5_000,
+            fetchImpl: async () =>
+              makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "completed", conclusion }] }),
+            sleepImpl: async () => {},
+            logImpl: () => {},
+          }),
+        new RegExp(`conclusion "${conclusion}"`),
+      );
+    }
+
+    // 3) Re-run failed jobs (attempt 2): web-build omitted from attempt 2, carried over from attempt 1 via filter=latest.
+    const carriedRes = await waitForWorkflowArtifact({
+      repo: "o/r",
+      runId: "99",
+      runAttempt: 2,
+      jobName: "web-build",
+      artifactName: "admin-web-dist",
+      destDir: join(work, "dist-carried"),
+      requireFile: "index.html",
+      token: "tok",
+      pollMs: 10,
+      timeoutMs: 5_000,
+      fetchImpl: async (url) => {
+        if (url.includes("/attempts/2/jobs")) return makeRes(200, { jobs: [{ id: 9, name: "web-e2e (1)", status: "in_progress" }] });
+        if (url.includes("/jobs?filter=latest")) {
+          return makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "completed", conclusion: "success", run_attempt: 1 }] });
+        }
+        if (url.includes("/artifacts?")) {
+          return makeRes(200, {
+            artifacts: [{ id: 400, name: "admin-web-dist", expired: false, created_at: "2026-12-31T09:00:00Z", archive_download_url: "https://api.github.com/zip/400" }],
+          });
+        }
+        return makeRes(200, Buffer.from("zip-bytes"));
+      },
+      sleepImpl: async () => {},
+      extractImpl: (_zip, dest) => {
+        mkdirSync(dest, { recursive: true });
+        writeFileSync(join(dest, "index.html"), "ok");
+      },
+      logImpl: () => {},
+    });
+    assert.equal(carriedRes.artifactId, 400);
+    assert.equal(carriedRes.carriedOver, true);
+
+    // 4) Re-run all jobs (attempt 2): stale attempt-1 artifact is rejected until fresh attempt-2 artifact appears.
+    assert.equal(
+      selectLatestArtifact(
+        [
+          { id: 400, name: "admin-web-dist", expired: false, created_at: "2026-12-31T09:00:00Z" },
+          { id: 401, name: "admin-web-dist", expired: true, created_at: "2026-12-31T10:05:00Z" },
+        ],
+        "admin-web-dist",
+        { minTimestampMs: Date.parse("2026-12-31T10:00:00Z") },
+      ),
+      null,
+    );
+    assert.equal(
+      selectLatestArtifact(
+        [
+          { id: 400, name: "admin-web-dist", expired: false, created_at: "2026-12-31T09:00:00Z" },
+          { id: 402, name: "admin-web-dist", expired: false, created_at: "2026-12-31T10:05:00Z" },
+        ],
+        "admin-web-dist",
+        { minTimestampMs: Date.parse("2026-12-31T10:00:00Z") },
+      )?.id,
+      402,
+    );
+
+    // 5) Real zip extraction rejects zip-slip entries, symlinks, special files, and extracts clean archives.
+    const zipOk = join(work, "ok.zip");
+    const zipEvil = join(work, "evil.zip");
+    const zipSymlink = join(work, "symlink.zip");
+    const zipAbs = join(work, "abs.zip");
+    const pyScript = `
+import stat, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("index.html", "hello")
+    z.writestr("assets/app.js", "console.log(1);")
+with zipfile.ZipFile(sys.argv[2], "w") as z:
+    z.writestr("../escape.txt", "boom")
+with zipfile.ZipFile(sys.argv[3], "w") as z:
+    zi = zipfile.ZipInfo("link-out")
+    zi.create_system = 3
+    zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+    z.writestr(zi, "/etc/passwd")
+    z.writestr("link-out/pwn", "boom")
+with zipfile.ZipFile(sys.argv[4], "w") as z:
+    z.writestr("/tmp/abs.txt", "boom")
+`;
+    const pyRes = await spawnAsync("python3", ["-c", pyScript, zipOk, zipEvil, zipSymlink, zipAbs]);
+    assert.equal(pyRes.status, 0, pyRes.stderr);
+    const outOk = join(work, "unzipped-ok");
+    extractZipSafely(zipOk, outOk);
+    assert.equal(readFileSync(join(outOk, "index.html"), "utf8"), "hello");
+    assert.equal(readFileSync(join(outOk, "assets/app.js"), "utf8"), "console.log(1);");
+    assert.throws(() => extractZipSafely(zipEvil, join(work, "unzipped-evil")), /unsafe zip entry/);
+    assert.throws(() => extractZipSafely(zipSymlink, join(work, "unzipped-symlink")), /symlink zip entry/);
+    assert.throws(() => extractZipSafely(zipAbs, join(work, "unzipped-abs")), /unsafe zip entry/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
