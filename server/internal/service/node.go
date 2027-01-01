@@ -114,6 +114,9 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	if err != nil {
 		return time.Time{}, err
 	}
+	if s.queue != nil {
+		_ = s.queue.EnqueueImageBuildSweepNow(ctx)
+	}
 	return connectedAt, nil
 }
 
@@ -209,8 +212,12 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 	case *tunnelv1.AgentMessage_VolumeUsage:
 		return s.volumeUsage(ctx, nodeID, m.VolumeUsage)
 	case *tunnelv1.AgentMessage_ImageBuildStatus:
-		if err := recordImageBuildStatus(ctx, s.store, s.audit, s.clock.Now(), nodeID, m.ImageBuildStatus); err != nil {
+		finished, err := recordImageBuildStatus(ctx, s.store, s.audit, s.clock.Now(), nodeID, m.ImageBuildStatus)
+		if err != nil {
 			return fmt.Errorf("record image build status of %s: %w", m.ImageBuildStatus.GetBuildId(), err)
+		}
+		if finished && s.queue != nil {
+			_ = s.queue.EnqueueImageBuildSweepNow(ctx)
 		}
 		return nil
 	case *tunnelv1.AgentMessage_ImageBuildLog:

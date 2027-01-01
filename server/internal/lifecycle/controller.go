@@ -321,6 +321,10 @@ type ImageBuildSweeper interface {
 	SweepImageBuilds(ctx context.Context, now time.Time) error
 }
 
+type ImageBuildTrySweeper interface {
+	TrySweepImageBuilds(ctx context.Context, now time.Time, onLocked func(context.Context) error) (bool, error)
+}
+
 type AgentArtifactSweeper interface {
 	SweepAgentArtifacts(ctx context.Context) error
 }

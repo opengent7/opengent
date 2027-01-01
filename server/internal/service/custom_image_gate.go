@@ -512,6 +512,9 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 	if err != nil {
 		return CustomImageView{}, fmt.Errorf("publish custom image %s: %w", id, err)
 	}
+	if s.enqueueBuild != nil {
+		_ = s.enqueueBuild(ctx)
+	}
 	return out, nil
 }
 
