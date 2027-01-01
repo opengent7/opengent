@@ -192,17 +192,18 @@ jobs:
                   pub_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "publish" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
                   rt_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "runtime" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
                   any_earlier_tag_mutated=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "publish" and (.run_attempt // $a) < $a) | .steps[]? | select(.name == "Tag latest (changed components only)") | select((.conclusion // "") != "skipped")] | length' <<< "$all_jobs_json")
-                  any_pub_failed=$(jq -r '[.jobs[] | select(.name == "publish") | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
+                  any_pub_failed=$(jq -r '[.jobs[] | select(.name == "publish" or .name == "publish-prepare" or (.name | startswith("publish-build"))) | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
+                  any_pub_build_failed=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select((.name == "publish-prepare" or (.name | startswith("publish-build"))) and (.run_attempt // $a) == $a) | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
                   any_rt_build_failed=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select((.name | startswith("runtime-build")) and (.run_attempt // $a) == $a) | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
 
                   if [ "$pub_done" != "true" ]; then
-                    if [ "$pub_conc" = "success" ]; then
+                    if [ "$pub_conc" = "success" ] && [ "${any_pub_build_failed:-0}" -eq 0 ]; then
                       last_pub_ok="$cand"
                       pub_done="true"
                     elif [ "$pub_conc" = "skipped" ] && [ "$plan_conc" = "success" ] && [ "${any_earlier_tag_mutated:-0}" -eq 0 ] && [ "${any_pub_failed:-0}" -eq 0 ]; then
                       last_pub_ok="$cand"
                       pub_done="true"
-                    elif [ "$pub_conc" = "failure" ] || [ "$pub_conc" = "cancelled" ] || [ "$pub_conc" = "timed_out" ] || [ "${any_earlier_tag_mutated:-0}" -gt 0 ] || [ "${any_pub_failed:-0}" -gt 0 ]; then
+                    elif [ "$pub_conc" = "failure" ] || [ "$pub_conc" = "cancelled" ] || [ "$pub_conc" = "timed_out" ] || [ "${any_earlier_tag_mutated:-0}" -gt 0 ] || [ "${any_pub_failed:-0}" -gt 0 ] || [ "${any_pub_build_failed:-0}" -gt 0 ]; then
                       # 任一 attempt 失败或曾触碰 Tag latest 都可能留下部分晋升的 latest，强制全量重建并重写全部 latest。
                       pub_dirty="true"
                       pub_done="true"
@@ -315,13 +316,23 @@ jobs:
             echo "cache_week=$(date -u +%G-W%V)"
           } >> "$GITHUB_OUTPUT"
 
-  publish:
+  # 先解析未改动组件的可复用不可变摘要与待构建清单，随后按组件矩阵并行构建并推送到阿里云，
+  # 避免单机单 BuildKit 守护进程同时推送 12 份多架构镜像引发跨境连接饥饿/30 分钟超时及共享 GHA 缓存互相覆写。
+  publish-prepare:
     needs: plan
     if: needs.plan.outputs.run_publish == 'true'
-    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      build_targets: ${{ steps.resolve.outputs.build_targets }}
+      build_targets_json: ${{ steps.resolve.outputs.build_targets_json }}
+      primary_build_target: ${{ steps.resolve.outputs.primary_build_target }}
+      alias_targets: ${{ steps.resolve.outputs.alias_targets }}
+      alias_refs: ${{ steps.resolve.outputs.alias_refs }}
+      need_go: ${{ steps.resolve.outputs.need_go }}
+      need_qemu: ${{ steps.resolve.outputs.need_qemu }}
+      need_gateway: ${{ steps.resolve.outputs.need_gateway }}
     steps:
-      - uses: actions/checkout@v7
       - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
@@ -387,7 +398,13 @@ jobs:
           done
 
           build_joined=""
-          [ "${#build_list[@]}" -gt 0 ] && build_joined="${build_list[*]}"
+          primary_target=""
+          build_json="[]"
+          if [ "${#build_list[@]}" -gt 0 ]; then
+            build_joined="${build_list[*]}"
+            primary_target="${build_list[0]}"
+            build_json=$(printf '%s\n' "${build_list[@]}" | jq -R . | jq -cs .)
+          fi
           alias_joined=""
           [ "${#alias_list[@]}" -gt 0 ] && alias_joined="${alias_list[*]}"
           alias_refs_joined=""
@@ -397,21 +414,41 @@ jobs:
           echo "alias targets: ${alias_joined:-none} (from ${ALIAS_FROM:-none})"
           {
             echo "build_targets=$build_joined"
+            echo "build_targets_json=$build_json"
+            echo "primary_build_target=$primary_target"
             echo "alias_targets=$alias_joined"
             echo "alias_refs=$alias_refs_joined"
             echo "need_go=$need_go"
             echo "need_qemu=$need_qemu"
             echo "need_gateway=$need_gateway"
           } >> "$GITHUB_OUTPUT"
-      # 仅在确实有需要编译的平台组件时安装 Go 与交叉编译对应二进制；
-      # 与 ci.yml 共享 go-mod 缓存并独立滚动缓存 go-build，避免单体 setup-go 缓存失配触发 4+ 分钟全量冷编译。
+
+  # 按受影响组件矩阵并行构建并推送双架构镜像：
+  # - 默认使用免费 ubuntu-latest（vars.CI_RUNNER_LINUX 可覆盖），释放 Blacksmith 8-vCPU 付费分钟数；
+  # - 每个组件独立 BuildKit 实例与独立缓存作用域（纯 Go+distroless 组件 server/operator/relay 跳过 GHA 缓存导出，消除 66s+ 缓存覆写开销）；
+  # - gateway 在宿主机并行预编译 Admin Web（WEB_DIST=web-prebuilt）并复用 pnpm 缓存；
+  # - 单次推送带 8 分钟超时与 1 次本地热缓存重试，杜绝跨境推送假死拖满 30 分钟。
+  publish-build:
+    needs: [plan, publish-prepare]
+    if: needs.plan.outputs.run_publish == 'true' && needs.publish-prepare.outputs.build_targets_json != '[]'
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.publish-prepare.outputs.build_targets_json) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
       - uses: actions/setup-go@v7
-        if: steps.resolve.outputs.need_go == 'true'
         with:
           go-version-file: server/go.mod
           cache: false
       - name: cache Go modules
-        if: steps.resolve.outputs.need_go == 'true'
         uses: actions/cache@v6
         with:
           path: ~/go/pkg/mod
@@ -420,7 +457,7 @@ jobs:
             go-mod-${{ runner.os }}-${{ runner.arch }}-
       - name: restore rolling Go build cache
         id: go-images-cache
-        if: steps.resolve.outputs.need_go == 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
+        if: ${{ !startsWith(vars.CI_RUNNER_LINUX, 'blacksmith-') }}
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
@@ -429,82 +466,210 @@ jobs:
             go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
             go-build-images-${{ runner.os }}-${{ runner.arch }}-
             go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-      - name: Go binaries (changed targets, amd64 & arm64, parallel)
-        if: steps.resolve.outputs.need_go == 'true'
+      - uses: pnpm/action-setup@v6
+        if: matrix.target == 'gateway' || matrix.target == 'gateway-plugins'
+      - uses: actions/setup-node@v7
+        if: matrix.target == 'gateway' || matrix.target == 'gateway-plugins'
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install Admin Web dependencies
+        if: matrix.target == 'gateway' || matrix.target == 'gateway-plugins'
+        run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+      - name: Prebuild Go binaries (and Admin Web for gateway) in parallel
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
-          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
-        run: scripts/build-image-binaries.sh --parallel --targets "$BUILD_TARGETS" amd64 arm64
+          TARGET: ${{ matrix.target }}
+        run: |
+          pids=()
+          (scripts/build-image-binaries.sh --parallel --targets "$TARGET" amd64 arm64) &
+          pids+=("$!")
+          if [ "$TARGET" = "gateway" ] || [ "$TARGET" = "gateway-plugins" ]; then
+            (
+              VITE_SOURCEMAP=false pnpm -C admin-web build
+              find admin-web/dist -name "*.map" -delete
+              node scripts/precompress-static.mjs admin-web/dist
+            ) &
+            pids+=("$!")
+          fi
+          status=0
+          for pid in "${pids[@]}"; do
+            rc=0
+            wait "$pid" || rc=$?
+            if [ "$rc" -ne 0 ] && [ "$status" -eq 0 ]; then
+              status=$rc
+            fi
+          done
+          [ "$status" -eq 0 ] || exit "$status"
+          if [ "$TARGET" = "gateway" ] || [ "$TARGET" = "gateway-plugins" ]; then
+            rm -rf .build/images/admin-web
+            mkdir -p .build/images/admin-web
+            cp -R admin-web/dist/. .build/images/admin-web/
+          fi
       - name: save rolling Go build cache
-        if: steps.resolve.outputs.need_go == 'true' && steps.go-images-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
+        if: github.event_name == 'push' && matrix.target == needs.publish-prepare.outputs.primary_build_target && steps.go-images-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX, 'blacksmith-')
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-images-cache.outputs.cache-primary-key }}
-      # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；未改动 node 时跳过 QEMU 安装。
+      # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；其余组件跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
-        if: steps.resolve.outputs.need_qemu == 'true'
+        if: matrix.target == 'node'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
-        if: steps.resolve.outputs.need_go == 'true'
       - uses: crazy-max/ghaction-github-runtime@v4
-        if: steps.resolve.outputs.need_go == 'true'
-      # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段），并将本次产出的不可变 digest 写入 metadata 文件供 latest 晋升复用。
-      - name: Build and push changed components
-        id: bake
-        if: steps.resolve.outputs.need_go == 'true'
+      - name: Build and push ${{ matrix.target }}
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
-          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
-          NEED_GATEWAY: ${{ steps.resolve.outputs.need_gateway }}
+          TARGET: ${{ matrix.target }}
           T3_RECIPE_CHANGED: ${{ needs.plan.outputs.t3_recipe_changed }}
         run: |
           # shellcheck source=scripts/t3-version.sh
           . scripts/t3-version.sh
           t3_artifact="no-t3-artifact"
-          if [ "$NEED_GATEWAY" = "true" ]; then
-            t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
-            [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
-            t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
-            recipe_sha=$(t3_recipe_sha)
-            if ! remote_recipe=$(t3_remote_artifact_recipe "$t3_artifact"); then
-              echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
-              exit 1
-            fi
-            if [ -n "$recipe_sha" ]; then
-              if [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
-                echo "stale t3code artifact $t3_artifact: recipe $remote_recipe != $recipe_sha; run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+          web_dist="web"
+          cache_args=()
+          case "$TARGET" in
+            gateway|gateway-plugins)
+              web_dist="web-prebuilt"
+              t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+              [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+              t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
+              recipe_sha=$(t3_recipe_sha)
+              if ! remote_recipe=$(t3_remote_artifact_recipe "$t3_artifact"); then
+                echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
                 exit 1
               fi
-              if [ "$T3_RECIPE_CHANGED" = "true" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
-                echo "stale t3code artifact $t3_artifact after runtime/t3/build.Dockerfile change (missing matching recipe $recipe_sha); run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
-                exit 1
+              if [ -n "$recipe_sha" ]; then
+                if [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+                  echo "stale t3code artifact $t3_artifact: recipe $remote_recipe != $recipe_sha; run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+                  exit 1
+                fi
+                if [ "$T3_RECIPE_CHANGED" = "true" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+                  echo "stale t3code artifact $t3_artifact after runtime/t3/build.Dockerfile change (missing matching recipe $recipe_sha); run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+                  exit 1
+                fi
               fi
+              cache_args=(
+                --set "*.cache-from=type=gha,scope=platform-${TARGET}"
+                --set "*.cache-to=type=gha,mode=max,scope=platform-${TARGET}"
+              )
+              ;;
+            node)
+              cache_args=(
+                --set "*.cache-from=type=gha,scope=platform-node"
+                --set "*.cache-to=type=gha,mode=min,scope=platform-node"
+              )
+              ;;
+            egress)
+              cache_args=(
+                --set "*.cache-from=type=gha,scope=platform-egress"
+                --set "*.cache-to=type=gha,mode=max,scope=platform-egress"
+              )
+              ;;
+            *)
+              # server / operator / relay 仅将宿主机预编译二进制 COPY 至 distroless，跳过 GHA 缓存导出避免无意义的缓存上传与驱逐。
+              ;;
+          esac
+
+          meta_file="${RUNNER_TEMP}/bake-metadata-${TARGET}.json"
+          pushed="false"
+          for attempt in 1 2; do
+            rm -f "$meta_file"
+            rc=0
+            T3_ARTIFACT="$t3_artifact" WEB_DIST="$web_dist" timeout -k 30 8m \
+              docker buildx bake -f deploy/docker/docker-bake.hcl \
+                --metadata-file "$meta_file" \
+                "${cache_args[@]}" \
+                --push "$TARGET" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              pushed="true"
+              break
             fi
+            if [ "$attempt" -eq 1 ]; then
+              echo "WARNING: bake/push for $TARGET failed or stalled (exit $rc); retrying once with warm local BuildKit layers" >&2
+              sleep 10
+            fi
+          done
+          [ "$pushed" = "true" ] || { echo "ERROR: failed to build and push $TARGET after 2 attempts" >&2; exit 1; }
+
+          digest=$(jq -r --arg t "$TARGET" '.[$t]["containerimage.digest"] // empty' "$meta_file")
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: failed to read valid built digest for $TARGET from bake metadata (got '$digest')" >&2
+            exit 1
           fi
+          mkdir -p "$RUNNER_TEMP/publish-ref"
+          printf '%s=%s/%s@%s\n' "$TARGET" "$NAMESPACE" "$TARGET" "$digest" > "$RUNNER_TEMP/publish-ref/${TARGET}.ref"
+          echo "Published ${TARGET}: ${NAMESPACE}/${TARGET}@${digest}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: publish-ref-${{ matrix.target }}
+          path: ${{ runner.temp }}/publish-ref/${{ matrix.target }}.ref
+          if-no-files-found: error
+          retention-days: 1
+
+  # 汇总全部组件矩阵产出的不可变摘要，并发完成未改动组件零上传别称与有序 latest 晋升。
+  publish:
+    needs: [plan, publish-prepare, publish-build]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.run_publish == 'true'
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - name: Verify publish-prepare and publish-build succeeded
+        env:
+          PREP_RESULT: ${{ needs.publish-prepare.result }}
+          BUILD_RESULT: ${{ needs.publish-build.result }}
+          BUILD_TARGETS_JSON: ${{ needs.publish-prepare.outputs.build_targets_json }}
+        run: |
+          if [ "$PREP_RESULT" != "success" ]; then
+            echo "ERROR: publish-prepare did not succeed (result: $PREP_RESULT)" >&2
+            exit 1
+          fi
+          if [ "$BUILD_TARGETS_JSON" != "[]" ] && [ "$BUILD_RESULT" != "success" ]; then
+            echo "ERROR: publish-build did not succeed (result: $BUILD_RESULT)" >&2
+            exit 1
+          fi
+      - uses: docker/login-action@v4
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - uses: actions/download-artifact@v8
+        if: needs.publish-prepare.outputs.build_targets_json != '[]'
+        with:
+          pattern: publish-ref-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/publish-ref
+      - name: Assemble built component refs
+        id: bake
+        if: needs.publish-prepare.outputs.build_targets_json != '[]'
+        env:
+          BUILD_TARGETS: ${{ needs.publish-prepare.outputs.build_targets }}
+        run: |
           read -r -a targets <<< "$BUILD_TARGETS"
-          meta_file="${RUNNER_TEMP}/bake-metadata.json"
-          T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl \
-            --metadata-file "$meta_file" \
-            --set '*.cache-from=type=gha,scope=platform-images' \
-            --set '*.cache-to=type=gha,mode=max,scope=platform-images' \
-            --push "${targets[@]}"
           built_refs=()
           for c in "${targets[@]}"; do
-            digest=$(jq -r --arg t "$c" '.[$t]["containerimage.digest"] // empty' "$meta_file")
-            [ -n "$digest" ] && [[ "$digest" == sha256:* ]] || { echo "failed to read built digest for $c from bake metadata" >&2; exit 1; }
-            built_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
+            ref_file="${RUNNER_TEMP}/publish-ref/${c}.ref"
+            [ -s "$ref_file" ] || { echo "ERROR: missing built ref artifact for $c" >&2; exit 1; }
+            entry=$(tr -d '\r\n' < "$ref_file")
+            expected_prefix="${c}=${NAMESPACE}/${c}@"
+            digest="${entry#"$expected_prefix"}"
+            if [ "$entry" != "${expected_prefix}${digest}" ] || ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: invalid built ref entry for $c: '$entry'" >&2
+              exit 1
+            fi
+            built_refs+=("$entry")
           done
           echo "built_refs=${built_refs[*]}" >> "$GITHUB_OUTPUT"
       # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 并发晋升），确保 VERSION 标签集合完整。
       - name: Fast-alias unchanged components
-        if: steps.resolve.outputs.alias_refs != ''
+        if: needs.publish-prepare.outputs.alias_refs != ''
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          ALIAS_REFS: ${{ steps.resolve.outputs.alias_refs }}
+          ALIAS_REFS: ${{ needs.publish-prepare.outputs.alias_refs }}
         run: |
           read -r -a entries <<< "$ALIAS_REFS"
           pids=()
@@ -636,10 +801,41 @@ jobs:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: Resolve T3 archive cache key
+        id: t3-archive-key
+        run: |
+          # shellcheck source=scripts/t3-version.sh
+          . scripts/t3-version.sh
+          rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          [ -n "$rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+          recipe=$(t3_recipe_sha)
+          digest="none"
+          if raw=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/t3code:${rev}" 2>/dev/null); then
+            raw=${raw%$'\r'}
+            if [[ "$raw" =~ ^\"(sha256:[0-9a-f]{64})\"$ ]]; then
+              digest="${BASH_REMATCH[1]#sha256:}"
+            fi
+          fi
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "recipe=${recipe:-none}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore verified T3 runtime archive cache
+        id: t3-archive-cache
+        if: steps.t3-archive-key.outputs.digest != 'none'
+        uses: actions/cache/restore@v6
+        with:
+          path: runtime/.build/t3-archive
+          key: t3-archive-v1-${{ steps.t3-archive-key.outputs.rev }}-${{ steps.t3-archive-key.outputs.recipe }}-${{ steps.t3-archive-key.outputs.digest }}
       - name: Fetch verified T3 runtime archive
         env:
           T3_REQUIRE_RECIPE_MATCH: ${{ needs.plan.outputs.t3_recipe_changed == 'true' && '1' || '0' }}
         run: make t3-fetch
+      - name: Save verified T3 runtime archive cache
+        if: matrix.arch == 'amd64' && steps.t3-archive-key.outputs.digest != 'none' && steps.t3-archive-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: runtime/.build/t3-archive
+          key: ${{ steps.t3-archive-cache.outputs.cache-primary-key }}
       - name: Build and push native ${{ matrix.arch }} Runtime image
         env:
           ARCH: ${{ matrix.arch }}
@@ -650,7 +846,24 @@ jobs:
           RUNTIME_BUILD_ARGS: --cache-from=type=gha,scope=runtime-image-${{ matrix.arch }} --cache-to=type=gha,mode=max,scope=runtime-image-${{ matrix.arch }}
         run: |
           mkdir -p "$RUNNER_TEMP/runtime-ref"
-          ref=$(make runtime-image-multiarch VERSION="$VERSION" RUNTIME_PLATFORMS="$RUNTIME_PLATFORMS" RUNTIME_PUBLISH_IMAGE="$RUNTIME_PUBLISH_IMAGE" PUSH=1 | tail -n 1)
+          out_log="$RUNNER_TEMP/runtime-build-${ARCH}.out"
+          pushed="false"
+          for attempt in 1 2; do
+            rm -f "$out_log" "$RUNTIME_LABELS_FILE"
+            rc=0
+            timeout -k 30 12m make runtime-image-multiarch VERSION="$VERSION" RUNTIME_PLATFORMS="$RUNTIME_PLATFORMS" RUNTIME_PUBLISH_IMAGE="$RUNTIME_PUBLISH_IMAGE" PUSH=1 >"$out_log" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              pushed="true"
+              break
+            fi
+            cat "$out_log" >&2 || true
+            if [ "$attempt" -eq 1 ]; then
+              echo "WARNING: runtime-build ($ARCH) failed or stalled (exit $rc); retrying once with warm local BuildKit layers" >&2
+              sleep 10
+            fi
+          done
+          [ "$pushed" = "true" ] || { echo "ERROR: runtime-build ($ARCH) failed after 2 attempts" >&2; exit 1; }
+          ref=$(tail -n 1 "$out_log")
           case "$ref" in
             *@sha256:*) ;;
             *) echo "unexpected runtime ref for $ARCH: $ref" >&2; exit 1 ;;

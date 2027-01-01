@@ -6,6 +6,7 @@ variable "NAMESPACE" { default = "opengent" }
 variable "VERSION" { default = "dev" }
 variable "COMMIT" { default = "none" }
 variable "GO_BINARIES" { default = "go-prebuilt" }
+variable "WEB_DIST" { default = "web" }
 variable "T3_ARTIFACT" { default = "no-t3-artifact" }
 variable "PLATFORMS" { default = "linux/amd64,linux/arm64" }
 
@@ -22,6 +23,7 @@ target "component" {
   platforms  = split(",", PLATFORMS)
   args = {
     GO_BINARIES = GO_BINARIES
+    WEB_DIST    = WEB_DIST
     T3_ARTIFACT = T3_ARTIFACT
     VERSION     = VERSION
     COMMIT      = COMMIT
@@ -39,6 +41,7 @@ target "gateway-plugins" {
   platforms  = split(",", PLATFORMS)
   args = {
     GO_BINARIES = GO_BINARIES
+    WEB_DIST    = WEB_DIST
     T3_ARTIFACT = T3_ARTIFACT
     VERSION     = VERSION
     COMMIT      = COMMIT
