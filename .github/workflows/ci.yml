@@ -583,12 +583,55 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
-      - name: typecheck
-        run: pnpm -C admin-web typecheck
-      - name: lint, format and i18n keys
-        run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
-      - name: dependency security
-        run: pnpm test:dependency-security
+      # 必须在 pnpm install 之后恢复增量缓存，避免安装步骤清理 node_modules/.cache；仅在 main 推送成功时写回最新 tsbuildinfo。
+      - name: restore TypeScript incremental build cache
+        id: tsc-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: admin-web/node_modules/.cache/tsc
+          key: tsc-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/tsconfig.json') }}-
+      - name: typecheck, lint, format, i18n and dependency security (parallel)
+        run: |
+          set -euo pipefail
+          log_dir="$RUNNER_TEMP/web-check-logs"
+          mkdir -p "$log_dir"
+          names=()
+          pids=()
+          start() {
+            local name=$1
+            shift
+            names+=("$name")
+            "$@" >"$log_dir/$name.log" 2>&1 &
+            pids+=("$!")
+          }
+          start typecheck pnpm -C admin-web typecheck
+          start lint pnpm -C admin-web lint
+          start fmt pnpm -C admin-web fmt:check
+          start dependency-security pnpm test:dependency-security
+          status=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::[PASS] $name"
+              cat "$log_dir/$name.log"
+              echo "::endgroup::"
+            else
+              echo "::error::web-check step '$name' failed (exit $rc)"
+              cat "$log_dir/$name.log"
+              [ "$status" -eq 0 ] && status=$rc
+            fi
+          done
+          exit "$status"
+      - name: save TypeScript incremental build cache
+        if: github.event_name == 'push' && steps.tsc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: admin-web/node_modules/.cache/tsc
+          key: ${{ steps.tsc-cache.outputs.cache-primary-key }}
 
   # PR 仅跑变更影响到的单测文件（1 片秒完），配置/锁文件/SDK 变动或 main 推送跑 4 片全量（公开仓免费 ubuntu-latest）。
   web-test:
