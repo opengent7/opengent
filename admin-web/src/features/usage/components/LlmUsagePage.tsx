@@ -9,7 +9,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
-import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
+import { Field, FieldError, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -296,70 +296,72 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           set({ llm_granularity: next === "day" ? undefined : "hour" })
         }
       />
-      <FieldGroup
-        className={
-          llmView === "report"
-            ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
-            : llmView === "requests"
-              ? "grid gap-3 sm:grid-cols-3"
-              : "grid gap-3 sm:grid-cols-2"
-        }
-      >
-        {llmView === "report" ? (
-          <Field>
-            <FieldTitle>{t("filters.groupBy")}</FieldTitle>
-            <OptionSelect
-              label={t("filters.groupBy")}
-              value={groupBy}
-              options={LLM_GROUP_BY.map((value) => ({ value, label: t(`groups.${value}`) }))}
-              onChange={(value) => {
-                const group = LLM_GROUP_BY.find((g) => g === value);
-                if (group) set({ llm_group_by: group });
-              }}
+      <div className="flex flex-col gap-2">
+        <div
+          className={
+            llmView === "report"
+              ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+              : llmView === "requests"
+                ? "grid gap-3 sm:grid-cols-3"
+                : "grid gap-3 sm:grid-cols-2"
+          }
+        >
+          {llmView === "report" ? (
+            <Field>
+              <FieldTitle>{t("filters.groupBy")}</FieldTitle>
+              <OptionSelect
+                label={t("filters.groupBy")}
+                value={groupBy}
+                options={LLM_GROUP_BY.map((value) => ({ value, label: t(`groups.${value}`) }))}
+                onChange={(value) => {
+                  const group = LLM_GROUP_BY.find((g) => g === value);
+                  if (group) set({ llm_group_by: group });
+                }}
+              />
+            </Field>
+          ) : null}
+          <Field data-invalid={!valid}>
+            <FieldLabel htmlFor="llm-usage-from">{t("filters.from")}</FieldLabel>
+            <Input
+              id="llm-usage-from"
+              type="date"
+              value={from}
+              aria-invalid={!valid}
+              aria-describedby={!valid ? "llm-usage-range-error" : undefined}
+              onChange={(event) => set({ from: event.target.value })}
             />
           </Field>
-        ) : null}
-        <Field data-invalid={!valid}>
-          <FieldLabel htmlFor="llm-usage-from">{t("filters.from")}</FieldLabel>
-          <Input
-            id="llm-usage-from"
-            type="date"
-            value={from}
-            aria-invalid={!valid}
-            aria-describedby={!valid ? "llm-usage-range-error" : undefined}
-            onChange={(event) => set({ from: event.target.value })}
-          />
-        </Field>
-        <Field data-invalid={!valid}>
-          <FieldLabel htmlFor="llm-usage-to">{t("filters.to")}</FieldLabel>
-          <Input
-            id="llm-usage-to"
-            type="date"
-            value={to}
-            aria-invalid={!valid}
-            aria-describedby={!valid ? "llm-usage-range-error" : undefined}
-            onChange={(event) => set({ to: event.target.value })}
-          />
-        </Field>
-        {llmView === "backend_costs" ? null : (
-          <Field>
-            <FieldTitle>{t("filters.project")}</FieldTitle>
-            <OptionSelect
-              label={t("filters.project")}
-              value={filters.project_id ?? ALL}
-              disabled={projects.isPending || projects.isError}
-              options={[
-                { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
-                ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
-              ]}
-              onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
+          <Field data-invalid={!valid}>
+            <FieldLabel htmlFor="llm-usage-to">{t("filters.to")}</FieldLabel>
+            <Input
+              id="llm-usage-to"
+              type="date"
+              value={to}
+              aria-invalid={!valid}
+              aria-describedby={!valid ? "llm-usage-range-error" : undefined}
+              onChange={(event) => set({ to: event.target.value })}
             />
           </Field>
-        )}
-      </FieldGroup>
-      <p className="-mt-3 text-xs text-muted-foreground">
-        {llmView === "backend_costs" ? t("backendCosts.timezone") : t("timezone", { tz })}
-      </p>
+          {llmView === "backend_costs" ? null : (
+            <Field>
+              <FieldTitle>{t("filters.project")}</FieldTitle>
+              <OptionSelect
+                label={t("filters.project")}
+                value={filters.project_id ?? ALL}
+                disabled={projects.isPending || projects.isError}
+                options={[
+                  { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
+                  ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
+              />
+            </Field>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {llmView === "backend_costs" ? t("backendCosts.timezone") : t("timezone", { tz })}
+        </p>
+      </div>
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}

@@ -1,10 +1,9 @@
 import type { components } from "@opengent/sdk";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
-  PlusIcon,
+  InfoIcon,
   RefreshCwIcon,
   RotateCcwIcon,
-  ShieldAlertIcon,
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "~/components/icons";
@@ -18,7 +17,14 @@ import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { CardContent } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -29,26 +35,16 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import {
-  multiCloudRolloutQuery,
-  platformKeys,
-  sandboxDriverSettingsQuery,
-} from "~/features/platform/api";
-import { QuerySettingsCard } from "~/features/platform/components/SettingsCardForm";
+import { multiCloudRolloutQuery, platformKeys } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import {
-  applyQuarantineEdits,
   blockingKeysForTransition,
-  isValidSandboxDriverKey,
   MULTI_CLOUD_BLOCKER_KEYS,
-  normalizeDriverList,
   ROLLOUT_TRANSITIONS,
-  sameDriverList,
   totalBlockers,
   TRANSITION_VERIFICATION_CONCLUSIONS,
   type MultiCloudRolloutState,
@@ -68,7 +64,6 @@ const ROLLOUT_BADGE_CLASS: Record<MultiCloudRolloutState, string> = {
 
 type ActiveDialog =
   | { kind: "transition"; next: MultiCloudRolloutState }
-  | { kind: "quarantine"; baseline: string[]; edits: Record<string, boolean> }
   | { kind: "resolveTransition" }
   | { kind: "clearFreshCreateGrant" }
   | null;
@@ -76,21 +71,38 @@ type ActiveDialog =
 export function MultiCloudRolloutCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(multiCloudRolloutQuery());
+
+  if (query.isPending) {
+    return (
+      <Card data-testid="multi-cloud-rollout-card">
+        <CardHeader>
+          <CardTitle>{t("multiCloud.title")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-16" />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (query.isError) {
+    return (
+      <Card data-testid="multi-cloud-rollout-card">
+        <CardHeader>
+          <CardTitle>{t("multiCloud.title")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
-    <QuerySettingsCard
-      title={t("multiCloud.title")}
-      query={query}
-      skeletonClassName="h-44"
-      testId="multi-cloud-rollout-card"
-    >
-      {(status) => (
-        <MultiCloudRolloutPanel
-          status={status}
-          refreshing={query.isFetching && !query.isPending}
-          onRefresh={() => void query.refetch()}
-        />
-      )}
-    </QuerySettingsCard>
+    <MultiCloudRolloutPanel
+      status={query.data}
+      refreshing={query.isFetching && !query.isPending}
+      onRefresh={() => void query.refetch()}
+    />
   );
 }
 
@@ -101,318 +113,232 @@ type MultiCloudRolloutPanelProps = {
 };
 
 function MultiCloudRolloutPanel({ status, refreshing, onRefresh }: MultiCloudRolloutPanelProps) {
-  const { t, i18n } = useTranslation(["platform", "machines", "common"]);
+  const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const driverSettings = useQuery({ ...sandboxDriverSettingsQuery(), retry: false });
-
-  const [quarantineEdits, setQuarantineEdits] = useState<Record<string, boolean>>({});
-  const [customDriver, setCustomDriver] = useState("");
+  const [showAllBlockers, setShowAllBlockers] = useState(false);
   const [activeDialog, setActiveDialog] = useState<ActiveDialog>(null);
-  const serverQuarantined = normalizeDriverList(status.quarantined_drivers);
-  const quarantined = applyQuarantineEdits(serverQuarantined, quarantineEdits);
-
-  const knownDrivers = normalizeDriverList([
-    ...(driverSettings.data?.registered_drivers ?? []),
-    ...(driverSettings.data?.extension_drivers ?? []).map((d) => d.key),
-    ...serverQuarantined,
-    ...quarantined,
-  ]);
-
-  const driverLabel = (driver: string) => {
-    const key = `machines:sandbox.drivers.${driver}`;
-    return i18n.exists(key) ? t(key as never) : driver;
-  };
 
   const nextStates = ROLLOUT_TRANSITIONS[status.rollout];
   const activeBlockersCount = totalBlockers(status.blockers);
-  const quarantineDirty = !sameDriverList(quarantined, serverQuarantined);
-  const trimmedCustom = customDriver.trim();
-  const customValid = trimmedCustom !== "" && isValidSandboxDriverKey(trimmedCustom);
-  const customInvalid = trimmedCustom !== "" && !customValid;
+  const compactDisabled = status.rollout === "disabled" && activeBlockersCount === 0;
+  const nonZeroBlockerKeys = MULTI_CLOUD_BLOCKER_KEYS.filter((key) => status.blockers[key] > 0);
+  const displayedBlockerKeys = showAllBlockers ? MULTI_CLOUD_BLOCKER_KEYS : nonZeroBlockerKeys;
 
-  const toggleQuarantine = (driver: string, nextQuarantined: boolean) => {
-    setQuarantineEdits((prev) => {
-      const next = { ...prev };
-      if (serverQuarantined.includes(driver) === nextQuarantined) {
-        delete next[driver];
-      } else {
-        next[driver] = nextQuarantined;
-      }
-      return next;
-    });
-  };
-
-  const addCustomQuarantine = () => {
-    if (!customValid) return;
-    toggleQuarantine(trimmedCustom, true);
-    setCustomDriver("");
-  };
+  if (compactDisabled) {
+    return (
+      <Card data-testid="multi-cloud-rollout-card">
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <span>{t("platform:multiCloud.title")}</span>
+            <Badge variant="ghost" className={ROLLOUT_BADGE_CLASS.disabled}>
+              {t("platform:multiCloud.states.disabled")}
+            </Badge>
+          </CardTitle>
+          <CardDescription>{t("platform:multiCloud.stateDescriptions.disabled")}</CardDescription>
+          <CardAction>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setActiveDialog({ kind: "transition", next: "upgrading" })}
+            >
+              {t("platform:multiCloud.transitions.upgrading.action")}
+            </Button>
+          </CardAction>
+        </CardHeader>
+        {activeDialog?.kind === "transition" ? (
+          <RolloutTransitionDialog
+            from={status.rollout}
+            to={activeDialog.next}
+            onClose={() => setActiveDialog(null)}
+          />
+        ) : null}
+      </Card>
+    );
+  }
 
   return (
-    <CardContent className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+    <Card data-testid="multi-cloud-rollout-card">
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2">
+          <span>{t("platform:multiCloud.title")}</span>
           <Badge variant="ghost" className={ROLLOUT_BADGE_CLASS[status.rollout]}>
             {t(`platform:multiCloud.states.${status.rollout}`)}
           </Badge>
+        </CardTitle>
+        <CardDescription>
+          {t(`platform:multiCloud.stateDescriptions.${status.rollout}`)}
+        </CardDescription>
+        <CardAction>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={onRefresh}
+          >
+            <RefreshCwIcon data-icon="inline-start" className={refreshing ? "animate-spin" : ""} />
+            {t("common:actions.refresh")}
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {nextStates.map((next) => {
+              const blocking = blockingKeysForTransition(next, status.blockers);
+              const blocked = blocking.length > 0;
+              const isDestructive = next === "draining" || next === "disabled";
+              return (
+                <Button
+                  key={next}
+                  type="button"
+                  size="sm"
+                  variant={isDestructive ? "outline" : "default"}
+                  disabled={blocked}
+                  title={
+                    blocked
+                      ? t("platform:multiCloud.transitionBlockedTooltip", {
+                          blockers: blocking
+                            .map((k) => t(`platform:multiCloud.blockers.${k}`))
+                            .join(", "),
+                        })
+                      : undefined
+                  }
+                  onClick={() => setActiveDialog({ kind: "transition", next })}
+                >
+                  {t(`platform:multiCloud.transitions.${next}.action`)}
+                </Button>
+              );
+            })}
+          </div>
           <span className="text-xs text-muted-foreground tabular-nums">
             {t("platform:multiCloud.ledgerInstalledAt", {
               when: formatDateTime(status.transition_ledger_installed_at),
             })}
           </span>
         </div>
-        <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
-          <RefreshCwIcon data-icon="inline-start" className={refreshing ? "animate-spin" : ""} />
-          {t("common:actions.refresh")}
-        </Button>
-      </div>
 
-      <p className="text-xs text-muted-foreground">
-        {t(`platform:multiCloud.stateDescriptions.${status.rollout}`)}
-      </p>
-
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {nextStates.map((next) => {
-            const blocking = blockingKeysForTransition(next, status.blockers);
-            const blocked = blocking.length > 0;
-            const isDestructive = next === "draining" || next === "disabled";
-            return (
-              <Button
-                key={next}
-                type="button"
-                size="sm"
-                variant={isDestructive ? "outline" : "default"}
-                disabled={blocked}
-                title={
-                  blocked
-                    ? t("platform:multiCloud.transitionBlockedTooltip", {
-                        blockers: blocking
-                          .map((k) => t(`platform:multiCloud.blockers.${k}`))
-                          .join(", "),
-                      })
-                    : undefined
-                }
-                onClick={() => setActiveDialog({ kind: "transition", next })}
-              >
-                {t(`platform:multiCloud.transitions.${next}.action`)}
-              </Button>
-            );
-          })}
-        </div>
         {nextStates.some((next) => blockingKeysForTransition(next, status.blockers).length > 0) ? (
           <p className="text-xs text-muted-foreground">
             {t("platform:multiCloud.transitionBlockedHint")}
           </p>
         ) : null}
-      </div>
 
-      <div className="flex flex-col gap-3 border-t pt-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-sm font-medium">{t("platform:multiCloud.blockersTitle")}</h3>
-            <HelpTip content={t("platform:multiCloud.blockersHelp")} />
-          </div>
-          {activeBlockersCount > 0 ? (
-            <Badge variant="ghost" className="bg-warning/10 text-warning-foreground tabular-nums">
-              {t("platform:multiCloud.activeBlockersBadge", { count: activeBlockersCount })}
-            </Badge>
-          ) : null}
-        </div>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
-          {MULTI_CLOUD_BLOCKER_KEYS.map((key) => {
-            const count = status.blockers[key];
-            return (
-              <div
-                key={key}
-                className="flex items-center justify-between gap-3 rounded-md border px-3 py-2"
-              >
-                <dt className="text-muted-foreground">
-                  {t(`platform:multiCloud.blockers.${key}`)}
-                </dt>
-                <dd
-                  className={
-                    count > 0
-                      ? "font-mono font-medium text-warning-foreground tabular-nums"
-                      : "font-mono text-muted-foreground tabular-nums"
-                  }
+        <div className="flex flex-col gap-3 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-medium">{t("platform:multiCloud.blockersTitle")}</h3>
+              <HelpTip content={t("platform:multiCloud.blockersHelp")} />
+              {activeBlockersCount > 0 ? (
+                <Badge
+                  variant="ghost"
+                  className="bg-warning/10 text-warning-foreground tabular-nums"
                 >
-                  {count}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      </div>
-
-      <div className="flex flex-col gap-3 border-t pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="text-sm font-medium">{t("platform:multiCloud.quarantine.title")}</h3>
-            <HelpTip content={t("platform:multiCloud.quarantine.help")} />
+                  {t("platform:multiCloud.activeBlockersBadge", { count: activeBlockersCount })}
+                </Badge>
+              ) : null}
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => setShowAllBlockers((prev) => !prev)}
+            >
+              {t(
+                showAllBlockers
+                  ? "platform:multiCloud.showNonZeroBlockers"
+                  : "platform:multiCloud.showAllBlockers",
+              )}
+            </Button>
           </div>
-          {status.quarantined_drivers.length > 0 ? (
-            <Badge variant="ghost" className="bg-error/10 text-error-foreground tabular-nums">
-              {t("platform:multiCloud.quarantine.activeBadge", {
-                count: status.quarantined_drivers.length,
-              })}
-            </Badge>
-          ) : null}
-        </div>
-        <FieldGroup>
-          {knownDrivers.length === 0 ? (
+          {displayedBlockerKeys.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              {t("platform:multiCloud.quarantine.empty")}
+              {t("platform:multiCloud.allBlockersZero")}
             </p>
           ) : (
-            knownDrivers.map((driver) => {
-              const id = `quarantine-driver-${driver}`;
-              const label = driverLabel(driver);
-              const isQuarantined = quarantined.includes(driver);
-              return (
-                <Field key={driver} orientation="horizontal">
-                  <Switch
-                    id={id}
-                    checked={isQuarantined}
-                    onCheckedChange={(checked) => toggleQuarantine(driver, checked)}
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <FieldLabel htmlFor={id}>{label}</FieldLabel>
-                    {label !== driver ? (
-                      <span className="font-mono text-xs text-muted-foreground">{driver}</span>
-                    ) : null}
-                    {isQuarantined ? (
-                      <Badge variant="ghost" className="bg-error/10 text-error-foreground">
-                        {t("platform:multiCloud.quarantine.quarantinedTag")}
-                      </Badge>
-                    ) : null}
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+              {displayedBlockerKeys.map((key) => {
+                const count = status.blockers[key];
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2"
+                  >
+                    <dt className="text-muted-foreground">
+                      {t(`platform:multiCloud.blockers.${key}`)}
+                    </dt>
+                    <dd
+                      className={
+                        count > 0
+                          ? "font-mono font-medium text-warning-foreground tabular-nums"
+                          : "font-mono text-muted-foreground tabular-nums"
+                      }
+                    >
+                      {count}
+                    </dd>
                   </div>
-                </Field>
-              );
-            })
+                );
+              })}
+            </dl>
           )}
-          <Field data-invalid={customInvalid}>
-            <FieldLabel htmlFor="custom-quarantine-driver">
-              {t("platform:multiCloud.quarantine.customLabel")}
-            </FieldLabel>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                id="custom-quarantine-driver"
-                className="max-w-xs font-mono"
-                maxLength={32}
-                placeholder={t("platform:multiCloud.quarantine.customPlaceholder")}
-                value={customDriver}
-                onChange={(e) => setCustomDriver(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addCustomQuarantine();
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!customValid}
-                onClick={addCustomQuarantine}
-              >
-                <PlusIcon data-icon="inline-start" />
-                {t("platform:multiCloud.quarantine.addCustom")}
-              </Button>
-            </div>
-            {customInvalid ? (
-              <FieldError>{t("platform:multiCloud.quarantine.customInvalid")}</FieldError>
-            ) : null}
-          </Field>
-        </FieldGroup>
-        <div className="flex justify-end gap-2">
-          {quarantineDirty ? (
+        </div>
+
+        <AdvancedSection
+          title={t("platform:multiCloud.maintenance.title")}
+          description={t("platform:multiCloud.maintenance.description")}
+          badge={
+            status.blockers.unreconciled_transitions > 0
+              ? t("platform:multiCloud.maintenance.unreconciledBadge", {
+                  count: status.blockers.unreconciled_transitions,
+                })
+              : undefined
+          }
+          defaultOpen={false}
+          testId="multi-cloud-maintenance-section"
+        >
+          <Alert>
+            <InfoIcon />
+            <AlertDescription className="text-xs">
+              {t("platform:multiCloud.maintenance.preferMachineHint")}
+            </AlertDescription>
+          </Alert>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setQuarantineEdits({})}
+              onClick={() => setActiveDialog({ kind: "resolveTransition" })}
             >
-              {t("platform:multiCloud.quarantine.reset")}
+              <SlidersHorizontalIcon data-icon="inline-start" />
+              {t("platform:multiCloud.resolveTransition.trigger")}
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!quarantineDirty}
-            onClick={() =>
-              setActiveDialog({
-                kind: "quarantine",
-                baseline: serverQuarantined,
-                edits: { ...quarantineEdits },
-              })
-            }
-          >
-            <ShieldAlertIcon data-icon="inline-start" />
-            {t("platform:multiCloud.quarantine.apply")}
-          </Button>
-        </div>
-      </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveDialog({ kind: "clearFreshCreateGrant" })}
+            >
+              <RotateCcwIcon data-icon="inline-start" />
+              {t("platform:multiCloud.clearGrant.trigger")}
+            </Button>
+          </div>
+        </AdvancedSection>
 
-      <AdvancedSection
-        title={t("platform:multiCloud.maintenance.title")}
-        description={t("platform:multiCloud.maintenance.description")}
-        badge={
-          status.blockers.unreconciled_transitions > 0
-            ? t("platform:multiCloud.maintenance.unreconciledBadge", {
-                count: status.blockers.unreconciled_transitions,
-              })
-            : undefined
-        }
-        defaultOpen={status.blockers.unreconciled_transitions > 0}
-        testId="multi-cloud-maintenance-section"
-      >
-        <div className="flex flex-wrap items-center gap-2 pt-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setActiveDialog({ kind: "resolveTransition" })}
-          >
-            <SlidersHorizontalIcon data-icon="inline-start" />
-            {t("platform:multiCloud.resolveTransition.trigger")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setActiveDialog({ kind: "clearFreshCreateGrant" })}
-          >
-            <RotateCcwIcon data-icon="inline-start" />
-            {t("platform:multiCloud.clearGrant.trigger")}
-          </Button>
-        </div>
-      </AdvancedSection>
-
-      {activeDialog?.kind === "transition" ? (
-        <RolloutTransitionDialog
-          from={status.rollout}
-          to={activeDialog.next}
-          onClose={() => setActiveDialog(null)}
-        />
-      ) : null}
-      {activeDialog?.kind === "quarantine" ? (
-        <QuarantineConfirmDialog
-          initialBaseline={activeDialog.baseline}
-          edits={activeDialog.edits}
-          onSaved={() => setQuarantineEdits({})}
-          onClose={() => setActiveDialog(null)}
-        />
-      ) : null}
-      {activeDialog?.kind === "resolveTransition" ? (
-        <ResolveTransitionDialog onClose={() => setActiveDialog(null)} />
-      ) : null}
-      {activeDialog?.kind === "clearFreshCreateGrant" ? (
-        <ClearFreshCreateGrantDialog onClose={() => setActiveDialog(null)} />
-      ) : null}
-    </CardContent>
+        {activeDialog?.kind === "transition" ? (
+          <RolloutTransitionDialog
+            from={status.rollout}
+            to={activeDialog.next}
+            onClose={() => setActiveDialog(null)}
+          />
+        ) : null}
+        {activeDialog?.kind === "resolveTransition" ? (
+          <ResolveTransitionDialog onClose={() => setActiveDialog(null)} />
+        ) : null}
+        {activeDialog?.kind === "clearFreshCreateGrant" ? (
+          <ClearFreshCreateGrantDialog onClose={() => setActiveDialog(null)} />
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -501,176 +427,6 @@ function RolloutTransitionDialog({
               >
                 {mutation.isPending ? <Spinner data-icon="inline-start" /> : null}
                 {t(`platform:multiCloud.transitions.${to}.confirm`)}
-              </Button>
-            </DialogFooter>
-          </FieldGroup>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function QuarantineConfirmDialog({
-  initialBaseline,
-  edits,
-  onSaved,
-  onClose,
-}: {
-  initialBaseline: readonly string[];
-  edits: Readonly<Record<string, boolean>>;
-  onSaved: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation(["platform", "common"]);
-  const queryClient = useQueryClient();
-  const [reason, setReason] = useState("");
-  const [reviewedBaseline, setReviewedBaseline] = useState(() =>
-    normalizeDriverList(initialBaseline),
-  );
-  const [externalConflict, setExternalConflict] = useState<"changed" | "alreadyApplied" | null>(
-    null,
-  );
-  const trimmedReason = reason.trim();
-  const normalizedNext = applyQuarantineEdits(reviewedBaseline, edits);
-  const added = normalizedNext.filter((d) => !reviewedBaseline.includes(d));
-  const removed = reviewedBaseline.filter((d) => !normalizedNext.includes(d));
-  const hasEffectiveDiff = added.length > 0 || removed.length > 0;
-
-  const mutation = useApiMutation({
-    mutationFn: async () => {
-      const latest = await api.platform.getMultiCloudRollout({});
-      queryClient.setQueryData(platformKeys.multiCloudRollout(), latest);
-      const latestDrivers = normalizeDriverList(latest.quarantined_drivers);
-      if (!sameDriverList(latestDrivers, reviewedBaseline)) {
-        return { status: "conflict" as const, latestDrivers };
-      }
-      const finalDrivers = applyQuarantineEdits(latestDrivers, edits);
-      const updated = await api.platform.updateMultiCloudRollout({
-        headers: { "Idempotency-Key": crypto.randomUUID() },
-        body: { quarantined_drivers: finalDrivers, reason: trimmedReason },
-      });
-      queryClient.setQueryData(platformKeys.multiCloudRollout(), updated);
-      return {
-        status: "saved" as const,
-        latestDrivers: normalizeDriverList(updated.quarantined_drivers),
-      };
-    },
-    toastError: false,
-    onSuccess: (res) => {
-      if (res.status === "conflict") {
-        setReviewedBaseline(res.latestDrivers);
-        const rebased = applyQuarantineEdits(res.latestDrivers, edits);
-        if (sameDriverList(rebased, res.latestDrivers)) {
-          setExternalConflict("alreadyApplied");
-          onSaved();
-        } else {
-          setExternalConflict("changed");
-        }
-        return;
-      }
-      toast.add({ type: "success", title: t("platform:multiCloud.quarantine.saved") });
-      onSaved();
-      onClose();
-    },
-  });
-
-  const currentListLabel =
-    reviewedBaseline.length > 0
-      ? reviewedBaseline.join(", ")
-      : t("platform:multiCloud.quarantine.noneLabel");
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("platform:multiCloud.quarantine.confirmTitle")}</DialogTitle>
-          <DialogDescription>
-            {t("platform:multiCloud.quarantine.confirmDescription")}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (trimmedReason && hasEffectiveDiff && !mutation.isPending) mutation.mutate();
-          }}
-        >
-          <FieldGroup>
-            {mutation.error ? <ErrorAlert error={mutation.error} /> : null}
-            {externalConflict === "changed" ? (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>{t("platform:multiCloud.quarantine.conflictTitle")}</AlertTitle>
-                <AlertDescription>
-                  {t("platform:multiCloud.quarantine.conflictDescription", {
-                    current: currentListLabel,
-                  })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            {externalConflict === "alreadyApplied" ? (
-              <Alert>
-                <TriangleAlertIcon />
-                <AlertTitle>{t("platform:multiCloud.quarantine.conflictTitle")}</AlertTitle>
-                <AlertDescription>
-                  {t("platform:multiCloud.quarantine.conflictNoDiff", {
-                    current: currentListLabel,
-                  })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            <div className="flex flex-col gap-1.5 rounded-md border p-3 text-xs">
-              {added.length > 0 ? (
-                <p>
-                  <span className="text-muted-foreground">
-                    {t("platform:multiCloud.quarantine.addingLabel")}{" "}
-                  </span>
-                  <span className="font-mono text-destructive">{added.join(", ")}</span>
-                </p>
-              ) : null}
-              {removed.length > 0 ? (
-                <p>
-                  <span className="text-muted-foreground">
-                    {t("platform:multiCloud.quarantine.removingLabel")}{" "}
-                  </span>
-                  <span className="font-mono">{removed.join(", ")}</span>
-                </p>
-              ) : null}
-              {!hasEffectiveDiff ? (
-                <p className="text-muted-foreground">
-                  {t("platform:multiCloud.quarantine.unchanged")}
-                </p>
-              ) : null}
-            </div>
-            <Field>
-              <FieldLabel htmlFor="quarantine-reason">
-                {t("platform:multiCloud.reasonLabel")}
-              </FieldLabel>
-              <Textarea
-                id="quarantine-reason"
-                rows={3}
-                maxLength={500}
-                placeholder={t("platform:multiCloud.quarantine.reasonPlaceholder")}
-                disabled={mutation.isPending || !hasEffectiveDiff}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </Field>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={mutation.isPending}
-                onClick={onClose}
-              >
-                {t("common:actions.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                variant={added.length > 0 ? "destructive" : "default"}
-                disabled={!trimmedReason || !hasEffectiveDiff || mutation.isPending}
-              >
-                {mutation.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("platform:multiCloud.quarantine.confirmAction")}
               </Button>
             </DialogFooter>
           </FieldGroup>

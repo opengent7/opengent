@@ -190,8 +190,8 @@ func TestInstanceLogs(t *testing.T) {
 	if len(lines) != 3 || r.body["truncated"] != false || r.str("collected_at") == "" || f.rt.lastLogTail.Load() != 200 {
 		t.Fatalf("logs: %v (tail %d)", r.body, f.rt.lastLogTail.Load())
 	}
-	if !strings.Contains(r.raw(), fakeLogToken) || r.body["redactions"] != nil {
-		t.Fatalf("default logs must be returned as is: %s", r.raw())
+	if strings.Contains(r.raw(), fakeLogToken) || !strings.Contains(r.raw(), "Bearer [REDACTED]") || r.body["redactions"] != float64(1) {
+		t.Fatalf("default logs must redact secrets: %s", r.raw())
 	}
 	expect(t, logs(w.adminA, "?tail=50", h), http.StatusOK, "")
 	if f.rt.lastLogTail.Load() != 50 || auditCount(t, "getInstanceLogs", id, "success") != 2 {
@@ -206,20 +206,20 @@ func TestInstanceLogs(t *testing.T) {
 	expect(t, logSettings(w.adminA, true), http.StatusForbidden, "PERMISSION_DENIED")
 	r = c.do(http.MethodGet, "/platform/instance-log-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
-	if r.body["redact_secrets"] != false {
+	if r.body["redact_secrets"] != true {
 		t.Fatalf("default settings: %v", r.body)
 	}
-	t.Cleanup(func() { logSettings(w.super, false) })
-	expect(t, logSettings(w.super, true), http.StatusOK, "")
+	t.Cleanup(func() { logSettings(w.super, true) })
+	expect(t, logSettings(w.super, false), http.StatusOK, "")
 	if auditCount(t, "updateInstanceLogSettings", "instance_logs", "success") < 1 {
 		t.Fatal("the setting change must be audited")
 	}
 	r = logs(w.adminA, "", h)
 	expect(t, r, http.StatusOK, "")
-	if strings.Contains(r.raw(), fakeLogToken) || !strings.Contains(r.raw(), "Bearer [REDACTED]") || r.body["redactions"] != float64(1) {
-		t.Fatalf("redacted logs: %s", r.raw())
+	if !strings.Contains(r.raw(), fakeLogToken) || r.body["redactions"] != nil {
+		t.Fatalf("unredacted logs when disabled: %s", r.raw())
 	}
-	expect(t, logSettings(w.super, false), http.StatusOK, "")
+	expect(t, logSettings(w.super, true), http.StatusOK, "")
 
 	f.rt.noLogs.Store(true)
 	r = logs(w.adminA, "", h)

@@ -33,7 +33,6 @@ import {
   ProviderEditorSheet,
 } from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
-import { BackendCostSyncCard } from "~/features/model-gateway/components/BackendCostSyncCard";
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -48,19 +47,27 @@ type ProviderDetailPageProps = {
 
 export function ProviderDetailPage(props: ProviderDetailPageProps) {
   const { t } = useTranslation("nav");
+  const back = (
+    <BackLink to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: props.tenant }}>
+      {t("items.modelGateway")}
+    </BackLink>
+  );
   return (
     <div className="flex flex-col gap-6">
-      <BackLink to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: props.tenant }}>
-        {t("items.modelGateway")}
-      </BackLink>
       <ModelGatewayGate>
-        <ProviderDetail {...props} />
+        <ProviderDetail {...props} back={back} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetailPageProps) {
+function ProviderDetail({
+  tenant,
+  providerId,
+  tab,
+  onTabChange,
+  back,
+}: ProviderDetailPageProps & { back: ReactNode }) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const navigate = useNavigate();
   const query = useQuery(gatewayProviderQuery(tenant, providerId));
@@ -72,12 +79,20 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-3" aria-busy="true">
+        {back}
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-24" />
       </div>
     );
   }
-  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError) {
+    return (
+      <>
+        {back}
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+      </>
+    );
+  }
   const p = query.data;
   const external = p.provider_kind === "external_connector";
   const tabs = PROVIDER_TABS.filter((x) => {
@@ -88,28 +103,30 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
   const current: ProviderTab = tab && tabs.includes(tab) ? tab : defaultTab;
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-medium tracking-tight">{p.name}</h1>
-          <ProviderKindBadge kind={p.provider_kind} />
-          <StatusBadge kind="gatewayProvider" status={p.status} />
-          <span className="text-xs text-muted-foreground">
-            {t(`modelGateway:plugins.${p.plugin_key}`)}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ConnectionTestButton tenant={tenant} provider={p} showResult />
-          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-            {t("common:actions.edit")}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setDeleting(true)}>
-            {t("common:actions.delete")}
-          </Button>
+      <div className="flex flex-col gap-2">
+        {back}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-xl font-medium tracking-tight">{p.name}</h1>
+            <ProviderKindBadge kind={p.provider_kind} />
+            <StatusBadge kind="gatewayProvider" status={p.status} />
+            <span className="text-xs text-muted-foreground">
+              {t(`modelGateway:plugins.${p.plugin_key}`)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ConnectionTestButton tenant={tenant} provider={p} showResult />
+            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+              {t("common:actions.edit")}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setDeleting(true)}>
+              {t("common:actions.delete")}
+            </Button>
+          </div>
         </div>
       </div>
       <ConnectorCompatNotice tenant={tenant} pluginKey={p.plugin_key} />
       <ProviderInfo tenant={tenant} provider={p} />
-      <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ProviderTab)}>
         <TabsList variant="line">
           {tabs.map((x) => (
@@ -123,7 +140,10 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
             <AccountsTable tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
-        <TabsContent value="models" className="pt-4">
+        <TabsContent value="models" className="flex flex-col gap-4 pt-4">
+          {p.fetch_models !== false ? (
+            <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
+          ) : null}
           <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
         {external ? (
@@ -140,7 +160,6 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         {external ? (
           <TabsContent value="reconciliation" className="flex flex-col gap-4 pt-4">
             <ReconciliationCard tenant={tenant} provider={p} />
-            <BackendCostSyncCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
       </Tabs>

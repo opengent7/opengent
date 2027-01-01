@@ -27,6 +27,12 @@ const PENDING_PERSONAL: ProviderEnableRequest = {
   updated_at: "2026-12-08T08:00:00Z",
 };
 
+const PENDING_PERSONAL_NO_PRESETS: ProviderEnableRequest = {
+  ...PENDING_PERSONAL,
+  id: "pvq_personal_no_preset",
+  egress_preset_domains: [],
+};
+
 const PENDING_ACP: ProviderEnableRequest = {
   id: "pvq_acp_1",
   project_id: "prj_1",
@@ -63,6 +69,24 @@ const REJECTED_REQ: ProviderEnableRequest = {
 };
 
 function mockSharedLookups() {
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "ten_1",
+    name: "Acme",
+    slug: "acme",
+    plan_id: "pln_default",
+    status: "active",
+    default_locale: "zh-CN",
+    default_timezone: "UTC",
+    security_policy: {
+      min_sandbox_level: "gvisor",
+      allow_member_capabilities: true,
+      allow_member_provider_requests: true,
+    },
+    quota_overrides: {},
+    quotas: {},
+    branding: {},
+    created_at: "2026-10-01T00:00:00Z",
+  } as components["schemas"]["Tenant"]);
   vi.spyOn(api.providers, "listTenant").mockResolvedValue({
     items: [
       {
@@ -136,6 +160,40 @@ afterEach(() => {
 });
 
 describe("ProviderRequestsSection", () => {
+  it("toggles allow_member_provider_requests from the requests section settings bar", async () => {
+    const user = userEvent.setup();
+    mockSharedLookups();
+    vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [] });
+    const setPolicy = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue({
+      id: "ten_1",
+      slug: "acme",
+      security_policy: {
+        min_sandbox_level: "gvisor",
+        allow_member_capabilities: true,
+        allow_member_provider_requests: false,
+      },
+    } as components["schemas"]["Tenant"]);
+
+    renderWithQueryClient(<ProviderRequestsSection tenant="acme" />);
+
+    const reqSwitch = await screen.findByRole("switch", {
+      name: i18n.t("agents:providerRequests.allowMemberRequests"),
+    });
+    expect(reqSwitch).toBeChecked();
+    await user.click(reqSwitch);
+
+    await waitFor(() =>
+      expect(setPolicy).toHaveBeenCalledWith({
+        path: { tenant: "acme" },
+        body: expect.objectContaining({
+          min_sandbox_level: "gvisor",
+          allow_member_capabilities: true,
+          allow_member_provider_requests: false,
+        }),
+      }),
+    );
+  });
+
   it("filters by status and shows decided details including applied_egress_rule_ids count", async () => {
     const user = userEvent.setup();
     mockSharedLookups();
@@ -186,7 +244,7 @@ describe("ProviderRequestsSection", () => {
     );
   });
 
-  it("approves a personal_login request with egress presets, scope toggle, and invalidates related queries", async () => {
+  it("defaults personal_login egress scope to project-only and lets admin switch to tenant-wide", async () => {
     const user = userEvent.setup();
     mockSharedLookups();
     vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [PENDING_PERSONAL] });
@@ -211,14 +269,32 @@ describe("ProviderRequestsSection", () => {
     const applyPreset = within(dialog).getByRole("checkbox", {
       name: i18n.t("agents:providerRequests.approveDialog.applyEgressPreset"),
     });
-    const toTenant = within(dialog).getByRole("switch", {
-      name: i18n.t("agents:providerRequests.approveDialog.egressToTenant"),
-    });
     expect(applyPreset).toBeChecked();
-    expect(toTenant).toBeChecked();
+    expect(
+      within(dialog).getByText(
+        i18n.t("agents:providerRequests.approveDialog.egressToTenantHelpOff", {
+          project: "Platform Core",
+        }),
+      ),
+    ).toBeVisible();
 
-    await user.click(toTenant);
-    expect(toTenant).not.toBeChecked();
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: i18n.t("agents:providerRequests.approveDialog.egressScopeTenant"),
+      }),
+    );
+    expect(
+      within(dialog).getByText(
+        i18n.t("agents:providerRequests.approveDialog.egressToTenantHelpOn"),
+      ),
+    ).toBeVisible();
+
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: i18n.t("agents:providerRequests.approveDialog.egressScopeProject"),
+      }),
+    );
+
     await user.type(
       within(dialog).getByLabelText(i18n.t("agents:providerRequests.approveDialog.decisionReason")),
       "Scoped to project",
@@ -245,7 +321,7 @@ describe("ProviderRequestsSection", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: tenantKeys.detail("acme") });
   });
 
-  it("allows approving a personal_login request without applying egress presets", async () => {
+  it("hides egress scope control when applyEgressPreset is unchecked", async () => {
     const user = userEvent.setup();
     mockSharedLookups();
     vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [PENDING_PERSONAL] });
@@ -264,13 +340,14 @@ describe("ProviderRequestsSection", () => {
     const applyPreset = within(dialog).getByRole("checkbox", {
       name: i18n.t("agents:providerRequests.approveDialog.applyEgressPreset"),
     });
-    const toTenant = within(dialog).getByRole("switch", {
-      name: i18n.t("agents:providerRequests.approveDialog.egressToTenant"),
-    });
 
     await user.click(applyPreset);
     expect(applyPreset).not.toBeChecked();
-    expect(toTenant).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(dialog).queryByRole("button", {
+        name: i18n.t("agents:providerRequests.approveDialog.egressScopeTenant"),
+      }),
+    ).toBeNull();
 
     await user.click(
       within(dialog).getByRole("button", { name: i18n.t("agents:providerRequests.approve") }),
@@ -281,6 +358,44 @@ describe("ProviderRequestsSection", () => {
         headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider_request: "pvq_personal_1" },
         body: { apply_egress_preset: false },
+      }),
+    );
+  });
+
+  it("hides egress preset controls completely when personal_login request has no preset domains", async () => {
+    const user = userEvent.setup();
+    mockSharedLookups();
+    vi.spyOn(api.providers, "listRequests").mockResolvedValue({
+      items: [PENDING_PERSONAL_NO_PRESETS],
+    });
+    const approve = vi.spyOn(api.providers, "approveRequest").mockResolvedValue({
+      ...APPROVED_PERSONAL,
+      applied_egress_rule_ids: [],
+    });
+
+    renderWithQueryClient(<ProviderRequestsSection tenant="acme" />);
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("agents:providerRequests.approve") }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByTestId("approve-egress-preset-domains")).toBeNull();
+    expect(
+      within(dialog).queryByRole("checkbox", {
+        name: i18n.t("agents:providerRequests.approveDialog.applyEgressPreset"),
+      }),
+    ).toBeNull();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: i18n.t("agents:providerRequests.approve") }),
+    );
+
+    await waitFor(() =>
+      expect(approve).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { provider_request: "pvq_personal_no_preset" },
+        body: {},
       }),
     );
   });
@@ -317,7 +432,7 @@ describe("ProviderRequestsSection", () => {
     );
   });
 
-  it("requires a non-empty rejection reason before calling rejectProviderRequest", async () => {
+  it("shows inline error and requires a non-empty rejection reason before calling rejectProviderRequest", async () => {
     const user = userEvent.setup();
     mockSharedLookups();
     vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [PENDING_PERSONAL] });
@@ -336,9 +451,12 @@ describe("ProviderRequestsSection", () => {
     expect(submitBtn).toBeDisabled();
 
     const reasonInput = within(dialog).getByLabelText(
-      i18n.t("agents:providerRequests.rejectDialog.reasonLabel"),
+      new RegExp(i18n.t("agents:providerRequests.rejectDialog.reasonLabel")),
     );
     await user.type(reasonInput, "   ");
+    expect(
+      within(dialog).getByText(i18n.t("agents:providerRequests.rejectDialog.reasonRequired")),
+    ).toBeVisible();
     expect(submitBtn).toBeDisabled();
 
     await user.clear(reasonInput);

@@ -416,6 +416,7 @@ func TestSessionOnlyOperationsGuard(t *testing.T) {
 		"CreateSSHInstall":        true,
 		"PutTenantSSO":            true,
 		"TestTenantSSO":           true,
+		"TestTenantSSODraft":      true,
 		"SetTenantSecurityPolicy": true,
 		"CreateTenant":            true,
 		"DeleteTenant":            true,

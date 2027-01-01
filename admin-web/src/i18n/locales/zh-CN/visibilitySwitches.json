@@ -9,7 +9,7 @@
     "title": "实例日志",
     "description": "控制实例详情中“Runtime 运行日志”的显示内容，对全部租户生效。",
     "redactSecrets": "替换日志中的 Key 与令牌",
-    "redactSecretsHelp": "开启后，日志中格式已知的 Key 与令牌（如模型供应商、GitHub、AWS、Google、Slack、OpenGent 的凭据，以及 JWT 与 Bearer 凭据）显示为 [REDACTED]，其他格式的密钥仍会显示。默认关闭，日志原样显示。",
+    "redactSecretsHelp": "默认开启。日志中格式已知的 Key 与令牌（如模型供应商、GitHub、AWS、Google、Slack、OpenGent 的凭据，以及 JWT 与 Bearer 凭据）显示为 [REDACTED]，其他格式的密钥仍会显示。关闭后日志将原样显示。",
     "redacted": "已替换 {count, plural, other {# 处 Key / 令牌}}"
   },
   "providerTests": {

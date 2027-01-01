@@ -85,12 +85,12 @@ export function VersionsSheet({
   const items = (query.data?.items ?? []) as Version[];
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="sm:max-w-lg">
+      <SheetContent className="w-full sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>{t("capabilities:versions.title", { name })}</SheetTitle>
           <SheetDescription>{t("capabilities:versions.description")}</SheetDescription>
         </SheetHeader>
-        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-6 pb-6">
           {query.isPending ? (
             <Skeleton className="h-32" />
           ) : query.isError ? (

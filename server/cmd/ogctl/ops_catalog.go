@@ -167,6 +167,7 @@ var sessionOnlyOps = map[string]bool{
 	"updateImageBuildSettings":          true,
 	"updateRelaySettings":               true,
 	"updateRuntimeRegistrationSettings": true,
+	"updateRuntimeVerificationSettings": true,
 	"updateSandboxDriverSettings":       true,
 	"updateMultiCloudRollout":           true,
 	"resolveMultiCloudTransition":       true,
@@ -181,6 +182,7 @@ var sessionOnlyOps = map[string]bool{
 	"revokeInvitation":                  true,
 	"putTenantSSO":                      true,
 	"testTenantSSO":                     true,
+	"testTenantSSODraft":                true,
 	"setTenantSecurityPolicy":           true,
 	"updateTenantT3Policy":              true,
 	"createTenantDomain":                true,
@@ -235,6 +237,7 @@ var highRiskOps = map[string]bool{
 	"clearMultiCloudFreshCreateGrant":          true,
 	"updateAgentPackageSettings":               true,
 	"updateRuntimeRegistrationSettings":        true,
+	"updateRuntimeVerificationSettings":        true,
 	"createRuntimeCliOverride":                 true,
 	"blockRuntimeCliOverride":                  true,
 	"deleteRuntimeCliOverride":                 true,
@@ -471,7 +474,7 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 			return []opPlacement{{plane: planePlatform, domain: "image-builds"}}
 		case "getRelaySettings", "updateRelaySettings", "listRelayCertRenewals", "approveRelayCertRenewal", "rejectRelayCertRenewal":
 			return []opPlacement{{plane: planePlatform, domain: "relay"}}
-		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings",
+		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings", "updateRuntimeVerificationSettings",
 			"listRuntimeCliOverrides", "createRuntimeCliOverride", "blockRuntimeCliOverride", "deleteRuntimeCliOverride":
 			return []opPlacement{{plane: planePlatform, domain: "runtimes"}}
 		case "getPlatformProviderPolicy", "updatePlatformProviderPolicy":

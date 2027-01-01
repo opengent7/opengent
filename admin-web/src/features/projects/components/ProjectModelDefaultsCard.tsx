@@ -8,17 +8,186 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allRouteGroupsQuery } from "~/features/model-gateway/api";
+import { myModelKeyModelsQuery } from "~/features/model-keys/api";
 import { projectKeys } from "~/features/projects/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
 type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
+type ModelKeyModel = components["schemas"]["ModelKeyModel"];
+type LaneKey = "claude_code" | "codex" | "acp";
+type LaneProtocol = "anthropic" | "responses" | "chat";
+
+export type ProjectModelDefaultsValue = {
+  claude_code: string;
+  codex: string;
+  acp: string;
+};
+
+const LANE_SPECS: ReadonlyArray<{
+  key: LaneKey;
+  protocol: LaneProtocol;
+  labelKey:
+    | "modelGateway:defaultModels.claudeCode"
+    | "modelGateway:defaultModels.codex"
+    | "modelGateway:defaultModels.acp";
+}> = [
+  { key: "claude_code", protocol: "anthropic", labelKey: "modelGateway:defaultModels.claudeCode" },
+  { key: "codex", protocol: "responses", labelKey: "modelGateway:defaultModels.codex" },
+  { key: "acp", protocol: "chat", labelKey: "modelGateway:defaultModels.acp" },
+];
+
+export function initialProjectModelDefaults(
+  defaults: DefaultModels | undefined,
+): ProjectModelDefaultsValue {
+  return {
+    claude_code: defaults?.claude_code ?? "",
+    codex: defaults?.codex ?? "",
+    acp: defaults?.acp ?? "",
+  };
+}
+
+export function projectModelDefaultsDirty(
+  value: ProjectModelDefaultsValue,
+  saved: DefaultModels | undefined,
+): boolean {
+  return (
+    value.claude_code.trim() !== (saved?.claude_code ?? "") ||
+    value.codex.trim() !== (saved?.codex ?? "") ||
+    value.acp.trim() !== (saved?.acp ?? "")
+  );
+}
+
+export function toProjectModelDefaultsPayload(value: ProjectModelDefaultsValue): DefaultModels {
+  const next: DefaultModels = {};
+  if (value.claude_code.trim()) next.claude_code = value.claude_code.trim();
+  if (value.codex.trim()) next.codex = value.codex.trim();
+  if (value.acp.trim()) next.acp = value.acp.trim();
+  return next;
+}
+
+function protocolOptionsFor(
+  items: readonly ModelKeyModel[] | undefined,
+  protocol: LaneProtocol,
+): Array<{ value: string; label: string }> {
+  const bySlug = new Map<string, string>();
+  for (const item of items ?? []) {
+    if (item.protocol !== protocol || !item.slug) continue;
+    if (bySlug.has(item.slug)) continue;
+    const displayName = item.name?.trim();
+    bySlug.set(
+      item.slug,
+      displayName && displayName !== item.slug ? `${displayName} (${item.slug})` : item.slug,
+    );
+  }
+  return Array.from(bySlug.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([value, label]) => ({ value, label }));
+}
+
+type ProjectModelDefaultsFieldsProps = {
+  tenant: string;
+  projectId: string;
+  value: ProjectModelDefaultsValue;
+  disabled?: boolean;
+  onChange: (next: ProjectModelDefaultsValue) => void;
+};
+
+export function ProjectModelDefaultsFields({
+  tenant,
+  projectId,
+  value,
+  disabled = false,
+  onChange,
+}: ProjectModelDefaultsFieldsProps) {
+  const { t } = useTranslation(["projects", "modelGateway", "common"]);
+  const canEdit = useCan("project.manage", { projectId });
+  const editable = canEdit && !disabled;
+
+  const tenantDetail = useQuery(tenantQuery(tenant));
+  const tenantDefaults = tenantDetail.data?.security_policy.model_gateway_default_models ?? {};
+
+  const scopeKey = `${tenant}\0${projectId}`;
+  const [openedScope, setOpenedScope] = useState<string | null>(null);
+  const pickerOpened = openedScope === scopeKey;
+
+  const modelsQuery = useQuery({
+    ...myModelKeyModelsQuery(tenant, projectId),
+    enabled: canEdit && pickerOpened,
+  });
+
+  const activatePicker = () => {
+    if (!canEdit) return;
+    if (!pickerOpened) {
+      setOpenedScope(scopeKey);
+      return;
+    }
+    if (modelsQuery.isError && !modelsQuery.isFetching) {
+      void modelsQuery.refetch();
+    }
+  };
+
+  const modelsLoading = canEdit && pickerOpened && modelsQuery.isFetching && !modelsQuery.data;
+  const modelsError =
+    canEdit && pickerOpened && modelsQuery.isError && !modelsQuery.isFetching
+      ? modelsQuery.error
+      : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {modelsError ? (
+        <ErrorAlert error={modelsError} onRetry={() => void modelsQuery.refetch()} />
+      ) : null}
+      <div className="grid gap-4 sm:grid-cols-3" onFocusCapture={activatePicker}>
+        {LANE_SPECS.map((lane) => {
+          const laneValue = value[lane.key];
+          const inherited = tenantDefaults[lane.key] ?? "";
+          const label = t(lane.labelKey);
+          const inheritLabel = inherited
+            ? t("projects:modelDefaults.inherit", { value: inherited })
+            : t("projects:modelDefaults.inheritAuto");
+          const protocolOpts = protocolOptionsFor(modelsQuery.data?.items, lane.protocol);
+          const hasCurrent = protocolOpts.some((opt) => opt.value === laneValue);
+          const options = [
+            { value: "", label: inheritLabel },
+            ...(laneValue && !hasCurrent
+              ? [
+                  {
+                    value: laneValue,
+                    label: modelsQuery.isSuccess
+                      ? t("projects:modelDefaults.unavailableOption", { value: laneValue })
+                      : laneValue,
+                  },
+                ]
+              : []),
+            ...protocolOpts,
+          ];
+          return (
+            <Field key={lane.key}>
+              <FieldLabel>{label}</FieldLabel>
+              <OptionSelect
+                label={label}
+                value={laneValue}
+                disabled={!editable}
+                searchable
+                loading={modelsLoading}
+                onOpenChange={(open) => {
+                  if (open) activatePicker();
+                }}
+                options={options}
+                onChange={(nextValue) => onChange({ ...value, [lane.key]: nextValue })}
+              />
+            </Field>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function ProjectModelDefaultsCard({
   tenant,
@@ -31,50 +200,10 @@ export function ProjectModelDefaultsCard({
 }) {
   const { t } = useTranslation(["projects", "modelGateway", "common"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
-  const canListRoutes = useCan("model_gateway.manage");
-
-  const tenantDetail = useQuery(tenantQuery(tenant));
-  const tenantDefaults = tenantDetail.data?.security_policy.model_gateway_default_models ?? {};
-  const [openedTenant, setOpenedTenant] = useState<string | null>(null);
-  const pickerOpened = openedTenant === tenant;
-  const routeGroupsQuery = useQuery({
-    ...allRouteGroupsQuery(tenant),
-    enabled: canListRoutes && canEdit && pickerOpened,
-  });
-  const activatePicker = () => {
-    if (!canListRoutes || !canEdit) return;
-    if (!pickerOpened) {
-      setOpenedTenant(tenant);
-      return;
-    }
-    if (routeGroupsQuery.isError && !routeGroupsQuery.isFetching) {
-      void routeGroupsQuery.refetch();
-    }
-  };
-  const groupsLoading =
-    canListRoutes &&
-    canEdit &&
-    pickerOpened &&
-    routeGroupsQuery.isFetching &&
-    !routeGroupsQuery.data;
-  const groupsError =
-    canListRoutes &&
-    canEdit &&
-    pickerOpened &&
-    routeGroupsQuery.isError &&
-    !routeGroupsQuery.isFetching
-      ? routeGroupsQuery.error
-      : null;
-
-  const saved = project.model_gateway_defaults ?? {};
-  const [claudeCode, setClaudeCode] = useState(saved.claude_code ?? "");
-  const [codex, setCodex] = useState(saved.codex ?? "");
-  const [acp, setAcp] = useState(saved.acp ?? "");
-
-  const dirty =
-    claudeCode.trim() !== (saved.claude_code ?? "") ||
-    codex.trim() !== (saved.codex ?? "") ||
-    acp.trim() !== (saved.acp ?? "");
+  const [value, setValue] = useState<ProjectModelDefaultsValue>(() =>
+    initialProjectModelDefaults(project.model_gateway_defaults),
+  );
+  const dirty = projectModelDefaultsDirty(value, project.model_gateway_defaults);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -82,63 +211,16 @@ export function ProjectModelDefaultsCard({
   }, [dirty, onDirtyChange]);
 
   const save = useApiMutation({
-    mutationFn: () => {
-      const next: DefaultModels = {};
-      if (claudeCode.trim()) next.claude_code = claudeCode.trim();
-      if (codex.trim()) next.codex = codex.trim();
-      if (acp.trim()) next.acp = acp.trim();
-      return api.projects.update({
+    mutationFn: () =>
+      api.projects.update({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project: project.id },
-        body: { model_gateway_defaults: next },
-      });
-    },
+        body: { model_gateway_defaults: toProjectModelDefaultsPayload(value) },
+      }),
     invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
     success: t("projects:updated"),
     toastError: false,
   });
-
-  const availableSlugs = Array.from(
-    new Set(
-      (routeGroupsQuery.data ?? [])
-        .filter(
-          (g) =>
-            g.status === "published" &&
-            (g.allowed_project_ids.length === 0 || g.allowed_project_ids.includes(project.id)),
-        )
-        .map((g) => g.model_slug),
-    ),
-  ).sort();
-
-  const lanes: {
-    key: "claude_code" | "codex" | "acp";
-    label: string;
-    value: string;
-    onChange: (v: string) => void;
-    inherited: string;
-  }[] = [
-    {
-      key: "claude_code",
-      label: t("modelGateway:defaultModels.claudeCode"),
-      value: claudeCode,
-      onChange: setClaudeCode,
-      inherited: tenantDefaults.claude_code ?? "",
-    },
-    {
-      key: "codex",
-      label: t("modelGateway:defaultModels.codex"),
-      value: codex,
-      onChange: setCodex,
-      inherited: tenantDefaults.codex ?? "",
-    },
-    {
-      key: "acp",
-      label: t("modelGateway:defaultModels.acp"),
-      value: acp,
-      onChange: setAcp,
-      inherited: tenantDefaults.acp ?? "",
-    },
-  ];
 
   return (
     <Card data-testid="project-model-defaults">
@@ -146,58 +228,13 @@ export function ProjectModelDefaultsCard({
         <CardTitle>{t("projects:modelDefaults.title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {groupsError ? (
-          <ErrorAlert error={groupsError} onRetry={() => void routeGroupsQuery.refetch()} />
-        ) : null}
-        <div className="grid gap-4 sm:grid-cols-3" onFocusCapture={activatePicker}>
-          {lanes.map((lane) => {
-            const inheritLabel = lane.inherited
-              ? t("projects:modelDefaults.inherit", { value: lane.inherited })
-              : t("projects:modelDefaults.inheritAuto");
-            if (canListRoutes) {
-              const slugs =
-                lane.value && !availableSlugs.includes(lane.value)
-                  ? [lane.value, ...availableSlugs]
-                  : availableSlugs;
-              return (
-                <Field key={lane.key}>
-                  <FieldLabel>{lane.label}</FieldLabel>
-                  <OptionSelect
-                    label={lane.label}
-                    value={lane.value}
-                    disabled={!canEdit}
-                    searchable
-                    loading={groupsLoading}
-                    onOpenChange={(open) => {
-                      if (open) activatePicker();
-                    }}
-                    options={[
-                      { value: "", label: inheritLabel },
-                      ...slugs.map((slug) => ({ value: slug, label: slug })),
-                    ]}
-                    onChange={lane.onChange}
-                  />
-                </Field>
-              );
-            }
-            return (
-              <Field key={lane.key}>
-                <FieldLabel htmlFor={`proj-default-${lane.key}`}>{lane.label}</FieldLabel>
-                <Input
-                  id={`proj-default-${lane.key}`}
-                  value={lane.value}
-                  disabled={!canEdit}
-                  onChange={(e) => lane.onChange(e.target.value)}
-                  placeholder={
-                    lane.inherited
-                      ? t("projects:modelDefaults.placeholder", { value: lane.inherited })
-                      : t("projects:modelDefaults.placeholderAuto")
-                  }
-                />
-              </Field>
-            );
-          })}
-        </div>
+        <ProjectModelDefaultsFields
+          tenant={tenant}
+          projectId={project.id}
+          value={value}
+          disabled={save.isPending}
+          onChange={setValue}
+        />
         {save.error ? <ErrorAlert error={save.error} /> : null}
       </CardContent>
       {canEdit ? (

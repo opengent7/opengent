@@ -1,6 +1,8 @@
 import type { components } from "@opengent/sdk";
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,13 +12,15 @@ import { TargetDetailPage } from "~/features/machines/components/TargetDetailPag
 import type { AnyTargetTab } from "~/features/machines/search";
 import { i18n } from "~/i18n";
 
+const accessState = vi.hoisted(() => ({ isSuperAdmin: false }));
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => vi.fn(),
 }));
 vi.mock("~/features/access/useCan", () => ({ useCan: () => true }));
 vi.mock("~/features/shell/context", () => ({
-  useCurrentAccess: () => ({ isSuperAdmin: false }),
+  useCurrentAccess: () => ({ isSuperAdmin: accessState.isSuperAdmin }),
 }));
 
 type Target = components["schemas"]["Target"];
@@ -84,6 +88,7 @@ function createPollingTestClient() {
 }
 
 beforeEach(() => {
+  accessState.isSuperAdmin = false;
   vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget());
   vi.spyOn(api.targets, "listReclaimablePlacements").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
@@ -465,5 +470,182 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(busyDeleteButton).toBeDisabled();
     expect(screen.getByText(i18n.t("machines:delete.hasInstances"))).toBeVisible();
     expect(listNodes).not.toHaveBeenCalled();
+  });
+});
+
+describe("TargetDetailPage folded builder settings", () => {
+  it("folds pool Docker role into SettingsCard and saves in one api.targets.update call", async () => {
+    accessState.isSuperAdmin = true;
+    const poolTarget = makeTarget({
+      id: "tgt_pool",
+      name: "builder-1",
+      min_sandbox_level: "gvisor",
+      role: "instances",
+    });
+    vi.spyOn(api.targets, "get").mockResolvedValue(poolTarget);
+    vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    const update = vi
+      .spyOn(api.targets, "update")
+      .mockResolvedValue({ ...poolTarget, name: "builder-renamed", role: "builder" });
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createPollingTestClient()}>
+        <TargetDetailPage
+          tenant={POOL_TENANT}
+          targetId="tgt_pool"
+          tab="settings"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const saveButtons = await screen.findAllByRole("button", {
+      name: i18n.t("common:actions.save"),
+    });
+    expect(saveButtons).toHaveLength(1);
+    expect(saveButtons[0]).toBeDisabled();
+
+    const nameInput = screen.getByLabelText(i18n.t("machines:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "builder-renamed");
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("machines:builder.roles.builder") }),
+    );
+    expect(screen.getByText(i18n.t("machines:builder.roleHelp.builder"))).toBeVisible();
+    await user.click(saveButtons[0]!);
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { target: "tgt_pool" },
+        headers: { "X-OpenGent-Tenant": POOL_TENANT },
+        body: {
+          name: "builder-renamed",
+          labels: {},
+          min_sandbox_level: "gvisor",
+          role: "builder",
+        },
+      }),
+    );
+  });
+
+  it("explains INVALID_STATE inline when instances remain on a pool machine", async () => {
+    accessState.isSuperAdmin = true;
+    vi.spyOn(api.targets, "get").mockResolvedValue(
+      makeTarget({ id: "tgt_pool_err", min_sandbox_level: "gvisor", role: "instances" }),
+    );
+    vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    vi.spyOn(api.targets, "update").mockRejectedValue(
+      new OpenGentApiError(409, "INVALID_STATE", "instances exist"),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createPollingTestClient()}>
+        <TargetDetailPage
+          tenant={POOL_TENANT}
+          targetId="tgt_pool_err"
+          tab="settings"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("machines:builder.roles.builder") }),
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    expect(await screen.findByText(i18n.t("machines:builder.errors.INVALID_STATE"))).toBeVisible();
+  });
+
+  it("toggles build_enabled on a tenant Docker machine inside SettingsCard", async () => {
+    accessState.isSuperAdmin = true;
+    const dkTarget = makeTarget({ id: "tgt_dk_build", build_enabled: false });
+    vi.spyOn(api.targets, "get").mockResolvedValue(dkTarget);
+    vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    const update = vi
+      .spyOn(api.targets, "update")
+      .mockResolvedValue({ ...dkTarget, build_enabled: true });
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createPollingTestClient()}>
+        <TargetDetailPage
+          tenant="acme"
+          targetId="tgt_dk_build"
+          tab="settings"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: i18n.t("machines:builder.buildEnabled") }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: i18n.t("machines:builder.roles.builder") }),
+    ).toBeNull();
+    await user.click(screen.getByRole("switch", { name: i18n.t("machines:builder.buildEnabled") }));
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { target: "tgt_dk_build" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: {
+          name: "docker-1",
+          labels: {},
+          min_sandbox_level: "standard",
+          build_enabled: true,
+        },
+      }),
+    );
+  });
+
+  it("shows Kubernetes builder help and saves pool K8s role inside SettingsCard", async () => {
+    accessState.isSuperAdmin = true;
+    const k8sTarget = makeTarget({
+      id: "tgt_k8s_build",
+      name: "k3s-builder",
+      type: "kubernetes",
+      min_sandbox_level: "gvisor",
+      role: "instances",
+    });
+    vi.spyOn(api.targets, "get").mockResolvedValue(k8sTarget);
+    vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    const update = vi
+      .spyOn(api.targets, "update")
+      .mockResolvedValue({ ...k8sTarget, role: "builder" });
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={createPollingTestClient()}>
+        <TargetDetailPage
+          tenant={POOL_TENANT}
+          targetId="tgt_k8s_build"
+          tab="settings"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/builds\.enabled=true/)).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("machines:builder.roles.builder") }),
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { target: "tgt_k8s_build" },
+        headers: { "X-OpenGent-Tenant": POOL_TENANT },
+        body: {
+          name: "k3s-builder",
+          labels: {},
+          min_sandbox_level: "gvisor",
+          role: "builder",
+        },
+      }),
+    );
   });
 });

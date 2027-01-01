@@ -173,7 +173,13 @@ describe("RuntimeRolloutsSection rollback", () => {
     const canaryRow = screen
       .getByText(i18n.t("platform:rollouts.strategies.canary"))
       .closest("tr")!;
-    await waitFor(() => expect(within(canaryRow).getByText("9")).toBeVisible());
+    await waitFor(() =>
+      expect(
+        within(canaryRow).getByText(
+          i18n.t("platform:rollouts.progressSummary", { applied: "9", total: "17" }),
+        ),
+      ).toBeVisible(),
+    );
     expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
 
     await act(async () => {

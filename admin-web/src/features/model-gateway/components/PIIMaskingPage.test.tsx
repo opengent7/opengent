@@ -16,6 +16,7 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, ...rest }: { children: ReactNode } & Record<string, unknown>) => (
     <a {...rest}>{children}</a>
   ),
+  useBlocker: () => ({ status: "idle", reset: vi.fn(), proceed: vi.fn() }),
 }));
 
 vi.mock("~/api/client", () => ({
@@ -147,5 +148,34 @@ describe("PIIMaskingPage", () => {
     expect(savedCfg?.ips).toBe(false);
     expect(savedCfg?.emails).toBe(true);
     expect(savedCfg?.custom_terms).toEqual(["AcmeInternal"]);
+  });
+
+  it("auto-commits typed draft terms on Save, supports comma/newline bulk paste, and shows master-off annotation", async () => {
+    renderPage();
+
+    expect(await screen.findByTestId("pii-master-off-note")).toBeVisible();
+    expect(screen.getByText(/按当前页面中的草稿规则进行试测/)).toBeVisible();
+
+    const customInput = screen.getByPlaceholderText(/输入词条|Enter a literal term/);
+    fireEvent.paste(customInput, {
+      clipboardData: { getData: () => "AlphaCode, BetaCode\nGammaCode" },
+    });
+    expect(screen.getByText("AlphaCode")).toBeInTheDocument();
+    expect(screen.getByText("BetaCode")).toBeInTheDocument();
+    expect(screen.getByText("GammaCode")).toBeInTheDocument();
+
+    const allowInput = screen.getByPlaceholderText(/输入免脱敏词条|Enter an allowlisted term/);
+    fireEvent.change(allowInput, { target: { value: "demo@example.com" } });
+
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(setSecurityPolicy).toHaveBeenCalledTimes(1));
+    expect(
+      setSecurityPolicy.mock.calls[0]?.[0]?.body?.model_gateway_pii_config?.custom_terms,
+    ).toEqual(["ProjectOmega", "AlphaCode", "BetaCode", "GammaCode"]);
+    expect(
+      setSecurityPolicy.mock.calls[0]?.[0]?.body?.model_gateway_pii_config?.allowlist_terms,
+    ).toEqual(["safe@example.com", "demo@example.com"]);
   });
 });

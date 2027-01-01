@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
-import { CheckIcon, InfoIcon, ShieldCheckIcon } from "~/components/icons";
+import { CheckIcon, InfoIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import {
   Controller,
@@ -23,7 +23,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { StepBadge } from "~/components/StepBadge";
 import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -163,11 +163,8 @@ function BuildCapabilitiesCard({ tenant }: { tenant: string }) {
 
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheckIcon className="size-4 text-muted-foreground" />
-          {t("customImages:builder.capabilitiesTitle")}
-        </CardTitle>
+      <CardHeader>
+        <CardTitle>{t("customImages:builder.capabilitiesTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-xs">
         <dl className="flex flex-col gap-2">
@@ -219,7 +216,7 @@ function HowBuildsWorkCard() {
   ];
   return (
     <Card>
-      <CardHeader className="pb-2">
+      <CardHeader>
         <CardTitle>{t("builder.howItWorksTitle")}</CardTitle>
       </CardHeader>
       <CardContent>
@@ -705,14 +702,12 @@ function CreateCustomImageForm({
             {error ? <SpecErrorAlert error={error} context="save" /> : null}
 
             <Card>
-              <CardHeader className="gap-1">
+              <CardHeader>
                 <div className="flex items-center gap-2.5">
                   <StepBadge step={1} />
                   <CardTitle>{t("customImages:builder.stepPresetTitle")}</CardTitle>
                 </div>
-                <FieldDescription>
-                  {t("customImages:builder.stepPresetDescription")}
-                </FieldDescription>
+                <CardDescription>{t("customImages:builder.stepPresetDescription")}</CardDescription>
               </CardHeader>
               <CardContent>
                 <RadioCardGroup<BuilderSelection>

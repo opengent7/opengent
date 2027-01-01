@@ -22,6 +22,7 @@ const ALLOWED_DEFERRED_BY_ROUTE: Readonly<Record<string, readonly string[]>> = {
   "routes/login.tsx": ["shell"],
   "routes/_app/platform/runtimes.tsx": ["agents", "settings"],
   "routes/_app/platform/settings.tsx": [
+    "agents",
     "gatewaySwitches",
     "machines",
     "modelGateway",
@@ -271,6 +272,7 @@ describe("routeNamespaces coverage guard", () => {
       "status",
       "projects",
       "modelGateway",
+      "gatewaySwitches",
     ]);
 
     expect(routeNamespacesForPath("/admin/platform/settings")).toEqual([
@@ -336,11 +338,20 @@ describe("routeNamespaces coverage guard", () => {
     ],
     [
       "/admin/t/acme/projects/prj_1?oauth=ok",
-      ["common", "nav", "shell", "status", "projects", "capabilities", "modelGateway"],
+      [
+        "common",
+        "nav",
+        "shell",
+        "status",
+        "projects",
+        "capabilities",
+        "modelGateway",
+        "gatewaySwitches",
+      ],
     ],
     [
       "/admin/platform/settings?tab=security",
-      ["common", "nav", "shell", "status", "platform", "settings", "visibilitySwitches"],
+      ["common", "nav", "shell", "status", "platform", "agents", "settings", "visibilitySwitches"],
     ],
     [
       "/admin/platform/settings?tab=gateway#model-gateway-plugins",

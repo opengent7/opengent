@@ -78,7 +78,7 @@ afterEach(() => {
 });
 
 describe("PlatformProviderPolicyCard", () => {
-  it("renders D-129 warning, excludes acpRegistry, shows egress domains, and saves changes", async () => {
+  it("hides drivers when off, prevents saving ON with 0 drivers, supports select-all/clear, and saves changes", async () => {
     const user = userEvent.setup();
     let currentPolicy: PlatformProviderPolicy = {
       allow_personal_provider_login: false,
@@ -109,14 +109,7 @@ describe("PlatformProviderPolicyCard", () => {
     renderWithQueryClient(<PlatformProviderPolicyCard />);
 
     expect(await screen.findByTestId("platform-provider-policy-warning")).toBeVisible();
-    expect(screen.getByTestId("platform-driver-option-claudeAgent")).toBeVisible();
-    expect(screen.getByTestId("platform-driver-option-antigravity")).toBeVisible();
-    expect(screen.getByTestId("platform-driver-option-cursor")).toBeVisible();
-    expect(screen.queryByTestId("platform-driver-option-acpRegistry")).toBeNull();
-
-    const agyRow = screen.getByTestId("platform-driver-option-antigravity");
-    expect(within(agyRow).getByText("Antigravity")).toBeVisible();
-    expect(agyRow).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
+    expect(screen.queryByTestId("platform-driver-option-claudeAgent")).toBeNull();
 
     const masterSwitch = screen.getByRole("switch", {
       name: i18n.t("platform:providerPolicy.masterSwitch"),
@@ -127,6 +120,27 @@ describe("PlatformProviderPolicyCard", () => {
     expect(saveBtn).toBeDisabled();
 
     await user.click(masterSwitch);
+    expect(screen.getByTestId("platform-driver-option-claudeAgent")).toBeVisible();
+    expect(screen.getByTestId("platform-driver-option-antigravity")).toBeVisible();
+    expect(screen.getByTestId("platform-driver-option-cursor")).toBeVisible();
+    expect(screen.queryByTestId("platform-driver-option-acpRegistry")).toBeNull();
+    expect(
+      screen.getByText(i18n.t("platform:providerPolicy.noDriversSelectedError")),
+    ).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:providerPolicy.selectAll") }),
+    );
+    expect(saveBtn).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:providerPolicy.clearAll") }),
+    );
+    expect(saveBtn).toBeDisabled();
+
+    const agyRow = screen.getByTestId("platform-driver-option-antigravity");
+    expect(within(agyRow).getByText("Antigravity")).toBeVisible();
+    expect(agyRow).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
     await user.click(within(agyRow).getByRole("checkbox"));
     expect(saveBtn).toBeEnabled();
 
@@ -144,6 +158,42 @@ describe("PlatformProviderPolicyCard", () => {
     await waitFor(() => expect(getPolicy.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
+  it("requires confirmation before disabling an active personal login policy", async () => {
+    const user = userEvent.setup();
+    mockPlatformPolicy({
+      allow_personal_provider_login: true,
+      allowed_personal_login_drivers: ["antigravity"],
+    });
+    const update = vi.spyOn(api.platform, "updateProviderPolicy").mockResolvedValue({
+      allow_personal_provider_login: false,
+      allowed_personal_login_drivers: ["antigravity"],
+    });
+
+    renderWithQueryClient(<PlatformProviderPolicyCard />);
+    await user.click(
+      await screen.findByRole("switch", {
+        name: i18n.t("platform:providerPolicy.masterSwitch"),
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    expect(update).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: i18n.t("platform:providerPolicy.confirmDisable"),
+      }),
+    );
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        body: {
+          allow_personal_provider_login: false,
+          allowed_personal_login_drivers: ["antigravity"],
+        },
+      }),
+    );
+  });
+
   it("displays an error alert when saving platform provider policy fails", async () => {
     const user = userEvent.setup();
     mockPlatformPolicy();
@@ -157,6 +207,9 @@ describe("PlatformProviderPolicyCard", () => {
       name: i18n.t("platform:providerPolicy.masterSwitch"),
     });
     await user.click(masterSwitch);
+    await user.click(
+      within(screen.getByTestId("platform-driver-option-antigravity")).getByRole("checkbox"),
+    );
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
     expect(await screen.findByText(i18n.t("common:errors.codes.PERMISSION_DENIED"))).toBeVisible();

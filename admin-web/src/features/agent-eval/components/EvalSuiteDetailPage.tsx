@@ -1,13 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  CircleCheckIcon,
-  FileCode2Icon,
-  InfoIcon,
-  PlayIcon,
-  PlusIcon,
-  ShieldCheckIcon,
-} from "~/components/icons";
+import { CircleCheckIcon, FileCode2Icon, InfoIcon, PlayIcon, PlusIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -308,7 +301,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
 
   if (suiteQuery.isPending) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-32 w-full" />
       </div>
@@ -317,7 +310,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
 
   if (suiteQuery.error || !suite) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         <BackLink to="/t/$tenantSlug/eval" params={{ tenantSlug: tenant }}>
           {t("agentEval:backToSuites")}
         </BackLink>
@@ -392,10 +385,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
 
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ShieldCheckIcon className="size-4 text-muted-foreground" />
-              {t("agentEval:suiteDetail.captureCard")}
-            </CardTitle>
+            <CardTitle className="text-sm">{t("agentEval:suiteDetail.captureCard")}</CardTitle>
             <CardDescription>{t("agentEval:suiteDetail.captureDescription")}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -466,11 +456,11 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="runs" className="pt-4">
+        <TabsContent value="runs" className="flex flex-col gap-4 pt-4">
           {runsQuery.error ? (
             <ErrorAlert error={runsQuery.error} onRetry={() => void runsQuery.refetch()} />
           ) : null}
-          <Card>
+          <Card className="gap-0 py-0">
             <CardContent className="p-0">
               {runsQuery.isPending ? (
                 <div className="flex flex-col gap-3 p-6">
@@ -515,7 +505,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
           {fixturesQuery.error ? (
             <ErrorAlert error={fixturesQuery.error} onRetry={() => void fixturesQuery.refetch()} />
           ) : null}
-          <Card>
+          <Card className="gap-0 py-0">
             <CardContent className="p-0">
               {fixturesQuery.isPending ? (
                 <div className="flex flex-col gap-3 p-6">

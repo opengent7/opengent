@@ -892,7 +892,7 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
 
   return (
     <Sheet open={open !== null} onOpenChange={(o) => !o && handleClose()}>
-      <SheetContent className="overflow-y-auto sm:max-w-lg">
+      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         {open && inspected ? (
           <>
             <SheetHeader>
@@ -901,7 +901,7 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
                 <span className="font-mono">{open.action}</span> / {formatDateTime(open.created_at)}
               </SheetDescription>
             </SheetHeader>
-            <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 pb-6 text-xs">
+            <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-6 pb-6 text-xs">
               {platform ? (
                 <>
                   <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>

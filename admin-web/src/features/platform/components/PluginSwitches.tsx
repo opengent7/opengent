@@ -4,11 +4,11 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
 import { platformKeys } from "~/features/platform/api";
 import { tenantKeys } from "~/features/tenants/api";
@@ -30,6 +30,7 @@ export function PluginTenantDefaultField({
   const { t } = useTranslation("gatewaySwitches");
   const current = plugin.tenant_default_status ?? builtInTenantDefault(plugin);
   const count = plugin.tenants_using_default ?? 0;
+  const isNative = plugin.manifest.plugin_kind === "native";
   const [pending, setPending] = useState<TenantDefault | null>(null);
   const set = useApiMutation({
     mutationFn: (status: TenantDefault) =>
@@ -45,33 +46,46 @@ export function PluginTenantDefaultField({
       },
     ],
     success: t("pluginDefault.toast", { name }),
+    toastError: false,
   });
+  const id = `plugin-default-${plugin.plugin_key}`;
   const label = t("pluginDefault.label");
   return (
-    <Field className="max-w-sm">
-      <div className="flex items-center gap-1.5">
-        <FieldLabel>{label}</FieldLabel>
-        <HelpTip content={t("pluginDefault.help", { count })} />
-      </div>
-      <OptionSelect
-        label={label}
-        value={current}
-        options={[
-          { value: "enabled", label: t("pluginDefault.enabled") },
-          { value: "disabled", label: t("pluginDefault.disabled") },
-        ]}
-        onChange={(v) => {
-          if ((v === "enabled" || v === "disabled") && v !== current) setPending(v);
+    <Field orientation="horizontal">
+      <Switch
+        id={id}
+        checked={current === "enabled"}
+        disabled={set.isPending}
+        onCheckedChange={(on) => {
+          const next: TenantDefault = on ? "enabled" : "disabled";
+          if (next !== current) {
+            set.reset();
+            setPending(next);
+          }
         }}
       />
+      <div className="flex items-center gap-1.5">
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <HelpTip content={t("pluginDefault.help", { count })} />
+      </div>
       <ConfirmDialog
         open={pending !== null}
-        onOpenChange={(open) => !open && setPending(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPending(null);
+            set.reset();
+          }
+        }}
         title={t("pluginDefault.confirmTitle", { name })}
         description={t(
-          pending === "enabled" ? "pluginDefault.confirmEnable" : "pluginDefault.confirmDisable",
+          pending === "enabled"
+            ? isNative
+              ? "pluginDefault.confirmEnableNative"
+              : "pluginDefault.confirmEnable"
+            : "pluginDefault.confirmDisable",
           { name, count },
         )}
+        error={set.error ? <ErrorAlert error={set.error} /> : null}
         confirmLabel={t(pending === "enabled" ? "pluginDefault.enabled" : "pluginDefault.disabled")}
         destructive={pending === "disabled"}
         onConfirm={() => set.mutateAsync(pending ?? current)}

@@ -8,7 +8,14 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -44,7 +51,7 @@ export function PlatformModelGatewayPluginsSection() {
       </div>
     );
   }
-  if (query.isError) return <ErrorAlert error={query.error} />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   if (query.data.items.length === 0) {
     return (
       <Empty>
@@ -74,10 +81,11 @@ export function PlatformModelGatewayPluginsSection() {
 }
 
 function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "gatewaySwitches"]);
   const [confirm, setConfirm] = useState<"allow" | "deny" | null>(null);
-  const name = t(`plugins.${plugin.plugin_key}`);
+  const name = t(`modelGateway:plugins.${plugin.plugin_key}`);
   const denied = plugin.platform_status === "denied";
+  const hasConnections = plugin.tenants_with_connections > 0;
   const set = useApiMutation({
     mutationFn: (action: "allow" | "deny") =>
       action === "allow"
@@ -91,31 +99,50 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
       },
     ],
     success: (_, action) =>
-      t(action === "allow" ? "pluginCatalog.toast.allowed" : "pluginCatalog.toast.denied", {
-        name,
-      }),
+      t(
+        action === "allow"
+          ? "modelGateway:pluginCatalog.toast.allowed"
+          : "modelGateway:pluginCatalog.toast.denied",
+        { name },
+      ),
+    toastError: false,
   });
-  const tenants = t("pluginCatalog.tenantCount", { count: plugin.tenants_with_connections });
+  const tenants = t("modelGateway:pluginCatalog.tenantCount", {
+    count: plugin.tenants_with_connections,
+  });
   return (
     <Card data-testid={`plugin-${plugin.plugin_key}`}>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-sm">{name}</CardTitle>
-            <PluginKindBadge kind={plugin.manifest.plugin_kind} />
-            <StatusBadge kind="gatewayPluginPlatform" status={plugin.platform_status} />
-          </div>
-          <CardDescription>{tenants}</CardDescription>
-        </div>
-        {denied ? (
-          <Button size="sm" onClick={() => setConfirm("allow")}>
-            {t("pluginCatalog.actions.allow")}
-          </Button>
-        ) : (
-          <Button variant="outline" size="sm" onClick={() => setConfirm("deny")}>
-            {t("pluginCatalog.actions.deny")}
-          </Button>
-        )}
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{name}</span>
+          <PluginKindBadge kind={plugin.manifest.plugin_kind} />
+          <StatusBadge kind="gatewayPluginPlatform" status={plugin.platform_status} />
+        </CardTitle>
+        <CardDescription>{tenants}</CardDescription>
+        <CardAction>
+          {denied ? (
+            <Button
+              size="sm"
+              onClick={() => {
+                set.reset();
+                setConfirm("allow");
+              }}
+            >
+              {t("modelGateway:pluginCatalog.actions.allow")}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                set.reset();
+                setConfirm("deny");
+              }}
+            >
+              {t("modelGateway:pluginCatalog.actions.deny")}
+            </Button>
+          )}
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <PluginIntegrityAlert
@@ -130,27 +157,38 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
           manifest={plugin.manifest}
           compatibility={plugin.compatibility}
           capabilities={declaredCapabilities(plugin.manifest, plugin.compatibility)}
+          compact
         />
       </CardContent>
       <ConfirmDialog
         open={confirm !== null}
-        onOpenChange={(open) => !open && setConfirm(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirm(null);
+            set.reset();
+          }
+        }}
         title={t(
           confirm === "deny"
-            ? "pluginCatalog.confirm.denyTitle"
-            : "pluginCatalog.confirm.allowTitle",
+            ? "modelGateway:pluginCatalog.confirm.denyTitle"
+            : "modelGateway:pluginCatalog.confirm.allowTitle",
           { name },
         )}
         description={
           confirm === "deny"
-            ? t("pluginCatalog.confirm.denyDescription", { name, tenants })
-            : t("pluginCatalog.confirm.allowDescription", { name })
+            ? hasConnections
+              ? t("modelGateway:pluginCatalog.confirm.denyDescription", { name, tenants })
+              : t("gatewaySwitches:pluginDeny.descriptionNoConnections", { name })
+            : t("modelGateway:pluginCatalog.confirm.allowDescription", { name })
         }
+        error={set.error ? <ErrorAlert error={set.error} /> : null}
         confirmLabel={t(
-          confirm === "deny" ? "pluginCatalog.actions.deny" : "pluginCatalog.actions.allow",
+          confirm === "deny"
+            ? "modelGateway:pluginCatalog.actions.deny"
+            : "modelGateway:pluginCatalog.actions.allow",
         )}
         destructive={confirm === "deny"}
-        typeToConfirm={confirm === "deny" ? plugin.plugin_key : undefined}
+        typeToConfirm={confirm === "deny" && hasConnections ? plugin.plugin_key : undefined}
         onConfirm={() => set.mutateAsync(confirm ?? "allow")}
       />
     </Card>

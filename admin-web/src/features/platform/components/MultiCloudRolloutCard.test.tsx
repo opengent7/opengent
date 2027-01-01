@@ -40,15 +40,24 @@ function mockRollout(overrides: Partial<components["schemas"]["MultiCloudRollout
     ...overrides,
   };
   vi.spyOn(api.platform, "getMultiCloudRollout").mockResolvedValue(status);
-  vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
-    hidden_drivers: [],
-    registered_drivers: ["e2b", "daytona"],
-  });
   return status;
 }
 
 describe("MultiCloudRolloutCard", () => {
-  it("transitions rollout state with a required reason and blocks enable when blockers exist", async () => {
+  it("renders a compact single-row card when disabled with zero blockers", async () => {
+    mockRollout({ rollout: "disabled", blockers: ZERO_BLOCKERS });
+    renderWithQueryClient(<MultiCloudRolloutCard />);
+
+    expect(
+      await screen.findByRole("button", {
+        name: i18n.t("platform:multiCloud.transitions.upgrading.action"),
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText(i18n.t("platform:multiCloud.blockersTitle"))).toBeNull();
+    expect(screen.queryByTestId("multi-cloud-maintenance-section")).toBeNull();
+  });
+
+  it("shows only non-zero blockers by default, allows expanding all 9 counters, and transitions state with reason", async () => {
     const user = userEvent.setup();
     mockRollout({
       rollout: "upgrading",
@@ -64,7 +73,17 @@ describe("MultiCloudRolloutCard", () => {
     renderWithQueryClient(<MultiCloudRolloutCard />);
 
     expect(
-      await screen.findByRole("button", {
+      await screen.findByText(i18n.t("platform:multiCloud.blockers.unreconciled_transitions")),
+    ).toBeVisible();
+    expect(screen.queryByText(i18n.t("platform:multiCloud.blockers.open_intents"))).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:multiCloud.showAllBlockers") }),
+    );
+    expect(screen.getByText(i18n.t("platform:multiCloud.blockers.open_intents"))).toBeVisible();
+
+    expect(
+      screen.getByRole("button", {
         name: i18n.t("platform:multiCloud.transitions.enabled.action"),
       }),
     ).toBeDisabled();
@@ -95,54 +114,7 @@ describe("MultiCloudRolloutCard", () => {
     );
   });
 
-  it("updates quarantined drivers including custom keys with audit reason", async () => {
-    const user = userEvent.setup();
-    mockRollout({ rollout: "enabled", quarantined_drivers: [] });
-    const updateSpy = vi.spyOn(api.platform, "updateMultiCloudRollout").mockResolvedValue({
-      rollout: "enabled",
-      quarantined_drivers: ["custom-cloud", "daytona"],
-      transition_ledger_installed_at: "2026-12-27T12:00:00Z",
-      blockers: ZERO_BLOCKERS,
-    });
-
-    renderWithQueryClient(<MultiCloudRolloutCard />);
-
-    const daytonaSwitch = await screen.findByRole("switch", { name: "Daytona" });
-    await user.click(daytonaSwitch);
-
-    const customInput = screen.getByLabelText(i18n.t("platform:multiCloud.quarantine.customLabel"));
-    await user.type(customInput, "custom-cloud");
-    await user.click(
-      screen.getByRole("button", { name: i18n.t("platform:multiCloud.quarantine.addCustom") }),
-    );
-    await user.click(
-      screen.getByRole("button", { name: i18n.t("platform:multiCloud.quarantine.apply") }),
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    await user.type(
-      within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
-      "Upstream outage INC-42",
-    );
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("platform:multiCloud.quarantine.confirmAction"),
-      }),
-    );
-
-    await waitFor(() =>
-      expect(updateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          body: {
-            quarantined_drivers: ["custom-cloud", "daytona"],
-            reason: "Upstream outage INC-42",
-          },
-        }),
-      ),
-    );
-  });
-
-  it("submits resolve-transition and clear-fresh-create-grant maintenance operations", async () => {
+  it("deeply collapses emergency maintenance tools with reclaimable-resources hint and submits reconciliation", async () => {
     const user = userEvent.setup();
     mockRollout({
       rollout: "upgrading",
@@ -160,8 +132,21 @@ describe("MultiCloudRolloutCard", () => {
 
     renderWithQueryClient(<MultiCloudRolloutCard />);
 
+    expect(
+      screen.queryByRole("button", {
+        name: i18n.t("platform:multiCloud.resolveTransition.trigger"),
+      }),
+    ).toBeNull();
+
     await user.click(
-      await screen.findByRole("button", {
+      await screen.findByRole("button", { name: i18n.t("platform:multiCloud.maintenance.title") }),
+    );
+    expect(
+      screen.getByText(i18n.t("platform:multiCloud.maintenance.preferMachineHint")),
+    ).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", {
         name: i18n.t("platform:multiCloud.resolveTransition.trigger"),
       }),
     );
@@ -248,118 +233,5 @@ describe("MultiCloudRolloutCard", () => {
         }),
       ),
     );
-  });
-
-  it("aborts quarantine submit on concurrent server drift, preserves external additions, and requires re-confirmation", async () => {
-    const user = userEvent.setup();
-    const initialStatus: components["schemas"]["MultiCloudRolloutStatus"] = {
-      rollout: "enabled",
-      quarantined_drivers: ["e2b"],
-      transition_ledger_installed_at: "2026-12-27T12:00:00Z",
-      blockers: ZERO_BLOCKERS,
-    };
-    const concurrentStatus: components["schemas"]["MultiCloudRolloutStatus"] = {
-      ...initialStatus,
-      quarantined_drivers: ["e2b", "vercel"],
-    };
-    const getSpy = vi
-      .spyOn(api.platform, "getMultiCloudRollout")
-      .mockResolvedValueOnce(initialStatus)
-      .mockResolvedValueOnce(concurrentStatus)
-      .mockResolvedValue(concurrentStatus);
-    vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
-      hidden_drivers: [],
-      registered_drivers: ["e2b", "daytona", "vercel"],
-    });
-    const updateSpy = vi.spyOn(api.platform, "updateMultiCloudRollout").mockResolvedValue({
-      ...concurrentStatus,
-      quarantined_drivers: ["daytona", "e2b", "vercel"],
-    });
-
-    renderWithQueryClient(<MultiCloudRolloutCard />);
-
-    await user.click(await screen.findByRole("switch", { name: "Daytona" }));
-    await user.click(
-      screen.getByRole("button", { name: i18n.t("platform:multiCloud.quarantine.apply") }),
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    await user.type(
-      within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
-      "Isolate daytona incident",
-    );
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("platform:multiCloud.quarantine.confirmAction"),
-      }),
-    );
-
-    expect(
-      await within(dialog).findByText(i18n.t("platform:multiCloud.quarantine.conflictTitle")),
-    ).toBeVisible();
-    expect(within(dialog).getByText(/e2b, vercel/)).toBeVisible();
-    expect(updateSpy).not.toHaveBeenCalled();
-
-    await user.click(
-      within(dialog).getByRole("button", {
-        name: i18n.t("platform:multiCloud.quarantine.confirmAction"),
-      }),
-    );
-
-    await waitFor(() =>
-      expect(updateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          body: {
-            quarantined_drivers: ["daytona", "e2b", "vercel"],
-            reason: "Isolate daytona incident",
-          },
-        }),
-      ),
-    );
-    expect(getSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it("stops redundant quarantine submit when concurrent update already applied the requested drivers", async () => {
-    const user = userEvent.setup();
-    const initialStatus: components["schemas"]["MultiCloudRolloutStatus"] = {
-      rollout: "enabled",
-      quarantined_drivers: ["e2b"],
-      transition_ledger_installed_at: "2026-12-27T12:00:00Z",
-      blockers: ZERO_BLOCKERS,
-    };
-    const alreadyAppliedStatus: components["schemas"]["MultiCloudRolloutStatus"] = {
-      ...initialStatus,
-      quarantined_drivers: ["daytona", "e2b"],
-    };
-    vi.spyOn(api.platform, "getMultiCloudRollout")
-      .mockResolvedValueOnce(initialStatus)
-      .mockResolvedValue(alreadyAppliedStatus);
-    vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
-      hidden_drivers: [],
-      registered_drivers: ["e2b", "daytona"],
-    });
-    const updateSpy = vi.spyOn(api.platform, "updateMultiCloudRollout");
-
-    renderWithQueryClient(<MultiCloudRolloutCard />);
-
-    await user.click(await screen.findByRole("switch", { name: "Daytona" }));
-    await user.click(
-      screen.getByRole("button", { name: i18n.t("platform:multiCloud.quarantine.apply") }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await user.type(
-      within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
-      "Duplicate quarantine",
-    );
-    const confirmBtn = within(dialog).getByRole("button", {
-      name: i18n.t("platform:multiCloud.quarantine.confirmAction"),
-    });
-    await user.click(confirmBtn);
-
-    expect(
-      await within(dialog).findByText(i18n.t("platform:multiCloud.quarantine.unchanged")),
-    ).toBeVisible();
-    expect(confirmBtn).toBeDisabled();
-    expect(updateSpy).not.toHaveBeenCalled();
   });
 });

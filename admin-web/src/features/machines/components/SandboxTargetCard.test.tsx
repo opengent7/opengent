@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -286,9 +287,13 @@ it("filters out unavailable drivers with empty hostings and prefills SaaS defaul
   ).toBeNull();
 
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.endpoint"))).toBeNull();
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:wizard.advanced") }));
   expect(screen.getByLabelText(i18n.t("machines:sandbox.endpoint"))).toHaveValue(
     "https://api.e2b.app",
   );
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.region"))).toBeNull();
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
   expect(screen.getByLabelText(i18n.t("machines:sandbox.dataProcessor"))).toHaveValue("E2B");
   expect(screen.getByLabelText(i18n.t("machines:sandbox.region"))).toHaveValue("us-east");
   expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
@@ -334,6 +339,9 @@ it("requires re-acknowledgement when editing SaaS region or data processor on an
   wrap(<SandboxTargetCard tenant="acme" target={target} />);
 
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.endpoint"))).toBeNull();
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.region"))).toBeNull();
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
   const regionInput = screen.getByLabelText(i18n.t("machines:sandbox.region"));
   await user.clear(regionInput);
   await user.type(regionInput, "eu-central");
@@ -359,4 +367,142 @@ it("requires re-acknowledgement when editing SaaS region or data processor on an
       }),
     ),
   );
+});
+
+it("only alerts on unsupported drivers when the selected driver itself is unsupported", async () => {
+  const target = makeSandboxTarget({
+    id: "tgt_e2b_clean",
+    name: "e2b",
+    sandbox: {
+      driver: "e2b",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:3000",
+    },
+  });
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [
+      {
+        driver: "e2b",
+        hosting: ["self-hosted"],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+    ],
+    extension_items: [
+      {
+        driver: "broken-ext",
+        display_name: "Broken Extension",
+        hosting: ["self-hosted"],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+    ],
+    relay_available: false,
+    relay_selectable: false,
+  } as never);
+  const user = userEvent.setup();
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
+  await waitFor(() => expect(api.targets.listSandboxDrivers).toHaveBeenCalled());
+  expect(screen.queryByText(/Broken Extension/)).toBeNull();
+  expect(screen.queryByText(i18n.t("machines:sandbox.unsupported"))).toBeNull();
+});
+
+it("unifies behavior, platform entry, migration, and egress into one save, hides revision by default, and offers reload inside stale-revision error alerts", async () => {
+  const target = makeSandboxTarget({
+    id: "tgt_unified",
+    name: "e2b-unified",
+    sandbox: {
+      configuration_revision: 7,
+      configuration_schema: {
+        private_http_allowed: true,
+        uses_traffic_url: true,
+        saas_requires_https: false,
+        allows_cluster_egress: false,
+        supports_templates: false,
+        supports_session_cap: true,
+        supports_snapshot_settings: false,
+        supports_resource_shape: false,
+        requires_public_entry: false,
+        option_specs: [],
+      },
+      relay_available: true,
+      relay_selectable: true,
+      platform_entry_editable: true,
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel", "platform"],
+      settings: { strict_account_checks: false, custom_images: true },
+    },
+  });
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: true,
+    relay_selectable: true,
+  });
+  vi.spyOn(api.targets, "getEgressTranslation").mockResolvedValue({
+    egress_mode: "tunnel",
+    supported: true,
+    platform_addresses: ["gw.example.com:8443"],
+    allow_domains: ["github.com"],
+    deny_cidrs: [],
+    deny_domains: [],
+    losses: [],
+    max_rules: 0,
+  });
+  const update = vi
+    .spyOn(api.targets, "update")
+    .mockRejectedValueOnce(
+      new OpenGentApiError(409, "CONFLICT", "stale", {
+        reason: "configuration_revision_mismatch",
+      }),
+    )
+    .mockResolvedValueOnce(target);
+
+  const user = userEvent.setup();
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+
+  expect(screen.getByText(i18n.t("machines:sandbox.behaviorAndEntryTitle"))).toBeVisible();
+  expect(screen.queryByText(i18n.t("machines:sandbox.revision", { revision: 7 }))).toBeNull();
+  expect(screen.queryByRole("button", { name: i18n.t("machines:sandbox.reload") })).toBeNull();
+
+  await user.click(
+    screen.getByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
+  );
+  await user.click(screen.getByRole("button", { name: relayLabel() }));
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.egressMode.modes.platform") }),
+  );
+  await user.click(
+    await screen.findByRole("checkbox", {
+      name: i18n.t("machines:sandbox.egressMode.acknowledge"),
+    }),
+  );
+
+  const saveButtons = screen.getAllByRole("button", { name: saveLabel() });
+  expect(saveButtons).toHaveLength(1);
+  await user.click(saveButtons[0]!);
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { target: "tgt_unified" },
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: {
+        expected_driver: "e2b",
+        if_configuration_revision: 7,
+        sandbox_settings: { custom_images: false },
+        platform_entry: "relay",
+        egress_mode: "platform",
+        acknowledge_egress_losses: true,
+      },
+    }),
+  );
+
+  expect(await screen.findByText(i18n.t("machines:sandbox.stale"))).toBeVisible();
+  const reloadBtn = screen.getByRole("button", { name: i18n.t("machines:sandbox.reload") });
+  expect(reloadBtn).toBeVisible();
+  await user.click(reloadBtn);
+  await waitFor(() => expect(screen.queryByText(i18n.t("machines:sandbox.stale"))).toBeNull());
 });

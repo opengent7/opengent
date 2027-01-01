@@ -1185,7 +1185,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     );
   });
 
-  it("auto-publishes route groups on provider create even when tenant Auto-Groups is enabled", async () => {
+  it("defaults auto-publish route groups OFF when tenant Auto-Groups is enabled, with an explanatory note, and still allows explicit opt-in", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.tenants, "get").mockResolvedValue({
       id: "tnt_1",
@@ -1284,6 +1284,10 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const checkbox = screen.getByRole("checkbox", {
       name: "为所选模型创建或更新同名路由组，并在保存后立即发布",
     });
+    await waitFor(() => expect(checkbox).not.toBeChecked());
+    expect(screen.getByTestId("auto-groups-publish-note")).toBeVisible();
+
+    await user.click(checkbox);
     expect(checkbox).toBeChecked();
 
     await user.click(screen.getByRole("button", { name: "添加" }));
@@ -1653,5 +1657,80 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
         }),
       ]),
     );
+  });
+
+  it("renders authHeader as an OptionSelect, validates priceRate inline, and omits empty-list/email toggles in Advanced", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const updateProvider = vi
+      .spyOn(api.modelGateway, "updateProvider")
+      .mockResolvedValue(CREATED_PROVIDER);
+
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "高级" }));
+    const authSelect = screen.getByRole("combobox", { name: "认证头" });
+    await user.click(authSelect);
+    await user.click(await screen.findByRole("option", { name: /x-api-key/ }));
+
+    const priceInput = screen.getByLabelText("价格倍率");
+    await user.clear(priceInput);
+    await user.type(priceInput, "200");
+    expect(screen.getByText("价格倍率须在 0 到 100 之间")).toBeVisible();
+    await user.clear(priceInput);
+    await user.type(priceInput, "1.5");
+    expect(screen.queryByText("价格倍率须在 0 到 100 之间")).toBeNull();
+
+    await user.click(screen.getByRole("switch", { name: "上游下线的模型自动停用" }));
+    expect(screen.queryByRole("switch", { name: "上游列表为空时也停用" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "自动停用时发送邮件" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateProvider).toHaveBeenCalledTimes(1));
+    const updateBody = updateProvider.mock.calls[0]![0].body as Record<string, unknown>;
+    expect(updateBody).toEqual(
+      expect.objectContaining({
+        auth_header: "x-api-key",
+        price_rate: 1.5,
+        auto_disable_missing: true,
+      }),
+    );
+    expect(updateBody.disable_on_empty_list).toBeUndefined();
+    expect(updateBody.notify_email).toBeUndefined();
+  });
+
+  it("hides non-Google Vertex publishers when Express Mode is selected and exposes location presets", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={{
+          ...CREATED_PROVIDER,
+          upstream_provider: "vertex",
+          upstream_config: {
+            gcp_auth_mode: "service_account",
+            gcp_project_id: "my-proj",
+            gcp_location: "us-east5",
+            gcp_publisher: "anthropic",
+          },
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText("GCP 区域")).toHaveAttribute("list", "mgw-gcp-locations");
+    expect(screen.getByRole("button", { name: "Anthropic（Claude rawPredict）" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Express Mode/ }));
+    expect(screen.queryByRole("button", { name: "Anthropic（Claude rawPredict）" })).toBeNull();
+    expect(screen.getByTestId("vertex-express-google-only")).toBeVisible();
   });
 });

@@ -10,7 +10,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
@@ -54,36 +54,43 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
     ...customImageQuery(tenant, query.data?.custom_image_id ?? ""),
     enabled: query.data !== undefined,
   });
+  const back = (
+    <BackLink
+      to={
+        query.data
+          ? "/t/$tenantSlug/config/custom-images/$imageId"
+          : "/t/$tenantSlug/config/custom-images"
+      }
+      params={
+        query.data
+          ? { tenantSlug: tenant, imageId: query.data.custom_image_id }
+          : { tenantSlug: tenant }
+      }
+      search={query.data ? { tab: "builds" } : undefined}
+    >
+      {image.data?.name ?? t("nav:items.customImages")}
+    </BackLink>
+  );
   return (
     <div className="flex flex-col gap-6">
-      <BackLink
-        to={
-          query.data
-            ? "/t/$tenantSlug/config/custom-images/$imageId"
-            : "/t/$tenantSlug/config/custom-images"
-        }
-        params={
-          query.data
-            ? { tenantSlug: tenant, imageId: query.data.custom_image_id }
-            : { tenantSlug: tenant }
-        }
-        search={query.data ? { tab: "builds" } : undefined}
-      >
-        {image.data?.name ?? t("nav:items.customImages")}
-      </BackLink>
       {query.isPending ? (
         <div className="flex flex-col gap-3" aria-busy="true">
+          {back}
           <Skeleton className="h-7 w-64" />
           <Skeleton className="h-40" />
         </div>
       ) : query.isError ? (
-        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+        <>
+          {back}
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+        </>
       ) : (
         <BuildView
           tenant={tenant}
           build={query.data}
           search={search}
           onSearchChange={onSearchChange}
+          back={back}
         />
       )}
     </div>
@@ -92,9 +99,12 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
 
 const SCAN_ERRORS: ReadonlySet<string> = new Set(["IMAGE_SCAN_BLOCKED", "IMAGE_SCAN_FAILED"]);
 
-type BuildViewProps = Omit<BuildDetailPageProps, "buildId"> & { build: CustomImageBuild };
+type BuildViewProps = Omit<BuildDetailPageProps, "buildId"> & {
+  build: CustomImageBuild;
+  back: ReactNode;
+};
 
-function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps) {
+function BuildView({ tenant, build: b, search, onSearchChange, back }: BuildViewProps) {
   const { t } = useTranslation("customImages");
   const queryClient = useQueryClient();
   const { formatDateTime } = useTimeZoneFormats();
@@ -190,25 +200,28 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
   ];
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-medium tracking-tight">{t("buildTitle")}</h1>
-            <StatusBadge kind="imageBuild" status={b.status} />
+      <div className="flex flex-col gap-2">
+        {back}
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-xl font-medium tracking-tight">{t("buildTitle")}</h1>
+              <StatusBadge kind="imageBuild" status={b.status} />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
+              <CopyButton value={b.id} label={t("buildTitle")} />
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
-            <CopyButton value={b.id} label={t("buildTitle")} />
+          <div className="flex flex-wrap items-center gap-2">
+            {canPublishBuild ? (
+              <Button size="sm" onClick={() => setPublishing(true)}>
+                <RocketIcon data-icon="inline-start" />
+                {t("publish.title", { n: b.revision })}
+              </Button>
+            ) : null}
+            {canManage ? <CancelBuildButton tenant={tenant} build={b} size="default" /> : null}
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {canPublishBuild ? (
-            <Button size="sm" onClick={() => setPublishing(true)}>
-              <RocketIcon data-icon="inline-start" />
-              {t("publish.title", { n: b.revision })}
-            </Button>
-          ) : null}
-          {canManage ? <CancelBuildButton tenant={tenant} build={b} size="default" /> : null}
         </div>
       </div>
       {image.data ? (
@@ -319,9 +332,11 @@ function VerificationCard({ build: b }: { build: CustomImageBuild }) {
   const { t } = useTranslation("customImages");
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-3">
+      <CardHeader>
         <CardTitle>{t("verification.title")}</CardTitle>
-        <StatusBadge kind="imageVerification" status={b.verification_status} />
+        <CardAction>
+          <StatusBadge kind="imageVerification" status={b.verification_status} />
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
         <p className="text-muted-foreground">{t(`verification.help.${b.verification_status}`)}</p>

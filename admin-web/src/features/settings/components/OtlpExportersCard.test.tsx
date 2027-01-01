@@ -217,4 +217,39 @@ describe("OtlpExportersCard", () => {
     fireEvent.scroll(scroller);
     expect(await screen.findByText("Collector 119")).toBeVisible();
   });
+
+  it("requires at least one signal (traces or metrics) and mutes includeBodies when platform locks it", async () => {
+    vi.spyOn(api.tenants, "listOtlpExporters").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_a",
+      slug: "tenant-a",
+      name: "Tenant A",
+      status: "active",
+      security_policy: {},
+    } as never);
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
+    await user.click(await screen.findByRole("button", { name: i18n.t("settings:otlp.create") }));
+
+    await user.type(screen.getByLabelText(i18n.t("settings:otlp.name")), "Main OTLP");
+    await user.type(
+      screen.getByLabelText(i18n.t("settings:otlp.endpoint")),
+      "https://otlp.example.com/v1",
+    );
+
+    expect(screen.getByTestId("otlp-bodies-locked-note")).toBeVisible();
+    expect(
+      screen.queryByRole("switch", { name: i18n.t("settings:otlp.includeBodies") }),
+    ).toBeNull();
+
+    const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(saveBtn).toBeEnabled();
+
+    await user.click(screen.getByRole("switch", { name: i18n.t("settings:otlp.exportTraces") }));
+    await user.click(screen.getByRole("switch", { name: i18n.t("settings:otlp.exportMetrics") }));
+
+    expect(screen.getByText(i18n.t("settings:otlp.signalsRequired"))).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+  });
 });

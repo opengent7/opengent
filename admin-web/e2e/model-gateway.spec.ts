@@ -290,14 +290,14 @@ test.describe("model gateway administration", () => {
     await dialog.getByLabel("名称").fill("New API 研发");
     await dialog.getByLabel("推理地址").fill("https://napi.example.com");
     await dialog.getByLabel("推理凭据").fill(INFERENCE_KEY);
-    await dialog.getByLabel("管理地址").fill("https://napi.example.com");
-    await dialog.getByLabel("管理凭据").fill("nap_personal-token-SECRET");
     await dialog.getByRole("combobox", { name: "管理级别" }).click();
     await expect(page.getByRole("option", { name: "专属后端" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
     await page.getByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }).click();
+    await dialog.getByLabel("管理地址").fill("https://napi.example.com");
+    await dialog.getByLabel("管理凭据").fill("nap_personal-token-SECRET");
     await dialog.getByLabel("隔离范围").fill("43");
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByRole("heading", { name: "New API 研发" })).toBeVisible();
@@ -344,8 +344,10 @@ test.describe("model gateway administration", () => {
     await card.getByRole("button", { name: "生成报告" }).click();
     const counts = card.getByLabel("对账计数");
     await expect(counts).toContainText("Token 不一致1");
-    await expect(counts).toContainText("OpenGent 尝试4");
-    await expect(counts).toContainText("后端记录3");
+    const diagnostics = card.getByTestId("reconciliation-diagnostics");
+    await diagnostics.getByRole("button", { name: "诊断计数（5 项）" }).click();
+    await expect(diagnostics).toContainText("OpenGent 尝试4");
+    await expect(diagnostics).toContainText("后端记录3");
     await expect(card).toContainText("未比较费用：后端金额单位是 额度点数，不是美元。");
     const table = card.getByRole("table", { name: "差异" });
     await expect(table.getByRole("row")).toHaveCount(4);
@@ -427,13 +429,13 @@ test.describe("model gateway administration", () => {
     await dialog.getByLabel("名称").fill("cpa-dedicated");
     await dialog.getByLabel("推理地址").fill("https://cpa.example.com");
     await dialog.getByLabel("推理凭据").fill(INFERENCE_KEY);
-    await dialog.getByLabel("管理地址").fill("https://cpa.example.com");
-    await dialog.getByLabel("管理凭据").fill("cpa-management-SECRET");
     await dialog.getByRole("combobox", { name: "管理级别" }).click();
     await page.getByRole("option", { name: "专属后端" }).click();
     await expect(dialog.getByTestId("dedicated-warning")).toContainText(
       "全局管理凭据可控制整个后端",
     );
+    await dialog.getByLabel("管理地址").fill("https://cpa.example.com");
+    await dialog.getByLabel("管理凭据").fill("cpa-management-SECRET");
     const save = dialog.getByRole("button", { name: "保存" });
     await expect(save).toBeDisabled();
     await dialog.getByLabel("输入连接名确认").fill("cpa-dedicated");
@@ -506,7 +508,7 @@ test.describe("model gateway administration", () => {
     await expect(cpa).toContainText("v8.0.36");
     await cpa.getByRole("button", { name: "技术信息" }).click();
     await expect(cpa.getByTestId("plugin-digest-cliproxyapi")).toHaveText(/^sha256:[0-9a-f]{64}$/);
-    await expect(cpa).toContainText(/不支持（尚未验证）：.*oauth/);
+    await expect(cpa).toContainText(/不支持（尚未验证）：.*OAuth 登录/);
     await expect(cpa).toContainText(/不支持（本租户未启用）：.*inference/);
     await expect(cpa).toContainText(/CLIProxyAPI 会把错误内容写到标准输出/);
     await expect(cpa).toContainText(/没有配置的模型返回 400/);
@@ -718,11 +720,23 @@ test.describe("model gateway administration", () => {
   test("super admins deny a plugin on the platform after typing its key", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });
     const gw = await mockModelGateway(page, { persona: "superAdmin" });
+    gw.providers.push(
+      nativeProvider({
+        id: "mgw_s2a",
+        plugin_key: "sub2api",
+        name: "Sub2API 共享",
+        provider_kind: "external_connector",
+        upstream_provider: "",
+        inference_base_url: "https://s2a.example.com",
+        inference_key_last4: "k7q2",
+      }),
+    );
     await page.goto("./platform/model-gateway-plugins");
     await expect(page.getByRole("heading", { name: "模型网关插件" })).toBeVisible();
     const sub = page.getByTestId("plugin-sub2api");
     await expect(sub).toContainText("平台允许");
     await expect(sub).toContainText("0.2.16");
+    await expect(sub).toContainText("1 个租户有连接");
     await sub.getByRole("button", { name: "禁止" }).click();
     const confirm = page.getByRole("alertdialog");
     await expect(confirm.getByRole("button", { name: "禁止" })).toBeDisabled();
@@ -733,6 +747,15 @@ test.describe("model gateway administration", () => {
     await sub.getByRole("button", { name: "允许" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "允许" }).click();
     await expect(sub.getByText("平台允许", { exact: true })).toBeVisible();
+
+    const litellm = page.getByTestId("plugin-litellm");
+    await litellm.getByRole("button", { name: "禁止" }).click();
+    const noConnConfirm = page.getByRole("alertdialog");
+    await expect(noConnConfirm.getByRole("textbox")).toHaveCount(0);
+    await expect(noConnConfirm.getByRole("button", { name: "禁止" })).toBeEnabled();
+    await noConnConfirm.getByRole("button", { name: "禁止" }).click();
+    await expect(litellm.getByText("平台禁止", { exact: true })).toBeVisible();
+    expect(gw.plugins.litellm.platform_status).toBe("denied");
   });
 
   test("tenants cannot enable a plugin denied by the platform", async ({ page }) => {

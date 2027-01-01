@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -112,21 +112,23 @@ export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardP
 
   return (
     <Card data-testid="external-accounts-card">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+      <CardHeader>
         <CardTitle>{t("external.accounts.title")}</CardTitle>
         {supported ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              qc.invalidateQueries({
-                queryKey: modelGatewayKeys.external(tenant, provider.id, "accounts"),
-              })
-            }
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            {t("external.refresh")}
-          </Button>
+          <CardAction>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                qc.invalidateQueries({
+                  queryKey: modelGatewayKeys.external(tenant, provider.id, "accounts"),
+                })
+              }
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              {t("external.refresh")}
+            </Button>
+          </CardAction>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">

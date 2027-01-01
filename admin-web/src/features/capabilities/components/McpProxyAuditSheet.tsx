@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon, ShieldCheckIcon } from "~/components/icons";
+import { RefreshCwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -46,13 +46,10 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full sm:max-w-4xl">
         <SheetHeader>
-          <SheetTitle className="flex items-center gap-2">
-            <ShieldCheckIcon className="size-4 text-muted-foreground" />
-            {t("capabilities:proxyAudit.title", { name: mcp.name })}
-          </SheetTitle>
+          <SheetTitle>{t("capabilities:proxyAudit.title", { name: mcp.name })}</SheetTitle>
           <SheetDescription>{t("capabilities:proxyAudit.description")}</SheetDescription>
         </SheetHeader>
-        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-6 pb-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <OptionSelect
               className="w-40"

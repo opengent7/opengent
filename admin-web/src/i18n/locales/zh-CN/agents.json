@@ -90,6 +90,9 @@
     "defaultModelSelectAria": "{name} 默认模型选择",
     "defaultModelPlaceholder": "留空跟随默认，或输入模型 slug",
     "defaultModelComboPlaceholder": "留空跟随默认，或选择 / 输入模型 slug",
+    "defaultModelInheritedPlaceholder": "留空沿用默认（{model}）",
+    "defaultModelPrecedence": "留空沿用路由组/项目默认模型；填写后仅对当前 Agent 覆盖。",
+    "defaultModelPrecedenceWithInherited": "当前沿用租户默认：{model}。留空沿用路由组/项目默认模型；填写后仅对当前 Agent 覆盖。",
     "defaultModelNoMatch": "没有匹配的已发布路由组，可直接保存输入的 slug",
     "saveDefaultModel": "保存",
     "saveDefaultModelAria": "保存 {name} 默认模型",
@@ -99,6 +102,7 @@
     "nonGateway": {
       "title": "非模型网关驱动",
       "description": "这些驱动不走模型网关，默认禁用。只有平台与租户的个人登录策略都允许时才能启用。",
+      "compactSummary": "{count} 个非模型网关驱动（当前未放行个人登录）",
       "expand": "展开非模型网关驱动",
       "collapse": "收起",
       "statusReadOnly": "不支持模型网关模式（需先允许个人登录）",
@@ -119,13 +123,15 @@
   "t3Policy": {
     "title": "T3 受管策略",
     "description": "设置实例内 T3 的启动基线：最高运行权限、允许的客户端、功能开关与受管设置。租户设置不会超过平台上限。",
-    "startupBaselineNotice": "保存更改后，在线实例需要重启才会应用新策略。可点「预览 policy.json」查看生效内容。",
+    "startupBaselineNotice": "保存更改后，在线实例需要重启才会应用新策略。可点「预览生效策略」查看生效内容。",
     "saved": "T3 受管策略已保存",
     "reset": "还原更改",
     "none": "未设置",
     "platformCeiling": "平台上限：{value}",
     "platformAllowedClients": "平台允许：{clients}",
     "platformBlockedBadge": "平台已禁用",
+    "requiredBadge": "必需",
+    "orgSectionTitle": "组织展示与支持信息",
     "effectiveValue": "当前生效：{value}",
     "states": {
       "enabled": "允许",
@@ -168,7 +174,7 @@
     },
     "limits": {
       "title": "T3 功能开关",
-      "description": "按三态覆盖平台默认。平台上限为禁用时，租户选择「允许」也不会生效。",
+      "description": "关闭可在本租户内禁用对应功能；受平台禁用时无法开启。",
       "clampedByPlatform": "受平台上限限制，当前实际仍为禁用。",
       "items": {
         "allow_webhook_tasks": {
@@ -204,8 +210,8 @@
       "removeAria": "移除 {key}"
     },
     "preview": {
-      "open": "预览 policy.json",
-      "title": "policy.json 预览",
+      "open": "预览生效策略",
+      "title": "生效策略预览",
       "description": "查看实例将要应用的策略内容、摘要与加载状态。",
       "instanceLabel": "预览范围 / 实例 ID（可选）",
       "instancePlaceholder": "留空查看租户模板，或选择 / 输入实例 ID",
@@ -268,6 +274,18 @@
       "platformSetting": "平台值 {key}：{value}（{state}）",
       "platformInvalid": "请联系平台管理员修复平台策略并允许本地浏览器。"
     },
+    "conflictFields": {
+      "platform_policy": "平台策略",
+      "organization": "组织展示名",
+      "support_url": "支持链接",
+      "max_runtime_mode": "最高运行权限",
+      "allowed_clients": "允许接入的客户端",
+      "allow_webhook_tasks": "Webhook 任务",
+      "allow_preview_tunnel": "预览隧道",
+      "allow_worktree_layout_commands": "Worktree 自定义布局命令",
+      "allow_linked_environments": "关联外部环境",
+      "managed_settings": "受管设置"
+    },
     "reasons": {
       "invalid_platform_policy": "平台策略无效",
       "empty_intersection": "与平台允许的客户端无交集",
@@ -281,8 +299,101 @@
       "https_required": "需要有效的 HTTPS 链接"
     }
   },
+  "t3ManagedSettings": {
+    "boolEnabled": "开启",
+    "boolDisabled": "关闭",
+    "unset": "不指定（沿用客户端默认）",
+    "jsonPlaceholder": "例如 true 或 \"value\"",
+    "invalidValue": "该配置项的值不合法。",
+    "exceedsCeiling": "不能高于当前允许的最高运行权限。",
+    "keys": {
+      "defaultRuntimeMode": {
+        "label": "默认运行权限",
+        "description": "新建会话默认使用的权限模式（受最高运行权限上限约束）。",
+        "options": {
+          "approval-required": "需要审批",
+          "auto-accept-edits": "自动接受编辑",
+          "auto": "自动执行",
+          "full-access": "完全访问"
+        }
+      },
+      "defaultThreadEnvMode": {
+        "label": "默认会话工作区模式",
+        "description": "新建会话默认在当前目录还是独立 Worktree 中运行。",
+        "options": {
+          "local": "当前工作区（local）",
+          "worktree": "独立 Worktree"
+        }
+      },
+      "pullRequestMergeMethod": {
+        "label": "Pull Request 合并方式",
+        "description": "通过 T3 合并 PR 时默认采用的合并策略。",
+        "options": {
+          "merge": "普通合并（Merge）",
+          "squash": "压缩合并（Squash）",
+          "rebase": "变基合并（Rebase）",
+          "fast-forward": "快进合并（Fast-forward）"
+        }
+      },
+      "worktreeSubmodules": {
+        "label": "Worktree 子模块初始化",
+        "description": "创建 Worktree 时对 Git 子模块的处理方式。",
+        "options": {
+          "recursive": "递归初始化全部子模块",
+          "top-level": "仅初始化顶层子模块",
+          "none": "不初始化子模块"
+        }
+      },
+      "branchNamingMode": {
+        "label": "分支命名方式",
+        "description": "自动创建分支时的命名策略。",
+        "options": {
+          "static": "固定格式",
+          "semantic": "语义化生成",
+          "custom": "自定义"
+        }
+      },
+      "branchNamePrefix": {
+        "label": "分支名前缀",
+        "description": "自动创建分支时附加的前缀（留空则不加前缀）。",
+        "placeholder": "例如 feat/"
+      },
+      "responseStreamingMode": {
+        "label": "回复流式输出粒度",
+        "description": "会话回复文本在界面中的流式刷新方式。",
+        "options": {
+          "turn": "按轮次完整输出",
+          "paragraph": "按段落实时流式输出"
+        }
+      },
+      "removeAgentCreditsOnMerge": {
+        "label": "合并时移除 Agent 署名",
+        "description": "在合并提交信息中省略 AI 协作署名。"
+      },
+      "newWorktreesStartFromOrigin": {
+        "label": "新建 Worktree 默认基于远端分支",
+        "description": "创建 Worktree 时默认以 origin 远端分支为起点。"
+      },
+      "promptSuggestionsEnabled": {
+        "label": "启用提示词建议",
+        "description": "在输入框展示后续操作建议。"
+      },
+      "reviewGuidesEnabled": {
+        "label": "启用评审指南",
+        "description": "在代码评审流程中加载仓库评审指南。"
+      },
+      "workflowsEnabled": {
+        "label": "启用工作流",
+        "description": "允许在 T3 客户端中运行自定义工作流。"
+      },
+      "threadGroupsEnabled": {
+        "label": "启用会话分组",
+        "description": "允许在侧边栏按组归类会话。"
+      }
+    }
+  },
   "personalLogin": {
-    "title": "个人订阅登录与成员申请策略",
+    "title": "个人订阅登录",
     "platformDisabledTitle": "平台总开关已关闭",
     "platformDisabledDescription": "超级管理员尚未在平台管理开启个人订阅登录，当前无法为本租户启用（平台关闭时，所有个人订阅登录都会被禁用）。",
     "platformDisabledCanTurnOff": "本租户历史曾开启个人订阅登录；您仍可在此将其关闭并保存。",
@@ -296,10 +407,13 @@
     "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
     "allowMemberRequests": "允许项目成员提交 Provider 启用申请",
     "allowMemberRequestsHelp": "开启后，成员可以在客户端申请启用未开启的模型网关或个人登录 Provider，由租户管理员审批（默认开启）。",
-    "saved": "个人订阅登录与成员申请策略已保存"
+    "saved": "个人订阅登录策略已保存"
   },
   "providerRequests": {
     "title": "Provider 启用申请审批队列",
+    "allowMemberRequests": "允许项目成员提交 Provider 启用申请",
+    "allowMemberRequestsHelp": "开启后，成员可以在客户端申请启用未开启的模型网关或个人登录 Provider，由租户管理员审批。",
+    "allowMemberRequestsSaved": "成员申请策略已保存",
     "fields": {
       "provider": "Provider",
       "mode": "申请模式",
@@ -343,6 +457,9 @@
       "applyEgressPreset": "同步应用该驱动的官方出站域名预设规则",
       "applyEgressPresetHelp": "为上述官方登录与 API 域名创建出站放行规则，使沙箱内可以完成个人订阅登录。",
       "egressToTenant": "创建为租户级出站规则（全租户项目可用）",
+      "egressScopeLabel": "出站规则生效范围",
+      "egressScopeProject": "仅申请项目",
+      "egressScopeTenant": "全租户",
       "egressToTenantHelpOn": "将创建租户级出站规则，本租户所有项目均可生效。",
       "egressToTenantHelpOff": "仅绑定申请所属项目（{project}）的出站规则。",
       "decisionReason": "审批备注（可选）",
@@ -352,7 +469,8 @@
       "title": "拒绝 Provider 启用申请",
       "description": "拒绝 {provider}（{mode}）的启用申请，拒绝原因将通知申请人。",
       "reasonLabel": "拒绝原因",
-      "reasonPlaceholder": "请填写拒绝原因（必填）…"
+      "reasonPlaceholder": "请填写拒绝原因（必填）…",
+      "reasonRequired": "请填写拒绝原因"
     }
   }
 }

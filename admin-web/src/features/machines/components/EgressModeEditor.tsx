@@ -1,9 +1,5 @@
-import {
-  isStaleSandboxRevision,
-  type SandboxRevision,
-} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,10 +16,105 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { egressTranslationQuery, machineKeys, tenantHeaders } from "~/features/machines/api";
+import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxTargetSettingsEditor";
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export type EgressMode = components["schemas"]["SandboxEgressMode"];
 type EgressTranslation = components["schemas"]["EgressTranslation"];
+
+type EgressModeFieldsProps = {
+  targetId: string;
+  current: EgressMode;
+  mode: EgressMode;
+  modes: EgressMode[];
+  pending: number;
+  acknowledged: boolean;
+  disabled?: boolean;
+  preview: {
+    isPending: boolean;
+    error: unknown;
+    data: EgressTranslation | undefined;
+    refetch: () => Promise<unknown>;
+  };
+  onModeChange: (next: EgressMode) => void;
+  onAcknowledgedChange: (acknowledged: boolean) => void;
+};
+
+export function EgressModeFields({
+  targetId,
+  current,
+  mode,
+  modes,
+  pending,
+  acknowledged,
+  disabled = false,
+  preview,
+  onModeChange,
+  onAcknowledgedChange,
+}: EgressModeFieldsProps) {
+  const { t } = useTranslation("machines");
+  const supported = modes.includes("platform");
+  return (
+    <div className="flex flex-col gap-2">
+      <Field>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("sandbox.egressMode.label")}</FieldLabel>
+          <HelpTip content={t(`sandbox.egressMode.help.${mode}`)} />
+        </div>
+        <ToggleGroup
+          variant="outline"
+          size="sm"
+          aria-label={t("sandbox.egressMode.label")}
+          value={[mode]}
+          disabled={disabled}
+          onValueChange={(v) => {
+            if (v[0] === "tunnel" || v[0] === "platform") {
+              onModeChange(v[0]);
+            }
+          }}
+        >
+          <ToggleGroupItem value="tunnel">{t("sandbox.egressMode.modes.tunnel")}</ToggleGroupItem>
+          <ToggleGroupItem value="platform" disabled={!supported && current !== "platform"}>
+            {t("sandbox.egressMode.modes.platform")}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {supported ? null : (
+          <FieldDescription>{t("sandbox.egressMode.unsupported")}</FieldDescription>
+        )}
+      </Field>
+      {pending > 0 ? (
+        <p className="text-xs text-destructive tabular-nums">
+          {t("sandbox.egressMode.pending", { count: pending })}
+        </p>
+      ) : null}
+      {mode === "platform" ? (
+        <EgressTranslationPreview
+          loading={preview.isPending}
+          error={preview.error}
+          data={preview.data}
+          onRetry={() => void preview.refetch()}
+        />
+      ) : null}
+      {mode !== current && mode === "platform" ? (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`egress-ack-${targetId}`}
+            checked={acknowledged}
+            disabled={disabled}
+            onCheckedChange={(c) => onAcknowledgedChange(c === true)}
+          />
+          <FieldLabel htmlFor={`egress-ack-${targetId}`} className="font-normal">
+            {t("sandbox.egressMode.acknowledge")}
+          </FieldLabel>
+        </Field>
+      ) : null}
+    </div>
+  );
+}
 
 type EgressModeEditorProps = {
   tenant: string;
@@ -43,9 +134,9 @@ export function EgressModeEditor({
   pending,
 }: EgressModeEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<EgressMode>(current);
   const [acknowledged, setAcknowledged] = useState(false);
-  const supported = modes.includes("platform");
   const preview = useQuery({
     ...egressTranslationQuery(tenant, targetId),
     enabled: mode === "platform",
@@ -65,73 +156,37 @@ export function EgressModeEditor({
     toastError: false,
   });
   const blocked = mode === "platform" && (!acknowledged || !preview.data || !!preview.data.error);
+  const reloadTarget = () => {
+    save.reset();
+    void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, targetId) });
+  };
   return (
     <div className="flex flex-col gap-2">
-      {save.error ? (
-        <ErrorAlert
-          error={save.error}
-          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
-        />
+      {isStaleSandboxRevision(save.error) ? (
+        <SandboxStaleRevisionAlert error={save.error} onReload={reloadTarget} />
+      ) : save.error ? (
+        <ErrorAlert error={save.error} />
       ) : null}
-      <Field>
-        <div className="flex items-center gap-1.5">
-          <FieldLabel>{t("machines:sandbox.egressMode.label")}</FieldLabel>
-          <HelpTip content={t(`machines:sandbox.egressMode.help.${mode}`)} />
-        </div>
-        <ToggleGroup
-          variant="outline"
-          size="sm"
-          aria-label={t("machines:sandbox.egressMode.label")}
-          value={[mode]}
-          disabled={save.isPending}
-          onValueChange={(v) => {
-            if (v[0] === "tunnel" || v[0] === "platform") {
-              setMode(v[0]);
-              setAcknowledged(false);
-            }
-          }}
-        >
-          <ToggleGroupItem value="tunnel">
-            {t("machines:sandbox.egressMode.modes.tunnel")}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="platform" disabled={!supported && current !== "platform"}>
-            {t("machines:sandbox.egressMode.modes.platform")}
-          </ToggleGroupItem>
-        </ToggleGroup>
-        {supported ? null : (
-          <FieldDescription>{t("machines:sandbox.egressMode.unsupported")}</FieldDescription>
-        )}
-      </Field>
-      {pending > 0 ? (
-        <p className="text-xs text-destructive tabular-nums">
-          {t("machines:sandbox.egressMode.pending", { count: pending })}
-        </p>
-      ) : null}
-      {mode === "platform" ? (
-        <EgressTranslationPreview
-          loading={preview.isPending}
-          error={preview.error}
-          data={preview.data}
-          onRetry={() => void preview.refetch()}
-        />
-      ) : null}
+      <EgressModeFields
+        targetId={targetId}
+        current={current}
+        mode={mode}
+        modes={modes}
+        pending={pending}
+        acknowledged={acknowledged}
+        disabled={save.isPending}
+        preview={preview}
+        onModeChange={(next) => {
+          setMode(next);
+          setAcknowledged(false);
+        }}
+        onAcknowledgedChange={setAcknowledged}
+      />
       {mode !== current ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-muted-foreground">
             {t(`machines:sandbox.egressMode.effect.${mode}`)}
           </p>
-          {mode === "platform" ? (
-            <Field orientation="horizontal">
-              <Checkbox
-                id={`egress-ack-${targetId}`}
-                checked={acknowledged}
-                onCheckedChange={(c) => setAcknowledged(c === true)}
-              />
-              <FieldLabel htmlFor={`egress-ack-${targetId}`} className="font-normal">
-                {t("machines:sandbox.egressMode.acknowledge")}
-              </FieldLabel>
-            </Field>
-          ) : null}
           <div>
             <Button
               size="sm"

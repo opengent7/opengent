@@ -1485,6 +1485,11 @@ export const operations = {
       path: "/platform/runtime-registration-settings",
       operationId: "updateRuntimeRegistrationSettings",
     },
+    updateRuntimeVerificationSettings: {
+      method: "put",
+      path: "/platform/runtime-verification-settings",
+      operationId: "updateRuntimeVerificationSettings",
+    },
     updateSandboxDriverSettings: {
       method: "put",
       path: "/platform/sandbox-driver-settings",
@@ -1995,6 +2000,11 @@ export const operations = {
       operationId: "testTenantOtlpExporter",
     },
     testSSO: { method: "post", path: "/tenants/{tenant}/sso:test", operationId: "testTenantSSO" },
+    testSSODraft: {
+      method: "post",
+      path: "/tenants/{tenant}/sso:test-draft",
+      operationId: "testTenantSSODraft",
+    },
     update: { method: "patch", path: "/tenants/{tenant}", operationId: "updateTenant" },
     updateAlertChannel: {
       method: "patch",

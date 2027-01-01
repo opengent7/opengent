@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -29,7 +30,14 @@ import { StepBadge } from "~/components/StepBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
@@ -186,8 +194,13 @@ function CreateInstanceForm({
     enabled: Boolean(projectId),
     retry: false,
   });
+  const readyTargets = (targets.data?.items ?? []).filter(
+    (target) => target.status === "ready" && target.role !== "builder",
+  );
+  const hasSandboxTarget = readyTargets.some((target) => target.type === "sandbox");
   const drivers = useQuery({
     ...sandboxDriversQuery(tenant),
+    enabled: hasSandboxTarget,
     retry: false,
   });
   const runtimes = useQuery({
@@ -200,9 +213,6 @@ function CreateInstanceForm({
     retry: false,
   });
 
-  const readyTargets = (targets.data?.items ?? []).filter(
-    (target) => target.status === "ready" && target.role !== "builder",
-  );
   const selectedTarget =
     targetId !== DEFAULT_VALUE ? readyTargets.find((x) => x.id === targetId) : undefined;
   const selectedTargetPending = targetId !== DEFAULT_VALUE && (!projectId || targets.isPending);
@@ -281,9 +291,8 @@ function CreateInstanceForm({
     !compatibilityUnverified &&
     !selectedClassUnavailable &&
     !selectedImageUnavailable &&
-    (targetId === DEFAULT_VALUE
-      ? eligibleSandboxTargets.length > 0
-      : Boolean(selectedTarget && eligibleSandboxTargets.some((t) => t.id === selectedTarget.id)));
+    targetId === DEFAULT_VALUE &&
+    eligibleSandboxTargets.length >= 2;
   if (allowTargetFallback && !allowTargetFallbackApplicable) {
     setAllowTargetFallback(false);
   }
@@ -432,7 +441,7 @@ function CreateInstanceForm({
                   variant="outline"
                   onClick={() => setInstanceClass(DEFAULT_VALUE)}
                 >
-                  {t("instances:create.classDefault")}
+                  {defaultClass ? defaultClass.name : t("instances:create.classDefault")}
                 </Button>
               ) : null}
             </div>
@@ -448,9 +457,20 @@ function CreateInstanceForm({
         ? t("instances:create.imageStandard")
         : (availableImages.find((img) => img.id === imageChoice)?.name ?? imageChoice);
 
-  const selectedClassLabel = selectedClass
-    ? selectedClass.name
+  const effectiveDisplayClass = selectedClass ?? defaultClass;
+  const selectedClassLabel = effectiveDisplayClass
+    ? effectiveDisplayClass.name
     : t("instances:create.classDefault");
+  const hasDefaultClassCard = Boolean(defaultClass);
+  const radioClassValue =
+    instanceClass === DEFAULT_VALUE && defaultClass ? defaultClass.key : instanceClass;
+  const showImageCard =
+    (projectImages.isSuccess && showImagePicker) ||
+    projectImages.isError ||
+    selectedImageUnavailable;
+  const imageStep = showImageCard ? 2 : null;
+  const sizeStep = showImageCard ? 3 : 2;
+  const machineStep = showImageCard ? 4 : 3;
 
   const selectedTargetLabel = selectedTarget
     ? targetTypeLabel(selectedTarget)
@@ -555,204 +575,241 @@ function CreateInstanceForm({
           {create.error ? <ErrorAlert error={create.error} /> : null}
 
           <Card>
-            <CardContent className="pt-5">
-              <Field data-invalid={name.length > 0 && !nameValid}>
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor="create-instance-name">
-                    {t("instances:fields.name")}
-                  </FieldLabel>
-                  <HelpTip content={t("instances:create.nameHelp")} />
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="create-instance-name"
-                    maxLength={100}
-                    placeholder={t("instances:create.namePlaceholder")}
-                    disabled={create.isPending}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label={t("instances:create.shuffleName")}
-                    title={t("instances:create.shuffleName")}
-                    disabled={create.isPending}
-                    onClick={() => setName(generateWorkspaceName())}
-                  >
-                    <ShuffleIcon className="size-4" />
-                  </Button>
-                </div>
-                {name.length > 0 && !nameValid ? (
-                  <FieldError>{t("instances:actions.rename.nameInvalid")}</FieldError>
-                ) : null}
-              </Field>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="gap-1">
+            <CardHeader>
               <div className="flex items-center gap-2.5">
                 <StepBadge step={1} />
-                <CardTitle>{t("instances:create.stepTemplateTitle")}</CardTitle>
+                <CardTitle>{t("instances:create.stepBasicTitle")}</CardTitle>
               </div>
-              <FieldDescription>{t("instances:create.stepTemplateDescription")}</FieldDescription>
+              <CardDescription>{t("instances:create.stepBasicDescription")}</CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              {projectId ? (
-                <DependencyStatus
-                  query={projectImages}
-                  label={t("instances:create.runtimeLabel")}
-                  empty={false}
-                />
-              ) : null}
-              {showImagePicker && projectImages.isSuccess ? (
-                <>
-                  {allTemplateCards.length > 4 || Boolean(templateSearch) ? (
-                    <InputGroup className="max-w-sm">
-                      <InputGroupInput
-                        placeholder={t("instances:create.searchTemplates")}
-                        aria-label={t("instances:create.searchTemplates")}
-                        value={templateSearch}
-                        onChange={(e) => setTemplateSearch(e.target.value)}
+            <CardContent>
+              <FieldGroup>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field data-invalid={name.length > 0 && !nameValid}>
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel htmlFor="create-instance-name">
+                        {t("instances:fields.name")}
+                      </FieldLabel>
+                      <HelpTip content={t("instances:create.nameHelp")} />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="create-instance-name"
+                        maxLength={100}
+                        placeholder={t("instances:create.namePlaceholder")}
+                        disabled={create.isPending}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
                       />
-                      <InputGroupAddon>
-                        <SearchIcon />
-                      </InputGroupAddon>
-                      {templateSearch ? (
-                        <InputGroupAddon align="inline-end">
-                          <InputGroupButton
-                            size="icon-xs"
-                            aria-label={t("common:actions.clear")}
-                            onClick={() => setTemplateSearch("")}
-                          >
-                            <XIcon />
-                          </InputGroupButton>
-                        </InputGroupAddon>
-                      ) : null}
-                    </InputGroup>
-                  ) : null}
-                  {cappedTemplateCards.length === 0 ? (
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-4">
-                      <FieldDescription>
-                        {t("instances:create.emptyDependency", {
-                          label: t("instances:create.runtimeLabel"),
-                        })}
-                      </FieldDescription>
-                      {templateSearch ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setTemplateSearch("")}
-                        >
-                          {t("common:actions.clear")}
-                        </Button>
-                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label={t("instances:create.shuffleName")}
+                        title={t("instances:create.shuffleName")}
+                        disabled={create.isPending}
+                        onClick={() => setName(generateWorkspaceName())}
+                      >
+                        <ShuffleIcon className="size-4" />
+                      </Button>
                     </div>
-                  ) : (
-                    <RadioCardGroup
-                      aria-label={t("instances:create.runtimeLabel")}
-                      value={imageChoice}
-                      disabled={create.isPending}
-                      onValueChange={setImageChoice}
-                      className="sm:grid-cols-2 lg:grid-cols-3"
-                    >
-                      {cappedTemplateCards.map((card) => {
-                        const selected = imageChoice === card.value;
-                        const incompatible = !compatibility.imageChoiceAllowedByTarget(card.value);
-                        return (
-                          <RadioCardItem
-                            key={card.value}
-                            value={card.value}
-                            disabled={create.isPending || (incompatible && !selected)}
-                          >
-                            <div className="flex w-full items-center gap-2">
-                              {card.kind === "custom" ? (
-                                <ContainerIcon className="size-4 shrink-0 text-muted-foreground" />
-                              ) : (
-                                <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
-                              )}
-                              <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                                {card.title}
-                              </span>
-                              {selected ? (
-                                <CheckIcon className="size-4 shrink-0 text-foreground" />
-                              ) : null}
-                            </div>
-                            <span className="line-clamp-2 w-full text-xs text-muted-foreground">
-                              {incompatible
-                                ? t("instances:create.templateIncompatibleTarget")
-                                : card.subtitle}
-                            </span>
-                          </RadioCardItem>
-                        );
-                      })}
-                    </RadioCardGroup>
-                  )}
-                  {hiddenTemplateCount > 0 || effectiveExtraTemplates > 0 ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {hiddenTemplateCount > 0 ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="w-fit text-muted-foreground"
-                          onClick={() => setExtraTemplates((prev) => prev + TEMPLATE_BATCH_SIZE)}
-                        >
-                          {t("common:actions.showMore")}
-                        </Button>
-                      ) : null}
-                      {effectiveExtraTemplates > 0 ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="w-fit text-muted-foreground"
-                          onClick={() => setExtraTemplates(0)}
-                        >
-                          {t("instances:create.showFewerTemplates")}
-                        </Button>
-                      ) : null}
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {t("common:table.showingOf", {
-                          shown: cappedTemplateCards.length,
-                          total: filteredTemplateCards.length,
-                        })}
-                      </span>
-                    </div>
-                  ) : null}
-                </>
-              ) : (
-                <FieldDescription>{t("instances:create.imageDefault")}</FieldDescription>
-              )}
-              {selectedImageUnavailable ? (
-                <SelectionUnavailableAlert
-                  resetLabel={t("instances:create.imageDefault")}
-                  onReset={() => setImageChoice(DEFAULT_VALUE)}
-                />
-              ) : null}
-              <DependencyStatus
-                label={t("instances:fields.runtime")}
-                query={runtimes}
-                empty={!defaultRuntime}
-              />
-              {defaultRuntime ? (
-                <FieldDescription>
-                  {t("instances:create.defaultRuntimeHint", { version: defaultRuntime.version })}
-                </FieldDescription>
-              ) : null}
+                    {name.length > 0 && !nameValid ? (
+                      <FieldError>{t("instances:actions.rename.nameInvalid")}</FieldError>
+                    ) : null}
+                  </Field>
+
+                  <Field>
+                    <FieldLabel>{t("instances:fields.project")}</FieldLabel>
+                    <DependencyStatus
+                      label={t("instances:fields.project")}
+                      query={projects}
+                      empty={false}
+                    />
+                    {projects.isSuccess && selectedProject && !projectAvailable ? (
+                      <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                    ) : null}
+                    {projects.isSuccess && activeProjects.length === 0 ? (
+                      <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
+                    ) : (
+                      <OptionSelect
+                        label={t("instances:fields.project")}
+                        placeholder={t("instances:create.projectPlaceholder")}
+                        value={projectId || undefined}
+                        disabled={
+                          create.isPending || !projects.isSuccess || activeProjects.length === 0
+                        }
+                        options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
+                        onChange={(nextProject) => {
+                          setSelectedProject(nextProject);
+                          setInstanceClass(DEFAULT_VALUE);
+                          setTargetId(DEFAULT_VALUE);
+                          setAllowTargetFallback(false);
+                          setImageChoice(DEFAULT_VALUE);
+                          setTemplateSearch("");
+                          setExtraTemplates(0);
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+              </FieldGroup>
             </CardContent>
           </Card>
 
+          {showImageCard && imageStep !== null ? (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center gap-2.5">
+                  <StepBadge step={imageStep} />
+                  <CardTitle>{t("instances:create.stepTemplateTitle")}</CardTitle>
+                </div>
+                <CardDescription>{t("instances:create.stepTemplateDescription")}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {projectId ? (
+                  <DependencyStatus
+                    query={projectImages}
+                    label={t("instances:create.runtimeLabel")}
+                    empty={false}
+                  />
+                ) : null}
+                {showImagePicker && projectImages.isSuccess ? (
+                  <>
+                    {allTemplateCards.length > 4 || Boolean(templateSearch) ? (
+                      <InputGroup className="max-w-sm">
+                        <InputGroupInput
+                          placeholder={t("instances:create.searchTemplates")}
+                          aria-label={t("instances:create.searchTemplates")}
+                          value={templateSearch}
+                          onChange={(e) => setTemplateSearch(e.target.value)}
+                        />
+                        <InputGroupAddon>
+                          <SearchIcon />
+                        </InputGroupAddon>
+                        {templateSearch ? (
+                          <InputGroupAddon align="inline-end">
+                            <InputGroupButton
+                              size="icon-xs"
+                              aria-label={t("common:actions.clear")}
+                              onClick={() => setTemplateSearch("")}
+                            >
+                              <XIcon />
+                            </InputGroupButton>
+                          </InputGroupAddon>
+                        ) : null}
+                      </InputGroup>
+                    ) : null}
+                    {cappedTemplateCards.length === 0 ? (
+                      <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-4">
+                        <FieldDescription>
+                          {t("instances:create.emptyDependency", {
+                            label: t("instances:create.runtimeLabel"),
+                          })}
+                        </FieldDescription>
+                        {templateSearch ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setTemplateSearch("")}
+                          >
+                            {t("common:actions.clear")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <RadioCardGroup
+                        aria-label={t("instances:create.runtimeLabel")}
+                        value={imageChoice}
+                        disabled={create.isPending}
+                        onValueChange={setImageChoice}
+                        className="sm:grid-cols-2 lg:grid-cols-3"
+                      >
+                        {cappedTemplateCards.map((card) => {
+                          const selected = imageChoice === card.value;
+                          const incompatible = !compatibility.imageChoiceAllowedByTarget(
+                            card.value,
+                          );
+                          return (
+                            <RadioCardItem
+                              key={card.value}
+                              value={card.value}
+                              disabled={create.isPending || (incompatible && !selected)}
+                            >
+                              <div className="flex w-full items-center gap-2">
+                                {card.kind === "custom" ? (
+                                  <ContainerIcon className="size-4 shrink-0 text-muted-foreground" />
+                                ) : (
+                                  <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                                  {card.title}
+                                </span>
+                                {selected ? (
+                                  <CheckIcon className="size-4 shrink-0 text-foreground" />
+                                ) : null}
+                              </div>
+                              <span className="line-clamp-2 w-full text-xs text-muted-foreground">
+                                {incompatible
+                                  ? t("instances:create.templateIncompatibleTarget")
+                                  : card.subtitle}
+                              </span>
+                            </RadioCardItem>
+                          );
+                        })}
+                      </RadioCardGroup>
+                    )}
+                    {hiddenTemplateCount > 0 || effectiveExtraTemplates > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hiddenTemplateCount > 0 ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="w-fit text-muted-foreground"
+                            onClick={() => setExtraTemplates((prev) => prev + TEMPLATE_BATCH_SIZE)}
+                          >
+                            {t("common:actions.showMore")}
+                          </Button>
+                        ) : null}
+                        {effectiveExtraTemplates > 0 ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="w-fit text-muted-foreground"
+                            onClick={() => setExtraTemplates(0)}
+                          >
+                            {t("instances:create.showFewerTemplates")}
+                          </Button>
+                        ) : null}
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {t("common:table.showingOf", {
+                            shown: cappedTemplateCards.length,
+                            total: filteredTemplateCards.length,
+                          })}
+                        </span>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+                {selectedImageUnavailable ? (
+                  <SelectionUnavailableAlert
+                    resetLabel={t("instances:create.imageDefault")}
+                    onReset={() => setImageChoice(DEFAULT_VALUE)}
+                  />
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
-            <CardHeader className="gap-1">
+            <CardHeader>
               <div className="flex items-center gap-2.5">
-                <StepBadge step={2} />
+                <StepBadge step={sizeStep} />
                 <CardTitle>{t("instances:create.stepSizeTitle")}</CardTitle>
               </div>
-              <FieldDescription>{t("instances:create.stepSizeDescription")}</FieldDescription>
+              <CardDescription>{t("instances:create.stepSizeDescription")}</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {projectId ? (
@@ -762,40 +819,46 @@ function CreateInstanceForm({
                   empty={!classes.data?.items.length}
                 />
               ) : null}
-              {classes.isSuccess ? (
+              {classes.isSuccess && (classes.data?.items.length ?? 0) > 0 ? (
                 <RadioCardGroup
                   aria-label={t("instances:create.classLabel")}
-                  value={instanceClass}
+                  value={radioClassValue}
                   disabled={create.isPending || !projectId}
-                  onValueChange={setInstanceClass}
+                  onValueChange={(nextKey) =>
+                    setInstanceClass(
+                      defaultClass && nextKey === defaultClass.key ? DEFAULT_VALUE : nextKey,
+                    )
+                  }
                   className="sm:grid-cols-2 lg:grid-cols-3"
                 >
-                  <RadioCardItem
-                    value={DEFAULT_VALUE}
-                    disabled={
-                      create.isPending ||
-                      !projectId ||
-                      (!compatibility.defaultClassAllowedByTarget &&
-                        instanceClass !== DEFAULT_VALUE)
-                    }
-                  >
-                    <div className="flex w-full items-center gap-2">
-                      <CpuIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {t("instances:create.classDefault")}
+                  {!hasDefaultClassCard ? (
+                    <RadioCardItem
+                      value={DEFAULT_VALUE}
+                      disabled={
+                        create.isPending ||
+                        !projectId ||
+                        (!compatibility.defaultClassAllowedByTarget &&
+                          instanceClass !== DEFAULT_VALUE)
+                      }
+                    >
+                      <div className="flex w-full items-center gap-2">
+                        <CpuIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {t("instances:create.classDefault")}
+                        </span>
+                        {instanceClass === DEFAULT_VALUE ? (
+                          <CheckIcon className="size-4 shrink-0 text-foreground" />
+                        ) : null}
+                      </div>
+                      <span className="text-xs text-muted-foreground">
+                        {!compatibility.defaultClassAllowedByTarget
+                          ? t("instances:create.classIncompatibleTarget")
+                          : t("instances:create.classDefaultDesc")}
                       </span>
-                      {instanceClass === DEFAULT_VALUE ? (
-                        <CheckIcon className="size-4 shrink-0 text-foreground" />
-                      ) : null}
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      {!compatibility.defaultClassAllowedByTarget
-                        ? t("instances:create.classIncompatibleTarget")
-                        : t("instances:create.classDefaultDesc")}
-                    </span>
-                  </RadioCardItem>
+                    </RadioCardItem>
+                  ) : null}
                   {(classes.data?.items ?? []).map((cls) => {
-                    const selected = instanceClass === cls.key;
+                    const selected = radioClassValue === cls.key;
                     const incompatible = !compatibility.classAllowedByTarget(cls);
                     const resText = formatResources({
                       cpu_millis: cls.cpu_millis,
@@ -812,6 +875,9 @@ function CreateInstanceForm({
                           <span className="min-w-0 flex-1 truncate text-sm font-medium">
                             {cls.name}
                           </span>
+                          {cls.default ? (
+                            <Badge variant="secondary">{t("instances:create.defaultBadge")}</Badge>
+                          ) : null}
                           {cls.sandbox_level && cls.sandbox_level !== "standard" ? (
                             <Badge variant="outline">{cls.sandbox_level}</Badge>
                           ) : null}
@@ -826,12 +892,12 @@ function CreateInstanceForm({
                     );
                   })}
                 </RadioCardGroup>
-              ) : projectId && !selectedClassUnavailable ? (
+              ) : projectId && !classes.isSuccess && !selectedClassUnavailable ? (
                 <FieldDescription>{t("instances:create.classDefault")}</FieldDescription>
               ) : null}
               {selectedClassUnavailable ? (
                 <SelectionUnavailableAlert
-                  resetLabel={t("instances:create.classDefault")}
+                  resetLabel={defaultClass ? defaultClass.name : t("instances:create.classDefault")}
                   onReset={() => setInstanceClass(DEFAULT_VALUE)}
                 />
               ) : null}
@@ -839,49 +905,15 @@ function CreateInstanceForm({
           </Card>
 
           <Card>
-            <CardHeader className="gap-1">
+            <CardHeader>
               <div className="flex items-center gap-2.5">
-                <StepBadge step={3} />
+                <StepBadge step={machineStep} />
                 <CardTitle>{t("instances:create.stepPlacementTitle")}</CardTitle>
               </div>
-              <FieldDescription>{t("instances:create.stepPlacementDescription")}</FieldDescription>
+              <CardDescription>{t("instances:create.stepPlacementDescription")}</CardDescription>
             </CardHeader>
             <CardContent>
               <FieldGroup>
-                <Field>
-                  <FieldLabel>{t("instances:fields.project")}</FieldLabel>
-                  <DependencyStatus
-                    label={t("instances:fields.project")}
-                    query={projects}
-                    empty={false}
-                  />
-                  {projects.isSuccess && selectedProject && !projectAvailable ? (
-                    <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                  ) : null}
-                  {projects.isSuccess && activeProjects.length === 0 ? (
-                    <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
-                  ) : (
-                    <OptionSelect
-                      label={t("instances:fields.project")}
-                      placeholder={t("instances:create.projectPlaceholder")}
-                      value={projectId || undefined}
-                      disabled={
-                        create.isPending || !projects.isSuccess || activeProjects.length === 0
-                      }
-                      options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
-                      onChange={(nextProject) => {
-                        setSelectedProject(nextProject);
-                        setInstanceClass(DEFAULT_VALUE);
-                        setTargetId(DEFAULT_VALUE);
-                        setAllowTargetFallback(false);
-                        setImageChoice(DEFAULT_VALUE);
-                        setTemplateSearch("");
-                        setExtraTemplates(0);
-                      }}
-                    />
-                  )}
-                </Field>
-
                 <Field>
                   <FieldLabel>{t("instances:create.targetLabel")}</FieldLabel>
                   {projectId ? (
@@ -957,11 +989,13 @@ function CreateInstanceForm({
                       onReset={() => setTargetId(DEFAULT_VALUE)}
                     />
                   ) : null}
-                  <DependencyStatus
-                    label={t("machines:sandbox.driver")}
-                    query={drivers}
-                    empty={!drivers.data?.items.length}
-                  />
+                  {hasSandboxTarget ? (
+                    <DependencyStatus
+                      label={t("machines:sandbox.driver")}
+                      query={drivers}
+                      empty={!drivers.data?.items.length}
+                    />
+                  ) : null}
                   {coldStartTarget ? (
                     <Alert>
                       <InfoIcon />
@@ -972,22 +1006,27 @@ function CreateInstanceForm({
                   ) : null}
                 </Field>
                 {allowTargetFallbackApplicable ? (
-                  <Field orientation="horizontal">
-                    <Switch
-                      id="create-instance-allow-target-fallback"
-                      checked={allowTargetFallback}
-                      disabled={create.isPending}
-                      onCheckedChange={setAllowTargetFallback}
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <FieldLabel htmlFor="create-instance-allow-target-fallback">
-                          {t("instances:create.allowTargetFallbackLabel")}
-                        </FieldLabel>
-                        <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />
+                  <AdvancedSection
+                    title={t("instances:create.advancedOptions")}
+                    defaultOpen={allowTargetFallback}
+                  >
+                    <Field orientation="horizontal">
+                      <Switch
+                        id="create-instance-allow-target-fallback"
+                        checked={allowTargetFallback}
+                        disabled={create.isPending}
+                        onCheckedChange={setAllowTargetFallback}
+                      />
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <FieldLabel htmlFor="create-instance-allow-target-fallback">
+                            {t("instances:create.allowTargetFallbackLabel")}
+                          </FieldLabel>
+                          <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />
+                        </div>
                       </div>
-                    </div>
-                  </Field>
+                    </Field>
+                  </AdvancedSection>
                 ) : null}
               </FieldGroup>
             </CardContent>
@@ -996,15 +1035,25 @@ function CreateInstanceForm({
 
         <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-20 xl:self-start">
           <Card>
-            <CardHeader className="flex-row items-center justify-between gap-2">
+            <CardHeader>
               <CardTitle>{t("instances:create.summaryTitle")}</CardTitle>
-              <span className="text-xs text-muted-foreground">
+              {defaultRuntime ? (
+                <CardDescription className="tabular-nums">
+                  {t("instances:create.defaultRuntimeHint", { version: defaultRuntime.version })}
+                </CardDescription>
+              ) : null}
+              <CardAction className="text-xs text-muted-foreground">
                 {canSubmit
                   ? t("instances:create.summaryReady")
                   : t("instances:create.summaryIncomplete")}
-              </span>
+              </CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              <DependencyStatus
+                label={t("instances:fields.runtime")}
+                query={runtimes}
+                empty={!defaultRuntime}
+              />
               <dl className="flex flex-col gap-2.5 text-xs">
                 <div className="flex items-start justify-between gap-3">
                   <dt className="text-muted-foreground">{t("instances:fields.name")}</dt>
@@ -1022,28 +1071,18 @@ function CreateInstanceForm({
                   <dt className="text-muted-foreground">{t("instances:create.runtimeLabel")}</dt>
                   <dd className="truncate text-right text-foreground">{selectedTemplateLabel}</dd>
                 </div>
-                {defaultRuntime ? (
-                  <div className="flex items-start justify-between gap-3">
-                    <dt className="text-muted-foreground">
-                      {t("instances:create.summaryRuntime")}
-                    </dt>
-                    <dd className="truncate text-right text-foreground tabular-nums">
-                      {defaultRuntime.version}
-                    </dd>
-                  </div>
-                ) : null}
                 <div className="flex items-start justify-between gap-3">
                   <dt className="text-muted-foreground">{t("instances:create.classLabel")}</dt>
                   <dd className="text-right text-foreground">{selectedClassLabel}</dd>
                 </div>
-                {selectedClass ? (
+                {effectiveDisplayClass ? (
                   <div className="flex items-start justify-between gap-3">
                     <dt className="text-muted-foreground">{t("instances:fields.resources")}</dt>
                     <dd className="text-right text-muted-foreground tabular-nums">
                       {formatResources({
-                        cpu_millis: selectedClass.cpu_millis,
-                        memory_bytes: selectedClass.memory_bytes,
-                        disk_bytes: selectedClass.disk_bytes,
+                        cpu_millis: effectiveDisplayClass.cpu_millis,
+                        memory_bytes: effectiveDisplayClass.memory_bytes,
+                        disk_bytes: effectiveDisplayClass.disk_bytes,
                       })}
                     </dd>
                   </div>
@@ -1083,7 +1122,7 @@ function CreateInstanceForm({
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="gap-0 py-0">
             <CardContent className="p-0">
               <button
                 type="button"

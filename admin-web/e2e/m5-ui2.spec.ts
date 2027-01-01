@@ -155,27 +155,45 @@ test("platform plan editor saves self-service switch", async ({ page }) => {
 
 test("runtime verification settings use tenant, project and user selects", async ({ page }) => {
   const api = await mockApi(page, { persona: "superAdmin" });
+  const projectMemberRequests: { pathname: string; tenant?: string }[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/projects/prj_web/members")) {
+      projectMemberRequests.push({
+        pathname: url.pathname,
+        tenant: request.headers()["x-opengent-tenant"],
+      });
+    }
+  });
   await page.goto("./platform/runtimes?tab=policy");
   const card = page
     .locator('[data-slot="card"]')
     .filter({ has: page.getByText("Runtime 验证", { exact: true }) });
   await card.getByRole("combobox", { name: "验证租户" }).click();
   await page.getByRole("option", { name: "Acme", exact: true }).click();
-  await card.getByRole("combobox", { name: "验证项目" }).click();
-  await page.getByRole("option", { name: "Web", exact: true }).click();
+  await expect(card.getByRole("combobox", { name: "验证项目" })).toContainText("Web");
   await card.getByRole("combobox", { name: "验证所有者" }).click();
   await page.getByRole("option", { name: "Bob Li (bob@example.com)", exact: true }).click();
   await card.getByRole("combobox", { name: "实例规格（可选）" }).click();
   await page.getByRole("option", { name: "Standard (standard-2c4g)", exact: true }).click();
   await card.getByRole("button", { name: "保存", exact: true }).click();
+  const expectedVerification = {
+    tenant_id: "tnt_acme",
+    project_id: "prj_web",
+    owner_id: "usr_2",
+    instance_class: "standard-2c4g",
+  };
   await expect
-    .poll(() => api.verificationSettings)
-    .toEqual({
-      tenant_id: "tnt_acme",
-      project_id: "prj_web",
-      owner_id: "usr_2",
-      instance_class: "standard-2c4g",
-    });
+    .poll(
+      () => api.writes.find((w) => w.key === "PUT /platform/runtime-verification-settings")?.body,
+    )
+    .toEqual({ verification: expectedVerification });
+  expect(api.writes.filter((w) => w.key === "PUT /settings")).toHaveLength(0);
+  expect(api.verificationSettings).toEqual(expectedVerification);
+  expect(projectMemberRequests).toContainEqual({
+    pathname: "/api/v1/projects/prj_web/members",
+    tenant: "tnt_acme",
+  });
 });
 
 test("runtime verification reports and forced default require reason", async ({ page }) => {

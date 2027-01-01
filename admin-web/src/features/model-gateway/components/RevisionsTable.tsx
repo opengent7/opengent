@@ -152,7 +152,7 @@ function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps)
   });
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="sm:max-w-2xl">
+      <SheetContent className="w-full sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>
             {t("revisions.sheetTitle", { name: group.name, n: revision.revision_no })}
@@ -164,7 +164,7 @@ function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps)
             })}
           </SheetDescription>
         </SheetHeader>
-        <div className="flex flex-col gap-3 overflow-y-auto px-4 pb-4">
+        <div className="flex flex-col gap-3 overflow-y-auto px-6 pb-6">
           {query.isError ? (
             <ErrorAlert error={query.error} />
           ) : (

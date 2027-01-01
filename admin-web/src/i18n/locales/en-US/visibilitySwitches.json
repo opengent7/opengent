@@ -9,7 +9,7 @@
     "title": "Instance logs",
     "description": "Controls what the instance detail's \"Runtime logs\" show, for all tenants.",
     "redactSecrets": "Redact keys and tokens in logs",
-    "redactSecretsHelp": "When on, keys and tokens in known formats (such as model provider, GitHub, AWS, Google, Slack and OpenGent credentials, JWTs and Bearer tokens) appear as [REDACTED] in logs. Secrets in other formats are still shown. Off by default: logs are shown as is.",
+    "redactSecretsHelp": "On by default. Keys and tokens in known formats (such as model provider, GitHub, AWS, Google, Slack and OpenGent credentials, JWTs and Bearer tokens) appear as [REDACTED] in logs. Secrets in other formats are still shown. Turning this off shows logs as is.",
     "redacted": "{count, plural, one {# key / token redacted} other {# keys / tokens redacted}}"
   },
   "providerTests": {

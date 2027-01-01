@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { HelpTip } from "~/components/HelpTip";
@@ -22,9 +23,16 @@ type Switches = Pick<
   | "rebuild_snapshot_fallback"
   | "model_gateway_unrouted_keys"
 >;
+type RuntimeOnlySwitches = Pick<
+  Policy,
+  | "ide_terminal_env"
+  | "ide_extension_marketplace"
+  | "ide_extension_gallery_url"
+  | "rebuild_snapshot_fallback"
+>;
 type RuntimeSwitchesFieldsProps = {
-  value: Switches;
-  onChange: (next: Switches) => void;
+  value: RuntimeOnlySwitches;
+  onChange: (next: RuntimeOnlySwitches) => void;
 };
 
 export const RUNTIME_SWITCH_DEFAULTS = {
@@ -76,8 +84,18 @@ export function galleryURLValid(p: Switches): boolean {
 
 export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFieldsProps) {
   const { t } = useTranslation("settings");
-  const v = withSwitchDefaults(value);
-  const urlValid = galleryURLValid(value);
+  const [urlTouched, setUrlTouched] = useState(false);
+  const v = {
+    ide_terminal_env: value.ide_terminal_env ?? RUNTIME_SWITCH_DEFAULTS.ide_terminal_env,
+    ide_extension_marketplace:
+      value.ide_extension_marketplace ?? RUNTIME_SWITCH_DEFAULTS.ide_extension_marketplace,
+    ide_extension_gallery_url:
+      value.ide_extension_gallery_url ?? RUNTIME_SWITCH_DEFAULTS.ide_extension_gallery_url,
+    rebuild_snapshot_fallback:
+      value.rebuild_snapshot_fallback ?? RUNTIME_SWITCH_DEFAULTS.rebuild_snapshot_fallback,
+  };
+  const urlValid = galleryURLValid(v);
+  const showUrlError = (urlTouched || v.ide_extension_gallery_url !== "") && !urlValid;
   return (
     <FieldSet>
       <FieldLegend>{t("runtimeSwitches.title")}</FieldLegend>
@@ -113,17 +131,19 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
               { value: "custom", label: t("runtimeSwitches.ideMarketplaceCustom") },
             ]}
             onChange={(x) => {
-              if (x === "default" || x === "disabled" || x === "custom")
+              if (x === "default" || x === "disabled" || x === "custom") {
+                setUrlTouched(false);
                 onChange({
                   ...v,
                   ide_extension_marketplace: x,
                   ...(x !== "custom" ? { ide_extension_gallery_url: "" } : {}),
                 });
+              }
             }}
           />
         </Field>
         {v.ide_extension_marketplace === "custom" ? (
-          <Field data-invalid={!urlValid || undefined}>
+          <Field data-invalid={showUrlError || undefined}>
             <div className="flex items-center gap-1.5">
               <FieldLabel htmlFor="ide-gallery-url">
                 {t("runtimeSwitches.ideGalleryURL")}
@@ -135,10 +155,11 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
               type="url"
               placeholder="https://open-vsx.example.com"
               value={v.ide_extension_gallery_url}
-              aria-invalid={!urlValid || undefined}
+              aria-invalid={showUrlError || undefined}
+              onBlur={() => setUrlTouched(true)}
               onChange={(e) => onChange({ ...v, ide_extension_gallery_url: e.target.value.trim() })}
             />
-            {!urlValid ? (
+            {showUrlError ? (
               <FieldError>{t("runtimeSwitches.ideGalleryURLInvalid")}</FieldError>
             ) : null}
           </Field>

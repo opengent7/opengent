@@ -318,7 +318,7 @@ test.describe("machines", () => {
     await expect(save).toBeDisabled();
     await page.getByRole("checkbox", { name: /我接受下方的规则差异/ }).click();
     await save.click();
-    await expect(page.getByText("出站方式已保存")).toBeVisible();
+    await expect(page.getByText("沙箱行为与入口已保存")).toBeVisible();
     expect(state.writes.find((w) => w.key === "PATCH /targets/tgt_native")?.body).toEqual({
       egress_mode: "platform",
       acknowledge_egress_losses: true,

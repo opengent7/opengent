@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -9,7 +9,7 @@ import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("renders defaults and saves updated auto-verify and auto-promote settings", async () => {
+it("renders auto-promote switch, warns when auto-verify is off while auto-promote is on, and saves", async () => {
   const update = vi.spyOn(api.platform, "updateRuntimeRegistrationSettings").mockResolvedValue({
     auto_verify_on_register: false,
     auto_promote: "on_verified",
@@ -24,21 +24,17 @@ it("renders defaults and saves updated auto-verify and auto-promote settings", a
   const autoVerify = screen.getByRole("switch", {
     name: i18n.t("platform:runtimes.registrationSettings.autoVerify"),
   });
+  const autoPromote = screen.getByRole("switch", {
+    name: i18n.t("platform:runtimes.registrationSettings.autoPromoteSwitch"),
+  });
   expect(autoVerify).toBeChecked();
+  expect(autoPromote).not.toBeChecked();
   const save = screen.getByRole("button", { name: i18n.t("common:actions.save") });
   expect(save).toBeDisabled();
 
   await user.click(autoVerify);
-  await user.click(
-    screen.getByRole("combobox", {
-      name: i18n.t("platform:runtimes.registrationSettings.autoPromote"),
-    }),
-  );
-  await user.click(
-    await screen.findByRole("option", {
-      name: i18n.t("platform:runtimes.registrationSettings.promoteModes.on_verified"),
-    }),
-  );
+  await user.click(autoPromote);
+  expect(screen.getByTestId("runtime-auto-promote-without-verify-warning")).toBeVisible();
   expect(save).toBeEnabled();
   await user.click(save);
 
@@ -49,7 +45,7 @@ it("renders defaults and saves updated auto-verify and auto-promote settings", a
   );
 });
 
-it("toggles Gate B promotion requirement and submits promotion_requires", async () => {
+it("tucks Gate B inside advanced section and confirms disabling without typeToConfirm", async () => {
   const update = vi.spyOn(api.platform, "updateRuntimeRegistrationSettings").mockResolvedValue({
     auto_verify_on_register: true,
     auto_promote: "manual",
@@ -66,6 +62,18 @@ it("toggles Gate B promotion requirement and submits promotion_requires", async 
     />,
   );
 
+  expect(
+    screen.queryByRole("switch", {
+      name: i18n.t("platform:runtimes.registrationSettings.requireGateB"),
+    }),
+  ).toBeNull();
+
+  await user.click(
+    screen.getByRole("button", {
+      name: i18n.t("platform:runtimes.registrationSettings.advancedVerificationTitle"),
+    }),
+  );
+
   const gateB = screen.getByRole("switch", {
     name: i18n.t("platform:runtimes.registrationSettings.requireGateB"),
   });
@@ -77,11 +85,10 @@ it("toggles Gate B promotion requirement and submits promotion_requires", async 
 
   expect(update).not.toHaveBeenCalled();
   const dialog = await screen.findByRole("alertdialog");
-  const confirmBtn = screen.getByRole("button", {
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
+  const confirmBtn = within(dialog).getByRole("button", {
     name: i18n.t("platform:runtimes.registrationSettings.confirmDisableGateB"),
   });
-  expect(confirmBtn).toBeDisabled();
-  await user.type(dialog.querySelector("input") as HTMLInputElement, "gate_b");
   expect(confirmBtn).toBeEnabled();
   await user.click(confirmBtn);
 

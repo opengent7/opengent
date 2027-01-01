@@ -1,8 +1,5 @@
-import {
-  isStaleSandboxRevision,
-  type SandboxRevision,
-} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -13,6 +10,11 @@ import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxTargetSettingsEditor";
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Migration = components["schemas"]["SandboxPlatformEntryMigration"];
@@ -36,6 +38,7 @@ export function PlatformEntryMigrationEditor({
   current,
 }: PlatformEntryMigrationEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
+  const queryClient = useQueryClient();
   const [value, setValue] = useState<Migration>(current);
   const save = useApiMutation({
     mutationFn: () =>
@@ -77,11 +80,16 @@ export function PlatformEntryMigrationEditor({
       <FieldDescription>
         {t(`machines:sandbox.platformEntryMigrationHelp.${value}`)}
       </FieldDescription>
-      {save.error ? (
-        <ErrorAlert
+      {isStaleSandboxRevision(save.error) ? (
+        <SandboxStaleRevisionAlert
           error={save.error}
-          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
+          onReload={() => {
+            save.reset();
+            void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, targetId) });
+          }}
         />
+      ) : save.error ? (
+        <ErrorAlert error={save.error} />
       ) : null}
     </Field>
   );

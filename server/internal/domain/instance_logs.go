@@ -14,7 +14,7 @@ type InstanceLogSettings struct {
 }
 
 func ParseInstanceLogSettings(raw []byte) (InstanceLogSettings, error) {
-	var s InstanceLogSettings
+	s := InstanceLogSettings{RedactSecrets: true}
 	if len(raw) == 0 {
 		return s, nil
 	}

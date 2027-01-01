@@ -26,7 +26,15 @@ import { VendorLogo } from "~/components/VendorLogo";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
@@ -203,6 +211,7 @@ function AgentCliDeliveryCard({
   onRetry: () => void;
 }) {
   const { t } = useTranslation(["platform"]);
+  const [pendingMode, setPendingMode] = useState<CliSource | null>(null);
   const update = useApiMutation({
     mutationFn: (cli_source: CliSource) =>
       api.platform.updateAgentPackageSettings({
@@ -213,56 +222,98 @@ function AgentCliDeliveryCard({
       }),
     invalidate: [platformKeys.agentPackageSettings(), catalogKeys.agents()],
     success: t("platform:agents.cliSource.saved"),
+    toastError: false,
   });
   const mode: CliSource = settings?.cli_source ?? "image";
+  const options: { value: CliSource; label: string }[] = [
+    { value: "image", label: t("platform:agents.cliSource.modes.image") },
+    { value: "managed", label: t("platform:agents.cliSource.modes.managed") },
+    ...(mode === "package"
+      ? [{ value: "package" as const, label: t("platform:agents.cliSource.modes.package") }]
+      : []),
+  ];
 
   return (
-    <Card data-testid="agent-cli-delivery-card">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1">
+    <>
+      <Card data-testid="agent-cli-delivery-card">
+        <CardHeader>
           <CardTitle>{t("platform:agents.cliSource.title")}</CardTitle>
-        </div>
-        {isPending ? (
-          <Skeleton className="h-9 w-72" />
-        ) : error ? null : (
-          <OptionSelect
-            label={t("platform:agents.cliSource.mode")}
-            className="w-full sm:w-80"
-            value={mode}
-            disabled={update.isPending}
-            options={[
-              { value: "image", label: t("platform:agents.cliSource.modes.image") },
-              { value: "managed", label: t("platform:agents.cliSource.modes.managed") },
-              { value: "package", label: t("platform:agents.cliSource.modes.package") },
-            ]}
-            onChange={(v) => update.mutate(v as CliSource)}
-          />
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {error ? (
-          <ErrorAlert error={error} onRetry={onRetry} />
-        ) : (
-          <>
-            <p className="text-xs text-muted-foreground">
-              {t(`platform:agents.cliSource.help.${mode}`)}
-            </p>
-            {settings?.effective === false ? (
-              <Alert variant="destructive" data-testid="agent-cli-source-ineffective">
-                <TriangleAlertIcon />
-                <AlertDescription>
-                  {settings.ineffective_reason === "object_storage_not_configured"
-                    ? t("platform:agents.cliSource.ineffective.object_storage_not_configured")
-                    : t("platform:agents.cliSource.ineffective.generic", {
-                        reason: settings.ineffective_reason ?? "",
-                      })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-          </>
-        )}
-      </CardContent>
-    </Card>
+          {isPending ? (
+            <CardAction>
+              <Skeleton className="h-9 w-72" />
+            </CardAction>
+          ) : error ? null : (
+            <CardAction>
+              <OptionSelect
+                label={t("platform:agents.cliSource.mode")}
+                className="w-full sm:w-80"
+                value={mode}
+                disabled={update.isPending}
+                options={options}
+                onChange={(v) => {
+                  const next = v as CliSource;
+                  if (next !== mode) {
+                    update.reset();
+                    setPendingMode(next);
+                  }
+                }}
+              />
+            </CardAction>
+          )}
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2">
+          {error ? (
+            <ErrorAlert error={error} onRetry={onRetry} />
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t(`platform:agents.cliSource.help.${mode}`)}
+              </p>
+              {mode === "package" ? (
+                <Alert data-testid="agent-cli-source-deprecated">
+                  <TriangleAlertIcon />
+                  <AlertDescription className="text-xs">
+                    {t("platform:agents.cliSource.deprecatedBanner")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {settings?.effective === false ? (
+                <Alert variant="destructive" data-testid="agent-cli-source-ineffective">
+                  <TriangleAlertIcon />
+                  <AlertDescription>
+                    {settings.ineffective_reason === "object_storage_not_configured"
+                      ? t("platform:agents.cliSource.ineffective.object_storage_not_configured")
+                      : t("platform:agents.cliSource.ineffective.generic", {
+                          reason: settings.ineffective_reason ?? "",
+                        })}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+            </>
+          )}
+        </CardContent>
+      </Card>
+      <ConfirmDialog
+        open={pendingMode !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingMode(null);
+            update.reset();
+          }
+        }}
+        title={t("platform:agents.cliSource.confirmTitle")}
+        description={
+          pendingMode
+            ? t("platform:agents.cliSource.confirmDescription", {
+                mode: t(`platform:agents.cliSource.modes.${pendingMode}`),
+              })
+            : ""
+        }
+        error={update.error ? <ErrorAlert error={update.error} /> : null}
+        confirmLabel={t("platform:agents.cliSource.confirmAction")}
+        onConfirm={() => update.mutateAsync(pendingMode ?? mode)}
+      />
+    </>
   );
 }
 
@@ -541,39 +592,35 @@ function AgentTabPanel({
   return (
     <div className="flex flex-col gap-6" data-testid={`agent-tab-${agent.key}`}>
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <CardTitle className="flex flex-wrap items-center gap-2">
-              {agent.display_name}
-              <span className="font-mono text-xs font-normal text-muted-foreground">
-                {agent.key}
-              </span>
-              {acp ? (
-                <Badge variant="outline">{t("agents:kinds.acp")}</Badge>
-              ) : (
-                <Badge variant="secondary">{t("platform:agents.preinstalledBadge")}</Badge>
-              )}
-              {agent.npm_package ? (
-                <Badge variant="outline" className="font-mono text-xs font-normal">
-                  {agent.npm_package}
-                </Badge>
-              ) : agent.upstream_sync_supported ? (
-                <Badge variant="outline" className="text-xs font-normal">
-                  {t("platform:agents.manifestBadge")}
-                </Badge>
-              ) : null}
-            </CardTitle>
-            <CardDescription>
-              {agent.acp
-                ? t("platform:agents.acpInfo", {
-                    registry: agent.acp.registry_id,
-                    provider: agent.acp.model_provider_type,
-                    auth: agent.acp.auth_method_id,
-                  })
-                : t("platform:agents.executable", { executable: agent.executable })}
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            {agent.display_name}
+            <span className="font-mono text-xs font-normal text-muted-foreground">{agent.key}</span>
+            {acp ? (
+              <Badge variant="outline">{t("agents:kinds.acp")}</Badge>
+            ) : (
+              <Badge variant="secondary">{t("platform:agents.preinstalledBadge")}</Badge>
+            )}
+            {agent.npm_package ? (
+              <Badge variant="outline" className="font-mono text-xs font-normal">
+                {agent.npm_package}
+              </Badge>
+            ) : agent.upstream_sync_supported ? (
+              <Badge variant="outline" className="text-xs font-normal">
+                {t("platform:agents.manifestBadge")}
+              </Badge>
+            ) : null}
+          </CardTitle>
+          <CardDescription>
+            {agent.acp
+              ? t("platform:agents.acpInfo", {
+                  registry: agent.acp.registry_id,
+                  provider: agent.acp.model_provider_type,
+                  auth: agent.acp.auth_method_id,
+                })
+              : t("platform:agents.executable", { executable: agent.executable })}
+          </CardDescription>
+          <CardAction className="flex flex-wrap items-center gap-2">
             {acp ? (
               <span className="text-xs text-muted-foreground">
                 {t("platform:agents.acpTenantEnable")}
@@ -583,14 +630,19 @@ function AgentTabPanel({
                 {preinstalledVersion}
               </Badge>
             ) : null}
-            <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
-              <PencilIcon data-icon="inline-start" />
-              {t("platform:agents.rename.action")}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("platform:agents.rename.action")}
+              title={t("platform:agents.rename.action")}
+              onClick={() => setRenaming(true)}
+            >
+              <PencilIcon />
             </Button>
-          </div>
+          </CardAction>
         </CardHeader>
         {!acp ? (
-          <CardContent>
+          <CardContent className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">
               {defaultRuntime
                 ? preinstalledVersion
@@ -603,6 +655,14 @@ function AgentTabPanel({
                     })
                 : t("platform:agents.preinstalledNoDefault")}
             </p>
+            {cliSource === "image" ? (
+              <Alert data-testid={`agent-image-mode-note-${agent.key}`}>
+                <InfoIcon />
+                <AlertDescription className="text-xs">
+                  {t("platform:agents.cliSource.imageModeCatalogNote")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
           </CardContent>
         ) : null}
       </Card>
@@ -610,7 +670,7 @@ function AgentTabPanel({
       <AgentVersionPolicySection agent={agent} />
 
       <Card>
-        <CardContent className="pt-6">
+        <CardContent>
           <DataTable
             columns={columns}
             data={
@@ -694,7 +754,7 @@ function AgentTabPanel({
 
       {overrideDriver ? (
         <Card>
-          <CardContent className="pt-6">
+          <CardContent>
             <RuntimeCliOverridesSection
               filterDriver={overrideDriver}
               title={t("platform:agents.overrides.title")}
@@ -893,6 +953,7 @@ function AgentVersionPolicyCard({
     cooldown_hours: t("platform:agents.policy.cooldownHours"),
   };
   const range = draftRange.trim();
+  const rangeValid = looksLikeSemverRange(range);
   const needsRange = invalid.includes("range") && !range;
 
   const parsedCooldown = Number(cooldownRaw);
@@ -962,7 +1023,7 @@ function AgentVersionPolicyCard({
           </Alert>
         )}
         <FieldGroup>
-          <Field>
+          <Field data-invalid={!rangeValid}>
             <FieldLabel htmlFor={`agent-range-${agent.key}`}>
               {t("platform:agents.policy.range")}
             </FieldLabel>
@@ -971,13 +1032,18 @@ function AgentVersionPolicyCard({
               className="font-mono"
               placeholder={t("platform:agents.policy.rangePlaceholder")}
               maxLength={128}
+              aria-invalid={!rangeValid}
               value={draftRange}
               onChange={(e) => {
                 setAllowUnrestricted(false);
                 onDraftRangeChange(e.target.value);
               }}
             />
-            <FieldDescription>{t("platform:agents.policy.rangeHelp")}</FieldDescription>
+            {!rangeValid ? (
+              <FieldError>{t("platform:agents.policy.rangeInvalid")}</FieldError>
+            ) : (
+              <FieldDescription>{t("platform:agents.policy.rangeHelp")}</FieldDescription>
+            )}
           </Field>
           {needsRange && (
             <Field orientation="horizontal">
@@ -992,84 +1058,84 @@ function AgentVersionPolicyCard({
             </Field>
           )}
 
-          <Field orientation="horizontal">
-            <Switch
-              id={`agent-auto-discover-${agent.key}`}
-              checked={supportsSync && autoDiscover}
-              disabled={!supportsSync || savePolicy.isPending}
-              onCheckedChange={(checked) => setAutoDiscover(checked === true)}
-            />
-            <FieldContent>
-              <FieldLabel htmlFor={`agent-auto-discover-${agent.key}`}>
-                {t("platform:agents.policy.autoDiscover")}
-              </FieldLabel>
-              <FieldDescription>
-                {hasNpm
-                  ? t("platform:agents.policy.autoDiscoverHelp")
-                  : supportsSync
-                    ? t("platform:agents.policy.autoDiscoverManifestHelp")
-                    : t("platform:agents.policy.autoDiscoverUnsupported")}
-              </FieldDescription>
-            </FieldContent>
-          </Field>
+          {supportsSync ? (
+            <>
+              <Field orientation="horizontal">
+                <Switch
+                  id={`agent-auto-discover-${agent.key}`}
+                  checked={autoDiscover}
+                  disabled={savePolicy.isPending}
+                  onCheckedChange={(checked) => setAutoDiscover(checked === true)}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor={`agent-auto-discover-${agent.key}`}>
+                    {t("platform:agents.policy.autoDiscover")}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {hasNpm
+                      ? t("platform:agents.policy.autoDiscoverHelp")
+                      : t("platform:agents.policy.autoDiscoverManifestHelp")}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel>{t("platform:agents.policy.autoPublish")}</FieldLabel>
-              <OptionSelect
-                label={t("platform:agents.policy.autoPublish")}
-                value={supportsSync ? autoPublish : "off"}
-                disabled={!supportsSync || savePolicy.isPending}
-                options={[
-                  { value: "off", label: t("platform:agents.policy.autoPublishModes.off") },
-                  { value: "beta", label: t("platform:agents.policy.autoPublishModes.beta") },
-                  { value: "stable", label: t("platform:agents.policy.autoPublishModes.stable") },
-                ]}
-                onChange={(v) => setAutoPublish(v as AutoPublishMode)}
-              />
-              <FieldDescription>{t("platform:agents.policy.autoPublishHelp")}</FieldDescription>
-            </Field>
-            <Field data-invalid={!cooldownValid}>
-              <FieldLabel htmlFor={`agent-cooldown-${agent.key}`}>
-                {t("platform:agents.policy.cooldownHours")}
-              </FieldLabel>
-              <Input
-                id={`agent-cooldown-${agent.key}`}
-                type="number"
-                min={0}
-                max={720}
-                className="font-mono"
-                disabled={!supportsSync || autoPublish === "off" || savePolicy.isPending}
-                value={cooldownRaw}
-                onChange={(e) => setCooldownRaw(e.target.value)}
-              />
-              <FieldDescription>{t("platform:agents.policy.cooldownHoursHelp")}</FieldDescription>
-              {!cooldownValid ? (
-                <FieldError>{t("platform:agents.policy.cooldownHoursInvalid")}</FieldError>
-              ) : null}
-            </Field>
-          </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel>{t("platform:agents.policy.autoPublish")}</FieldLabel>
+                  <OptionSelect
+                    label={t("platform:agents.policy.autoPublish")}
+                    value={autoPublish}
+                    disabled={savePolicy.isPending}
+                    options={[
+                      { value: "off", label: t("platform:agents.policy.autoPublishModes.off") },
+                      { value: "beta", label: t("platform:agents.policy.autoPublishModes.beta") },
+                      {
+                        value: "stable",
+                        label: t("platform:agents.policy.autoPublishModes.stable"),
+                      },
+                    ]}
+                    onChange={(v) => setAutoPublish(v as AutoPublishMode)}
+                  />
+                  <FieldDescription>{t("platform:agents.policy.autoPublishHelp")}</FieldDescription>
+                </Field>
+                {autoPublish !== "off" ? (
+                  <Field data-invalid={!cooldownValid}>
+                    <FieldLabel htmlFor={`agent-cooldown-${agent.key}`}>
+                      {t("platform:agents.policy.cooldownHours")}
+                    </FieldLabel>
+                    <Input
+                      id={`agent-cooldown-${agent.key}`}
+                      type="number"
+                      min={0}
+                      max={720}
+                      className="font-mono"
+                      disabled={savePolicy.isPending}
+                      value={cooldownRaw}
+                      onChange={(e) => setCooldownRaw(e.target.value)}
+                    />
+                    <FieldDescription>
+                      {t("platform:agents.policy.cooldownHoursHelp")}
+                    </FieldDescription>
+                    {!cooldownValid ? (
+                      <FieldError>{t("platform:agents.policy.cooldownHoursInvalid")}</FieldError>
+                    ) : null}
+                  </Field>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("platform:agents.policy.syncNotSupportedNote")}
+            </p>
+          )}
         </FieldGroup>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={
-              !cooldownValid ||
-              (needsRange && !allowUnrestricted) ||
-              Object.keys(patch).length === 0 ||
-              savePolicy.isPending
-            }
-            onClick={() => savePolicy.mutate()}
-          >
-            {savePolicy.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("platform:agents.policy.save")}
-          </Button>
+      </CardContent>
+      <CardFooter className="flex-wrap justify-end gap-2">
+        {supportsSync ? (
           <Button
             size="sm"
             variant="outline"
-            disabled={!supportsSync || syncNow.isPending}
-            title={!supportsSync ? t("platform:agents.policy.syncUnsupported") : undefined}
+            disabled={syncNow.isPending}
             onClick={() => syncNow.mutate()}
           >
             {syncNow.isPending ? (
@@ -1079,8 +1145,22 @@ function AgentVersionPolicyCard({
             )}
             {t("platform:agents.policy.syncNow")}
           </Button>
-        </div>
-      </CardContent>
+        ) : null}
+        <Button
+          size="sm"
+          disabled={
+            !rangeValid ||
+            !cooldownValid ||
+            (needsRange && !allowUnrestricted) ||
+            Object.keys(patch).length === 0 ||
+            savePolicy.isPending
+          }
+          onClick={() => savePolicy.mutate()}
+        >
+          {savePolicy.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("platform:agents.policy.save")}
+        </Button>
+      </CardFooter>
     </Card>
   );
 }
@@ -1188,13 +1268,13 @@ const AgentResolutionPreviewCard = memo(function AgentResolutionPreviewCard({
               </Alert>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5 rounded-md border p-3">
+              <div className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-3">
                 <span className="text-xs text-muted-foreground">
                   {t("platform:agents.preview.defaultStable")}
                 </span>
                 <OutcomeBadge outcome={data.default_stable} />
               </div>
-              <div className="flex flex-col gap-1.5 rounded-md border p-3">
+              <div className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-3">
                 <span className="text-xs text-muted-foreground">
                   {t("platform:agents.preview.defaultBeta")}
                 </span>
@@ -1534,34 +1614,53 @@ function AddVersionDialog({
                 </>
               ) : (
                 BINARY_PLATFORMS.map((platform) => (
-                  <Field key={platform}>
-                    <FieldLabel htmlFor={`agent-bin-${platform}`}>{platform}</FieldLabel>
-                    <Input
-                      id={`agent-bin-${platform}`}
-                      className="font-mono"
-                      disabled={fieldsDisabled}
-                      placeholder="https://…"
-                      aria-label={t("platform:agents.packages.url", { platform })}
-                      value={binary[platform].url}
-                      onChange={(e) => setRow(platform, "url", e.target.value)}
-                    />
-                    <Input
-                      className="font-mono"
-                      disabled={fieldsDisabled}
-                      placeholder={t("platform:agents.packages.checksumPlaceholder")}
-                      aria-label={t("platform:agents.packages.checksum", { platform })}
-                      value={binary[platform].checksum ?? ""}
-                      onChange={(e) => setRow(platform, "checksum", e.target.value)}
-                    />
-                    <Input
-                      className="font-mono"
-                      disabled={fieldsDisabled}
-                      placeholder={agent.key === "antigravity" ? "antigravity" : "bin/agent"}
-                      aria-label={t("platform:agents.packages.command", { platform })}
-                      value={binary[platform].command}
-                      onChange={(e) => setRow(platform, "command", e.target.value)}
-                    />
-                  </Field>
+                  <div key={platform} className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3">
+                    <span className="font-mono text-xs font-medium text-foreground">
+                      {platform}
+                    </span>
+                    <Field>
+                      <FieldLabel htmlFor={`agent-bin-${platform}-url`}>
+                        {t("platform:agents.packages.urlLabel")}
+                      </FieldLabel>
+                      <Input
+                        id={`agent-bin-${platform}-url`}
+                        className="font-mono"
+                        disabled={fieldsDisabled}
+                        placeholder="https://…"
+                        aria-label={t("platform:agents.packages.url", { platform })}
+                        value={binary[platform].url}
+                        onChange={(e) => setRow(platform, "url", e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor={`agent-bin-${platform}-checksum`}>
+                        {t("platform:agents.packages.checksumLabel")}
+                      </FieldLabel>
+                      <Input
+                        id={`agent-bin-${platform}-checksum`}
+                        className="font-mono"
+                        disabled={fieldsDisabled}
+                        placeholder={t("platform:agents.packages.checksumPlaceholder")}
+                        aria-label={t("platform:agents.packages.checksum", { platform })}
+                        value={binary[platform].checksum ?? ""}
+                        onChange={(e) => setRow(platform, "checksum", e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor={`agent-bin-${platform}-command`}>
+                        {t("platform:agents.packages.commandLabel")}
+                      </FieldLabel>
+                      <Input
+                        id={`agent-bin-${platform}-command`}
+                        className="font-mono"
+                        disabled={fieldsDisabled}
+                        placeholder={agent.key === "antigravity" ? "antigravity" : "bin/agent"}
+                        aria-label={t("platform:agents.packages.command", { platform })}
+                        value={binary[platform].command}
+                        onChange={(e) => setRow(platform, "command", e.target.value)}
+                      />
+                    </Field>
+                  </div>
                 ))
               )}
               {packages && !packages.ok && (validVersion || hasPackageInput) ? (

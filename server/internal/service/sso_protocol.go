@@ -25,6 +25,10 @@ type ssoIdentity struct {
 }
 
 func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
+	return normalizeSSOProtocolInput(in, true, development)
+}
+
+func normalizeSSOProtocolInput(in *SSOConfigInput, requireDefaultRole, development bool) error {
 	if in.Protocol == "" {
 		in.Protocol = ssoProtocolOIDC
 	}
@@ -50,7 +54,7 @@ func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 	default:
 		return invalidArgument("protocol", fmt.Errorf("unsupported protocol %q", in.Protocol))
 	}
-	if in.DefaultRole == "" {
+	if requireDefaultRole && in.DefaultRole == "" {
 		return invalidArgument("default_role", errors.New("default_role is required: this identity provider has no group claim"))
 	}
 	in.Issuer = in.Protocol + ":" + in.ClientID
@@ -59,14 +63,18 @@ func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 
 func (s *SSOService) SetIDPEndpoints(ep idp.Endpoints) { s.idpEndpoints = ep }
 
+func (s *SSOService) domesticProviderWithSecret(protocol, clientID, clientSecret, agentID, slug string) (idp.Provider, error) {
+	return idp.New(protocol, idp.Config{
+		ClientID: clientID, ClientSecret: clientSecret, AgentID: agentID, RedirectURL: s.callbackURL(slug),
+	}, s.client, s.idpEndpoints)
+}
+
 func (s *SSOService) domesticProvider(prov sqlc.TenantSsoProvider, slug string) (idp.Provider, error) {
 	clientSecret, err := s.box.Open(prov.ClientSecretEnc, "tenant_sso:"+prov.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt client secret for %s: %w", prov.TenantID, err)
 	}
-	return idp.New(prov.Protocol, idp.Config{
-		ClientID: prov.ClientID, ClientSecret: string(clientSecret), AgentID: prov.AgentID, RedirectURL: s.callbackURL(slug),
-	}, s.client, s.idpEndpoints)
+	return s.domesticProviderWithSecret(prov.Protocol, prov.ClientID, string(clientSecret), prov.AgentID, slug)
 }
 
 func domesticAuthURL(p idp.Provider, userAgent, state, challenge string) (target string, inApp bool) {

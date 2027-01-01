@@ -63,6 +63,7 @@
   },
   "overview": {
     "general": "General",
+    "settingsTitle": "Project settings",
     "meta": "ID {id}, created {created}",
     "danger": "Danger zone",
     "dangerDescription": "Archiving stops the project's instances; deletion cannot be undone."
@@ -112,11 +113,16 @@
     "title": "Project default model overrides",
     "inherit": "Inherit tenant default ({value})",
     "inheritAuto": "Inherit tenant default (automatic)",
+    "unavailableOption": "{value} (currently unavailable)",
     "placeholder": "Leave blank to inherit tenant default ({value})",
     "placeholderAuto": "Leave blank to inherit tenant default"
   },
+  "quota": {
+    "editHelp": "Leave blank for unlimited; enter 0 to disallow creation or use. Custom images count only this project's own images."
+  },
   "llmBudget": {
     "title": "Project LLM budget",
+    "description": "Leave blank for unlimited.",
     "budgetUsdDaily": "Daily USD cap",
     "budgetUsdMonthly": "Monthly USD cap",
     "budgetTokensDaily": "Daily token cap",
@@ -126,6 +132,10 @@
     "usageTokensDaily": "Today tokens: {used}",
     "usageLimit": "cap {limit}",
     "saved": "Project LLM budget saved",
+    "invalidDailyUsd": "Leave blank for unlimited, or enter $0.0001–$1,000,000.",
+    "invalidMonthlyUsd": "Leave blank for unlimited, or enter $0.0001–$10,000,000.",
+    "dailyExceedsMonthly": "Daily USD cap cannot exceed monthly USD cap.",
+    "invalidDailyTokens": "Leave blank for unlimited, or enter a whole number from 0 to 100,000,000,000.",
     "invalidBounds": "Enter 0 (unlimited) or a value within limits: daily USD $0.0001–$1,000,000, monthly USD $0.0001–$10,000,000, daily tokens 0–100,000,000,000."
   }
 }

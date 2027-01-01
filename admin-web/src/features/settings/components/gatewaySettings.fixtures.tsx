@@ -28,7 +28,7 @@ export function renderGatewaySettingsDrawer(
   const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(tenant);
   renderWithQueryClient(
     <Sheet open>
-      <SheetContent>
+      <SheetContent className="w-full sm:max-w-xl">
         <GatewaySettingsForm
           tenant="acme"
           policy={tenant.security_policy}

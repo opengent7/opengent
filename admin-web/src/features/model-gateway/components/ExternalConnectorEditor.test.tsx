@@ -76,27 +76,24 @@ function setup(initial: GatewayProvider | null = null, allowDedicated: string[] 
   return { create, update, onClose };
 }
 
-it("requires the inference URL and credential for an external connection", async () => {
+it("requires the inference URL and credential for an external connection and hides management fields when scope is none", async () => {
   const user = userEvent.setup();
   const { create, onClose } = setup();
   const dialog = within(await screen.findByRole("dialog"));
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  expect(dialog.queryByLabelText("管理地址")).toBeNull();
+  expect(dialog.queryByLabelText("管理凭据")).toBeNull();
+  expect(dialog.queryByLabelText("隔离范围")).toBeNull();
+
   await user.type(dialog.getByLabelText("名称"), "CLIProxy 研发");
-  await user.type(dialog.getByLabelText("管理地址"), "ftp://bad");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(await dialog.findByText("请填写推理地址。")).toBeVisible();
   expect(dialog.getByText("请填写推理凭据。")).toBeVisible();
-  expect(
-    dialog.getByText(
-      "请输入以 http:// 或 https:// 开头的地址，最长 512 个字符，不能包含 ?、# 或用户名密码。",
-    ),
-  ).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.clear(dialog.getByLabelText("管理地址"));
   await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
   await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
@@ -150,8 +147,6 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
         allowed_project_ids: [],
         model_sync: "off",
         auto_disable_missing: false,
-        disable_on_empty_list: false,
-        notify_email: false,
         inference_base_url: undefined,
         inference_api_key: undefined,
         management_base_url: undefined,
@@ -196,6 +191,7 @@ it("lets an external connection delegate protocol conversion to the backend", as
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
   await user.click(await screen.findByRole("option", { name: "由后端转换" }));
   await user.type(dialog.getByLabelText("名称"), "CLIProxy 后端转换");
@@ -215,6 +211,7 @@ it("changes the conversion location of an existing connection", async () => {
   const { update } = setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
 
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
   await user.click(await screen.findByRole("option", { name: "由后端转换" }));
   await user.click(dialog.getByRole("button", { name: "保存" }));
@@ -298,6 +295,7 @@ it("turns on periodic model sync and auto-disable for a connection", async () =>
   const user = userEvent.setup();
   const { update } = setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   const periodic = dialog.getByRole("switch", { name: "定期同步上游模型列表" });
   const autoDisable = dialog.getByRole("switch", { name: "上游下线的模型自动停用" });
   expect(periodic).not.toBeChecked();
@@ -311,30 +309,7 @@ it("turns on periodic model sync and auto-disable for a connection", async () =>
   );
 });
 
-it("refines auto-disable with an empty-list switch and email notifications", async () => {
-  const user = userEvent.setup();
-  const { update } = setup(EXTERNAL);
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.queryByRole("switch", { name: "上游列表为空时也停用" })).toBeNull();
-  await user.click(dialog.getByRole("switch", { name: "上游下线的模型自动停用" }));
-  const empty = dialog.getByRole("switch", { name: "上游列表为空时也停用" });
-  const email = dialog.getByRole("switch", { name: "自动停用时发送邮件" });
-  expect(empty).not.toBeChecked();
-  expect(email).not.toBeChecked();
-  await user.click(empty);
-  await user.click(email);
-  await user.click(dialog.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-  expect(update.mock.calls[0]![0].body).toEqual(
-    expect.objectContaining({
-      auto_disable_missing: true,
-      disable_on_empty_list: true,
-      notify_email: true,
-    }),
-  );
-});
-
-it("clears the refinements when auto-disable is turned off", async () => {
+it("omits empty-list disable and email notification toggles on edit to preserve existing server values", async () => {
   const user = userEvent.setup();
   const { update } = setup({
     ...EXTERNAL,
@@ -343,23 +318,22 @@ it("clears the refinements when auto-disable is turned off", async () => {
     notify_email: true,
   });
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByRole("switch", { name: "自动停用时发送邮件" })).toBeChecked();
-  await user.click(dialog.getByRole("switch", { name: "上游下线的模型自动停用" }));
+  expect(dialog.getByRole("switch", { name: "上游下线的模型自动停用" })).toBeChecked();
+  expect(dialog.queryByRole("switch", { name: "上游列表为空时也停用" })).toBeNull();
+  expect(dialog.queryByRole("switch", { name: "自动停用时发送邮件" })).toBeNull();
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-  expect(update.mock.calls[0]![0].body).toEqual(
-    expect.objectContaining({
-      auto_disable_missing: false,
-      disable_on_empty_list: false,
-      notify_email: false,
-    }),
-  );
+  const body = update.mock.calls[0]![0].body as Record<string, unknown>;
+  expect(body).toEqual(expect.objectContaining({ auto_disable_missing: true }));
+  expect(body.disable_on_empty_list).toBeUndefined();
+  expect(body.notify_email).toBeUndefined();
 });
 
 it("overrides the reasoning effort rounding of a connection only when changed", async () => {
   const user = userEvent.setup();
   const { update } = setup({ ...EXTERNAL, effort_rounding: "inherit" });
   const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   const select = dialog.getByRole("combobox", { name: "推理强度取舍方向" });
   expect(select).toHaveTextContent("跟随平台设置");
   await user.click(select);
@@ -419,6 +393,16 @@ it("offers the single-user management level for New API only and requires the ba
   expect(dialog.getByText("单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
+  await user.type(dialog.getByLabelText("管理地址"), "ftp://bad");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(
+    await dialog.findByText(
+      "请输入以 http:// 或 https:// 开头的地址，最长 512 个字符，不能包含 ?、# 或用户名密码。",
+    ),
+  ).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.clear(dialog.getByLabelText("管理地址"));
   await user.type(dialog.getByLabelText("管理地址"), "https://napi.example.com");
   await user.type(dialog.getByLabelText("管理凭据"), "nap_personal");
   await user.type(dialog.getByLabelText("隔离范围"), "42");
@@ -487,9 +471,11 @@ it("gates the dedicated level on the platform switch and requires the typed conn
   await user.type(dialog.getByLabelText("管理地址"), "https://cpa.example.com");
   await user.type(dialog.getByLabelText("管理凭据"), "cpa-management-key");
   await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-other");
+  expect(dialog.getByText("输入与连接名「cpa-dedicated」不一致")).toBeVisible();
   expect(save).toBeDisabled();
   await user.clear(dialog.getByLabelText("输入连接名确认"));
   await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-dedicated");
+  expect(dialog.queryByText("输入与连接名「cpa-dedicated」不一致")).toBeNull();
   expect(save).toBeEnabled();
   await user.click(save);
   await waitFor(() =>
@@ -515,10 +501,10 @@ it("needs the numeric group of a dedicated Sub2API connection", async () => {
   await user.type(dialog.getByLabelText("名称"), "s2a");
   await user.type(dialog.getByLabelText("推理地址"), "https://s2a.example.com");
   await user.type(dialog.getByLabelText("推理凭据"), "sk-s2a");
-  await user.type(dialog.getByLabelText("管理地址"), "https://s2a.example.com");
-  await user.type(dialog.getByLabelText("管理凭据"), "admin-key");
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
+  await user.type(dialog.getByLabelText("管理地址"), "https://s2a.example.com");
+  await user.type(dialog.getByLabelText("管理凭据"), "admin-key");
   const refField = dialog.getByLabelText("隔离范围").closest('[data-slot="field"]') as HTMLElement;
   await user.click(within(refField).getByRole("button", { name: "查看说明" }));
   expect(await screen.findByText(/推理 Key 所属的 Sub2API 分组的数字 ID/)).toBeVisible();
@@ -583,6 +569,7 @@ it("offers the single-upstream-account confirmation for New API and Sub2API only
   const user = userEvent.setup();
   const { update } = setup({ ...EXTERNAL, plugin_key: "new-api" });
   const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   const single = dialog.getByRole("switch", { name: "后端只有一个上游账户" });
   expect(single).not.toBeChecked();
   expect(dialog.queryByTestId("single-account-warning")).toBeNull();
@@ -607,8 +594,10 @@ it("keeps the single-upstream-account confirmation out of the request when uncha
 });
 
 it("does not offer the confirmation for CLIProxyAPI", async () => {
+  const user = userEvent.setup();
   setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "高级" }));
   expect(dialog.queryByRole("switch", { name: "后端只有一个上游账户" })).toBeNull();
 });
 
@@ -619,12 +608,17 @@ it("hides management fields for LiteLLM and clears prior management inputs on pl
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "New API" }));
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(
+    await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
+  );
   await user.type(dialog.getByLabelText("管理地址"), "https://mgmt.example.com");
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
   expect(dialog.queryByLabelText("管理地址")).toBeNull();
   expect(dialog.queryByLabelText("管理凭据")).toBeNull();
+  expect(dialog.queryByLabelText("隔离范围")).toBeNull();
   expect(dialog.getByTestId("management-not-offered")).toBeVisible();
 
   await user.type(dialog.getByLabelText("名称"), "LiteLLM Corp");
@@ -685,8 +679,13 @@ it("D-150: prompts for inference key rebind when adding management URL for the f
   };
   const { update } = setup(newApiWithoutMgmt);
   const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
+  await user.click(
+    await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
+  );
   await user.type(dialog.getByLabelText("管理地址"), "https://mgmt-new.example.com");
   await user.type(dialog.getByLabelText("管理凭据"), "mgmt-new-token-1234");
+  await user.type(dialog.getByLabelText("隔离范围"), "42");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).not.toHaveBeenCalled());
 
@@ -703,6 +702,7 @@ it("tracks dirty state cleanly across edit -> revert -> clean and isolates sibli
   const dialog = within(await screen.findByRole("dialog"));
   const nameInput = dialog.getByLabelText("名称");
   await waitFor(() => expect(api.modelGatewayPlugins.list).toHaveBeenCalled());
+  await user.click(dialog.getByRole("button", { name: "高级" }));
 
   const pickerAfterMount = renderCounts.projectScopePicker;
   const compatAfterMount = renderCounts.compatNotice;

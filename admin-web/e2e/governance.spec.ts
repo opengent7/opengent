@@ -59,6 +59,10 @@ test.describe("dashboard, audit and settings", () => {
     await page.getByLabel("Issuer").fill("https://login.example.com");
     await page.getByLabel("Client ID").fill("opengent");
     await page.getByLabel("Client Secret").fill("s3cret");
+    await page
+      .getByTestId("sso-role-mappings-section")
+      .getByRole("button", { name: "角色映射" })
+      .click();
     await page.getByRole("button", { name: "添加映射" }).click();
     await page.getByLabel("第 1 条的组").fill("platform-admins");
     await page.getByRole("button", { name: "保存" }).click();
@@ -73,6 +77,7 @@ test.describe("dashboard, audit and settings", () => {
     await page.getByRole("combobox", { name: "身份提供方" }).click();
     await page.getByRole("option", { name: "飞书" }).click();
     await expect(page.getByLabel("Issuer")).toHaveCount(0);
+    await expect(page.getByTestId("sso-role-mappings-section")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "添加映射" })).toHaveCount(0);
     await page.getByLabel("App ID").fill("cli_a1");
     await page.getByLabel("限定组织").fill("tk_acme");
@@ -87,6 +92,7 @@ test.describe("dashboard, audit and settings", () => {
         org_id: "tk_acme",
         role_mappings: [],
       });
+    await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
 
     await page.getByRole("tab", { name: "安全策略" }).click();
     await page.getByRole("button", { name: "gvisor" }).click();
@@ -132,7 +138,8 @@ test.describe("project tabs", () => {
   test("project secrets and quota tabs", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/projects/prj_web?tab=quota");
-    await expect(page.getByText("同时运行")).toBeVisible();
+    await expect(page.getByRole("term").filter({ hasText: "同时运行" })).toBeVisible();
+    await expect(page.getByLabel("同时运行")).toBeVisible();
     await page.getByRole("tab", { name: "能力与密钥" }).click();
     await page.getByRole("button", { name: "新建密钥" }).first().click();
     const dialog = page.getByRole("dialog");

@@ -55,6 +55,10 @@ export function PluginDetails({
   const sep = t("listSeparator");
   const source = compatibility.source;
   const issueText = useKnownIssueText(pluginKey);
+  const capabilityLabel = (capability: string) =>
+    i18n.exists(`modelGateway:external.capabilities.${capability}`)
+      ? t(`external.capabilities.${capability}` as never)
+      : capability;
   const technicalRows = (
     <>
       <Row label={t("pluginCatalog.fields.contract")}>
@@ -130,6 +134,7 @@ export function PluginDetails({
           >
             {capabilities.map((c) => {
               const ok = c.status === "supported";
+              const capName = capabilityLabel(c.capability);
               const label = ok
                 ? t("pluginCatalog.capability.supported")
                 : c.reason
@@ -142,7 +147,7 @@ export function PluginDetails({
                   <Badge
                     variant="outline"
                     className={cn(!ok && "text-muted-foreground line-through decoration-1")}
-                    title={label}
+                    title={`${capName}: ${label}`}
                     aria-label={`${c.capability}: ${label}`}
                     data-capability={c.capability}
                     data-status={c.status}
@@ -155,7 +160,9 @@ export function PluginDetails({
                     ) : (
                       <CircleMinusIcon data-icon="inline-start" />
                     )}
-                    <span className="font-mono">{c.capability}</span>
+                    <span className={capName === c.capability ? "font-mono" : undefined}>
+                      {capName}
+                    </span>
                   </Badge>
                 </li>
               );
@@ -171,7 +178,7 @@ export function PluginDetails({
                     reason: t(`pluginCatalog.capability.reasons.${reason}` as never),
                     list: capabilities
                       .filter((c) => c.reason === reason)
-                      .map((c) => c.capability)
+                      .map((c) => (compact ? capabilityLabel(c.capability) : c.capability))
                       .join(sep),
                   })}
                 </li>

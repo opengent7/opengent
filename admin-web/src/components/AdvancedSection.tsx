@@ -8,6 +8,7 @@ type AdvancedSectionProps = {
   title: string;
   description?: string;
   badge?: string;
+  borderless?: boolean;
   defaultOpen?: boolean;
   forceOpen?: boolean;
   testId?: string;
@@ -18,6 +19,7 @@ export function AdvancedSection({
   title,
   description,
   badge,
+  borderless = false,
   defaultOpen = false,
   forceOpen = false,
   testId,
@@ -31,7 +33,10 @@ export function AdvancedSection({
   }
   const expanded = open;
   return (
-    <div className="flex flex-col gap-3 border-t pt-4" data-testid={testId}>
+    <div
+      className={borderless ? "flex flex-col gap-3" : "flex flex-col gap-3 border-t pt-4"}
+      data-testid={testId}
+    >
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <Button

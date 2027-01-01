@@ -49,7 +49,7 @@ export function SDKExamples() {
       </CardHeader>
       <CardContent>
         <Tabs defaultValue="typescript">
-          <TabsList>
+          <TabsList variant="line">
             {(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[]).map((language) => (
               <TabsTrigger key={language} value={language}>
                 {t(`examples.${language}`)}

@@ -45,14 +45,14 @@ export function InstanceActivityCard({ tenant, instance }: InstanceActivityCardP
       </CardHeader>
       <CardContent>
         <Tabs value={tab} onValueChange={(v) => setTab(v as ActivityTab)}>
-          <TabsList>
+          <TabsList variant="line">
             <TabsTrigger value="operations">{t("instances:activity.tabs.operations")}</TabsTrigger>
             <TabsTrigger value="events">{t("instances:activity.tabs.events")}</TabsTrigger>
           </TabsList>
-          <TabsContent value="operations" className="pt-2">
+          <TabsContent value="operations" className="pt-4">
             <OperationsTable tenant={tenant} instance={instance} />
           </TabsContent>
-          <TabsContent value="events" className="pt-2">
+          <TabsContent value="events" className="pt-4">
             <EventsTimeline tenant={tenant} instance={instance} />
           </TabsContent>
         </Tabs>

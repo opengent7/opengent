@@ -1,8 +1,5 @@
-import {
-  isStaleSandboxRevision,
-  type SandboxRevision,
-} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
+import { useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, CircleAlertIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,7 +13,14 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys } from "~/features/machines/api";
-import { strictCheckReason } from "~/features/machines/components/SandboxTargetSettingsEditor";
+import {
+  SandboxStaleRevisionAlert,
+  strictCheckReason,
+} from "~/features/machines/components/SandboxTargetSettingsEditor";
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Credential = components["schemas"]["SandboxCredential"];
@@ -38,6 +42,7 @@ export function SandboxCredentialForm({
   onCancel,
 }: SandboxCredentialFormProps) {
   const { t } = useTranslation(["machines", "common"]);
+  const queryClient = useQueryClient();
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<Credential | null>(null);
@@ -79,11 +84,16 @@ export function SandboxCredentialForm({
           </Alert>
           <SandboxCheckResult check={rejected} />
         </>
-      ) : error ? (
-        <ErrorAlert
+      ) : isStaleSandboxRevision(error) ? (
+        <SandboxStaleRevisionAlert
           error={error}
-          message={isStaleSandboxRevision(error) ? t("machines:sandbox.stale") : undefined}
+          onReload={() => {
+            setError(null);
+            void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, targetId) });
+          }}
         />
+      ) : error ? (
+        <ErrorAlert error={error} />
       ) : null}
       <div className="flex items-center gap-2">
         <Button

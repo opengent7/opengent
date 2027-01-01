@@ -141,7 +141,7 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
       <Sheet open onOpenChange={(open) => !open && onClose()}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader className="p-6 pb-2">
-            <SheetTitle className="font-mono text-sm">
+            <SheetTitle className="font-mono">
               {t("agentEval:trialSheet.title", { id: trial.id })}
             </SheetTitle>
             <SheetDescription>{t("agentEval:trialSheet.description")}</SheetDescription>

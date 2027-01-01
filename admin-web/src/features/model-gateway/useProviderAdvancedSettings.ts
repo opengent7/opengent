@@ -13,8 +13,6 @@ type DuplicateAdvancedFields = {
   noStandIn?: boolean;
   modelSync?: boolean;
   autoDisableMissing?: boolean;
-  disableOnEmptyList?: boolean;
-  notifyEmail?: boolean;
 };
 
 type UseProviderAdvancedSettingsOptions = {
@@ -54,12 +52,6 @@ export function useProviderAdvancedSettings({
   const [autoDisableMissing, setAutoDisableMissing] = useState(
     duplicateFrom?.autoDisableMissing ?? initial?.auto_disable_missing ?? false,
   );
-  const [disableOnEmptyList, setDisableOnEmptyList] = useState(
-    duplicateFrom?.disableOnEmptyList ?? initial?.disable_on_empty_list ?? false,
-  );
-  const [notifyEmail, setNotifyEmail] = useState(
-    duplicateFrom?.notifyEmail ?? initial?.notify_email ?? false,
-  );
   const [baseline] = useState(() => ({
     authHeader,
     allowedProjectIds: [...allowedProjectIds].sort().join("\n"),
@@ -70,8 +62,6 @@ export function useProviderAdvancedSettings({
     noStandIn,
     modelSync,
     autoDisableMissing,
-    disableOnEmptyList,
-    notifyEmail,
   }));
   const isDirty =
     authHeader !== baseline.authHeader ||
@@ -82,9 +72,7 @@ export function useProviderAdvancedSettings({
     useFirst !== baseline.useFirst ||
     noStandIn !== baseline.noStandIn ||
     modelSync !== baseline.modelSync ||
-    autoDisableMissing !== baseline.autoDisableMissing ||
-    disableOnEmptyList !== baseline.disableOnEmptyList ||
-    notifyEmail !== baseline.notifyEmail;
+    autoDisableMissing !== baseline.autoDisableMissing;
 
   return {
     isDirty,
@@ -110,10 +98,6 @@ export function useProviderAdvancedSettings({
     onModelSyncChange: setModelSync,
     autoDisableMissing,
     onAutoDisableMissingChange: setAutoDisableMissing,
-    disableOnEmptyList,
-    onDisableOnEmptyListChange: setDisableOnEmptyList,
-    notifyEmail,
-    onNotifyEmailChange: setNotifyEmail,
   };
 }
 

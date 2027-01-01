@@ -118,7 +118,7 @@ describe("ContentRoutingEditor", () => {
     expect(onEmit.mock.lastCall?.[0]?.rules).toHaveLength(1);
   });
 
-  it("supports progressive condition adding, 2-state flip + removal for has_images", async () => {
+  it("supports progressive condition adding, explicit segmented toggle + removal for has_images, rule reordering, and pre-seeded new rules", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [NATIVE_PROVIDER] });
     vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
@@ -140,11 +140,35 @@ describe("ContentRoutingEditor", () => {
     await user.click(screen.getByRole("button", { name: "+ 添加条件" }));
     await user.click(await screen.findByRole("button", { name: "图片 / 文件" }));
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBe(true);
-    await user.click(screen.getByRole("button", { name: "含图片" }));
+    await user.click(screen.getByRole("button", { name: "不含图片" }));
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBe(false);
-    expect(screen.getByRole("button", { name: "不含图片" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "不含图片" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "移除条件" }));
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBeUndefined();
+
+    await user.click(screen.getByRole("button", { name: "添加规则" }));
+    expect(onEmit.mock.lastCall?.[0]?.rules).toHaveLength(2);
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[1]?.has_tools).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "上移第 2 条规则" }));
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.name).toBe("rule-2");
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[1]?.name).toBe("img-rule");
+  });
+
+  it("explains when no active native providers exist for decision models", async () => {
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Harness onEmit={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("decision-native-empty")).toBeVisible();
   });
 
   it("defers decision model catalog fetch until open or focus, preserves selected model label, and retries once on error recovery", async () => {

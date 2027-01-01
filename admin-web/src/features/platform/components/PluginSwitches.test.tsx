@@ -22,19 +22,28 @@ const PLUGIN = {
   updated_at: "2026-10-24T08:00:00Z",
 } as unknown as PlatformPlugin;
 
-it("changes the tenant default after confirmation", async () => {
+const NATIVE_PLUGIN = {
+  ...PLUGIN,
+  id: "mgp_00000000000000000000000001",
+  plugin_key: "opengent",
+  manifest: { plugin_kind: "native" },
+  tenant_default_status: "disabled",
+} as unknown as PlatformPlugin;
+
+it("changes the external plugin tenant default via switch with third-party confirmation", async () => {
   const user = userEvent.setup();
   const set = vi
     .spyOn(api.modelGatewayPlugins, "setTenantDefault")
     .mockResolvedValue({ ...PLUGIN, tenant_default_status: "enabled" });
   renderWithQueryClient(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
-  const select = screen.getByRole("combobox", { name: "租户默认" });
-  expect(select).toHaveTextContent("默认停用");
+  const toggle = screen.getByRole("switch", { name: "租户默认" });
+  expect(toggle).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "查看说明" }));
   expect(await screen.findByText(/目前 3 个租户/)).toBeVisible();
-  await user.click(select);
-  await user.click(await screen.findByRole("option", { name: "默认启用" }));
-  expect(await screen.findByRole("alertdialog")).toHaveTextContent("3 个租户");
+  await user.click(toggle);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("3 个租户");
+  expect(dialog).toHaveTextContent(/第三方部署/);
   expect(set).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "默认启用" }));
   await waitFor(() =>
@@ -43,6 +52,15 @@ it("changes the tenant default after confirmation", async () => {
       body: { tenant_default_status: "enabled" },
     }),
   );
+});
+
+it("does not show third-party external warning when enabling a native plugin by default", async () => {
+  const user = userEvent.setup();
+  renderWithQueryClient(<PluginTenantDefaultField plugin={NATIVE_PLUGIN} name="OpenGent 内置" />);
+  await user.click(screen.getByRole("switch", { name: "租户默认" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent("3 个租户");
+  expect(dialog).not.toHaveTextContent(/第三方/);
 });
 
 const EXTERNAL_DEDICATED = {

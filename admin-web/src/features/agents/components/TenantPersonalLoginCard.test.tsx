@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("TenantPersonalLoginCard", () => {
-  it("shows platform-disabled banner, blocks enabling when platform is off, and still lets admin disable historically-on switch", async () => {
+  it("collapses to a compact status notice when platform and tenant are off, and still lets admin disable historically-on switch", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.tenants, "get").mockResolvedValue(
       makeTenant({
@@ -116,22 +116,14 @@ describe("TenantPersonalLoginCard", () => {
     const { unmount } = renderWithQueryClient(<TenantPersonalLoginCard tenant="acme" />);
 
     expect(await screen.findByTestId("platform-personal-login-disabled-banner")).toBeVisible();
-    expect(screen.getByTestId("tenant-personal-login-compliance-notice")).toHaveTextContent(
-      i18n.t("agents:personalLogin.complianceNotice"),
-    );
-
-    const personalSwitch = screen.getByRole("switch", {
-      name: i18n.t("agents:personalLogin.allowPersonalLogin"),
-    });
-    expect(personalSwitch).not.toBeChecked();
-    expect(personalSwitch).toHaveAttribute("aria-disabled", "true");
-    await user.click(personalSwitch);
-    expect(personalSwitch).not.toBeChecked();
-
-    const agyBox = within(screen.getByTestId("tenant-personal-login-driver-antigravity")).getByRole(
-      "checkbox",
-    );
-    expect(agyBox).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByTestId("tenant-personal-login-compliance-notice")).toBeNull();
+    expect(
+      screen.queryByRole("switch", {
+        name: i18n.t("agents:personalLogin.allowPersonalLogin"),
+      }),
+    ).toBeNull();
+    expect(screen.queryByTestId("tenant-personal-login-driver-antigravity")).toBeNull();
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.save") })).toBeNull();
     unmount();
 
     vi.restoreAllMocks();
@@ -158,8 +150,12 @@ describe("TenantPersonalLoginCard", () => {
     });
     expect(historicalSwitch).toBeChecked();
     expect(historicalSwitch).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(screen.getByTestId("tenant-personal-login-driver-antigravity")).getByRole("checkbox"),
+    ).toHaveAttribute("aria-disabled", "true");
 
     await user.click(historicalSwitch);
+    expect(screen.queryByTestId("tenant-personal-login-driver-antigravity")).toBeNull();
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
     await waitFor(() =>
@@ -177,7 +173,7 @@ describe("TenantPersonalLoginCard", () => {
     );
   });
 
-  it("constrains drivers to platform allowlist, preserves existing security_policy fields, and invalidates queries", async () => {
+  it("hides driver checkboxes until personal login is enabled, constrains to platform allowlist, and invalidates queries", async () => {
     const user = userEvent.setup();
     let currentTenant = makeTenant();
     const getTenant = vi.spyOn(api.tenants, "get").mockImplementation(async () => currentTenant);
@@ -198,21 +194,28 @@ describe("TenantPersonalLoginCard", () => {
 
     renderWithQueryClient(<TenantPersonalLoginCard tenant="acme" />);
 
-    expect(await screen.findByTestId("tenant-personal-login-driver-antigravity")).toBeVisible();
-    expect(screen.getByTestId("tenant-personal-login-driver-claudeAgent")).toBeVisible();
-    expect(screen.queryByTestId("tenant-personal-login-driver-cursor")).toBeNull();
+    expect(await screen.findByTestId("tenant-personal-login-compliance-notice")).toHaveTextContent(
+      i18n.t("agents:personalLogin.complianceNotice"),
+    );
     expect(screen.queryByTestId("platform-personal-login-disabled-banner")).toBeNull();
-
-    const agyField = screen.getByTestId("tenant-personal-login-driver-antigravity");
-    expect(agyField).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
+    expect(screen.queryByTestId("tenant-personal-login-driver-antigravity")).toBeNull();
+    expect(
+      screen.queryByRole("switch", {
+        name: i18n.t("agents:personalLogin.allowMemberRequests"),
+      }),
+    ).toBeNull();
 
     await user.click(
       screen.getByRole("switch", { name: i18n.t("agents:personalLogin.allowPersonalLogin") }),
     );
+
+    expect(await screen.findByTestId("tenant-personal-login-driver-antigravity")).toBeVisible();
+    expect(screen.getByTestId("tenant-personal-login-driver-claudeAgent")).toBeVisible();
+    expect(screen.queryByTestId("tenant-personal-login-driver-cursor")).toBeNull();
+
+    const agyField = screen.getByTestId("tenant-personal-login-driver-antigravity");
+    expect(agyField).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
     await user.click(within(agyField).getByRole("checkbox"));
-    await user.click(
-      screen.getByRole("switch", { name: i18n.t("agents:personalLogin.allowMemberRequests") }),
-    );
 
     const tenantCallsBefore = getTenant.mock.calls.length;
     const providerCallsBefore = listProviders.mock.calls.length;
@@ -228,7 +231,7 @@ describe("TenantPersonalLoginCard", () => {
           allow_mcp_endpoint: true,
           allow_personal_provider_login: true,
           personal_login_drivers: ["antigravity"],
-          allow_member_provider_requests: false,
+          allow_member_provider_requests: true,
         }),
       }),
     );
@@ -254,7 +257,7 @@ describe("TenantPersonalLoginCard", () => {
 
     await user.click(
       await screen.findByRole("switch", {
-        name: i18n.t("agents:personalLogin.allowMemberRequests"),
+        name: i18n.t("agents:personalLogin.allowPersonalLogin"),
       }),
     );
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));

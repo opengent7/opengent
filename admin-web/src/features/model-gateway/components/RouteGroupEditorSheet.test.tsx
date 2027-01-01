@@ -272,4 +272,29 @@ describe("RouteGroupEditorSheet", () => {
     );
     expect(rgInv).toHaveLength(1);
   });
+
+  it("shows a compact disabled notice with gateway settings trigger when content routing is off", async () => {
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_1",
+      slug: "acme",
+      name: "Acme",
+      security_policy: { model_gateway_content_routing: false },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [PROVIDER] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouteGroupEditorSheet tenant="acme" initial={GROUP} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const notice = await screen.findByTestId("content-routing-disabled-notice");
+    expect(notice).toBeVisible();
+    expect(screen.getByRole("button", { name: "打开模型网关设置" })).toBeVisible();
+  });
 });

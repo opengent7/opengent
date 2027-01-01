@@ -91,6 +91,19 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 	return gen.TestTenantSSO200JSONResponse{Ok: r.OK, AuthorizationEndpoint: optStr(r.AuthorizationEndpoint), Error: optStr(r.Error)}, nil
 }
 
+func (a *API) TestTenantSSODraft(ctx context.Context, req gen.TestTenantSSODraftRequestObject) (gen.TestTenantSSODraftResponseObject, error) {
+	r, err := requireBody(req.Body, func(b *gen.TestTenantSSODraftJSONRequestBody) (*service.SSOTestResult, error) {
+		return a.SSO.TestDraft(requestContext(ctx), service.SSOTestDraftInput{
+			Protocol: enumStr(b.Protocol), Issuer: deref(b.Issuer), ClientID: deref(b.ClientId),
+			OrgID: deref(b.OrgId), AgentID: deref(b.AgentId), ClientSecret: b.ClientSecret,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.TestTenantSSODraft200JSONResponse{Ok: r.OK, AuthorizationEndpoint: optStr(r.AuthorizationEndpoint), Error: optStr(r.Error)}, nil
+}
+
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
 	res, err := a.SSO.Authorize(
 		requestContext(ctx), req.TenantSlug, deref(req.Params.ReturnTo), deref(req.Params.InitiatorNonce), clientinfo.From(ctx).UserAgent,

@@ -17,8 +17,85 @@ import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
-type Issuers = NonNullable<Project["model_key_issuers"]>;
-const ISSUERS = ["inherit", "all_members", "project_admins"] as const satisfies readonly Issuers[];
+export type ProjectModelKeyIssuers = NonNullable<Project["model_key_issuers"]>;
+
+const ISSUERS = [
+  "inherit",
+  "all_members",
+  "project_admins",
+] as const satisfies readonly ProjectModelKeyIssuers[];
+
+export function useProjectModelKeysPolicy(tenant: string, saved: ProjectModelKeyIssuers) {
+  const isTenantAdmin = useCan("settings.view");
+  const tenantRes = useQuery(tenantQuery(tenant));
+  const securityPolicy = tenantRes.data?.security_policy;
+  const tenantPolicy = securityPolicy?.model_virtual_key_issuers;
+  const canLoosen =
+    isTenantAdmin ||
+    tenantPolicy !== "project_admins" ||
+    Boolean(securityPolicy?.model_virtual_key_project_admins_loosen);
+  const visible = !(
+    securityPolicy &&
+    !securityPolicy.allow_model_virtual_keys &&
+    saved === "inherit"
+  );
+  return { visible, tenantPolicy, canLoosen };
+}
+
+type ProjectModelKeysFieldProps = {
+  value: ProjectModelKeyIssuers;
+  saved: ProjectModelKeyIssuers;
+  tenantPolicy?: components["schemas"]["Tenant"]["security_policy"]["model_virtual_key_issuers"];
+  canLoosen: boolean;
+  disabled?: boolean;
+  onChange: (next: ProjectModelKeyIssuers) => void;
+};
+
+export function ProjectModelKeysField({
+  value,
+  saved,
+  tenantPolicy,
+  canLoosen,
+  disabled = false,
+  onChange,
+}: ProjectModelKeysFieldProps) {
+  const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
+  const policyLabel = t(
+    tenantPolicy === "project_admins"
+      ? "gatewaySwitches:modelKeys.projectAdmins"
+      : "gatewaySwitches:modelKeys.allMembers",
+  );
+  const label = t("gatewaySwitches:project.label");
+  return (
+    <Field>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel>{label}</FieldLabel>
+        <HelpTip content={t("gatewaySwitches:project.help")} />
+      </div>
+      <OptionSelect
+        label={label}
+        value={value}
+        disabled={disabled}
+        options={ISSUERS.map((v) => ({
+          value: v,
+          label:
+            v === "inherit"
+              ? t("gatewaySwitches:project.inherit", { value: policyLabel })
+              : t(
+                  v === "all_members"
+                    ? "gatewaySwitches:modelKeys.allMembers"
+                    : "gatewaySwitches:modelKeys.projectAdmins",
+                ),
+          disabled: v === "all_members" && !canLoosen && saved !== "all_members",
+        }))}
+        onChange={(v) => {
+          const next = ISSUERS.find((x) => x === v);
+          if (next) onChange(next);
+        }}
+      />
+    </Field>
+  );
+}
 
 export function ProjectModelKeysCard({
   tenant,
@@ -31,21 +108,16 @@ export function ProjectModelKeysCard({
 }) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
-  const isTenantAdmin = useCan("settings.view");
-  const tenantRes = useQuery(tenantQuery(tenant));
-  const securityPolicy = tenantRes.data?.security_policy;
-  const tenantPolicy = securityPolicy?.model_virtual_key_issuers;
-  const canLoosen =
-    isTenantAdmin ||
-    tenantPolicy !== "project_admins" ||
-    Boolean(securityPolicy?.model_virtual_key_project_admins_loosen);
-  const saved: Issuers = project.model_key_issuers ?? "inherit";
-  const [value, setValue] = useState<Issuers>(saved);
+  const saved: ProjectModelKeyIssuers = project.model_key_issuers ?? "inherit";
+  const policy = useProjectModelKeysPolicy(tenant, saved);
+  const [value, setValue] = useState<ProjectModelKeyIssuers>(saved);
   const dirty = value !== saved;
+
   useEffect(() => {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
+
   const save = useApiMutation({
     mutationFn: () =>
       api.projects.update({
@@ -57,48 +129,25 @@ export function ProjectModelKeysCard({
     success: t("projects:updated"),
     toastError: false,
   });
-  if (securityPolicy && !securityPolicy.allow_model_virtual_keys && saved === "inherit") {
+
+  if (!policy.visible) {
     return null;
   }
-  const policyLabel = t(
-    tenantPolicy === "project_admins"
-      ? "gatewaySwitches:modelKeys.projectAdmins"
-      : "gatewaySwitches:modelKeys.allMembers",
-  );
-  const label = t("gatewaySwitches:project.label");
+
   return (
     <Card data-testid="project-model-keys">
       <CardHeader>
         <CardTitle>{t("gatewaySwitches:project.title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <Field>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel>{label}</FieldLabel>
-            <HelpTip content={t("gatewaySwitches:project.help")} />
-          </div>
-          <OptionSelect
-            label={label}
-            value={value}
-            disabled={!canEdit}
-            options={ISSUERS.map((v) => ({
-              value: v,
-              label:
-                v === "inherit"
-                  ? t("gatewaySwitches:project.inherit", { value: policyLabel })
-                  : t(
-                      v === "all_members"
-                        ? "gatewaySwitches:modelKeys.allMembers"
-                        : "gatewaySwitches:modelKeys.projectAdmins",
-                    ),
-              disabled: v === "all_members" && !canLoosen && saved !== "all_members",
-            }))}
-            onChange={(v) => {
-              const next = ISSUERS.find((x) => x === v);
-              if (next) setValue(next);
-            }}
-          />
-        </Field>
+        <ProjectModelKeysField
+          value={value}
+          saved={saved}
+          tenantPolicy={policy.tenantPolicy}
+          canLoosen={policy.canLoosen}
+          disabled={!canEdit || save.isPending}
+          onChange={setValue}
+        />
         {save.error ? <ErrorAlert error={save.error} /> : null}
       </CardContent>
       {canEdit ? (

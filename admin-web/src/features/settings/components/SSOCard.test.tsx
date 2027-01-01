@@ -2,12 +2,13 @@ import "~/i18n";
 
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
 import { SSOCard } from "~/features/settings/components/SSOCard";
+import { i18n } from "~/i18n";
 
 type Tenant = components["schemas"]["Tenant"];
 
@@ -37,16 +38,40 @@ afterEach(() => {
 });
 
 describe("SSOCard", () => {
-  it("shows precomputed callback URL before first save", async () => {
+  it("shows precomputed callback URL and allows testing OIDC draft before first save", async () => {
+    const user = userEvent.setup();
     vi.spyOn(api.tenants, "getSSO").mockRejectedValue(new ApiError(404, "NOT_FOUND", "not found"));
+    const testDraft = vi.spyOn(api.tenants, "testSSODraft").mockResolvedValue({
+      ok: true,
+      authorization_endpoint: "https://idp.example.com/authorize",
+    });
 
     wrap(<SSOCard tenant={TENANT} />);
 
     expect(await screen.findByText(/\/api\/v1\/auth\/oidc\/acme\/callback/)).toBeVisible();
-    expect(screen.getByRole("button", { name: /测试连接|Test connection/ })).toBeDisabled();
+    const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
+    expect(testBtn).toBeDisabled();
+
+    const issuer = screen.getByLabelText("Issuer");
+    await user.type(issuer, "http://invalid-http");
+    expect(screen.getByText(i18n.t("settings:sso.issuerInvalid"))).toBeVisible();
+    expect(testBtn).toBeDisabled();
+
+    await user.clear(issuer);
+    await user.type(issuer, "https://idp.example.com");
+    expect(testBtn).toBeEnabled();
+    await user.click(testBtn);
+
+    await waitFor(() =>
+      expect(testDraft).toHaveBeenCalledWith({
+        path: { tenant: "acme" },
+        body: { protocol: "oidc", issuer: "https://idp.example.com" },
+      }),
+    );
+    expect(await screen.findByText("https://idp.example.com/authorize")).toBeVisible();
   });
 
-  it("disables testing while unsaved edits are pending", async () => {
+  it("tests saved config via testSSO when clean and switches to testSSODraft when dirty", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.tenants, "getSSO").mockResolvedValue({
       protocol: "oidc",
@@ -60,20 +85,43 @@ describe("SSOCard", () => {
       callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
       login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
     });
+    const testSaved = vi.spyOn(api.tenants, "testSSO").mockResolvedValue({
+      ok: true,
+      authorization_endpoint: "https://idp.example.com/authorize",
+    });
+    const testDraft = vi.spyOn(api.tenants, "testSSODraft").mockResolvedValue({
+      ok: true,
+      authorization_endpoint: "https://idp.example.com/v2/authorize",
+    });
 
     wrap(<SSOCard tenant={TENANT} />);
 
     const testBtn = await screen.findByRole("button", { name: /测试连接|Test connection/ });
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
     expect(testBtn).toBeEnabled();
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(testBtn);
+    await waitFor(() => expect(testSaved).toHaveBeenCalledTimes(1));
 
     const issuer = screen.getByLabelText("Issuer");
     await user.type(issuer, "/v2");
 
-    expect(testBtn).toBeDisabled();
-    expect(screen.getByText(/请先保存更改再测试|Save changes before testing/)).toBeVisible();
+    expect(testBtn).toBeEnabled();
+    await user.click(testBtn);
+    await waitFor(() =>
+      expect(testDraft).toHaveBeenCalledWith({
+        path: { tenant: "acme" },
+        body: {
+          protocol: "oidc",
+          issuer: "https://idp.example.com/v2",
+          client_id: "client-1",
+        },
+      }),
+    );
   });
 
-  it("requires re-entering client_secret when changing OIDC issuer", async () => {
+  it("requires re-entering client_secret when changing OIDC issuer and validates WeCom agent_id", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.tenants, "getSSO").mockResolvedValue({
       protocol: "oidc",
@@ -92,7 +140,7 @@ describe("SSOCard", () => {
 
     const issuer = await screen.findByLabelText("Issuer");
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
-    expect(saveBtn).toBeEnabled();
+    expect(saveBtn).toBeDisabled();
 
     await user.type(issuer, "/v2");
     expect(saveBtn).toBeDisabled();
@@ -100,9 +148,18 @@ describe("SSOCard", () => {
     const secretInput = screen.getByLabelText(/Client Secret|应用密钥/);
     await user.type(secretInput, "new-secret-value");
     expect(saveBtn).toBeEnabled();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("settings:sso.protocol") }));
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.wecom") }),
+    );
+    const agentInput = screen.getByLabelText(i18n.t("settings:sso.agentId"));
+    await user.type(agentInput, "abc");
+    expect(screen.getByText(i18n.t("settings:sso.agentIdInvalid"))).toBeVisible();
+    expect(saveBtn).toBeDisabled();
   });
 
-  it("clears the typed client_secret after a successful save", async () => {
+  it("collapses empty role mappings into AdvancedSection with group placeholder and clears secret on save", async () => {
     const user = userEvent.setup();
     const config = {
       protocol: "oidc" as const,
@@ -121,11 +178,178 @@ describe("SSOCard", () => {
 
     wrap(<SSOCard tenant={TENANT} />);
 
-    const secretInput = await screen.findByLabelText(/Client Secret|应用密钥/);
+    const mappingsSection = await screen.findByTestId("sso-role-mappings-section");
+    expect(screen.queryByLabelText(i18n.t("settings:sso.groupsClaim"))).toBeNull();
+    await user.click(mappingsSection.querySelector("button")!);
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:sso.addMapping") }));
+    expect(screen.getByPlaceholderText(i18n.t("settings:sso.groupPlaceholder"))).toBeVisible();
+
+    const secretInput = screen.getByLabelText(/Client Secret|应用密钥/);
     await user.type(secretInput, "rotated-secret-abcd");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 
     await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(screen.getByLabelText(/Client Secret|应用密钥/)).toHaveValue(""));
+  });
+
+  it("clears entered secret and incompatible identity fields when switching protocols so draft test never leaks credentials", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getSSO").mockRejectedValue(new ApiError(404, "NOT_FOUND", "not found"));
+    const testDraft = vi.spyOn(api.tenants, "testSSODraft").mockResolvedValue({ ok: true });
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const protocolSelect = await screen.findByRole("combobox", {
+      name: i18n.t("settings:sso.protocol"),
+    });
+    await user.click(protocolSelect);
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.feishu") }),
+    );
+
+    await user.type(screen.getByLabelText(i18n.t("settings:sso.clientIdLabel.feishu")), "cli_fs");
+    await user.type(
+      screen.getByLabelText(i18n.t("settings:sso.clientSecretLabel.feishu")),
+      "feishu-secret-123",
+    );
+    const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
+    expect(testBtn).toBeEnabled();
+
+    await user.click(protocolSelect);
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.dingtalk") }),
+    );
+
+    expect(screen.getByLabelText(i18n.t("settings:sso.clientIdLabel.dingtalk"))).toHaveValue("");
+    expect(screen.getByLabelText(i18n.t("settings:sso.clientSecretLabel.dingtalk"))).toHaveValue(
+      "",
+    );
+    expect(testBtn).toBeDisabled();
+    expect(testDraft).not.toHaveBeenCalled();
+  });
+
+  it("invalidates previous test results on draft edits and ignores stale in-flight test responses", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getSSO").mockRejectedValue(new ApiError(404, "NOT_FOUND", "not found"));
+    let resolveFirst!: (val: components["schemas"]["SSOTestResult"]) => void;
+    const testDraft = vi
+      .spyOn(api.tenants, "testSSODraft")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        authorization_endpoint: "https://idp-b.example.com/authorize",
+      });
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const issuer = await screen.findByLabelText("Issuer");
+    const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
+
+    await user.type(issuer, "https://idp-a.example.com");
+    await user.click(testBtn);
+    await waitFor(() => expect(testDraft).toHaveBeenCalledTimes(1));
+
+    await user.clear(issuer);
+    await user.type(issuer, "https://idp-b.example.com");
+
+    resolveFirst({ ok: true, authorization_endpoint: "https://idp-a.example.com/authorize" });
+    await Promise.resolve();
+    expect(screen.queryByText("https://idp-a.example.com/authorize")).toBeNull();
+
+    await user.click(testBtn);
+    expect(await screen.findByText("https://idp-b.example.com/authorize")).toBeVisible();
+
+    await user.type(issuer, "/changed");
+    expect(screen.queryByText("https://idp-b.example.com/authorize")).toBeNull();
+  });
+
+  it("restores empty OIDC default_role across OIDC -> Feishu -> OIDC round-trip without widening login access", async () => {
+    const user = userEvent.setup();
+    const savedConfig = {
+      protocol: "oidc" as const,
+      issuer: "https://idp.example.com",
+      client_id: "client-1",
+      client_secret_last4: "abcd",
+      groups_claim: "groups",
+      role_mappings: [{ group: "admins", role: "tenant_admin" as const }],
+      default_role: "" as const,
+      enabled: true,
+      callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
+      login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
+    };
+    vi.spyOn(api.tenants, "getSSO").mockResolvedValue(savedConfig);
+    const put = vi.spyOn(api.tenants, "putSSO").mockResolvedValue(savedConfig);
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const protocolSelect = await screen.findByRole("combobox", {
+      name: i18n.t("settings:sso.protocol"),
+    });
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(protocolSelect);
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.feishu") }),
+    );
+    await user.click(protocolSelect);
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.oidc") }),
+    );
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("switch", { name: i18n.t("settings:sso.enabled") }));
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]![0].body.default_role).toBe("");
+  });
+
+  it("clears previous test success on re-test error and ignores stale in-flight rejections after edits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getSSO").mockRejectedValue(new ApiError(404, "NOT_FOUND", "not found"));
+    let rejectStale!: (err: unknown) => void;
+    const testDraft = vi
+      .spyOn(api.tenants, "testSSODraft")
+      .mockResolvedValueOnce({
+        ok: true,
+        authorization_endpoint: "https://idp-ok.example.com/authorize",
+      })
+      .mockRejectedValueOnce(new ApiError(500, "INTERNAL", "retest network error"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectStale = reject;
+          }),
+      );
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const issuer = await screen.findByLabelText("Issuer");
+    const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
+    await user.type(issuer, "https://idp-ok.example.com");
+
+    await user.click(testBtn);
+    expect(await screen.findByText("https://idp-ok.example.com/authorize")).toBeVisible();
+
+    await user.click(testBtn);
+    await waitFor(() => expect(testDraft).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("https://idp-ok.example.com/authorize")).toBeNull();
+    expect(await screen.findByRole("alert")).toBeVisible();
+
+    await user.click(testBtn);
+    await waitFor(() => expect(testDraft).toHaveBeenCalledTimes(3));
+
+    await user.type(issuer, "/edited");
+    rejectStale(new ApiError(500, "INTERNAL", "stale failure"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

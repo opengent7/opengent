@@ -1,19 +1,22 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeftIcon, ChevronRightIcon } from "~/components/icons";
+import { ChevronLeftIcon, ChevronRightIcon, InfoIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -76,6 +79,28 @@ function AddDomainForm({ tenantId }: { tenantId: string }) {
   );
 }
 
+function DomainTxtRecords({ row }: { row: Domain }) {
+  const { t } = useTranslation("settings");
+  return (
+    <div className="flex flex-col gap-3">
+      {(["txt_record_name", "txt_record_value"] as const).map((key) => (
+        <Field key={key}>
+          <FieldLabel htmlFor={`${row.id}-${key}`}>{t(`domains.${key}`)}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <Input id={`${row.id}-${key}`} value={row[key]} readOnly className="font-mono" />
+            <CopyButton
+              value={row[key]}
+              label={t(`domains.${key}`)}
+              size="icon-sm"
+              successToast={t("domains.copied")}
+            />
+          </div>
+        </Field>
+      ))}
+    </div>
+  );
+}
+
 export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [cursorState, setCursorState] = useState<{ tenantId: string; cursor?: string }>({
@@ -104,10 +129,6 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
     error: unknown;
     expected?: boolean;
   } | null>(null);
-  const copy = useApiMutation({
-    mutationFn: (text: string) => navigator.clipboard.writeText(text),
-    success: t("settings:domains.copied"),
-  });
 
   if (
     cursor !== undefined &&
@@ -132,9 +153,16 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:domains.title")}</CardTitle>
+        <CardDescription>{t("settings:domains.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <AddDomainForm tenantId={tenantId} />
+        {ssoDisabled && items.length > 0 ? (
+          <Alert data-testid="domains-sso-disabled-alert">
+            <InfoIcon />
+            <AlertDescription>{t("settings:domains.ssoDisabledHint")}</AlertDescription>
+          </Alert>
+        ) : null}
         {query.isPending ? (
           <Skeleton className="h-32" />
         ) : query.isError ? (
@@ -153,7 +181,7 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
         ) : (
           <>
             {items.map((row) => (
-              <div key={row.id} className="flex max-w-2xl flex-col gap-3 border-t pt-4">
+              <div key={row.id} className="flex flex-col gap-3 border-t pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono font-medium">{row.domain}</span>
                   <Badge variant={row.status === "verified" ? "default" : "secondary"}>
@@ -161,28 +189,17 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
                   </Badge>
                 </div>
                 <FieldGroup>
-                  {(["txt_record_name", "txt_record_value"] as const).map((key) => (
-                    <Field key={key}>
-                      <FieldLabel htmlFor={`${row.id}-${key}`}>
-                        {t(`settings:domains.${key}`)}
-                      </FieldLabel>
-                      <div className="flex gap-2">
-                        <Input
-                          id={`${row.id}-${key}`}
-                          value={row[key]}
-                          readOnly
-                          className="font-mono"
-                        />
-                        <Button
-                          variant="outline"
-                          className="shrink-0"
-                          onClick={() => copy.mutate(row[key])}
-                        >
-                          {t("settings:domains.copy", { field: t(`settings:domains.${key}`) })}
-                        </Button>
-                      </div>
-                    </Field>
-                  ))}
+                  {row.status === "verified" ? (
+                    <AdvancedSection
+                      borderless
+                      title={t("settings:domains.dnsRecordDetails")}
+                      defaultOpen={false}
+                    >
+                      <DomainTxtRecords row={row} />
+                    </AdvancedSection>
+                  ) : (
+                    <DomainTxtRecords row={row} />
+                  )}
                   <Field orientation="horizontal">
                     <FieldLabel htmlFor={`${row.id}-join`}>
                       {t("settings:domains.autoJoin")}
@@ -190,7 +207,11 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
                     <Switch
                       id={`${row.id}-join`}
                       checked={row.auto_join}
-                      disabled={row.status !== "verified" || mutations.update.isPending}
+                      disabled={
+                        row.status !== "verified" ||
+                        mutations.update.isPending ||
+                        (!row.auto_join && ssoDisabled)
+                      }
                       onCheckedChange={(checked) => void update(row, { auto_join: checked })}
                     />
                   </Field>
@@ -209,11 +230,6 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
                       onCheckedChange={(checked) => void update(row, { require_sso: checked })}
                     />
                   </Field>
-                  <FieldDescription>
-                    {ssoDisabled
-                      ? t("settings:domains.ssoDisabledHint")
-                      : t("settings:domains.policyHelp")}
-                  </FieldDescription>
                 </FieldGroup>
                 {feedback?.id === row.id ? (
                   <>
@@ -259,7 +275,7 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
               </div>
             ))}
             {pagination.hasPrev || pagination.hasNext ? (
-              <div className="flex max-w-2xl items-center justify-end gap-2 border-t pt-4">
+              <div className="flex items-center justify-end gap-2 border-t pt-4">
                 <Button
                   variant="outline"
                   size="sm"

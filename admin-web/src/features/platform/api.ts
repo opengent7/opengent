@@ -304,6 +304,37 @@ export const verificationOwnerQuery = (tenantId: string, userId: string) =>
     enabled: Boolean(tenantId && userId),
   });
 
+export const verificationProjectMembersQuery = (tenantId: string, projectId: string, q: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.all, "verification", "project-members", tenantId, projectId, q],
+    queryFn: ({ signal }) =>
+      api.projects.listMembers({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        path: { project: projectId },
+        query: { page_size: 20, ...(q ? { q } : {}) },
+        signal,
+      }),
+    enabled: Boolean(tenantId && projectId),
+    gcTime: LIST_QUERY_GC_TIME_MS,
+  });
+
+export const verificationProjectOwnerQuery = (
+  tenantId: string,
+  projectId: string,
+  userId: string,
+) =>
+  queryOptions({
+    queryKey: [...platformKeys.all, "verification", "project-owner", tenantId, projectId, userId],
+    queryFn: ({ signal }) =>
+      api.projects.listMembers({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        path: { project: projectId },
+        query: { user_id: [userId], page_size: 1 },
+        signal,
+      }),
+    enabled: Boolean(tenantId && projectId && userId),
+  });
+
 export const verificationInstanceClassesQuery = (tenantId: string, projectId?: string) =>
   queryOptions({
     queryKey: [...platformKeys.all, "verification", "instance-classes", tenantId, projectId ?? ""],

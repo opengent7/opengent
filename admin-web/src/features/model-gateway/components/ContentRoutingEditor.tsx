@@ -1,5 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "~/components/icons";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PlusIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from "~/components/icons";
 import { memo, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +16,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   allCatalogEntriesQuery,
@@ -161,51 +169,77 @@ function nextRuleKey(): string {
   return `cr_${ruleKeySeq}`;
 }
 
-function BooleanConditionChip({
-  label,
+function BooleanConditionControl({
+  value,
+  trueLabel,
+  falseLabel,
+  groupLabel,
   removeLabel,
-  onToggle,
+  onChange,
   onRemove,
 }: {
-  label: string;
+  value: boolean;
+  trueLabel: string;
+  falseLabel: string;
+  groupLabel: string;
   removeLabel: string;
-  onToggle: () => void;
+  onChange: (next: boolean) => void;
   onRemove: () => void;
 }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
-      <button type="button" onClick={onToggle} className="font-medium text-foreground">
-        {label}
-      </button>
-      <button
+    <div className="inline-flex items-center gap-1 rounded-md border bg-background p-1">
+      <ToggleGroup
+        variant="outline"
+        size="sm"
+        aria-label={groupLabel}
+        value={[value ? "yes" : "no"]}
+        onValueChange={(vals) => {
+          if (vals[0] === "yes") onChange(true);
+          else if (vals[0] === "no") onChange(false);
+        }}
+      >
+        <ToggleGroupItem value="yes" className="h-6 px-2 text-xs">
+          {trueLabel}
+        </ToggleGroupItem>
+        <ToggleGroupItem value="no" className="h-6 px-2 text-xs">
+          {falseLabel}
+        </ToggleGroupItem>
+      </ToggleGroup>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="size-6"
         aria-label={removeLabel}
         onClick={onRemove}
-        className="text-muted-foreground hover:text-foreground"
       >
         <XIcon className="size-3" />
-      </button>
-    </span>
+      </Button>
+    </div>
   );
 }
 
 function CharBoundInput({
+  id,
   label,
   value,
   onChange,
 }: {
+  id: string;
   label: string;
   value: number | undefined;
   onChange: (next: number | undefined) => void;
 }) {
   return (
-    <>
-      <span className="text-muted-foreground">{label}</span>
-      <input
+    <div className="inline-flex items-center gap-1.5">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      <Input
+        id={id}
         type="number"
         min={0}
-        aria-label={label}
-        className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-7 w-20 text-xs tabular-nums"
         placeholder="—"
         value={value ?? ""}
         onChange={(e) => {
@@ -219,18 +253,21 @@ function CharBoundInput({
           }
         }}
       />
-    </>
+    </div>
   );
 }
 
 type RuleActions = {
   updateRule: (idx: number, patch: Partial<RouteContentRule>) => void;
+  moveRule: (from: number, to: number) => void;
   removeRule: (idx: number) => void;
   selectMember: (idx: number, memberIdx: number) => void;
 };
 
 type ContentRuleCardProps = {
   idx: number;
+  isFirst: boolean;
+  isLast: boolean;
   rule: RouteContentRule;
   targetIdx: number;
   memberOptions: readonly SelectOption[];
@@ -240,6 +277,8 @@ type ContentRuleCardProps = {
 
 const ContentRuleCard = memo(function ContentRuleCard({
   idx,
+  isFirst,
+  isLast,
   rule,
   targetIdx,
   memberOptions,
@@ -295,7 +334,7 @@ const ContentRuleCard = memo(function ContentRuleCard({
       data-testid={`content-rule-row-${idx}`}
       className="flex flex-col gap-2 rounded-lg bg-muted/25 p-3"
     >
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" className="shrink-0 text-xs">
           {t("modelGateway:routeEditor.ruleWhen")}
         </Badge>
@@ -307,46 +346,48 @@ const ContentRuleCard = memo(function ContentRuleCard({
         ) : null}
 
         {hasToolsCond ? (
-          <BooleanConditionChip
-            label={
-              rule.has_tools
-                ? t("modelGateway:routeEditor.ruleHasTools")
-                : t("modelGateway:routeEditor.ruleNoTools")
-            }
+          <BooleanConditionControl
+            value={Boolean(rule.has_tools)}
+            trueLabel={t("modelGateway:routeEditor.ruleHasTools")}
+            falseLabel={t("modelGateway:routeEditor.ruleNoTools")}
+            groupLabel={t("modelGateway:routeEditor.ruleCondTools")}
             removeLabel={t("modelGateway:routeEditor.ruleRemoveCondition")}
-            onToggle={() => actionsRef.current.updateRule(idx, { has_tools: !rule.has_tools })}
+            onChange={(next) => actionsRef.current.updateRule(idx, { has_tools: next })}
             onRemove={() => actionsRef.current.updateRule(idx, { has_tools: undefined })}
           />
         ) : null}
 
         {hasImagesCond ? (
-          <BooleanConditionChip
-            label={
-              rule.has_images
-                ? t("modelGateway:routeEditor.ruleHasImages")
-                : t("modelGateway:routeEditor.ruleNoImages")
-            }
+          <BooleanConditionControl
+            value={Boolean(rule.has_images)}
+            trueLabel={t("modelGateway:routeEditor.ruleHasImages")}
+            falseLabel={t("modelGateway:routeEditor.ruleNoImages")}
+            groupLabel={t("modelGateway:routeEditor.ruleCondImages")}
             removeLabel={t("modelGateway:routeEditor.ruleRemoveCondition")}
-            onToggle={() => actionsRef.current.updateRule(idx, { has_images: !rule.has_images })}
+            onChange={(next) => actionsRef.current.updateRule(idx, { has_images: next })}
             onRemove={() => actionsRef.current.updateRule(idx, { has_images: undefined })}
           />
         ) : null}
 
         {hasCharsCond ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
+          <div className="inline-flex flex-wrap items-center gap-2 rounded-md border bg-background px-2.5 py-1 text-xs">
             <CharBoundInput
+              id={`cr-min-chars-${idx}`}
               label={t("modelGateway:routeEditor.ruleMinChars")}
               value={rule.min_message_chars}
               onChange={(next) => actionsRef.current.updateRule(idx, { min_message_chars: next })}
             />
-            <span className="text-muted-foreground">–</span>
             <CharBoundInput
+              id={`cr-max-chars-${idx}`}
               label={t("modelGateway:routeEditor.ruleMaxChars")}
               value={rule.max_message_chars}
               onChange={(next) => actionsRef.current.updateRule(idx, { max_message_chars: next })}
             />
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
               aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
               onClick={() => {
                 setShownChars(false);
@@ -355,22 +396,24 @@ const ContentRuleCard = memo(function ContentRuleCard({
                   max_message_chars: undefined,
                 });
               }}
-              className="text-muted-foreground hover:text-foreground"
             >
               <XIcon className="size-3" />
-            </button>
-          </span>
+            </Button>
+          </div>
         ) : null}
 
         {hasKeywordsCond ? (
-          <span className="inline-flex min-w-44 items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2.5 py-0.5 text-xs">
-            <span className="shrink-0 text-muted-foreground">
+          <div className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs">
+            <Label
+              htmlFor={`cr-keywords-${idx}`}
+              className="shrink-0 text-xs text-muted-foreground"
+            >
               {t("modelGateway:routeEditor.ruleKeywords")}
-            </span>
-            <input
+            </Label>
+            <Input
+              id={`cr-keywords-${idx}`}
               type="text"
-              aria-label={t("modelGateway:routeEditor.ruleKeywords")}
-              className="w-32 rounded-xs bg-transparent text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-7 w-40 text-xs"
               placeholder={t("modelGateway:routeEditor.ruleKeywordsPlaceholder")}
               value={rawKeywordText ?? (rule.keywords ?? []).join(", ")}
               onChange={(e) => {
@@ -384,28 +427,32 @@ const ContentRuleCard = memo(function ContentRuleCard({
               }}
               onBlur={() => setRawKeywordText(null)}
             />
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
               aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
               onClick={() => {
                 setShownKeywords(false);
                 setRawKeywordText(null);
                 actionsRef.current.updateRule(idx, { keywords: undefined });
               }}
-              className="text-muted-foreground hover:text-foreground"
             >
               <XIcon className="size-3" />
-            </button>
-          </span>
+            </Button>
+          </div>
         ) : null}
 
         {unusedConditions.length > 0 ? (
           <Popover open={menuOpen} onOpenChange={setMenuOpen}>
             <PopoverTrigger
               render={
-                <button
+                <Button
                   type="button"
-                  className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 border-dashed px-2 text-xs text-muted-foreground"
                 />
               }
             >
@@ -428,13 +475,33 @@ const ContentRuleCard = memo(function ContentRuleCard({
           </Popover>
         ) : null}
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1">
           <Input
             className="h-7 w-28 text-xs"
             value={rule.name}
             placeholder={t("modelGateway:routeEditor.ruleNamePlaceholder")}
             onChange={(e) => actionsRef.current.updateRule(idx, { name: e.target.value })}
           />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isFirst}
+            aria-label={t("modelGateway:routeEditor.moveRuleUp", { n: idx + 1 })}
+            onClick={() => actionsRef.current.moveRule(idx, idx - 1)}
+          >
+            <ChevronUpIcon className="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isLast}
+            aria-label={t("modelGateway:routeEditor.moveRuleDown", { n: idx + 1 })}
+            onClick={() => actionsRef.current.moveRule(idx, idx + 1)}
+          >
+            <ChevronDownIcon className="size-3.5" />
+          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -487,6 +554,7 @@ const ContentRuleCard = memo(function ContentRuleCard({
 type DecisionModelSectionProps = {
   tenant: string;
   nativeProviders: readonly GatewayProvider[];
+  providersLoaded: boolean;
   decisionModel: RouteContentRouting["decision_model"];
   onDecisionChangeRef: RefObject<(next: RouteContentRouting["decision_model"]) => void>;
 };
@@ -494,6 +562,7 @@ type DecisionModelSectionProps = {
 const DecisionModelSection = memo(function DecisionModelSection({
   tenant,
   nativeProviders,
+  providersLoaded,
   decisionModel,
   onDecisionChangeRef,
 }: DecisionModelSectionProps) {
@@ -548,89 +617,110 @@ const DecisionModelSection = memo(function DecisionModelSection({
           {t("modelGateway:routeEditor.decisionHint")}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <OptionSelect
-          label={t("modelGateway:routeEditor.decisionTitle")}
-          value={decisionModel?.provider_id ?? "__none__"}
-          className="min-w-44"
-          options={[
-            { value: "__none__", label: t("modelGateway:routeEditor.decisionNone") },
-            ...nativeProviders.map((p) => ({ value: p.id, label: p.name })),
-          ]}
-          onChange={(pid) => {
-            if (pid === "__none__") {
-              setActivatedProviderId(null);
-              lastRetriedErrorCountRef.current = 0;
-              onDecisionChangeRef.current(undefined);
-            } else {
-              onDecisionChangeRef.current({
-                provider_id: pid,
-                backend_model: "",
-                protocol: "chat",
-                timeout_ms: decisionModel?.timeout_ms ?? 3000,
-              });
-            }
-          }}
-        />
-        {decisionModel?.provider_id ? (
-          <>
-            <div
-              className="min-w-48 flex-1"
-              onFocusCapture={activateDecisionCatalog}
-              onPointerDown={activateDecisionCatalog}
-            >
-              <OptionSelect
-                label={t("modelGateway:members.selectModel")}
-                value={decisionModel.backend_model || undefined}
-                className="w-full"
-                searchable
-                loading={catalogEnabled && decisionCatalogQuery.isFetching}
-                onOpenChange={(open) => {
-                  if (open) activateDecisionCatalog();
-                }}
-                options={modelOptions}
-                onChange={(m) => {
-                  const proto = protocolByModel.get(m) ?? "chat";
-                  onDecisionChangeRef.current({
-                    ...decisionModel,
-                    backend_model: m,
-                    protocol: proto,
-                  });
-                }}
-              />
-            </div>
-            <Input
-              type="number"
-              min={MIN_DECISION_TIMEOUT_MS}
-              max={MAX_DECISION_TIMEOUT_MS}
-              className="h-8 w-28 text-xs"
-              placeholder={t("modelGateway:routeEditor.decisionTimeout")}
-              value={timeoutDraft ?? String(decisionModel.timeout_ms ?? 3000)}
-              onChange={(e) => {
-                const raw = e.target.value;
-                setTimeoutDraft(raw);
-                const parsed = Number.parseInt(raw, 10);
-                if (
-                  !Number.isNaN(parsed) &&
-                  parsed >= MIN_DECISION_TIMEOUT_MS &&
-                  parsed <= MAX_DECISION_TIMEOUT_MS
-                ) {
-                  onDecisionChangeRef.current({ ...decisionModel, timeout_ms: parsed });
-                }
-              }}
-              onBlur={() => {
-                if (timeoutDraft === null) return;
-                const parsed = Number.parseInt(timeoutDraft, 10);
-                const clamped = Number.isNaN(parsed)
-                  ? 3000
-                  : Math.min(MAX_DECISION_TIMEOUT_MS, Math.max(MIN_DECISION_TIMEOUT_MS, parsed));
-                setTimeoutDraft(null);
-                onDecisionChangeRef.current({ ...decisionModel, timeout_ms: clamped });
-              }}
-            />
-          </>
-        ) : null}
-      </div>
+      {providersLoaded && nativeProviders.length === 0 && !decisionModel?.provider_id ? (
+        <p className="text-xs text-muted-foreground" data-testid="decision-native-empty">
+          {t("modelGateway:routeEditor.decisionNativeOnlyEmpty")}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <OptionSelect
+            label={t("modelGateway:routeEditor.decisionTitle")}
+            value={decisionModel?.provider_id ?? "__none__"}
+            className="min-w-44"
+            options={[
+              { value: "__none__", label: t("modelGateway:routeEditor.decisionNone") },
+              ...nativeProviders.map((p) => ({ value: p.id, label: p.name })),
+            ]}
+            onChange={(pid) => {
+              if (pid === "__none__") {
+                setActivatedProviderId(null);
+                lastRetriedErrorCountRef.current = 0;
+                onDecisionChangeRef.current(undefined);
+              } else {
+                onDecisionChangeRef.current({
+                  provider_id: pid,
+                  backend_model: "",
+                  protocol: "chat",
+                  timeout_ms: decisionModel?.timeout_ms ?? 3000,
+                });
+              }
+            }}
+          />
+          {decisionModel?.provider_id ? (
+            <>
+              <div
+                className="min-w-48 flex-1"
+                onFocusCapture={activateDecisionCatalog}
+                onPointerDown={activateDecisionCatalog}
+              >
+                <OptionSelect
+                  label={t("modelGateway:members.selectModel")}
+                  value={decisionModel.backend_model || undefined}
+                  className="w-full"
+                  searchable
+                  loading={catalogEnabled && decisionCatalogQuery.isFetching}
+                  onOpenChange={(open) => {
+                    if (open) activateDecisionCatalog();
+                  }}
+                  options={modelOptions}
+                  onChange={(m) => {
+                    const proto = protocolByModel.get(m) ?? "chat";
+                    onDecisionChangeRef.current({
+                      ...decisionModel,
+                      backend_model: m,
+                      protocol: proto,
+                    });
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Label
+                  htmlFor="decision-timeout-ms"
+                  className="shrink-0 text-xs text-muted-foreground"
+                >
+                  {t("modelGateway:routeEditor.decisionTimeoutLabel")}
+                </Label>
+                <Input
+                  id="decision-timeout-ms"
+                  type="number"
+                  min={MIN_DECISION_TIMEOUT_MS}
+                  max={MAX_DECISION_TIMEOUT_MS}
+                  className="h-8 w-24 text-xs tabular-nums"
+                  placeholder={t("modelGateway:routeEditor.decisionTimeout")}
+                  value={timeoutDraft ?? String(decisionModel.timeout_ms ?? 3000)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setTimeoutDraft(raw);
+                    const parsed = Number.parseInt(raw, 10);
+                    if (
+                      !Number.isNaN(parsed) &&
+                      parsed >= MIN_DECISION_TIMEOUT_MS &&
+                      parsed <= MAX_DECISION_TIMEOUT_MS
+                    ) {
+                      onDecisionChangeRef.current({ ...decisionModel, timeout_ms: parsed });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (timeoutDraft === null) return;
+                    const parsed = Number.parseInt(timeoutDraft, 10);
+                    const clamped = Number.isNaN(parsed)
+                      ? 3000
+                      : Math.min(
+                          MAX_DECISION_TIMEOUT_MS,
+                          Math.max(MIN_DECISION_TIMEOUT_MS, parsed),
+                        );
+                    setTimeoutDraft(null);
+                    onDecisionChangeRef.current({ ...decisionModel, timeout_ms: clamped });
+                  }}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {t("modelGateway:routeEditor.decisionTimeoutUnit")}
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
       {decisionModel?.provider_id && !decisionModel.backend_model?.trim() ? (
         <p role="alert" className="text-xs text-destructive">
           {t("modelGateway:routeEditor.validationDecisionModel")}
@@ -684,6 +774,21 @@ export function ContentRoutingEditor({
     );
   };
 
+  const moveRule = (from: number, to: number) => {
+    if (to < 0 || to >= rules.length) return;
+    setRuleIds((prev) => {
+      const keys = prev.slice(0, rules.length);
+      while (keys.length < rules.length) keys.push(nextRuleKey());
+      const [movedKey] = keys.splice(from, 1);
+      if (movedKey !== undefined) keys.splice(to, 0, movedKey);
+      return keys;
+    });
+    const nextRules = [...rules];
+    const [moved] = nextRules.splice(from, 1);
+    if (moved) nextRules.splice(to, 0, moved);
+    emit(nextRules, decisionModel);
+  };
+
   const removeRule = (idx: number) => {
     setRuleIds((prev) => prev.filter((_, i) => i !== idx));
     emit(
@@ -702,6 +807,7 @@ export function ContentRoutingEditor({
 
   const ruleActionsRef = useRef<RuleActions>({
     updateRule,
+    moveRule,
     removeRule,
     selectMember,
   });
@@ -712,6 +818,7 @@ export function ContentRoutingEditor({
   useLayoutEffect(() => {
     ruleActionsRef.current = {
       updateRule,
+      moveRule,
       removeRule,
       selectMember,
     };
@@ -739,6 +846,7 @@ export function ContentRoutingEditor({
           name: `rule-${rules.length + 1}`,
           target_member_index: 0,
           ...(first?.id ? { target_member_ref: first.id } : {}),
+          has_tools: true,
         },
       ],
       decisionModel,
@@ -782,6 +890,8 @@ export function ContentRoutingEditor({
               <ContentRuleCard
                 key={stableKeys[idx]!}
                 idx={idx}
+                isFirst={idx === 0}
+                isLast={idx === rules.length - 1}
                 rule={rule}
                 targetIdx={resolveRuleMemberIdx(rule)}
                 memberOptions={memberOptions}
@@ -796,6 +906,7 @@ export function ContentRoutingEditor({
       <DecisionModelSection
         tenant={tenant}
         nativeProviders={nativeProviders}
+        providersLoaded={providersQuery.isSuccess}
         decisionModel={decisionModel}
         onDecisionChangeRef={decisionChangeRef}
       />

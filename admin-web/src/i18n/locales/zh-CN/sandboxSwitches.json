@@ -32,6 +32,16 @@
     "warningMinutes": "强制重启前提前提醒（分钟）",
     "warningMinutesHelp": "强制重启前多少分钟提醒实例所有者一次（站内通知与客户端提示）。0 表示不提醒，最大 240。",
     "warningMinutesInvalid": "请输入 0–240 之间的整数。",
+    "warningPresets": {
+      "0": "不提醒",
+      "5": "5 分钟",
+      "15": "15 分钟",
+      "30": "30 分钟",
+      "60": "60 分钟",
+      "custom": "自定义"
+    },
+    "warningCustomLabel": "自定义提前提醒时长（分钟）",
+    "warningRangeHint": "范围：0–240 分钟（0 表示不提醒）。",
     "reapplyOnStartup": "平台启动时重新下发出站规则",
     "reapplyOnStartupHelp": "平台启动约 1 分钟后，向经平台出站的运行中沙箱重新下发一次当前规则，仅对支持在线更新规则的沙箱平台有效。旧沙箱处理完后建议关闭。",
     "advancedOps": "高级运维选项",

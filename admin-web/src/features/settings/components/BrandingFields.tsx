@@ -1,16 +1,16 @@
 import type { components } from "@opengent/sdk";
-import { ImageUpIcon, TriangleAlertIcon, XIcon } from "~/components/icons";
+import { ImageUpIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "~/components/icons";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { errorMessage } from "~/api/errors";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
-import { errorMessage } from "~/api/errors";
 import { brandColors, parseHex } from "~/theme/brand";
 
 type Branding = components["schemas"]["Branding"];
@@ -54,7 +54,8 @@ export function BrandingFields({
 }: BrandingFieldsProps) {
   const { t } = useTranslation(["settings", "common"]);
   const color = b.primary_color ?? "";
-  const colorValid = color === "" || parseHex(color) !== null;
+  const parsedHex = parseHex(color);
+  const colorValid = color === "" || parsedHex !== null;
   const lightOk = color === "" || brandColors(color, false) !== null;
   const darkOk = color === "" || brandColors(color, true) !== null;
   return (
@@ -69,23 +70,34 @@ export function BrandingFields({
           onChange={(e) => setB({ ...b, display_name: e.target.value || undefined })}
         />
       </Field>
-      <Field data-invalid={!colorValid}>
+      <Field data-invalid={!colorValid || undefined}>
         <div className="flex items-center gap-1.5">
           <FieldLabel htmlFor="brand-color">{t("settings:branding.primaryColor")}</FieldLabel>
           <HelpTip content={t("settings:branding.colorHelp")} />
         </div>
         <div className="flex items-center gap-2">
-          <input
-            type="color"
-            aria-label={t("settings:branding.pickColor")}
-            className="size-8 shrink-0 cursor-pointer rounded-md border bg-transparent"
-            value={parseHex(color) ? color : "#000000"}
-            onChange={(e) => setB({ ...b, primary_color: e.target.value })}
-          />
+          <div
+            className={
+              parsedHex
+                ? "relative size-8 shrink-0 overflow-hidden rounded-md border"
+                : "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted text-muted-foreground"
+            }
+            style={parsedHex ? { backgroundColor: color } : undefined}
+          >
+            {parsedHex ? null : <PaletteIcon className="pointer-events-none size-4" />}
+            <input
+              type="color"
+              aria-label={t("settings:branding.pickColor")}
+              className="absolute inset-0 size-full cursor-pointer opacity-0"
+              value={parsedHex ? color : "#2563eb"}
+              onChange={(e) => setB({ ...b, primary_color: e.target.value })}
+            />
+          </div>
           <Input
             id="brand-color"
             className="w-32 font-mono"
-            placeholder="#7c3aed"
+            placeholder="#2563eb"
+            aria-invalid={!colorValid || undefined}
             value={color}
             onChange={(e) => setB({ ...b, primary_color: e.target.value.trim() || undefined })}
           />
@@ -99,6 +111,7 @@ export function BrandingFields({
             </Button>
           ) : null}
         </div>
+        {!colorValid ? <FieldError>{t("settings:branding.colorInvalid")}</FieldError> : null}
         {colorValid && (!lightOk || !darkOk) ? (
           <Alert>
             <TriangleAlertIcon />

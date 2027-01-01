@@ -22230,6 +22230,12 @@ type RuntimeVerificationSettings struct {
 	TenantId      string  `json:"tenant_id"`
 }
 
+// RuntimeVerificationSettingsUpdate defines model for RuntimeVerificationSettingsUpdate.
+type RuntimeVerificationSettingsUpdate struct {
+	// Verification Runtime 验证目标配置；null 或省略时清除已保存的配置
+	Verification *RuntimeVerificationSettings `json:"verification,omitempty"`
+}
+
 // RuntimeVerificationSummary defines model for RuntimeVerificationSummary.
 type RuntimeVerificationSummary struct {
 	FinishedAt *time.Time                       `json:"finished_at,omitempty"`
@@ -22407,6 +22413,25 @@ type SSOProtocol string
 type SSORoute struct {
 	RequireSso bool   `json:"require_sso"`
 	TenantSlug string `json:"tenant_slug"`
+}
+
+// SSOTestDraftInput defines model for SSOTestDraftInput.
+type SSOTestDraftInput struct {
+	// AgentId 企业微信必填
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// ClientId 国内协议必填；OIDC 可选
+	ClientId *string `json:"client_id,omitempty"`
+
+	// ClientSecret 国内协议可选；省略时仅在协议与 client_id 与已保存配置一致时复用已保存的加密密钥
+	ClientSecret *string `json:"client_secret,omitempty"`
+
+	// Issuer OIDC 必填；国内协议忽略
+	Issuer *string `json:"issuer,omitempty"`
+	OrgId  *string `json:"org_id,omitempty"`
+
+	// Protocol 省略时为 `oidc`。
+	Protocol *SSOProtocol `json:"protocol,omitempty"`
 }
 
 // SSOTestResult defines model for SSOTestResult.
@@ -28273,6 +28298,12 @@ type UpdateRuntimeRegistrationSettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateRuntimeVerificationSettingsParams defines parameters for UpdateRuntimeVerificationSettings.
+type UpdateRuntimeVerificationSettingsParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // UpdateSandboxDriverSettingsParams defines parameters for UpdateSandboxDriverSettings.
 type UpdateSandboxDriverSettingsParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -29417,6 +29448,12 @@ type TestTenantSSOParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// TestTenantSSODraftParams defines parameters for TestTenantSSODraft.
+type TestTenantSSODraftParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ChangeTenantPlanJSONBody defines parameters for ChangeTenantPlan.
 type ChangeTenantPlanJSONBody struct {
 	PlanId string `json:"plan_id"`
@@ -30071,6 +30108,9 @@ type UpdateRelaySettingsJSONRequestBody = RelaySettings
 // UpdateRuntimeRegistrationSettingsJSONRequestBody defines body for UpdateRuntimeRegistrationSettings for application/json ContentType.
 type UpdateRuntimeRegistrationSettingsJSONRequestBody = UpdateRuntimeRegistrationSettingsRequest
 
+// UpdateRuntimeVerificationSettingsJSONRequestBody defines body for UpdateRuntimeVerificationSettings for application/json ContentType.
+type UpdateRuntimeVerificationSettingsJSONRequestBody = RuntimeVerificationSettingsUpdate
+
 // UpdateSandboxDriverSettingsJSONRequestBody defines body for UpdateSandboxDriverSettings for application/json ContentType.
 type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
 
@@ -30264,6 +30304,9 @@ type SetTenantSecurityPolicyJSONRequestBody = TenantSecurityPolicy
 
 // PutTenantSSOJSONRequestBody defines body for PutTenantSSO for application/json ContentType.
 type PutTenantSSOJSONRequestBody = SSOConfigInput
+
+// TestTenantSSODraftJSONRequestBody defines body for TestTenantSSODraft for application/json ContentType.
+type TestTenantSSODraftJSONRequestBody = SSOTestDraftInput
 
 // ChangeTenantPlanJSONRequestBody defines body for ChangeTenantPlan for application/json ContentType.
 type ChangeTenantPlanJSONRequestBody ChangeTenantPlanJSONBody
@@ -31921,7 +31964,7 @@ type ClientInterface interface {
 	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认开启）开启时，
 	// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
 	// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
 	// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
@@ -32745,7 +32788,7 @@ type ClientInterface interface {
 	// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
 	// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
 	// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
-	// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+	// 模型列表（D-098）。`project_id` 必填，调用者须为该项目成员或具备项目管理权限（否则 `NOT_FOUND`）。不检查签发策略。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
 	//
 	// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
@@ -33844,7 +33887,7 @@ type ClientInterface interface {
 
 	// GetInstanceLogSettings 实例日志设置
 	//
-	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认开启。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
@@ -39565,7 +39608,7 @@ func (c *Client) CreateGatewayTicket(ctx context.Context, instance InstancePath,
 // 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 // `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 // （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认开启）开启时，
 // 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
 // `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
 // 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
@@ -41642,7 +41685,7 @@ func (c *Client) CreateMyModelKey(ctx context.Context, params *CreateMyModelKeyP
 // 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
 // （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
 // 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
-// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+// 模型列表（D-098）。`project_id` 必填，调用者须为该项目成员或具备项目管理权限（否则 `NOT_FOUND`）。不检查签发策略。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
 //
 // Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
@@ -44833,7 +44876,7 @@ func (c *Client) ListPlatformImageBuilds(ctx context.Context, params *ListPlatfo
 
 // GetInstanceLogSettings 实例日志设置
 //
-// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认开启。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /platform/instance-log-settings (the `GetInstanceLogSettings` operationId).
@@ -45493,6 +45536,48 @@ func (c *Client) UpdateRuntimeRegistrationSettingsWithBody(ctx context.Context, 
 // Corresponds with PUT /platform/runtime-registration-settings (the `UpdateRuntimeRegistrationSettings` operationId).
 func (c *Client) UpdateRuntimeRegistrationSettings(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, body UpdateRuntimeRegistrationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateRuntimeRegistrationSettingsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateRuntimeVerificationSettingsWithBody 修改或清除 Runtime 验证配置
+//
+// 超级管理员，写审计（`updateRuntimeVerificationSettings`）。只更新平台 Runtime 验证目标（不影响平台品牌、语言与时区）；
+// `verification` 为 null 或省略时清除已保存的验证配置。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/runtime-verification-settings (the `UpdateRuntimeVerificationSettings` operationId).
+func (c *Client) UpdateRuntimeVerificationSettingsWithBody(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRuntimeVerificationSettingsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateRuntimeVerificationSettings 修改或清除 Runtime 验证配置
+//
+// 超级管理员，写审计（`updateRuntimeVerificationSettings`）。只更新平台 Runtime 验证目标（不影响平台品牌、语言与时区）；
+// `verification` 为 null 或省略时清除已保存的验证配置。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/runtime-verification-settings (the `UpdateRuntimeVerificationSettings` operationId).
+func (c *Client) UpdateRuntimeVerificationSettings(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateRuntimeVerificationSettingsRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -49733,6 +49818,48 @@ func (c *Client) PutTenantSSO(ctx context.Context, tenant TenantPath, params *Pu
 // Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 func (c *Client) TestTenantSSO(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewTestTenantSSORequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestTenantSSODraftWithBody 测试未保存的租户单点登录草稿配置
+//
+// 租户管理员。使用草稿参数测试 OIDC 发现或飞书/钉钉/企业微信应用凭据，不持久化草稿配置且不记录明文密钥。
+// 当国内协议未传入新 `client_secret` 时，仅在协议与 `client_id` 均与已保存配置一致时复用已保存的加密密钥；否则返回 `INVALID_ARGUMENT`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`NOT_FOUND`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tenants/{tenant}/sso:test-draft (the `TestTenantSSODraft` operationId).
+func (c *Client) TestTenantSSODraftWithBody(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestTenantSSODraftRequestWithBody(c.Server, tenant, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestTenantSSODraft 测试未保存的租户单点登录草稿配置
+//
+// 租户管理员。使用草稿参数测试 OIDC 发现或飞书/钉钉/企业微信应用凭据，不持久化草稿配置且不记录明文密钥。
+// 当国内协议未传入新 `client_secret` 时，仅在协议与 `client_id` 均与已保存配置一致时复用已保存的加密密钥；否则返回 `INVALID_ARGUMENT`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`NOT_FOUND`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tenants/{tenant}/sso:test-draft (the `TestTenantSSODraft` operationId).
+func (c *Client) TestTenantSSODraft(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestTenantSSODraftRequest(c.Server, tenant, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -71605,6 +71732,61 @@ func NewUpdateRuntimeRegistrationSettingsRequestWithBody(server string, params *
 	return req, nil
 }
 
+// NewUpdateRuntimeVerificationSettingsRequest calls the generic UpdateRuntimeVerificationSettings builder with application/json body
+func NewUpdateRuntimeVerificationSettingsRequest(server string, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateRuntimeVerificationSettingsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateRuntimeVerificationSettingsRequestWithBody constructs an http.Request for the UpdateRuntimeVerificationSettings method, with any body, and a specified content type
+func NewUpdateRuntimeVerificationSettingsRequestWithBody(server string, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/runtime-verification-settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetSandboxDriverSettingsRequest constructs an http.Request for the GetSandboxDriverSettings method
 func NewGetSandboxDriverSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -80697,6 +80879,68 @@ func NewTestTenantSSORequest(server string, tenant TenantPath, params *TestTenan
 	return req, nil
 }
 
+// NewTestTenantSSODraftRequest calls the generic TestTenantSSODraft builder with application/json body
+func NewTestTenantSSODraftRequest(server string, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTestTenantSSODraftRequestWithBody(server, tenant, params, "application/json", bodyReader)
+}
+
+// NewTestTenantSSODraftRequestWithBody constructs an http.Request for the TestTenantSSODraft method, with any body, and a specified content type
+func NewTestTenantSSODraftRequestWithBody(server string, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/sso:test-draft", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewChangeTenantPlanRequest calls the generic ChangeTenantPlan builder with application/json body
 func NewChangeTenantPlanRequest(server string, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -83913,7 +84157,7 @@ type ClientWithResponsesInterface interface {
 	// 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 	// `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 	// （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+	// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认开启）开启时，
 	// 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
 	// `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
 	// 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
@@ -84803,7 +85047,7 @@ type ClientWithResponsesInterface interface {
 	// 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
 	// （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
 	// 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
-	// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+	// 模型列表（D-098）。`project_id` 必填，调用者须为该项目成员或具备项目管理权限（否则 `NOT_FOUND`）。不检查签发策略。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -86014,7 +86258,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetInstanceLogSettingsWithResponse 实例日志设置
 	//
-	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+	// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认开启。
 	// 错误码：`PERMISSION_DENIED`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -111570,6 +111814,68 @@ func (r UpdateRuntimeRegistrationSettingsResp) ContentType() string {
 	return ""
 }
 
+type UpdateRuntimeVerificationSettingsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SystemSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateRuntimeVerificationSettingsResp) GetJSON200() *SystemSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateRuntimeVerificationSettingsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateRuntimeVerificationSettingsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateRuntimeVerificationSettingsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateRuntimeVerificationSettingsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateRuntimeVerificationSettingsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateRuntimeVerificationSettingsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateRuntimeVerificationSettingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSandboxDriverSettingsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -122259,6 +122565,82 @@ func (r TestTenantSSOResp) ContentType() string {
 	return ""
 }
 
+type TestTenantSSODraftResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SSOTestResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON200() *SSOTestResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r TestTenantSSODraftResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r TestTenantSSODraftResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestTenantSSODraftResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestTenantSSODraftResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestTenantSSODraftResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ChangeTenantPlanResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -126509,7 +126891,7 @@ func (c *ClientWithResponses) CreateGatewayTicketWithResponse(ctx context.Contex
 // 2000 行（每行至多 2 KiB），实例重启后清空；平台不保存。`truncated` 表示更早的行没有返回。实例须在运行中，否则
 // `INVALID_STATE`（`details.reason=not_running`）；实例的 Runtime 版本不提供日志时 `INVALID_STATE`
 // （`details.reason=runtime_unsupported`，升级 Runtime 后可用）；Runtime Agent 不可达时 `INSTANCE_UNAVAILABLE`。
-// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认关闭）开启时，
+// 对所有执行目标统一经 Runtime Agent 读取。平台设置 `redact_secrets`（`updateInstanceLogSettings`，第 228 项，默认开启）开启时，
 // 返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer 凭据、OpenGent 的 `og*_` 令牌与
 // `ogvk.` 模型 Key）替换为 `[REDACTED]`，`redactions` 为替换次数；这只是尽力而为，格式未知的密钥挡不住。
 // 读取写审计 `getInstanceLogs`（参数只有行数与替换次数）。
@@ -128280,7 +128662,7 @@ func (c *ClientWithResponses) CreateMyModelKeyWithResponse(ctx context.Context, 
 // 调用者在指定项目中经模型 API Key（虚拟 Key）能使用的模型：项目可用的已发布路由组的对外模型名，按客户端协议列出
 // （`anthropic` 为 Anthropic Messages，`responses` 为 OpenAI Responses，`chat` 为 Chat Completions；能经协议转换使用的也列出，
 // 与实例经模型网关得到的列表相同规则）。只读元数据，不含连接、账户与凭据。桌面端本地模式据此为 Claude Code / Codex 写入
-// 模型列表（D-098）。`project_id` 必填，调用者必须是该项目的成员（否则 `NOT_FOUND`）。不检查签发策略。
+// 模型列表（D-098）。`project_id` 必填，调用者须为该项目成员或具备项目管理权限（否则 `NOT_FOUND`）。不检查签发策略。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -130993,7 +131375,7 @@ func (c *ClientWithResponses) ListPlatformImageBuildsWithResponse(ctx context.Co
 
 // GetInstanceLogSettingsWithResponse 实例日志设置
 //
-// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认关闭，与开关出现之前的行为相同。
+// 超级管理员（第 228 项）：`getInstanceLogs` 返回前是否替换格式已知的 Key 与令牌。默认开启。
 // 错误码：`PERMISSION_DENIED`。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -131553,6 +131935,40 @@ func (c *ClientWithResponses) UpdateRuntimeRegistrationSettingsWithResponse(ctx 
 		return nil, err
 	}
 	return ParseUpdateRuntimeRegistrationSettingsResp(rsp)
+}
+
+// UpdateRuntimeVerificationSettingsWithBodyWithResponse 修改或清除 Runtime 验证配置
+//
+// 超级管理员，写审计（`updateRuntimeVerificationSettings`）。只更新平台 Runtime 验证目标（不影响平台品牌、语言与时区）；
+// `verification` 为 null 或省略时清除已保存的验证配置。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/runtime-verification-settings (the `UpdateRuntimeVerificationSettings` operationId).
+func (c *ClientWithResponses) UpdateRuntimeVerificationSettingsWithBodyWithResponse(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRuntimeVerificationSettingsResp, error) {
+	rsp, err := c.UpdateRuntimeVerificationSettingsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateRuntimeVerificationSettingsResp(rsp)
+}
+
+// UpdateRuntimeVerificationSettingsWithResponse 修改或清除 Runtime 验证配置
+//
+// 超级管理员，写审计（`updateRuntimeVerificationSettings`）。只更新平台 Runtime 验证目标（不影响平台品牌、语言与时区）；
+// `verification` 为 null 或省略时清除已保存的验证配置。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/runtime-verification-settings (the `UpdateRuntimeVerificationSettings` operationId).
+func (c *ClientWithResponses) UpdateRuntimeVerificationSettingsWithResponse(ctx context.Context, params *UpdateRuntimeVerificationSettingsParams, body UpdateRuntimeVerificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateRuntimeVerificationSettingsResp, error) {
+	rsp, err := c.UpdateRuntimeVerificationSettings(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateRuntimeVerificationSettingsResp(rsp)
 }
 
 // GetSandboxDriverSettingsWithResponse 平台提供的沙箱驱动
@@ -135109,6 +135525,40 @@ func (c *ClientWithResponses) TestTenantSSOWithResponse(ctx context.Context, ten
 		return nil, err
 	}
 	return ParseTestTenantSSOResp(rsp)
+}
+
+// TestTenantSSODraftWithBodyWithResponse 测试未保存的租户单点登录草稿配置
+//
+// 租户管理员。使用草稿参数测试 OIDC 发现或飞书/钉钉/企业微信应用凭据，不持久化草稿配置且不记录明文密钥。
+// 当国内协议未传入新 `client_secret` 时，仅在协议与 `client_id` 均与已保存配置一致时复用已保存的加密密钥；否则返回 `INVALID_ARGUMENT`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`NOT_FOUND`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}/sso:test-draft (the `TestTenantSSODraft` operationId).
+func (c *ClientWithResponses) TestTenantSSODraftWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestTenantSSODraftResp, error) {
+	rsp, err := c.TestTenantSSODraftWithBody(ctx, tenant, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestTenantSSODraftResp(rsp)
+}
+
+// TestTenantSSODraftWithResponse 测试未保存的租户单点登录草稿配置
+//
+// 租户管理员。使用草稿参数测试 OIDC 发现或飞书/钉钉/企业微信应用凭据，不持久化草稿配置且不记录明文密钥。
+// 当国内协议未传入新 `client_secret` 时，仅在协议与 `client_id` 均与已保存配置一致时复用已保存的加密密钥；否则返回 `INVALID_ARGUMENT`。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`NOT_FOUND`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}/sso:test-draft (the `TestTenantSSODraft` operationId).
+func (c *ClientWithResponses) TestTenantSSODraftWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSODraftParams, body TestTenantSSODraftJSONRequestBody, reqEditors ...RequestEditorFn) (*TestTenantSSODraftResp, error) {
+	rsp, err := c.TestTenantSSODraft(ctx, tenant, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestTenantSSODraftResp(rsp)
 }
 
 // ChangeTenantPlanWithBodyWithResponse 切换到自助套餐
@@ -153889,6 +154339,53 @@ func ParseUpdateRuntimeRegistrationSettingsResp(rsp *http.Response) (*UpdateRunt
 	return response, nil
 }
 
+// ParseUpdateRuntimeVerificationSettingsResp parses an HTTP response from a UpdateRuntimeVerificationSettingsWithResponse call
+func ParseUpdateRuntimeVerificationSettingsResp(rsp *http.Response) (*UpdateRuntimeVerificationSettingsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateRuntimeVerificationSettingsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SystemSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxDriverSettingsResp parses an HTTP response from a GetSandboxDriverSettingsWithResponse call
 func ParseGetSandboxDriverSettingsResp(rsp *http.Response) (*GetSandboxDriverSettingsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -162243,6 +162740,67 @@ func ParseTestTenantSSOResp(rsp *http.Response) (*TestTenantSSOResp, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestTenantSSODraftResp parses an HTTP response from a TestTenantSSODraftWithResponse call
+func ParseTestTenantSSODraftResp(rsp *http.Response) (*TestTenantSSODraftResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestTenantSSODraftResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SSOTestResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

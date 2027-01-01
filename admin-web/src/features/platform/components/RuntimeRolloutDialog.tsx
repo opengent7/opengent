@@ -1,10 +1,12 @@
 import type { components } from "@opengent/sdk";
+import { InfoIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -14,14 +16,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Textarea } from "~/components/ui/textarea";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useRolloutMutations } from "~/features/platform/api";
 import { forceReasonSchema, isVerificationGateError } from "~/features/platform/verification";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Textarea } from "~/components/ui/textarea";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Rollout = components["schemas"]["RuntimeRollout"];
@@ -41,12 +42,15 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
   const [threshold, setThreshold] = useState(20);
   const [gateVersion, setGateVersion] = useState<string>();
   const [reason, setReason] = useState("");
+  const minCanary = rollout ? rollout.canary_percent + 1 : 1;
   const canaryValid =
     percent.safeParse(canary).success && (!rollout || canary > rollout.canary_percent);
+  const thresholdValid = percent.safeParse(threshold).success;
+  const selectedRuntime = published.find((rt) => rt.id === version);
+  const promotesDefault = Boolean(!rollout && selectedRuntime && !selectedRuntime.is_default);
   const valid = rollout
     ? canaryValid
-    : published.some((rt) => rt.id === version) &&
-      (strategy !== "canary" || (canaryValid && percent.safeParse(threshold).success));
+    : Boolean(selectedRuntime) && (strategy !== "canary" || (canaryValid && thresholdValid));
   const mutation = rollout ? mutations.promote : mutations.create;
   const gateActive = Boolean(!rollout && gateVersion === version && gateVersion);
   const dirty = rollout
@@ -103,6 +107,16 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
                   options={published.map((rt) => ({ value: rt.id, label: rt.version }))}
                 />
               </Field>
+              {promotesDefault && selectedRuntime ? (
+                <Alert data-testid="rollout-default-promotion-notice">
+                  <InfoIcon />
+                  <AlertDescription className="text-xs">
+                    {t("platform:rollouts.defaultPromotionNotice", {
+                      version: selectedRuntime.version,
+                    })}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               <Field>
                 <FieldLabel>{t("platform:rollouts.strategy")}</FieldLabel>
                 <OptionSelect
@@ -114,25 +128,34 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
                     label: t(`platform:rollouts.strategies.${value}`),
                   }))}
                 />
+                <FieldDescription>
+                  {t(`platform:rollouts.strategyHelp.${strategy}`)}
+                </FieldDescription>
               </Field>
             </>
           ) : null}
           {rollout || strategy === "canary" ? (
             <>
-              <Field>
+              <Field data-invalid={!canaryValid}>
                 <FieldLabel htmlFor="rollout-canary">{t("platform:rollouts.canary")}</FieldLabel>
                 <Input
                   id="rollout-canary"
                   type="number"
-                  min={rollout ? rollout.canary_percent + 1 : 1}
+                  min={minCanary}
                   max={100}
                   step={1}
+                  aria-invalid={!canaryValid}
                   value={Number.isNaN(canary) ? "" : canary}
                   onChange={(e) => setCanary(e.target.valueAsNumber)}
                 />
+                {!canaryValid ? (
+                  <FieldError>
+                    {t("platform:rollouts.canaryInvalid", { min: minCanary })}
+                  </FieldError>
+                ) : null}
               </Field>
               {!rollout ? (
-                <Field>
+                <Field data-invalid={!thresholdValid}>
                   <FieldLabel htmlFor="rollout-threshold">
                     {t("platform:rollouts.threshold")}
                   </FieldLabel>
@@ -142,9 +165,13 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
                     min={1}
                     max={100}
                     step={1}
+                    aria-invalid={!thresholdValid}
                     value={Number.isNaN(threshold) ? "" : threshold}
                     onChange={(e) => setThreshold(e.target.valueAsNumber)}
                   />
+                  {!thresholdValid ? (
+                    <FieldError>{t("platform:rollouts.thresholdInvalid")}</FieldError>
+                  ) : null}
                 </Field>
               ) : null}
             </>

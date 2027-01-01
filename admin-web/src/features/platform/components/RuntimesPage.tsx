@@ -59,14 +59,6 @@ const loadRuntimeRolloutsSection = () =>
   import("~/features/platform/components/RuntimeRolloutsSection").then((m) => ({
     default: m.RuntimeRolloutsSection,
   }));
-const loadRuntimeCliOverridesSection = () =>
-  import("~/features/platform/components/RuntimeCliOverridesSection").then((m) => ({
-    default: m.RuntimeCliOverridesSection,
-  }));
-const loadPlatformT3PolicyCard = () =>
-  import("~/features/platform/components/PlatformT3PolicyCard").then((m) => ({
-    default: m.PlatformT3PolicyCard,
-  }));
 const loadRuntimeRegistrationSettingsCard = () =>
   import("~/features/platform/components/RuntimeRegistrationSettingsCard").then((m) => ({
     default: m.RuntimeRegistrationSettingsCard,
@@ -520,28 +512,14 @@ export function RuntimesPage({ tab, status, onTabChange, onStatusChange }: Runti
             <LazyPanelBoundary
               load={loadRuntimeRolloutsSection}
               componentProps={{
-                onVersions: () => setTab("versions"),
                 versions: query.data?.items ?? [],
               }}
-            />
-          ) : null}
-        </TabsContent>
-        <TabsContent value="cli-overrides" className="pt-4">
-          {activeTab === "cli-overrides" ? (
-            <LazyPanelBoundary
-              load={loadRuntimeCliOverridesSection}
-              componentProps={{ readOnly: true }}
             />
           ) : null}
         </TabsContent>
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
           {activeTab === "policy" ? (
             <>
-              <LazyPanelBoundary
-                load={loadPlatformT3PolicyCard}
-                namespaces={POLICY_TAB_NAMESPACES}
-                componentProps={{}}
-              />
               <LazyPanelBoundary
                 load={loadRuntimeRegistrationSettingsCard}
                 namespaces={POLICY_TAB_NAMESPACES}

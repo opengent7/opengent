@@ -9,16 +9,18 @@ import {
   HistoryIcon,
   LockIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -28,12 +30,14 @@ import { useCan } from "~/features/access/useCan";
 import { tenantAgentKeys, tenantProviderKeys, tenantProvidersQuery } from "~/features/agents/api";
 import { AgentVersionsSheet } from "~/features/agents/components/AgentVersionsSheet";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allRouteGroupsQuery } from "~/features/model-gateway/api";
+import { allRouteGroupsQuery, type RouteGroup } from "~/features/model-gateway/api";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 type UpdateTenantProviderRequest = components["schemas"]["UpdateTenantProviderRequest"];
 type GatewayProtocol = components["schemas"]["GatewayProtocol"];
+type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
 
 type TenantProvidersSectionProps = {
   tenant: string;
@@ -59,9 +63,47 @@ function buildPatchBody(
   };
 }
 
+function slugsForProtocol(
+  groups: readonly RouteGroup[],
+  protocol: GatewayProtocol | undefined,
+): string[] {
+  return Array.from(
+    new Set(
+      groups
+        .filter((g) => {
+          if (g.status !== "published" || g.model_slug.trim() === "") return false;
+          if (!protocol) return true;
+          return g.members.some((m) => m.enabled !== false && m.protocol === protocol);
+        })
+        .map((g) => g.model_slug),
+    ),
+  ).sort();
+}
+
+function inheritedDefaultForProtocol(
+  defaults: DefaultModels | undefined,
+  protocol: GatewayProtocol | undefined,
+): string {
+  if (!defaults || !protocol) return "";
+  switch (protocol) {
+    case "anthropic":
+      return defaults.claude_code ?? "";
+    case "responses":
+      return defaults.codex ?? "";
+    case "chat":
+      return defaults.acp ?? "";
+    default:
+      return "";
+  }
+}
+
 export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) {
   const { t } = useTranslation("agents");
   const providers = useQuery(tenantProvidersQuery(tenant));
+  const tenantRes = useQuery({
+    ...tenantQuery(tenant),
+    retry: false,
+  });
   const canManageGateway = useCan("model_gateway.manage");
   const [routeGroupsOpenedFor, setRouteGroupsOpenedFor] = useState<string | null>(null);
   const routeGroupsOpened = routeGroupsOpenedFor === tenant;
@@ -88,21 +130,15 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
     (gatewayProviders.length > 0 || nonGatewayProviders.some((p) => p.personal_login_allowed)) &&
     items.every((p) => !p.enabled);
 
-  const publishedSlugs = Array.from(
-    new Set(
-      (canManageGateway ? (routeGroups.data ?? []) : [])
-        .filter((g) => g.status === "published" && g.model_slug.trim() !== "")
-        .map((g) => g.model_slug),
-    ),
-  ).sort();
+  const allGroups = canManageGateway ? (routeGroups.data ?? []) : [];
+  const tenantDefaultModels = tenantRes.data?.security_policy.model_gateway_default_models;
+
   const requestRouteGroups = () => {
     setRouteGroupsOpenedFor(tenant);
     if (routeGroups.isError && !routeGroups.isFetching) {
       void routeGroups.refetch({ cancelRefetch: false });
     }
   };
-  const suggestionsUnavailable =
-    routeGroups.isError || (routeGroups.isSuccess && publishedSlugs.length === 0);
 
   return (
     <section className="flex flex-col gap-4" aria-label={t("providers.title")}>
@@ -123,18 +159,28 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
             <p className="text-xs text-muted-foreground">{t("providers.empty")}</p>
           ) : (
             <div className="flex flex-col gap-3">
-              {gatewayProviders.map((item) => (
-                <GatewayProviderRow
-                  key={providerRowKey(item)}
-                  tenant={tenant}
-                  item={item}
-                  canSuggest={canManageGateway}
-                  publishedSlugs={publishedSlugs}
-                  suggestionsLoading={routeGroups.isFetching}
-                  suggestionsUnavailable={suggestionsUnavailable}
-                  onRequestSuggestions={requestRouteGroups}
-                />
-              ))}
+              {gatewayProviders.map((item) => {
+                const effectiveProtocol = item.effective_protocol ?? item.default_protocol;
+                const protocolSlugs = slugsForProtocol(allGroups, effectiveProtocol);
+                const suggestionsUnavailable =
+                  routeGroups.isError || (routeGroups.isSuccess && protocolSlugs.length === 0);
+                return (
+                  <GatewayProviderRow
+                    key={providerRowKey(item)}
+                    tenant={tenant}
+                    item={item}
+                    canSuggest={canManageGateway}
+                    publishedSlugs={protocolSlugs}
+                    inheritedDefault={inheritedDefaultForProtocol(
+                      tenantDefaultModels,
+                      effectiveProtocol,
+                    )}
+                    suggestionsLoading={routeGroups.isFetching}
+                    suggestionsUnavailable={suggestionsUnavailable}
+                    onRequestSuggestions={requestRouteGroups}
+                  />
+                );
+              })}
             </div>
           )}
         </CardContent>
@@ -152,6 +198,7 @@ function GatewayProviderRow({
   item,
   canSuggest,
   publishedSlugs,
+  inheritedDefault,
   suggestionsLoading,
   suggestionsUnavailable,
   onRequestSuggestions,
@@ -160,6 +207,7 @@ function GatewayProviderRow({
   item: TenantProvider;
   canSuggest: boolean;
   publishedSlugs: string[];
+  inheritedDefault: string;
   suggestionsLoading: boolean;
   suggestionsUnavailable: boolean;
   onRequestSuggestions: () => void;
@@ -211,7 +259,7 @@ function GatewayProviderRow({
   return (
     <div
       data-testid={`provider-row-${rowKey}`}
-      className="flex flex-col gap-3 rounded-lg border bg-card p-4"
+      className="flex flex-col gap-3 rounded-lg bg-muted/30 p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -219,6 +267,11 @@ function GatewayProviderRow({
           <Badge variant="outline" className="font-mono">
             {providerBadgeText(item)}
           </Badge>
+          {!multiProtocol && fixedProtocol ? (
+            <Badge variant="outline" className="font-mono">
+              {t(`providers.protocols.${fixedProtocol}`)}
+            </Badge>
+          ) : null}
           {item.category === "acp" ? <Badge variant="outline">{t("kinds.acp")}</Badge> : null}
           {item.preinstalled_by_default ? (
             <Badge variant="secondary">{t("providers.preinstalled")}</Badge>
@@ -297,12 +350,12 @@ function GatewayProviderRow({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 border-t pt-3 md:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">
-            {t("providers.protocol")}
-          </span>
-          {multiProtocol ? (
+      <div className={multiProtocol ? "grid gap-3 border-t pt-3 md:grid-cols-2" : "border-t pt-3"}>
+        {multiProtocol ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("providers.protocol")}
+            </span>
             <div className="flex flex-col gap-1">
               <OptionSelect
                 label={t("providers.protocolAria", { name: item.display_name })}
@@ -324,16 +377,8 @@ function GatewayProviderRow({
                 </span>
               ) : null}
             </div>
-          ) : fixedProtocol ? (
-            <div className="flex min-h-8 items-center">
-              <Badge variant="outline" className="font-mono">
-                {t(`providers.protocols.${fixedProtocol}`)}
-              </Badge>
-            </div>
-          ) : (
-            <span className="text-xs text-muted-foreground">—</span>
-          )}
-        </div>
+          </div>
+        ) : null}
 
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">
@@ -343,6 +388,7 @@ function GatewayProviderRow({
             key={`${rowKey}:${item.default_model ?? ""}`}
             displayName={item.display_name}
             saved={item.default_model ?? ""}
+            inheritedDefault={inheritedDefault}
             canSuggest={canSuggest}
             suggestions={publishedSlugs}
             suggestionsLoading={suggestionsLoading}
@@ -360,6 +406,7 @@ function GatewayProviderRow({
 function DefaultModelControl({
   displayName,
   saved,
+  inheritedDefault,
   canSuggest,
   suggestions,
   suggestionsLoading,
@@ -370,6 +417,7 @@ function DefaultModelControl({
 }: {
   displayName: string;
   saved: string;
+  inheritedDefault: string;
   canSuggest: boolean;
   suggestions: string[];
   suggestionsLoading: boolean;
@@ -380,152 +428,204 @@ function DefaultModelControl({
 }) {
   const { t } = useTranslation("agents");
   const [draft, setDraft] = useState(saved);
-  const submit = (next: string) => {
-    if (next !== saved) onSave(next);
+  const lastSubmittedRef = useRef(saved);
+
+  const commit = (raw: string) => {
+    const next = raw.trim();
+    if (next === saved || next === lastSubmittedRef.current) return;
+    lastSubmittedRef.current = next;
+    onSave(next);
   };
-  const inputClassName = "w-full font-mono sm:w-60";
+
+  const clear = () => {
+    setDraft("");
+    if (saved !== "") {
+      lastSubmittedRef.current = "";
+      onSave("");
+    }
+  };
+
+  const inputClassName = "w-full font-mono sm:w-64";
   const showPopup = suggestionsLoading || (!suggestionsUnavailable && suggestions.length > 0);
+  const placeholder = inheritedDefault
+    ? t("providers.defaultModelInheritedPlaceholder", { model: inheritedDefault })
+    : canSuggest
+      ? t("providers.defaultModelComboPlaceholder")
+      : t("providers.defaultModelPlaceholder");
 
   return (
-    <form
-      className="flex flex-wrap items-center gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit(draft.trim());
-      }}
-    >
-      {canSuggest ? (
-        <Autocomplete.Root
-          items={suggestions}
-          value={draft}
-          openOnInputClick
-          onOpenChange={(open, details) => {
-            if (open && details.reason !== "input-change") onRequestSuggestions();
-          }}
-          onValueChange={(next, details) => {
-            setDraft(next);
-            if (details.reason === "item-press") submit(next.trim());
-          }}
-        >
-          <Autocomplete.Input
-            aria-label={t("providers.defaultModelSelectAria", { name: displayName })}
-            placeholder={t("providers.defaultModelComboPlaceholder")}
-            disabled={disabled}
-            onFocus={onRequestSuggestions}
-            render={<Input className={inputClassName} />}
-          />
-          {showPopup ? (
-            <Autocomplete.Portal>
-              <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
-                <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
-                  <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
-                    {suggestionsLoading ? (
-                      <Spinner className="mx-auto size-3.5" />
-                    ) : (
-                      t("providers.defaultModelNoMatch")
-                    )}
-                  </Autocomplete.Empty>
-                  <Autocomplete.List>
-                    {(slug: string) => (
-                      <Autocomplete.Item
-                        key={slug}
-                        value={slug}
-                        className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                      >
-                        {slug}
-                      </Autocomplete.Item>
-                    )}
-                  </Autocomplete.List>
-                </Autocomplete.Popup>
-              </Autocomplete.Positioner>
-            </Autocomplete.Portal>
-          ) : null}
-        </Autocomplete.Root>
-      ) : (
-        <Input
-          aria-label={t("providers.defaultModelAria", { name: displayName })}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={t("providers.defaultModelPlaceholder")}
-          disabled={disabled}
-          className={inputClassName}
-        />
-      )}
-      <Button
-        type="submit"
-        variant="outline"
-        size="sm"
-        aria-label={t("providers.saveDefaultModelAria", { name: displayName })}
-        disabled={disabled || draft.trim() === saved}
+    <div className="flex flex-col gap-1">
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          commit(draft);
+        }}
       >
-        {t("providers.saveDefaultModel")}
-      </Button>
-      {saved !== "" ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
-          disabled={disabled}
-          onClick={() => onSave("")}
-        >
-          {t("providers.clearDefaultModel")}
-        </Button>
-      ) : null}
-    </form>
+        {canSuggest ? (
+          <Autocomplete.Root
+            items={suggestions}
+            value={draft}
+            openOnInputClick
+            onOpenChange={(open, details) => {
+              if (open && details.reason !== "input-change") onRequestSuggestions();
+            }}
+            onValueChange={(next, details) => {
+              setDraft(next);
+              lastSubmittedRef.current = saved;
+              if (details.reason === "item-press") commit(next);
+            }}
+          >
+            <Autocomplete.Input
+              aria-label={t("providers.defaultModelSelectAria", { name: displayName })}
+              placeholder={placeholder}
+              disabled={disabled}
+              onFocus={onRequestSuggestions}
+              onBlur={() => commit(draft)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.defaultPrevented) {
+                  e.preventDefault();
+                  commit(draft);
+                }
+              }}
+              render={<Input className={inputClassName} />}
+            />
+            {showPopup ? (
+              <Autocomplete.Portal>
+                <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                  <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                    <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                      {suggestionsLoading ? (
+                        <Spinner className="mx-auto size-3.5" />
+                      ) : (
+                        t("providers.defaultModelNoMatch")
+                      )}
+                    </Autocomplete.Empty>
+                    <Autocomplete.List>
+                      {(slug: string) => (
+                        <Autocomplete.Item
+                          key={slug}
+                          value={slug}
+                          className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                        >
+                          {slug}
+                        </Autocomplete.Item>
+                      )}
+                    </Autocomplete.List>
+                  </Autocomplete.Popup>
+                </Autocomplete.Positioner>
+              </Autocomplete.Portal>
+            ) : null}
+          </Autocomplete.Root>
+        ) : (
+          <Input
+            aria-label={t("providers.defaultModelAria", { name: displayName })}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              lastSubmittedRef.current = saved;
+            }}
+            onBlur={() => commit(draft)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit(draft);
+              }
+            }}
+            placeholder={placeholder}
+            disabled={disabled}
+            className={inputClassName}
+          />
+        )}
+        {draft !== "" || saved !== "" ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
+            disabled={disabled}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={clear}
+          >
+            <XIcon />
+          </Button>
+        ) : null}
+      </form>
+      <span className="text-xs text-muted-foreground">
+        {inheritedDefault
+          ? t("providers.defaultModelPrecedenceWithInherited", { model: inheritedDefault })
+          : t("providers.defaultModelPrecedence")}
+      </span>
+    </div>
   );
 }
 
 function NonGatewayProvidersCard({ tenant, items }: { tenant: string; items: TenantProvider[] }) {
+  const { t } = useTranslation("agents");
   const hasPersonalLoginAllowed = items.some((item) => item.personal_login_allowed);
-  return (
-    <NonGatewayProvidersCardContent
-      key={hasPersonalLoginAllowed ? "allowed" : "locked"}
-      tenant={tenant}
-      items={items}
-      defaultExpanded={hasPersonalLoginAllowed}
-    />
-  );
+
+  if (!hasPersonalLoginAllowed) {
+    return (
+      <div
+        data-testid="non-gateway-providers-footnote"
+        className="rounded-lg bg-muted/30 px-4 py-2.5"
+      >
+        <AdvancedSection
+          borderless
+          title={t("providers.nonGateway.compactSummary", { count: items.length })}
+        >
+          <p className="text-xs text-muted-foreground">{t("providers.nonGateway.description")}</p>
+          <div className="flex flex-col gap-2">
+            {items.map((item) => (
+              <NonGatewayProviderRow key={providerRowKey(item)} tenant={tenant} item={item} />
+            ))}
+          </div>
+        </AdvancedSection>
+      </div>
+    );
+  }
+
+  return <NonGatewayProvidersCardContent key="allowed" tenant={tenant} items={items} />;
 }
 
 function NonGatewayProvidersCardContent({
   tenant,
   items,
-  defaultExpanded,
 }: {
   tenant: string;
   items: TenantProvider[];
-  defaultExpanded: boolean;
 }) {
   const { t } = useTranslation("agents");
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = useState(true);
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-4">
+      <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {t("providers.nonGateway.title")}
           <Badge variant="secondary">{items.length}</Badge>
         </CardTitle>
-        <Button
-          type="button"
-          variant={expanded ? "ghost" : "outline"}
-          size="sm"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
-        >
-          {expanded ? (
-            <>
-              <ChevronDownIcon data-icon="inline-start" />
-              {t("providers.nonGateway.collapse")}
-            </>
-          ) : (
-            <>
-              <ChevronRightIcon data-icon="inline-start" />
-              {t("providers.nonGateway.expand")}
-            </>
-          )}
-        </Button>
+        <CardAction>
+          <Button
+            type="button"
+            variant={expanded ? "ghost" : "outline"}
+            size="sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? (
+              <>
+                <ChevronDownIcon data-icon="inline-start" />
+                {t("providers.nonGateway.collapse")}
+              </>
+            ) : (
+              <>
+                <ChevronRightIcon data-icon="inline-start" />
+                {t("providers.nonGateway.expand")}
+              </>
+            )}
+          </Button>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{t("providers.nonGateway.description")}</p>
@@ -555,12 +655,11 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
     invalidate: [tenantProviderKeys.all(tenant), tenantAgentKeys.all(tenant)],
     success: t("providers.saved"),
   });
-  const domains = item.personal_login_egress_domains ?? [];
 
   return (
     <div
       data-testid={`non-gateway-provider-${item.driver}`}
-      className="flex flex-col gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
+      className="flex flex-col gap-2 rounded-lg bg-muted/30 px-3 py-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -625,11 +724,6 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
           open={versionsOpen}
           onOpenChange={setVersionsOpen}
         />
-      ) : null}
-      {item.personal_login_allowed && domains.length > 0 ? (
-        <p className="font-mono text-xs break-all text-muted-foreground">
-          {t("providers.nonGateway.egressDomains", { domains: domains.join(", ") })}
-        </p>
       ) : null}
     </div>
   );

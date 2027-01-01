@@ -15,6 +15,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => vi.fn(),
+  useBlocker: () => ({ status: "idle", reset: vi.fn(), proceed: vi.fn() }),
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
 
@@ -217,7 +218,7 @@ describe("PoliciesPage", () => {
       name: /prj_deleted_000000000000000000/,
     });
     const staleProvBtn = screen.getByRole("button", {
-      name: /mgw_deleted_00000000000000000/,
+      name: /移除优先连接 mgw_deleted_00000000000000000/,
     });
     fireEvent.click(staleProjBtn);
     fireEvent.click(staleProvBtn);
@@ -420,5 +421,40 @@ describe("PoliciesPage", () => {
       expect(listProviders).toHaveBeenCalledTimes(1);
       expect(listRouteGroups).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("guards switching away from PII tab when there are unsaved changes", async () => {
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: [POLICY] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: true,
+        model_gateway_pii_masking: false,
+      },
+    } as never);
+
+    mocks.access.mockReturnValue(ADMIN);
+    const onTabChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="pii" onTabChange={onTabChange} />
+      </QueryClientProvider>,
+    );
+
+    const masterSwitch = await screen.findByRole("switch", { name: "启用租户默认 PII 脱敏" });
+    fireEvent.click(masterSwitch);
+    fireEvent.click(screen.getByRole("tab", { name: "策略规则" }));
+
+    expect(await screen.findByText("放弃未保存的修改？")).toBeVisible();
+    expect(onTabChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(onTabChange).toHaveBeenCalledWith("rules"));
   });
 });

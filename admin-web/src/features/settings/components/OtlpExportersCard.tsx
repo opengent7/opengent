@@ -1,6 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ActivityIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon } from "~/components/icons";
+import {
+  ActivityIcon,
+  LockIcon,
+  PencilIcon,
+  PlusIcon,
+  SendIcon,
+  Trash2Icon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,8 +19,16 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import {
@@ -27,8 +42,9 @@ import {
 import { sameOriginUrl } from "~/features/capabilities/components/mcpDialogTypes";
 import { otlpExportersQuery, settingsKeys } from "~/features/settings/api";
 import {
+  type HeaderRow,
   HeadersEditorField,
-  parseCustomHeadersInput,
+  parseHeaderRows,
 } from "~/features/settings/components/HeadersEditorField";
 import { useEndpointProbe } from "~/features/settings/components/useEndpointProbe";
 import { tenantQuery } from "~/features/tenants/api";
@@ -96,10 +112,7 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
     <>
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ActivityIcon className="size-4" />
-            {t("settings:otlp.title")}
-          </CardTitle>
+          <CardTitle>{t("settings:otlp.title")}</CardTitle>
           <CardAction>
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
@@ -109,18 +122,21 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {query.isPending ? (
-            <div className="flex justify-center py-6">
-              <Spinner />
-            </div>
+            <Skeleton className="h-32" />
           ) : query.isError ? (
             <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : items.length === 0 ? (
-            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              <p className="font-medium text-foreground">{t("settings:otlp.empty")}</p>
-              <p className="mt-1 text-xs">{t("settings:otlp.emptyDescription")}</p>
-            </div>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ActivityIcon />
+                </EmptyMedia>
+                <EmptyTitle>{t("settings:otlp.empty")}</EmptyTitle>
+                <EmptyDescription>{t("settings:otlp.emptyDescription")}</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
-            <div className="rounded-md border">
+            <div className="overflow-x-auto">
               <Table
                 containerRef={exportersScroller}
                 containerClassName={
@@ -282,7 +298,7 @@ function OtlpExporterDialog({
   const tenantBodyCaptureOn = Boolean(tenantInfo.data?.security_policy.model_gateway_body_capture);
   const [name, setName] = useState(initial?.name ?? "");
   const [endpoint, setEndpoint] = useState(initial?.endpoint ?? "");
-  const [headersText, setHeadersText] = useState("");
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
   const [clearHeaders, setClearHeaders] = useState(false);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [exportTraces, setExportTraces] = useState(initial?.export_traces ?? true);
@@ -298,12 +314,13 @@ function OtlpExporterDialog({
   const parsedHeaders =
     !originChanged && clearHeaders
       ? { headers: {}, invalidLines: [] as number[], tooMany: false }
-      : parseCustomHeadersInput(headersText);
+      : parseHeaderRows(headerRows);
   const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
   const nameTrimmed = name.trim();
   const nameValid =
     nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
-  const valid = nameValid && endpointValid && !hasInvalidHeaderLines;
+  const signalsValid = exportTraces || exportMetrics;
+  const valid = nameValid && endpointValid && signalsValid && !hasInvalidHeaderLines;
 
   const save = useApiMutation({
     mutationFn: () => {
@@ -350,10 +367,11 @@ function OtlpExporterDialog({
     onSuccess: onClose,
   });
 
+  const hasHeaderEdits = headerRows.some((r) => r.key.trim() !== "" || r.value.trim() !== "");
   const dirty =
     name !== (initial?.name ?? "") ||
     endpoint !== (initial?.endpoint ?? "") ||
-    headersText !== "" ||
+    hasHeaderEdits ||
     clearHeaders ||
     enabled !== (initial?.enabled ?? true) ||
     exportTraces !== (initial?.export_traces ?? true) ||
@@ -403,53 +421,64 @@ function OtlpExporterDialog({
               label={t("settings:otlp.headers")}
               existingNames={initial?.header_names ?? []}
               originChanged={originChanged}
-              value={headersText}
-              onChange={setHeadersText}
+              rows={headerRows}
+              onRowsChange={setHeaderRows}
               clearHeaders={clearHeaders}
               onClearHeadersChange={setClearHeaders}
               parsed={parsedHeaders}
-              invalidMessage={t("settings:otlp.headersInvalid", {
-                lines: parsedHeaders.invalidLines.join(", "),
-              })}
+              invalidMessage={t("settings:otlp.headersInvalidStructured")}
               helpMessage={t("settings:otlp.headersHelp")}
               tooManyMessage={t("settings:alerts.headersTooMany")}
             />
-            <Field
-              orientation="horizontal"
-              className="items-center justify-between rounded-md border p-3"
-            >
-              <FieldLabel htmlFor="otlp-traces">{t("settings:otlp.exportTraces")}</FieldLabel>
-              <Switch id="otlp-traces" checked={exportTraces} onCheckedChange={setExportTraces} />
-            </Field>
-            <Field
-              orientation="horizontal"
-              className="items-center justify-between rounded-md border p-3"
-            >
-              <FieldLabel htmlFor="otlp-metrics">{t("settings:otlp.exportMetrics")}</FieldLabel>
-              <Switch
-                id="otlp-metrics"
-                checked={exportMetrics}
-                onCheckedChange={setExportMetrics}
-              />
-            </Field>
-            <Field className="rounded-md border p-3">
-              <div className="flex items-center justify-between gap-3">
-                <FieldLabel htmlFor="otlp-bodies">{t("settings:otlp.includeBodies")}</FieldLabel>
+            <div className="flex flex-col gap-2">
+              <Field
+                orientation="horizontal"
+                className="items-center justify-between rounded-md border p-3"
+              >
+                <FieldLabel htmlFor="otlp-traces">{t("settings:otlp.exportTraces")}</FieldLabel>
+                <Switch id="otlp-traces" checked={exportTraces} onCheckedChange={setExportTraces} />
+              </Field>
+              <Field
+                orientation="horizontal"
+                className="items-center justify-between rounded-md border p-3"
+              >
+                <FieldLabel htmlFor="otlp-metrics">{t("settings:otlp.exportMetrics")}</FieldLabel>
                 <Switch
-                  id="otlp-bodies"
-                  checked={includeBodies}
-                  disabled={!platformOtlpBodiesAllowed && !includeBodies}
-                  onCheckedChange={setIncludeBodies}
+                  id="otlp-metrics"
+                  checked={exportMetrics}
+                  onCheckedChange={setExportMetrics}
                 />
-              </div>
-              <FieldDescription>
-                {!platformOtlpBodiesAllowed
-                  ? t("settings:otlp.includeBodiesPlatformOff")
-                  : !tenantBodyCaptureOn
-                    ? t("settings:otlp.includeBodiesTenantOff")
-                    : t("settings:otlp.includeBodiesHelp")}
-              </FieldDescription>
-            </Field>
+              </Field>
+              {!signalsValid ? <FieldError>{t("settings:otlp.signalsRequired")}</FieldError> : null}
+            </div>
+            {platformOtlpBodiesAllowed || includeBodies ? (
+              <Field className="rounded-md border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <FieldLabel htmlFor="otlp-bodies">{t("settings:otlp.includeBodies")}</FieldLabel>
+                  <Switch
+                    id="otlp-bodies"
+                    checked={includeBodies}
+                    disabled={!platformOtlpBodiesAllowed && !includeBodies}
+                    onCheckedChange={setIncludeBodies}
+                  />
+                </div>
+                <FieldDescription>
+                  {!platformOtlpBodiesAllowed
+                    ? t("settings:otlp.includeBodiesPlatformOff")
+                    : !tenantBodyCaptureOn
+                      ? t("settings:otlp.includeBodiesTenantOff")
+                      : t("settings:otlp.includeBodiesHelp")}
+                </FieldDescription>
+              </Field>
+            ) : (
+              <p
+                data-testid="otlp-bodies-locked-note"
+                className="flex items-start gap-2 rounded-md bg-muted/30 p-3 text-xs text-muted-foreground"
+              >
+                <LockIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>{t("settings:otlp.includeBodiesPlatformOff")}</span>
+              </p>
+            )}
             <Field
               orientation="horizontal"
               className="items-center justify-between rounded-md border p-3"

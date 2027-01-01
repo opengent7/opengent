@@ -52,14 +52,16 @@ function setup() {
   );
 }
 
-it("saves limits, architectures and the scan floor", async () => {
+it("consolidates into 2 cards without raw doc filenames and saves limits, architectures, and scan floor", async () => {
   const user = userEvent.setup();
   const save = vi
     .spyOn(api.platform, "updateImageBuildSettings")
     .mockImplementation(async ({ body }) => body);
   setup();
-  expect(await screen.findByText(/image_build\.enabled/)).toBeVisible();
-  const concurrent = await screen.findByLabelText("每租户并发构建");
+  expect(await screen.findByTestId("image-build-policy-floor-card")).toBeVisible();
+  expect(screen.getByTestId("image-build-resources-card")).toBeVisible();
+  expect(screen.queryByText(/ops-image-build\.md/)).toBeNull();
+  const concurrent = screen.getByLabelText("每租户并发构建");
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.clear(concurrent);
   await user.type(concurrent, "3");
@@ -80,10 +82,11 @@ it("saves limits, architectures and the scan floor", async () => {
   );
 });
 
-it("validates limits before saving", async () => {
+it("validates core and advanced limits before saving", async () => {
   const user = userEvent.setup();
   setup();
-  const total = await screen.findByLabelText("整次构建超时（分钟）");
+  await user.click(await screen.findByRole("button", { name: "高级构建限额、日志与节点回收" }));
+  const total = screen.getByLabelText("整次构建超时（分钟）");
   await user.clear(total);
   await user.type(total, "10");
   expect(screen.getByText("不能短于构建步骤超时")).toBeVisible();
@@ -94,7 +97,7 @@ it("validates limits before saving", async () => {
   expect(screen.getByText("至少选择一个架构")).toBeVisible();
 });
 
-it("saves the tenant switch limits, access, audit and node image GC", async () => {
+it("saves tenant policy floor, super admin access, advanced audit/notifications, and node image GC", async () => {
   const user = userEvent.setup();
   const save = vi
     .spyOn(api.platform, "updateImageBuildSettings")
@@ -111,9 +114,11 @@ it("saves the tenant switch limits, access, audit and node image GC", async () =
   await user.clear(grace);
   await user.type(grace, "72");
   await user.click(screen.getByRole("button", { name: "只读" }));
-  await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
+
+  expect(screen.queryByRole("switch", { name: "逐次审计仓库令牌的签发" })).toBeNull();
   expect(screen.queryByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "高级运维与节点镜像回收" }));
+  await user.click(screen.getByRole("button", { name: "高级构建限额、日志与节点回收" }));
+  await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));
   await user.click(screen.getByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" }));
   const cache = screen.getByLabelText("Docker：未使用镜像合计上限（GiB）");
   await user.clear(cache);
@@ -156,8 +161,7 @@ it("fills defaults for switches missing from older settings", async () => {
     .spyOn(api.platform, "updateImageBuildSettings")
     .mockImplementation(async ({ body }) => body);
   setup();
-  expect(await screen.findByRole("button", { name: "高级运维与节点镜像回收" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "高级运维与节点镜像回收" }));
+  await user.click(await screen.findByRole("button", { name: "高级构建限额、日志与节点回收" }));
   expect(await screen.findByLabelText("Docker：最近使用后至少保留（分钟）")).toHaveValue(60);
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(screen.getByRole("switch", { name: "逐次审计仓库令牌的签发" }));

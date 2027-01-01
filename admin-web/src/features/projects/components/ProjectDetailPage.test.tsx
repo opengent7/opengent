@@ -49,9 +49,35 @@ beforeEach(() => {
     slug: "acme",
     name: "Acme",
     status: "active",
-    security_policy: { model_gateway_default_models: {} },
+    security_policy: {
+      allow_model_virtual_keys: true,
+      model_virtual_key_issuers: "all_members",
+      model_gateway_default_models: {},
+    },
   } as never);
-  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.modelVirtualKeys, "listMyModelKeyModels").mockResolvedValue({
+    items: [
+      { protocol: "anthropic", slug: "claude-sonnet-4-6", name: "Claude Sonnet" },
+      { protocol: "responses", slug: "gpt-5.3-codex", name: "GPT 5.3 Codex" },
+    ],
+  } as never);
+  vi.spyOn(api.quotas, "getProject").mockResolvedValue({
+    limits: {},
+    usage: {
+      instances: 0,
+      running_instances: 0,
+      cpu_cores: 0,
+      memory_gib: 0,
+      storage_gib: 0,
+      custom_images: 0,
+    },
+  } as never);
+  vi.spyOn(api.projects, "getLlmBudget").mockResolvedValue({
+    project_id: "prj_1",
+    usage_usd_daily: 0,
+    usage_usd_monthly: 0,
+    usage_tokens_daily: 0,
+  } as never);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -136,5 +162,58 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     await user.click(screen.getByRole("tab", { name: "成员" }));
     await waitFor(() => expect(router.state.location.search.tab).toBe("members"));
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+  });
+
+  it("unifies overview settings, model defaults, and model API key issuers into one save and removes model keys from the quota tab", async () => {
+    const user = userEvent.setup();
+    const updated = {
+      ...PROJECT,
+      name: "Core Unified",
+      model_gateway_defaults: { claude_code: "claude-sonnet-4-6" },
+      model_key_issuers: "project_admins" as const,
+    };
+    const updateSpy = vi.spyOn(api.projects, "update").mockResolvedValue(updated);
+    const getSpy = vi.spyOn(api.projects, "get").mockResolvedValue(PROJECT);
+    renderPage();
+
+    const nameInput = await screen.findByLabelText("名称");
+    const form = nameInput.closest("form")!;
+    expect(screen.getAllByRole("button", { name: "保存" })).toHaveLength(1);
+    expect(within(form).getByTestId("project-model-defaults")).toBeVisible();
+    expect(within(form).getByTestId("project-model-keys")).toBeVisible();
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Core Unified");
+
+    const claudeSelect = within(form).getByRole("combobox", { name: "Claude Code（Anthropic）" });
+    await user.click(claudeSelect);
+    await user.click(
+      await screen.findByRole("option", { name: "Claude Sonnet (claude-sonnet-4-6)" }),
+    );
+
+    const issuersSelect = within(form).getByRole("combobox", { name: "谁能签发" });
+    await user.click(issuersSelect);
+    await user.click(await screen.findByRole("option", { name: "只限项目管理员" }));
+
+    getSpy.mockResolvedValue(updated);
+    const saveBtn = within(form).getByRole("button", { name: "保存" });
+    await user.click(saveBtn);
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { project: "prj_1" },
+        body: {
+          name: "Core Unified",
+          model_gateway_defaults: { claude_code: "claude-sonnet-4-6" },
+          model_key_issuers: "project_admins",
+        },
+      }),
+    );
+    await waitFor(() => expect(saveBtn).toBeDisabled());
+
+    await user.click(screen.getByRole("tab", { name: "配额与预算" }));
+    expect(await screen.findByTestId("project-quota")).toBeVisible();
+    expect(await screen.findByTestId("project-llm-budget")).toBeVisible();
+    expect(screen.queryByTestId("project-model-keys")).toBeNull();
   });
 });

@@ -467,6 +467,8 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     );
     expect(await screen.findByTestId("mock-runtime-rollouts")).toBeVisible();
 
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+
     await user.click(screen.getByRole("tab", { name: i18n.t("platform:runtimes.tabs.policy") }));
     expect(onTabChange).toHaveBeenCalledWith("policy");
 
@@ -475,11 +477,16 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
         <RuntimesPage tab="policy" onTabChange={onTabChange} />
       </QueryClientProvider>,
     );
-    expect(await screen.findByTestId("platform-t3-policy-card")).toBeVisible();
+    expect(
+      await screen.findByTestId("runtime-registration-settings-card", {}, { timeout: 5000 }),
+    ).toBeVisible();
+    expect(screen.queryByTestId("platform-t3-policy-card")).toBeNull();
     await waitFor(() =>
       expect(screen.queryByTestId("runtime-verification-settings-card")).toBeNull(),
     );
-    expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
+    expect(
+      await screen.findByText(i18n.t("platform:verification.settingsTitle"), {}, { timeout: 5000 }),
+    ).toBeVisible();
     expect(screen.getByText(i18n.t("platform:verification.tenant"))).toBeVisible();
   });
 

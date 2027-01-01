@@ -6,9 +6,17 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { projectKeys, projectLlmBudgetQuery } from "~/features/projects/api";
@@ -63,6 +71,7 @@ export function ProjectLlmBudgetCard({
     <Card data-testid="project-llm-budget">
       <CardHeader>
         <CardTitle>{t("projects:llmBudget.title")}</CardTitle>
+        {canEdit ? <CardDescription>{t("projects:llmBudget.description")}</CardDescription> : null}
       </CardHeader>
       {budgetQuery.isError ? (
         <CardContent>
@@ -82,8 +91,8 @@ export function ProjectLlmBudgetCard({
           onDirtyChange={onDirtyChange}
         />
       ) : (
-        <CardContent className="flex justify-center py-6">
-          <Spinner />
+        <CardContent>
+          <Skeleton className="h-32" />
         </CardContent>
       )}
     </Card>
@@ -105,6 +114,10 @@ function ProjectLlmBudgetForm({
 }) {
   const { t, i18n } = useTranslation(["projects", "common"]);
   const id = useId();
+  const savedDaily = budget.budget_usd_daily ?? 0;
+  const savedMonthly = budget.budget_usd_monthly ?? 0;
+  const savedTokens = budget.budget_tokens_daily ?? 0;
+
   const initialDaily = budget.budget_usd_daily !== undefined ? String(budget.budget_usd_daily) : "";
   const initialMonthly =
     budget.budget_usd_monthly !== undefined ? String(budget.budget_usd_monthly) : "";
@@ -114,12 +127,37 @@ function ProjectLlmBudgetForm({
   const [usdDaily, setUsdDaily] = useState(initialDaily);
   const [usdMonthly, setUsdMonthly] = useState(initialMonthly);
   const [tokensDaily, setTokensDaily] = useState(initialTokens);
-  const [validationError, setValidationError] = useState<string | null>(null);
 
-  const dirty =
-    usdDaily.trim() !== initialDaily ||
-    usdMonthly.trim() !== initialMonthly ||
-    tokensDaily.trim() !== initialTokens;
+  const parsedDaily = parseBoundedUsd(usdDaily, MAX_BUDGET_USD_DAILY);
+  const parsedMonthly = parseBoundedUsd(usdMonthly, MAX_BUDGET_USD_MONTHLY);
+  const parsedTokens = parseBoundedTokens(tokensDaily);
+
+  const dailyExceedsMonthly =
+    parsedDaily !== null &&
+    parsedMonthly !== null &&
+    parsedDaily > 0 &&
+    parsedMonthly > 0 &&
+    parsedDaily > parsedMonthly;
+
+  const dailyError =
+    parsedDaily === null
+      ? t("projects:llmBudget.invalidDailyUsd")
+      : dailyExceedsMonthly
+        ? t("projects:llmBudget.dailyExceedsMonthly")
+        : null;
+  const monthlyError = parsedMonthly === null ? t("projects:llmBudget.invalidMonthlyUsd") : null;
+  const tokensError = parsedTokens === null ? t("projects:llmBudget.invalidDailyTokens") : null;
+
+  const valid = !dailyError && !monthlyError && !tokensError;
+
+  const dailyDirty =
+    parsedDaily === null ? usdDaily.trim() !== initialDaily : parsedDaily !== savedDaily;
+  const monthlyDirty =
+    parsedMonthly === null ? usdMonthly.trim() !== initialMonthly : parsedMonthly !== savedMonthly;
+  const tokensDirty =
+    parsedTokens === null ? tokensDaily.trim() !== initialTokens : parsedTokens !== savedTokens;
+
+  const dirty = dailyDirty || monthlyDirty || tokensDirty;
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -135,6 +173,7 @@ function ProjectLlmBudgetForm({
       }),
     invalidate: [projectKeys.llmBudget(tenant, projectId)],
     success: t("projects:llmBudget.saved"),
+    toastError: false,
     onSuccess: (updated) => {
       setUsdDaily(updated.budget_usd_daily !== undefined ? String(updated.budget_usd_daily) : "");
       setUsdMonthly(
@@ -143,7 +182,6 @@ function ProjectLlmBudgetForm({
       setTokensDaily(
         updated.budget_tokens_daily !== undefined ? String(updated.budget_tokens_daily) : "",
       );
-      setValidationError(null);
     },
   });
 
@@ -187,15 +225,28 @@ function ProjectLlmBudgetForm({
   ];
 
   return (
-    <>
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!canEdit || !dirty || !valid || save.isPending) return;
+        if (parsedDaily === null || parsedMonthly === null || parsedTokens === null) return;
+        save.mutate({
+          budget_usd_daily: parsedDaily,
+          budget_usd_monthly: parsedMonthly,
+          budget_tokens_daily: parsedTokens,
+        });
+      }}
+    >
       <CardContent className="flex flex-col gap-5">
+        {save.error ? <ErrorAlert error={save.error} /> : null}
         <div className="grid gap-3 sm:grid-cols-3">
           {meters.map((m) => {
             const ratio = m.limit && m.limit > 0 ? Math.min(1, m.used / m.limit) : 0;
             const barTone =
               ratio >= 0.95 ? "bg-destructive" : ratio >= 0.75 ? "bg-warning" : "bg-primary";
             return (
-              <div key={m.key} className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3">
+              <div key={m.key} className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-3">
                 <div className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="font-medium tabular-nums">{m.label}</span>
                   <span className="text-muted-foreground tabular-nums">{m.limitText}</span>
@@ -214,7 +265,7 @@ function ProjectLlmBudgetForm({
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field>
+          <Field data-invalid={Boolean(dailyError) || undefined}>
             <FieldLabel htmlFor={`${id}-daily`}>
               {t("projects:llmBudget.budgetUsdDaily")}
             </FieldLabel>
@@ -223,18 +274,17 @@ function ProjectLlmBudgetForm({
               type="number"
               min={0}
               max={MAX_BUDGET_USD_DAILY}
-              step="0.01"
+              step="any"
               className="tabular-nums"
+              aria-invalid={Boolean(dailyError) || undefined}
               disabled={!canEdit || save.isPending}
               placeholder={t("projects:llmBudget.unlimited")}
               value={usdDaily}
-              onChange={(e) => {
-                setValidationError(null);
-                setUsdDaily(e.target.value);
-              }}
+              onChange={(e) => setUsdDaily(e.target.value)}
             />
+            {dailyError ? <FieldError>{dailyError}</FieldError> : null}
           </Field>
-          <Field>
+          <Field data-invalid={Boolean(monthlyError) || undefined}>
             <FieldLabel htmlFor={`${id}-monthly`}>
               {t("projects:llmBudget.budgetUsdMonthly")}
             </FieldLabel>
@@ -243,18 +293,17 @@ function ProjectLlmBudgetForm({
               type="number"
               min={0}
               max={MAX_BUDGET_USD_MONTHLY}
-              step="0.01"
+              step="any"
               className="tabular-nums"
+              aria-invalid={Boolean(monthlyError) || undefined}
               disabled={!canEdit || save.isPending}
               placeholder={t("projects:llmBudget.unlimited")}
               value={usdMonthly}
-              onChange={(e) => {
-                setValidationError(null);
-                setUsdMonthly(e.target.value);
-              }}
+              onChange={(e) => setUsdMonthly(e.target.value)}
             />
+            {monthlyError ? <FieldError>{monthlyError}</FieldError> : null}
           </Field>
-          <Field>
+          <Field data-invalid={Boolean(tokensError) || undefined}>
             <FieldLabel htmlFor={`${id}-tokens`}>
               {t("projects:llmBudget.budgetTokensDaily")}
             </FieldLabel>
@@ -265,43 +314,24 @@ function ProjectLlmBudgetForm({
               max={MAX_BUDGET_TOKENS_DAILY}
               step={1}
               className="tabular-nums"
+              aria-invalid={Boolean(tokensError) || undefined}
               disabled={!canEdit || save.isPending}
               placeholder={t("projects:llmBudget.unlimited")}
               value={tokensDaily}
-              onChange={(e) => {
-                setValidationError(null);
-                setTokensDaily(e.target.value);
-              }}
+              onChange={(e) => setTokensDaily(e.target.value)}
             />
+            {tokensError ? <FieldError>{tokensError}</FieldError> : null}
           </Field>
         </div>
-        {validationError ? <FieldError>{validationError}</FieldError> : null}
       </CardContent>
       {canEdit ? (
-        <CardFooter className="justify-end border-t pt-4">
-          <Button
-            type="button"
-            disabled={!dirty || save.isPending}
-            onClick={() => {
-              const d = parseBoundedUsd(usdDaily, MAX_BUDGET_USD_DAILY);
-              const m = parseBoundedUsd(usdMonthly, MAX_BUDGET_USD_MONTHLY);
-              const tok = parseBoundedTokens(tokensDaily);
-              if (d === null || m === null || tok === null) {
-                setValidationError(t("projects:llmBudget.invalidBounds"));
-                return;
-              }
-              save.mutate({
-                budget_usd_daily: d,
-                budget_usd_monthly: m,
-                budget_tokens_daily: tok,
-              });
-            }}
-          >
+        <CardFooter className="justify-end">
+          <Button type="submit" disabled={!dirty || !valid || save.isPending}>
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}
           </Button>
         </CardFooter>
       ) : null}
-    </>
+    </form>
   );
 }

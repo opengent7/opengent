@@ -58,6 +58,11 @@ it("shows the release list and saves or clears each channel independently", asyn
   ).toBeVisible();
   const stable = within(await screen.findByRole("form", { name: "稳定通道更新策略" }));
   const beta = within(screen.getByRole("form", { name: "Beta 通道更新策略" }));
+  expect(stable.getByLabelText("推荐版本")).toHaveAttribute("list", "desktop-stable-versions");
+  const stableList = document.getElementById("desktop-stable-versions");
+  expect(stableList?.querySelectorAll("option")).toHaveLength(1);
+  expect(stableList?.querySelector("option")?.getAttribute("value")).toBe("1.2.0");
+  expect(beta.getByLabelText("推荐版本")).not.toHaveAttribute("list");
   await user.type(stable.getByLabelText("推荐版本"), "1.2.0");
   await user.type(stable.getByLabelText("最低版本"), "1.0.0");
   await user.click(stable.getByRole("button", { name: "保存" }));

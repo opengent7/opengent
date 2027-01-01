@@ -79,6 +79,7 @@ var transientProbeOperations = map[string]bool{
 	"TestModelProvider":                    true,
 	"TestModelGatewayProvider":             true,
 	"TestTenantSSO":                        true,
+	"TestTenantSSODraft":                   true,
 	"CheckSandboxDriver":                   true,
 	"VerifyTargetSandboxCredential":        true,
 	"CheckK8sCredential":                   true,

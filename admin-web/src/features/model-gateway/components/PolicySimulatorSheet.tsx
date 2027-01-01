@@ -412,14 +412,11 @@ export function PolicySimulatorSheet({
     >
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
-          <SheetTitle className="flex items-center gap-2">
-            <FlaskConicalIcon className="size-4" />
-            {t("policies.simulator.title")}
-          </SheetTitle>
+          <SheetTitle>{t("policies.simulator.title")}</SheetTitle>
           <SheetDescription>{t("policies.simulator.description")}</SheetDescription>
         </SheetHeader>
 
-        <form noValidate onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4 px-6 pb-6">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label>{t("policies.simulator.callerKind")}</Label>
@@ -561,7 +558,7 @@ export function PolicySimulatorSheet({
           </div>
 
           <Button type="submit" disabled={runMutation.isPending}>
-            <FlaskConicalIcon className="mr-1.5 size-4" />
+            <FlaskConicalIcon data-icon="inline-start" />
             {t("policies.simulator.run")}
           </Button>
 

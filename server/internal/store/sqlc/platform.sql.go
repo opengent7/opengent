@@ -864,6 +864,45 @@ func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byt
 	return i, err
 }
 
+const setRuntimeVerificationSettings = `-- name: SetRuntimeVerificationSettings :one
+UPDATE platform_settings SET verification = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
+`
+
+func (q *Queries) SetRuntimeVerificationSettings(ctx context.Context, verification []byte) (PlatformSetting, error) {
+	row := q.db.QueryRow(ctx, setRuntimeVerificationSettings, verification)
+	var i PlatformSetting
+	err := row.Scan(
+		&i.ID,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Verification,
+		&i.ImageBuild,
+		&i.Relay,
+		&i.SecretEnv,
+		&i.ImageBuildServiceOn,
+		&i.SandboxDrivers,
+		&i.SandboxInstance,
+		&i.ModelGateway,
+		&i.AgentPackages,
+		&i.InstanceLogs,
+		&i.EnvironmentIDRollout,
+		&i.EnvironmentIDResyncSeq,
+		&i.McpGatewayWritesFrozen,
+		&i.RuntimeRegistration,
+		&i.ProviderPolicy,
+		&i.T3Policy,
+		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
+	)
+	return i, err
+}
+
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
 UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
 `

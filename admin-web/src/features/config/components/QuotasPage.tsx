@@ -42,7 +42,7 @@ import {
   type QuotaLimits,
   usageOf,
 } from "~/features/config/quota";
-import { ImageQuotaCard } from "~/features/custom-images/components/ImageQuotaCard";
+import { ImageQuotaSection } from "~/features/custom-images/components/ImageQuotaCard";
 import { availablePlansQuery } from "~/features/settings/api";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
@@ -64,7 +64,6 @@ export function QuotasPage({ tenant }: TenantScopedProps) {
       <PageHeader title={t("nav:items.quotas")} />
       <TenantCard tenant={tenant} tenantData={tenantDetail.data} />
       {tenantDetail.data ? <SelfServicePlansCard tenant={tenantDetail.data} /> : null}
-      <ImageQuotaCard tenant={tenant} />
       <ProjectQuotas tenant={tenant} />
       <MemberQuotas tenant={tenant} />
     </div>
@@ -106,8 +105,8 @@ function TenantCard({
             <CardDescription>{t("settings:plan.description", { plan: planName })}</CardDescription>
           ) : null}
         </CardHeader>
-        <CardContent>
-          <dl className="grid grid-cols-[8rem_1fr] items-center gap-x-4 gap-y-3 text-xs">
+        <CardContent className="flex flex-col gap-4">
+          <dl className="grid grid-cols-[10rem_1fr] items-center gap-x-4 gap-y-3 text-xs">
             {QUOTA_KEYS.map((k) => (
               <div key={k} className="contents">
                 <dt className="text-muted-foreground">{t(`config:quotas.keys.${k}`)}</dt>
@@ -117,6 +116,7 @@ function TenantCard({
               </div>
             ))}
           </dl>
+          {q.images ? <ImageQuotaSection images={q.images} /> : null}
         </CardContent>
       </Card>
       <Card>

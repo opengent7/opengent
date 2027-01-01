@@ -29,6 +29,7 @@ beforeEach(() => mocks.access.mockReturnValue(ADMIN));
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 type RouteGroup = components["schemas"]["ModelRouteGroup"];
+type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
 
 function makeProvider(
   overrides: Partial<TenantProvider> & Pick<TenantProvider, "driver" | "display_name" | "category">,
@@ -167,7 +168,17 @@ const ROUTE_GROUPS: RouteGroup[] = [
     strategy: "order",
     status: "published",
     draft_version: 1,
-    members: [],
+    members: [
+      {
+        provider_id: "mgp_1",
+        backend_model: "claude-sonnet-4",
+        backend_route_ref: "",
+        protocol: "anthropic",
+        priority: 0,
+        weight: 1,
+        enabled: true,
+      },
+    ],
     allowed_project_ids: [],
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
@@ -180,7 +191,40 @@ const ROUTE_GROUPS: RouteGroup[] = [
     strategy: "order",
     status: "published",
     draft_version: 1,
-    members: [],
+    members: [
+      {
+        provider_id: "mgp_2",
+        backend_model: "gpt-5",
+        backend_route_ref: "",
+        protocol: "responses",
+        priority: 0,
+        weight: 1,
+        enabled: true,
+      },
+    ],
+    allowed_project_ids: [],
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  },
+  {
+    id: "mrg_disabled_member",
+    name: "Disabled Anthropic",
+    model_slug: "disabled-anthropic",
+    description: "",
+    strategy: "order",
+    status: "published",
+    draft_version: 1,
+    members: [
+      {
+        provider_id: "mgp_1",
+        backend_model: "claude-old",
+        backend_route_ref: "",
+        protocol: "anthropic",
+        priority: 0,
+        weight: 1,
+        enabled: false,
+      },
+    ],
     allowed_project_ids: [],
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
@@ -193,17 +237,50 @@ const ROUTE_GROUPS: RouteGroup[] = [
     strategy: "order",
     status: "draft",
     draft_version: 1,
-    members: [],
+    members: [
+      {
+        provider_id: "mgp_1",
+        backend_model: "draft",
+        backend_route_ref: "",
+        protocol: "anthropic",
+        priority: 0,
+        weight: 1,
+        enabled: true,
+      },
+    ],
     allowed_project_ids: [],
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
   },
 ];
 
+function mockTenant(defaults?: DefaultModels) {
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "ten_1",
+    name: "Acme",
+    slug: "acme",
+    plan_id: "pln_default",
+    status: "active",
+    default_locale: "zh-CN",
+    default_timezone: "UTC",
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      model_gateway_default_models: defaults ?? {},
+    },
+    quota_overrides: {},
+    quotas: {},
+    branding: {},
+    created_at: "2026-10-01T00:00:00Z",
+  } as components["schemas"]["Tenant"]);
+}
+
 function setup(
   providers: TenantProvider[] = ALL_PROVIDERS,
   routeGroups: RouteGroup[] | Error = ROUTE_GROUPS,
+  defaultModels?: DefaultModels,
 ) {
+  mockTenant(defaultModels);
   vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: providers });
   if (routeGroups instanceof Error) {
     vi.spyOn(api.modelRouteGroups, "list").mockRejectedValue(routeGroups);
@@ -228,7 +305,7 @@ afterEach(() => {
 });
 
 describe("TenantProvidersSection", () => {
-  it("renders gateway, ACP, and collapsible read-only non-gateway drivers", async () => {
+  it("renders gateway, ACP, inline single-protocol badges, and compact collapsible non-gateway footnote", async () => {
     const user = userEvent.setup();
     setup();
 
@@ -244,17 +321,20 @@ describe("TenantProvidersSection", () => {
     expect(
       within(claudeRow).getByText(i18n.t("agents:providers.protocols.anthropic")),
     ).toBeVisible();
+    expect(within(claudeRow).queryByText(i18n.t("agents:providers.protocol"))).toBeNull();
     expect(
       within(claudeRow).queryByRole("combobox", {
         name: i18n.t("agents:providers.protocolAria", { name: "Claude Code" }),
       }),
     ).toBeNull();
 
+    const footnote = screen.getByTestId("non-gateway-providers-footnote");
     expect(screen.queryByTestId("non-gateway-provider-antigravity")).toBeNull();
-    const expandBtn = screen.getByRole("button", {
-      name: i18n.t("agents:providers.nonGateway.expand"),
-    });
-    await user.click(expandBtn);
+    await user.click(
+      within(footnote).getByRole("button", {
+        name: i18n.t("agents:providers.nonGateway.compactSummary", { count: 5 }),
+      }),
+    );
 
     const agyRow = await screen.findByTestId("non-gateway-provider-antigravity");
     expect(within(agyRow).getByText("Antigravity")).toBeVisible();
@@ -326,6 +406,7 @@ describe("TenantProvidersSection", () => {
         configured: true,
       });
 
+    mockTenant();
     let currentProviders = ALL_PROVIDERS.map((p) => ({ ...p }));
     vi.spyOn(api.providers, "listTenant").mockImplementation(async () => ({
       items: currentProviders,
@@ -398,9 +479,10 @@ describe("TenantProvidersSection", () => {
     );
   });
 
-  it("sets default_model from published route groups and clears it", async () => {
+  it("filters published route group suggestions strictly by protocol, displays inherited default, and clears inline", async () => {
     const user = userEvent.setup();
     let claudeDefault: string | undefined;
+    mockTenant({ claude_code: "claude-tenant-default", codex: "gpt-tenant-default" });
     vi.spyOn(api.providers, "listTenant").mockImplementation(async () => ({
       items: ALL_PROVIDERS.map((p) =>
         p.driver === "claudeAgent" ? { ...p, default_model: claudeDefault } : p,
@@ -423,11 +505,22 @@ describe("TenantProvidersSection", () => {
       </QueryClientProvider>,
     );
 
-    const modelSelect = await screen.findByRole("combobox", {
+    const claudeRow = await screen.findByTestId("provider-row-claudeAgent");
+    expect(
+      await within(claudeRow).findByText(
+        i18n.t("agents:providers.defaultModelPrecedenceWithInherited", {
+          model: "claude-tenant-default",
+        }),
+      ),
+    ).toBeVisible();
+
+    const modelSelect = within(claudeRow).getByRole("combobox", {
       name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
     });
     await user.click(modelSelect);
-    expect(await screen.findByRole("option", { name: "gpt-5" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "claude-sonnet" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "gpt-5" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "disabled-anthropic" })).toBeNull();
     expect(screen.queryByRole("option", { name: "draft-only" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "claude-sonnet" }));
 
@@ -452,7 +545,7 @@ describe("TenantProvidersSection", () => {
     );
   });
 
-  it("keeps a manual slug fallback inside the default model combobox", async () => {
+  it("commits a manual slug on Enter inside the default model combobox", async () => {
     const user = userEvent.setup();
     setup();
     const update = vi.spyOn(api.providers, "updateTenant").mockResolvedValue(ALL_PROVIDERS[0]!);
@@ -461,12 +554,7 @@ describe("TenantProvidersSection", () => {
     });
     await user.type(combo, "my-custom-slug");
     expect(await screen.findByText(i18n.t("agents:providers.defaultModelNoMatch"))).toBeVisible();
-    await user.keyboard("{Escape}");
-    await user.click(
-      screen.getByRole("button", {
-        name: i18n.t("agents:providers.saveDefaultModelAria", { name: "Claude Code" }),
-      }),
-    );
+    await user.keyboard("{Escape}{Enter}");
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
@@ -478,7 +566,8 @@ describe("TenantProvidersSection", () => {
 
   it("uses a plain text default model input without loading route groups when the viewer cannot manage the gateway", async () => {
     mocks.access.mockReturnValue({ ...ADMIN, tenantRole: "auditor" });
-    const { routeGroupsList } = { routeGroupsList: vi.spyOn(api.modelRouteGroups, "list") };
+    mockTenant();
+    const routeGroupsList = vi.spyOn(api.modelRouteGroups, "list");
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: ALL_PROVIDERS });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -501,9 +590,10 @@ describe("TenantProvidersSection", () => {
     expect(routeGroupsList).not.toHaveBeenCalled();
   });
 
-  it("falls back to direct default_model input when route groups are unavailable and supports save/clear", async () => {
+  it("falls back to direct default_model input when route groups are unavailable and commits on blur", async () => {
     const user = userEvent.setup();
     let codexDefault: string | undefined;
+    mockTenant();
     vi.spyOn(api.providers, "listTenant").mockImplementation(async () => ({
       items: [
         makeProvider({
@@ -556,11 +646,7 @@ describe("TenantProvidersSection", () => {
     expect(routeGroupsList).not.toHaveBeenCalled();
     await user.type(input, "gpt-5.4");
     await waitFor(() => expect(routeGroupsList).toHaveBeenCalledTimes(1));
-    await user.click(
-      screen.getByRole("button", {
-        name: i18n.t("agents:providers.saveDefaultModelAria", { name: "Codex" }),
-      }),
-    );
+    await user.tab();
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
@@ -621,7 +707,7 @@ describe("TenantProvidersSection", () => {
     expect(screen.queryByTestId("provider-unavailable-opencode")).toBeNull();
   });
 
-  it("allows toggling non-gateway drivers when personal_login_allowed is true while keeping disallowed ones read-only", async () => {
+  it("allows toggling non-gateway drivers when personal_login_allowed is true without duplicating egress domains", async () => {
     const user = userEvent.setup();
     const providers = ALL_PROVIDERS.map((p) =>
       p.driver === "antigravity"
@@ -642,7 +728,7 @@ describe("TenantProvidersSection", () => {
 
     const agyRow = await screen.findByTestId("non-gateway-provider-antigravity");
     expect(within(agyRow).getByText(i18n.t("agents:providers.personalLoginAllowed"))).toBeVisible();
-    expect(agyRow).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
+    expect(agyRow).not.toHaveTextContent("oauth2.googleapis.com");
 
     const agySwitch = within(agyRow).getByRole("switch", {
       name: i18n.t("agents:providers.enableAria", { name: "Antigravity" }),
@@ -717,6 +803,7 @@ describe("TenantProvidersSection", () => {
 
   it("recovers default model suggestions via refetch on refocus after an initial route-groups error", async () => {
     const user = userEvent.setup();
+    mockTenant();
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: [ALL_PROVIDERS[0]!] });
     const listRouteGroups = vi
       .spyOn(api.modelRouteGroups, "list")

@@ -104,9 +104,12 @@ test("the tenant admin turns model API keys on in the security policy", async ({
   await page.goto("./t/acme/config/model-gateway?drawer=settings");
   const drawer = page.getByRole("dialog");
   await drawer.getByRole("switch", { name: "Allow model API keys" }).click();
-  await drawer.getByLabel("Maximum model API key lifetime (days)").fill("400");
+  const maxTTL = drawer.getByLabel("Maximum model API key lifetime (days)");
+  await maxTTL.fill("400");
+  await expect(drawer.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await maxTTL.blur();
   await expect(drawer.getByText("Enter a whole number of days between 1 and 365.")).toBeVisible();
-  await drawer.getByLabel("Maximum model API key lifetime (days)").fill("30");
+  await maxTTL.fill("30");
   await drawer.getByRole("button", { name: "Save", exact: true }).click();
   await expect
     .poll(() => state.securityPolicy)

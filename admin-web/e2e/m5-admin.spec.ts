@@ -123,21 +123,24 @@ test("maintenance window validates, persists, and can be cleared", async ({ page
   await page.goto("./t/acme/settings");
   const card = page
     .locator("[data-slot=card]")
-    .filter({ has: page.getByText("维护窗口", { exact: true }) });
+    .filter({ has: page.getByText("基本信息与维护", { exact: true }) });
   await expect(card).toContainText("Asia/Shanghai");
   await card.getByRole("switch", { name: "启用维护窗口" }).click();
   await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
   await card.getByRole("button", { name: "周日", exact: true }).click();
   await card.getByLabel("开始时间").fill("23:30");
-  await card.getByLabel("持续时间（分钟）").fill("29");
+  await card.getByRole("button", { name: "自定义", exact: true }).click();
+  const duration = card.getByRole("spinbutton", { name: "持续时间（分钟）" });
+  await duration.fill("29");
   await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
-  await card.getByLabel("持续时间（分钟）").fill("90");
+  await duration.fill("90");
   await card.getByRole("button", { name: "保存" }).click();
   await expect
     .poll(() => api.tenants[0]?.maintenance_window)
     .toEqual({ days: [0], start: "23:30", duration_minutes: 90 });
   await page.reload();
   await expect(card.getByLabel("开始时间")).toHaveValue("23:30");
+  await expect(card.getByRole("spinbutton", { name: "持续时间（分钟）" })).toHaveValue("90");
   await card.getByRole("switch", { name: "启用维护窗口" }).click();
   await card.getByRole("button", { name: "保存" }).click();
   await expect.poll(() => api.tenants[0]?.maintenance_window).toBeNull();
@@ -152,6 +155,8 @@ test("tenant data export downloads ZIP and validates the audit range", async ({ 
   expect(download.suggestedFilename()).toBe("opengent-acme.zip");
   expect((await readFile((await download.path())!)).subarray(0, 2).toString()).toBe("PK");
   expect(api.exportRequests[0]).toMatchObject({ params: {}, authorization: "Bearer at" });
+  await page.getByRole("button", { name: "自定义日期范围", exact: true }).click();
+  await expect(page.getByRole("button", { name: "下载数据 ZIP" })).toBeDisabled();
   await page.getByLabel("审计开始日期").fill("2024-01-01");
   await page.getByLabel("审计结束日期").fill("2025-01-02");
   await expect(page.getByRole("button", { name: "下载数据 ZIP" })).toBeDisabled();
@@ -162,7 +167,7 @@ test("tenant data export downloads ZIP and validates the audit range", async ({ 
   await customDownload;
   expect(api.exportRequests.at(-1)?.params).toEqual({
     from: "2026-10-01T00:00:00.000Z",
-    to: "2026-10-19T00:00:00.000Z",
+    to: "2026-10-20T00:00:00.000Z",
   });
 });
 
@@ -227,12 +232,18 @@ test("add and verify email domain, configure policies, and delete it", async ({ 
   api.domainVerificationReady = true;
   await card.getByRole("button", { name: "验证", exact: true }).click();
   await expect(card.getByText("已验证", { exact: true })).toBeVisible();
-  await card.getByRole("switch", { name: "首次 SSO 登录自动加入" }).click();
-  await expect.poll(() => api.domains[0]?.auto_join).toBe(true);
+  await expect(card.getByLabel("TXT 记录名称", { exact: true })).toHaveCount(0);
+  await card.getByRole("button", { name: "查看已验证的 DNS TXT 记录" }).click();
+  await expect(card.getByLabel("TXT 记录名称", { exact: true })).toHaveValue(
+    "_opengent-verification.acme.example",
+  );
+  await expect(card.getByRole("switch", { name: "首次 SSO 登录自动加入" })).toBeDisabled();
   await expect(card.getByRole("switch", { name: "强制使用 SSO" })).toBeDisabled();
-  await expect(card.getByText(/请先在上方启用单点登录，再开启强制 SSO/)).toBeVisible();
+  await expect(card.getByText(/请先在上方启用单点登录，再开启自动加入或强制 SSO/)).toBeVisible();
   api.ssoConfig = { enabled: true };
   await page.reload();
+  await card.getByRole("switch", { name: "首次 SSO 登录自动加入" }).click();
+  await expect.poll(() => api.domains[0]?.auto_join).toBe(true);
   await card.getByRole("switch", { name: "强制使用 SSO" }).click();
   await expect.poll(() => api.domains[0]?.require_sso).toBe(true);
   await card.getByRole("button", { name: "删除", exact: true }).click();

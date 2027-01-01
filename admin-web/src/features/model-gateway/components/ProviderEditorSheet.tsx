@@ -103,8 +103,6 @@ export type ProviderEditorDuplicate = {
   noStandIn?: boolean;
   modelSync?: boolean;
   autoDisableMissing?: boolean;
-  disableOnEmptyList?: boolean;
-  notifyEmail?: boolean;
   models: {
     id: string;
     modelSlug?: string;
@@ -309,6 +307,9 @@ function NativeProviderEditor({
   const committedCatalogRef = useRef<Set<string>>(new Set());
 
   const tenantDetailQuery = useQuery(tenantQuery(tenant));
+  const tenantAutoGroupsEnabled = Boolean(
+    tenantDetailQuery.data?.security_policy.model_gateway_auto_groups,
+  );
   const subscriptionAllowed = tenantDetailQuery.data
     ? Boolean(
         tenantDetailQuery.data.security_policy.platform_model_gateway_d129
@@ -369,6 +370,7 @@ function NativeProviderEditor({
     duplicateModels: duplicateFrom?.models,
     initialFetchModels: duplicateFrom?.fetchModels ?? initial?.fetch_models ?? true,
     defaultAutoPublishRoutes,
+    autoGroupsEnabled: tenantAutoGroupsEnabled,
     baseApi,
     currentDraftUrls,
     officialUpstreamForDefaults,
@@ -894,8 +896,8 @@ function NativeProviderEditor({
             ...(advanced.noStandIn ? { no_stand_in: true } : {}),
             model_sync: advanced.modelSync ? "on" : "off",
             auto_disable_missing: advanced.autoDisableMissing,
-            disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
-            notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
+            disable_on_empty_list: false,
+            notify_email: false,
             accounts: accountsPayload.length > 0 ? accountsPayload : undefined,
             models: modelsPayload.length > 0 ? modelsPayload : undefined,
           },
@@ -1000,8 +1002,6 @@ function NativeProviderEditor({
                 : undefined,
             model_sync: advanced.modelSync ? "on" : "off",
             auto_disable_missing: advanced.autoDisableMissing,
-            disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
-            notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
             account_keys:
               saveRequiresRebind && accountKeysPayload.length > 0 ? accountKeysPayload : undefined,
             discard_credentials: shouldDiscardUncovered || undefined,
@@ -1172,8 +1172,6 @@ function NativeProviderEditor({
       noStandIn: advanced.noStandIn,
       modelSync: advanced.modelSync,
       autoDisableMissing: advanced.autoDisableMissing,
-      disableOnEmptyList: advanced.disableOnEmptyList,
-      notifyEmail: advanced.notifyEmail,
       models: models.selectedModels.map((m) => ({
         id: m.id,
         modelSlug: m.modelSlug?.trim() || m.existingEntry?.model_slug,
@@ -1429,12 +1427,11 @@ function NativeProviderEditor({
                   guard.resetBlurKeyGuard();
                   setProbeModel(val);
                 }}
-                hasSelectedModels={models.selectedModels.length > 0}
-                onDetectClick={(e, perModel) => {
+                onDetectClick={(e) => {
                   if (consumeKeyClearGuard(e.currentTarget)) return;
                   setProbeError(null);
                   detectMutation.mutate({
-                    perModel,
+                    perModel: false,
                     sig: probeConfigSig,
                     epoch: guard.getEpoch(),
                   });
@@ -1511,6 +1508,24 @@ function NativeProviderEditor({
             <ProviderModelsSection
               editing={editing}
               baseApi={baseApi}
+              autoGroupsEnabled={tenantAutoGroupsEnabled}
+              detectPending={detectMutation.isPending}
+              onProbeSelectedModels={
+                !isSubscriptionProvider
+                  ? (e) => {
+                      if (consumeKeyClearGuard(e.currentTarget)) return;
+                      setProbeError(null);
+                      detectMutation.mutate({
+                        perModel: true,
+                        sig: probeConfigSig,
+                        epoch: guard.getEpoch(),
+                      });
+                    }
+                  : undefined
+              }
+              probeMatrixResult={probeResult}
+              probeStale={probeStale}
+              onUseDetected={handleUseDetected}
               models={{
                 ...models,
                 onFetchModelsToggle: (next) => {
@@ -1536,37 +1551,37 @@ function NativeProviderEditor({
                   modelsUrl: modelsUrl.trim(),
                 });
               }}
-            >
-              <ProviderAdvancedSection
-                tenant={tenant}
-                isSubscriptionProvider={isSubscriptionProvider}
-                advanced={{
-                  ...advanced,
-                  onAuthHeaderChange: (next) => {
-                    invalidateAsyncProbes();
-                    advanced.onAuthHeaderChange(next);
-                  },
-                }}
-                endpoints={{
-                  showMoreEndpoints,
-                  onToggleMoreEndpoints: () => setShowMoreEndpoints((v) => !v),
-                  otherProtocols,
-                  chatBaseUrl,
-                  responsesBaseUrl,
-                  anthropicBaseUrl,
-                  geminiBaseUrl,
-                  onProtocolUrlChange: (proto, val) => setProtocolUrl(proto, val, false),
-                  modelsUrl,
-                  onModelsUrlChange: (nextVal) => {
-                    guard.resetBlurKeyGuard();
-                    const res = transitionModelsUrl(currentDraftState(), nextVal);
-                    applyUrlTransition(res, { urlsTouched: false, resetSyncBaseline: true });
-                  },
-                  onUrlBlur: handleUrlInputBlur,
-                  defaultPlaceholderForProtocol,
-                }}
-              />
-            </ProviderModelsSection>
+            />
+
+            <ProviderAdvancedSection
+              tenant={tenant}
+              isSubscriptionProvider={isSubscriptionProvider}
+              advanced={{
+                ...advanced,
+                onAuthHeaderChange: (next) => {
+                  invalidateAsyncProbes();
+                  advanced.onAuthHeaderChange(next);
+                },
+              }}
+              endpoints={{
+                showMoreEndpoints,
+                onToggleMoreEndpoints: () => setShowMoreEndpoints((v) => !v),
+                otherProtocols,
+                chatBaseUrl,
+                responsesBaseUrl,
+                anthropicBaseUrl,
+                geminiBaseUrl,
+                onProtocolUrlChange: (proto, val) => setProtocolUrl(proto, val, false),
+                modelsUrl,
+                onModelsUrlChange: (nextVal) => {
+                  guard.resetBlurKeyGuard();
+                  const res = transitionModelsUrl(currentDraftState(), nextVal);
+                  applyUrlTransition(res, { urlsTouched: false, resetSyncBaseline: true });
+                },
+                onUrlBlur: handleUrlInputBlur,
+                defaultPlaceholderForProtocol,
+              }}
+            />
           </div>
         </div>
 

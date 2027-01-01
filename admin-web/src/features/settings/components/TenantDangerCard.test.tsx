@@ -56,7 +56,10 @@ describe("TenantDangerCard", () => {
     } as Tenant);
 
     await user.click(await screen.findByRole("button", { name: i18n.t("settings:danger.delete") }));
-    const reasonInput = await screen.findByLabelText(i18n.t("settings:danger.reason"));
+    const reasonInput = await screen.findByLabelText(new RegExp(i18n.t("settings:danger.reason")));
+    await user.click(reasonInput);
+    await user.tab();
+    expect(await screen.findByText(i18n.t("settings:danger.reasonRequired"))).toBeVisible();
     await user.type(reasonInput, "Decommissioning test tenant");
     const confirmInput = screen.getByLabelText(
       i18n.t("common:confirm.typeToConfirm", { name: "acme" }),

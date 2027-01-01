@@ -194,6 +194,9 @@ describe("AlertChannelsCard", () => {
     renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
     expect((await screen.findAllByText("Signed Webhook")).length).toBeGreaterThanOrEqual(1);
 
+    const deliveriesSection = screen.getByTestId("alert-deliveries-section");
+    expect(screen.queryByText("budget.threshold.10")).toBeNull();
+    await user.click(deliveriesSection.querySelector("button")!);
     expect(screen.getByText("budget.threshold.10")).toBeVisible();
     expect(screen.queryByText("budget.threshold.12")).toBeNull();
     await user.click(
@@ -204,7 +207,12 @@ describe("AlertChannelsCard", () => {
     expect(await screen.findByText("budget.threshold.12")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
-    const urlInput = await screen.findByLabelText(i18n.t("settings:alerts.url"));
+    expect(
+      await screen.findByText(
+        i18n.t("settings:alerts.urlKeepHintWithHost", { host: "hooks.example.com" }),
+      ),
+    ).toBeVisible();
+    const urlInput = screen.getByLabelText(i18n.t("settings:alerts.url"));
     await user.type(urlInput, "https://other.example.net/hook");
     expect(await screen.findByText(i18n.t("settings:alerts.secretOriginChangeHint"))).toBeVisible();
     expect(screen.getByText(i18n.t("settings:otlp.headersOriginChangeHint"))).toBeVisible();
@@ -281,5 +289,52 @@ describe("AlertChannelsCard", () => {
     scroller.scrollTop = 120 * 56;
     fireEvent.scroll(scroller);
     expect(await screen.findByText("Channel 119")).toBeVisible();
+  });
+
+  it("uses 2-state event subscription mode requiring >=1 custom event and lists invalid email addresses", async () => {
+    vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.tenants, "createAlertChannel").mockResolvedValue(CHANNELS[1]!);
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
+    await user.click(await screen.findByRole("button", { name: i18n.t("settings:alerts.create") }));
+    await user.type(screen.getByLabelText(i18n.t("settings:alerts.name")), "Finance Alert");
+    await user.click(screen.getByRole("combobox", { name: i18n.t("settings:alerts.type") }));
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:alerts.types.email") }),
+    );
+    const recipients = screen.getByLabelText(i18n.t("settings:alerts.recipients"));
+    await user.type(recipients, "valid@example.com, bad-email, oops@");
+    expect(
+      screen.getByText(
+        i18n.t("settings:alerts.recipientsInvalidList", { emails: "bad-email, oops@" }),
+      ),
+    ).toBeVisible();
+
+    await user.clear(recipients);
+    await user.type(recipients, "valid@example.com");
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("settings:alerts.eventModeCustom") }),
+    );
+    expect(screen.getByText(i18n.t("settings:alerts.eventsRequired"))).toBeVisible();
+    const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(screen.getByText(i18n.t("settings:alerts.eventNames.budget_exceeded")));
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            events: ["budget_exceeded"],
+            config: { recipients: ["valid@example.com"] },
+          }),
+        }),
+      ),
+    );
   });
 });

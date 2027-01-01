@@ -27,17 +27,15 @@ type Rollout = components["schemas"]["RuntimeRollout"];
 type RollbackSummary = components["schemas"]["RuntimeRolloutRollbackSummary"];
 type RollbackCategoryKey = keyof RollbackSummary;
 type RuntimeRolloutsSectionProps = {
-  onVersions?: () => void;
   versions: components["schemas"]["RuntimeVersion"][];
 };
 
-const counts = [
-  "pending",
-  "waiting_image",
-  "upgrading",
-  "applied",
-  "failed",
-  "remaining_eligible",
+const SECONDARY_PROGRESS_BADGES = [
+  { key: "upgrading", className: "bg-info/10 text-info-foreground" },
+  { key: "waiting_image", className: "bg-info/10 text-info-foreground" },
+  { key: "pending", className: "bg-muted text-muted-foreground" },
+  { key: "remaining_eligible", className: "bg-muted text-muted-foreground" },
+  { key: "failed", className: "bg-error/10 text-error-foreground" },
 ] as const;
 
 const ROLLBACK_SUMMARY_KEYS: readonly RollbackCategoryKey[] = [
@@ -66,7 +64,7 @@ function canRollbackRollout(rollout: Rollout): boolean {
   return true;
 }
 
-export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRolloutsSectionProps) {
+export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
   const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(rolloutsQuery());
@@ -181,13 +179,48 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
         );
       },
     },
-    ...counts.map((key): ColumnDef<Rollout> => ({
-      id: key,
-      header: t(`platform:rollouts.counts.${key}`),
-      cell: ({ row }) => (
-        <span className="tabular-nums">{formatNumber(row.original.progress[key] ?? 0)}</span>
-      ),
-    })),
+    {
+      id: "progress",
+      header: t("platform:rollouts.progress"),
+      cell: ({ row }) => {
+        const p = row.original.progress;
+        const applied = p.applied ?? 0;
+        const total =
+          applied +
+          (p.pending ?? 0) +
+          (p.waiting_image ?? 0) +
+          (p.upgrading ?? 0) +
+          (p.failed ?? 0) +
+          (p.remaining_eligible ?? 0);
+        const activeBadges = SECONDARY_PROGRESS_BADGES.filter((item) => (p[item.key] ?? 0) > 0);
+        return (
+          <div className="flex flex-col gap-1 whitespace-normal">
+            <span className="tabular-nums">
+              {t("platform:rollouts.progressSummary", {
+                applied: formatNumber(applied),
+                total: formatNumber(total),
+              })}
+            </span>
+            {activeBadges.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {activeBadges.map((item) => (
+                  <Badge
+                    key={item.key}
+                    variant="ghost"
+                    className={cn(item.className, "tabular-nums")}
+                  >
+                    {t("platform:rollouts.progressBadge", {
+                      label: t(`platform:rollouts.counts.${item.key}`),
+                      count: formatNumber(p[item.key] ?? 0),
+                    })}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      },
+    },
     {
       id: "created",
       header: t("platform:rollouts.created"),
@@ -286,14 +319,6 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
             <span className="text-xs text-muted-foreground">{createDisabledReason}</span>
           ) : null}
         </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span role="status">{defaultNotice}</span>
-        {onVersions ? (
-          <Button variant="outline" size="sm" onClick={onVersions}>
-            {t("platform:rollouts.reviewDefault")}
-          </Button>
-        ) : null}
       </div>
       <DataTable
         columns={columns}

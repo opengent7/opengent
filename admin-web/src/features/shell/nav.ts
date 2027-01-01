@@ -506,8 +506,7 @@ export const PLATFORM_COMMAND_ALIASES: CommandAlias<PlatformRoute>[] = [
   },
   {
     key: "platformRuntimeCliOverrides",
-    to: "/platform/runtimes",
-    search: { tab: "cli-overrides" },
+    to: "/platform/agents",
     keywordsKey: "platformRuntimeCliOverrides",
     icon: TerminalIcon,
   },

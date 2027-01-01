@@ -153,7 +153,8 @@ describe("TenantT3PolicySection", () => {
       i18n.t("agents:t3Policy.preview.sequence", { seq: 6, revision: 4 }),
     );
   });
-  it("renders platform ceilings, edits policy fields and managed_settings, and saves via PATCH /t3-policy", async () => {
+
+  it("renders platform ceilings, binary switches, direct client checkboxes, typed managed_settings, and saves via PATCH /t3-policy", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(BASE_POLICY);
     const updateSpy = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue({
@@ -180,10 +181,23 @@ describe("TenantT3PolicySection", () => {
     );
 
     const webhookCard = screen.getByTestId("t3-policy-toggle-allow_webhook_tasks");
+    const webhookSwitch = within(webhookCard).getByRole("switch");
+    expect(webhookSwitch).not.toBeChecked();
+    expect(webhookSwitch).toHaveAttribute("aria-disabled", "true");
     expect(
-      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.enabled") }),
-    ).toHaveAttribute("data-disabled");
+      within(webhookCard).getByText(i18n.t("agents:t3Policy.platformBlockedBadge")),
+    ).toBeVisible();
 
+    const localBrowserBox = screen.getByRole("checkbox", {
+      name: i18n.t("agents:t3Policy.clients.local-browser"),
+    });
+    expect(localBrowserBox).toBeChecked();
+    expect(localBrowserBox).toHaveAttribute("aria-disabled", "true");
+
+    expect(screen.queryByLabelText(i18n.t("agents:t3Policy.fields.organization"))).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
+    );
     fireEvent.change(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
       target: { value: "Acme Engineering" },
     });
@@ -201,40 +215,39 @@ describe("TenantT3PolicySection", () => {
     );
 
     await user.click(
-      screen.getByRole("button", { name: i18n.t("agents:t3Policy.clientModes.custom") }),
-    );
-    await user.click(
       screen.getByRole("checkbox", { name: i18n.t("agents:t3Policy.clients.desktop") }),
     );
 
     const previewTunnelCard = screen.getByTestId("t3-policy-toggle-allow_preview_tunnel");
-    await user.click(
-      within(previewTunnelCard).getByRole("button", {
-        name: i18n.t("agents:t3Policy.toggles.disabled"),
-      }),
-    );
+    const previewTunnelSwitch = within(previewTunnelCard).getByRole("switch");
+    expect(previewTunnelSwitch).toBeChecked();
+    await user.click(previewTunnelSwitch);
+    expect(previewTunnelSwitch).not.toBeChecked();
 
     await user.click(
       screen.getByRole("combobox", {
         name: i18n.t("agents:t3Policy.managedSettings.selectKey"),
       }),
     );
-    await user.click(await screen.findByRole("option", { name: "promptSuggestionsEnabled" }));
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("agents:t3ManagedSettings.keys.promptSuggestionsEnabled.label"),
+      }),
+    );
     await user.click(
       screen.getByRole("button", { name: i18n.t("agents:t3Policy.managedSettings.add") }),
     );
 
     const newRow = await screen.findByTestId("t3-managed-setting-promptSuggestionsEnabled");
-    const valueInput = within(newRow).getByLabelText(
-      i18n.t("agents:t3Policy.managedSettings.valueAria", { key: "promptSuggestionsEnabled" }),
-    );
-    fireEvent.change(valueInput, { target: { value: "not-valid-json" } });
-    expect(
-      within(newRow).getByText(i18n.t("agents:t3Policy.managedSettings.invalidJson")),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
+    const valueSwitch = within(newRow).getByRole("switch", {
+      name: i18n.t("agents:t3Policy.managedSettings.valueAria", {
+        key: "promptSuggestionsEnabled",
+      }),
+    });
+    expect(valueSwitch).toBeChecked();
+    await user.click(valueSwitch);
+    expect(valueSwitch).not.toBeChecked();
 
-    fireEvent.change(valueInput, { target: { value: "false" } });
     await user.click(
       within(newRow).getByRole("switch", {
         name: i18n.t("agents:t3Policy.managedSettings.lockedAria", {
@@ -265,6 +278,99 @@ describe("TenantT3PolicySection", () => {
     });
   });
 
+  it("clamps defaultRuntimeMode to effective ceiling, collapses empty managed settings, and localizes conflict fields", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      allow_webhook_tasks: "enabled",
+      managed_settings: {},
+    });
+    const updateSpy = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue(BASE_POLICY);
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+
+    const conflictsAlert = await screen.findByTestId("t3-policy-conflicts");
+    expect(conflictsAlert).toHaveTextContent(
+      i18n.t("agents:t3Policy.conflictFields.allow_webhook_tasks"),
+    );
+    expect(conflictsAlert).not.toHaveTextContent("allow_webhook_tasks");
+
+    expect(screen.queryByTestId("t3-policy-managed-settings")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.managedSettings.title") }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.managedSettings.add") }),
+    );
+
+    const runtimeRow = await screen.findByTestId("t3-managed-setting-defaultRuntimeMode");
+    expect(
+      within(runtimeRow).getByRole("combobox", {
+        name: i18n.t("agents:t3Policy.managedSettings.valueAria", { key: "defaultRuntimeMode" }),
+      }),
+    ).toHaveTextContent(i18n.t("agents:t3ManagedSettings.keys.defaultRuntimeMode.options.auto"));
+
+    await user.click(
+      screen.getByRole("combobox", { name: i18n.t("agents:t3Policy.fields.maxRuntimeMode") }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("agents:t3Policy.runtimeModes.approval-required"),
+      }),
+    );
+
+    expect(
+      within(runtimeRow).getByRole("combobox", {
+        name: i18n.t("agents:t3Policy.managedSettings.valueAria", { key: "defaultRuntimeMode" }),
+      }),
+    ).toHaveTextContent(
+      i18n.t("agents:t3ManagedSettings.keys.defaultRuntimeMode.options.approval-required"),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.conflicts.repair") }),
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: expect.objectContaining({
+          max_runtime_mode: "approval-required",
+          allow_webhook_tasks: "inherit",
+          managed_settings: {
+            defaultRuntimeMode: { value: "approval-required", locked: true },
+          },
+        }),
+      }),
+    );
+  });
+
+  it("serializes re-checking all platform-allowed clients back to empty inherit list", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      allowed_clients: ["local-browser", "remote"],
+    });
+    const updateSpy = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue(BASE_POLICY);
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+
+    const desktopBox = await screen.findByRole("checkbox", {
+      name: i18n.t("agents:t3Policy.clients.desktop"),
+    });
+    expect(desktopBox).not.toBeChecked();
+    await user.click(desktopBox);
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: expect.objectContaining({ allowed_clients: [] }),
+      }),
+    );
+  });
+
   it("requires a platform administrator to resolve an invalid inherited baseline", async () => {
     vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
       ...BASE_POLICY,
@@ -281,7 +387,7 @@ describe("TenantT3PolicySection", () => {
     ).toBeDisabled();
   });
 
-  it("previews template-level draft policy.json and instance-level digests with restart_required", async () => {
+  it("previews template-level draft policy and instance-level digests with restart_required", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(BASE_POLICY);
     vi.spyOn(api.instances, "list").mockResolvedValue({
@@ -329,7 +435,10 @@ describe("TenantT3PolicySection", () => {
 
     renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
 
-    fireEvent.change(await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
+    );
+    fireEvent.change(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
       target: { value: "Draft Org" },
     });
     await user.click(screen.getByTestId("t3-policy-preview-button"));
@@ -425,10 +534,10 @@ describe("TenantT3PolicySection", () => {
     });
     const update = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue(BASE_POLICY);
     renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
-    await user.type(
-      await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization")),
-      "Acme",
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
     );
+    await user.type(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), "Acme");
     const preview = screen.getByTestId("t3-policy-preview-button");
     const save = screen.getByRole("button", { name: i18n.t("common:actions.save") });
     expect(preview).toBeDisabled();
@@ -443,6 +552,52 @@ describe("TenantT3PolicySection", () => {
       expect(update).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
         body: expect.objectContaining({ allowed_clients: [], organization: "Acme" }),
+      }),
+    );
+  });
+
+  it("preserves explicit allowed_clients matching platform list on unrelated edits, and serializes inherit when toggled back", async () => {
+    const user = userEvent.setup();
+    const explicitPolicy = {
+      ...BASE_POLICY,
+      platform_allowed_clients: ["desktop", "local-browser"] as ("desktop" | "local-browser")[],
+      allowed_clients: ["desktop", "local-browser"] as ("desktop" | "local-browser")[],
+      effective_allowed_clients: ["desktop", "local-browser"] as ("desktop" | "local-browser")[],
+    };
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(explicitPolicy);
+    const update = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue(explicitPolicy);
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
+    );
+    await user.type(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), "Acme");
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: expect.objectContaining({
+          organization: "Acme",
+          allowed_clients: ["desktop", "local-browser"],
+        }),
+      }),
+    );
+
+    const desktopBox = screen.getByRole("checkbox", {
+      name: i18n.t("agents:t3Policy.clients.desktop"),
+    });
+    await user.click(desktopBox);
+    await user.click(desktopBox);
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: expect.objectContaining({
+          organization: "Acme",
+          allowed_clients: [],
+        }),
       }),
     );
   });

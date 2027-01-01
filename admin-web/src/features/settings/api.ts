@@ -177,11 +177,12 @@ export function useDomainMutations(tenantId: string) {
 }
 
 export async function exportTenantData(tenant: string, range: { from: string; to: string }) {
+  const DAY_MS = 86_400_000;
   const query =
     range.from && range.to
       ? {
           from: new Date(range.from).toISOString(),
-          to: new Date(range.to).toISOString(),
+          to: new Date(Date.parse(range.to) + DAY_MS).toISOString(),
         }
       : {};
   const { data, error, response } = await api.raw.GET("/tenants/{tenant}/export", {

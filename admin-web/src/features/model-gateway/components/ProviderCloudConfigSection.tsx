@@ -10,6 +10,33 @@ import {
 } from "~/features/model-gateway/components/providerEditorHelpers";
 import type { DraftUrls } from "~/features/model-gateway/providerDraft";
 
+const AWS_REGION_PRESETS = [
+  "us-east-1",
+  "us-west-2",
+  "eu-west-1",
+  "eu-central-1",
+  "ap-northeast-1",
+  "ap-southeast-1",
+] as const;
+
+const GCP_LOCATION_PRESETS = [
+  "global",
+  "us",
+  "eu",
+  "us-east5",
+  "us-central1",
+  "europe-west4",
+  "asia-northeast1",
+] as const;
+
+const AZURE_API_VERSION_PRESETS = [
+  "2025-04-01-preview",
+  "2025-03-01-preview",
+  "2024-12-01-preview",
+  "2024-10-21",
+  "2024-06-01",
+] as const;
+
 export function ProviderCloudConfigSection({
   effectiveCloudProvider,
   editing,
@@ -63,6 +90,8 @@ export function ProviderCloudConfigSection({
     if (synced.baseApi) onBaseApiChange(synced.baseApi);
   };
 
+  const isVertexExpress = upstreamConfig.gcp_auth_mode === "api_key";
+
   return (
     <div
       role="group"
@@ -78,6 +107,7 @@ export function ProviderCloudConfigSection({
               </Label>
               <Input
                 id="mgw-cloud-aws-region"
+                list="mgw-aws-regions"
                 className="font-mono text-xs"
                 placeholder={t("modelGateway:cloudConfig.awsRegionPlaceholder")}
                 value={upstreamConfig.aws_region ?? ""}
@@ -88,6 +118,11 @@ export function ProviderCloudConfigSection({
                   syncBedrock(region, apiMode, false);
                 }}
               />
+              <datalist id="mgw-aws-regions">
+                {AWS_REGION_PRESETS.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
             </div>
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs">{t("modelGateway:cloudConfig.awsAuthMode")}</Label>
@@ -150,8 +185,11 @@ export function ProviderCloudConfigSection({
                 onUpstreamConfigChange({
                   ...upstreamConfig,
                   gcp_auth_mode: next,
-                  ...(next === "api_key" && !upstreamConfig.gcp_location
-                    ? { gcp_location: "global" }
+                  ...(next === "api_key"
+                    ? {
+                        gcp_publisher: "google" as const,
+                        ...(!upstreamConfig.gcp_location ? { gcp_location: "global" } : {}),
+                      }
                     : {}),
                 });
                 syncVertex(upstreamConfig.gcp_location || "global", next, true);
@@ -169,7 +207,7 @@ export function ProviderCloudConfigSection({
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="mgw-cloud-gcp-project" className="text-xs">
                 {t("modelGateway:cloudConfig.gcpProjectId")}
@@ -178,7 +216,7 @@ export function ProviderCloudConfigSection({
                 id="mgw-cloud-gcp-project"
                 className="font-mono text-xs"
                 placeholder={
-                  upstreamConfig.gcp_auth_mode === "api_key"
+                  isVertexExpress
                     ? t("modelGateway:cloudConfig.gcpProjectIdOptionalPlaceholder")
                     : t("modelGateway:cloudConfig.gcpProjectIdPlaceholder")
                 }
@@ -197,6 +235,7 @@ export function ProviderCloudConfigSection({
               </Label>
               <Input
                 id="mgw-cloud-gcp-location"
+                list="mgw-gcp-locations"
                 className="font-mono text-xs"
                 placeholder={t("modelGateway:cloudConfig.gcpLocationPlaceholder")}
                 value={upstreamConfig.gcp_location ?? ""}
@@ -206,9 +245,20 @@ export function ProviderCloudConfigSection({
                   syncVertex(loc, upstreamConfig.gcp_auth_mode || "service_account", false);
                 }}
               />
+              <datalist id="mgw-gcp-locations">
+                {GCP_LOCATION_PRESETS.map((loc) => (
+                  <option key={loc} value={loc} />
+                ))}
+              </datalist>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label className="text-xs">{t("modelGateway:cloudConfig.gcpPublisher")}</Label>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label className="text-xs">{t("modelGateway:cloudConfig.gcpPublisher")}</Label>
+            {isVertexExpress ? (
+              <p className="text-xs text-muted-foreground" data-testid="vertex-express-google-only">
+                {t("modelGateway:cloudConfig.gcpExpressGoogleOnly")}
+              </p>
+            ) : (
               <ToggleGroup
                 value={[upstreamConfig.gcp_publisher || "google"]}
                 onValueChange={(vals) => {
@@ -230,7 +280,7 @@ export function ProviderCloudConfigSection({
                   {t("modelGateway:cloudConfig.gcpPublisherOpenai")}
                 </ToggleGroupItem>
               </ToggleGroup>
-            </div>
+            )}
           </div>
         </div>
       ) : null}
@@ -242,6 +292,7 @@ export function ProviderCloudConfigSection({
             </Label>
             <Input
               id="mgw-cloud-azure-ver"
+              list="mgw-azure-versions"
               className="font-mono text-xs"
               placeholder={t("modelGateway:cloudConfig.azureApiVersionPlaceholder")}
               value={upstreamConfig.azure_api_version ?? ""}
@@ -252,6 +303,11 @@ export function ProviderCloudConfigSection({
                 })
               }
             />
+            <datalist id="mgw-azure-versions">
+              {AZURE_API_VERSION_PRESETS.map((ver) => (
+                <option key={ver} value={ver} />
+              ))}
+            </datalist>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="mgw-cloud-azure-deploy" className="text-xs">

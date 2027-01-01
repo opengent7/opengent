@@ -869,6 +869,12 @@ func verifySecrets(c *client, member, tenant, instanceID string) error {
 	if err := expect("restart", c.call(http.MethodPost, "/instances/"+instanceID+":restart", nil, as(member, tenant)), http.StatusAccepted, ""); err != nil {
 		return err
 	}
+	if err := wait("instance running after restart", 2*time.Minute, func() (bool, string) {
+		state := c.call(http.MethodGet, "/instances/"+instanceID, nil, as(member, tenant)).str("state")
+		return state == "running", state
+	}); err != nil {
+		return err
+	}
 	exec := func(user string, args ...string) (string, error) {
 		cmd := osexec.Command("docker", append([]string{"exec", "-u", user, "og-" + instanceID}, args...)...) //nolint:gosec // 测试工具，固定命令与实例 ID
 		out, err := cmd.CombinedOutput()

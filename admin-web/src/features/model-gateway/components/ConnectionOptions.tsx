@@ -20,7 +20,6 @@ type ConnectionOptionsProps = { tenant: string; provider: GatewayProvider };
 type OptionsBody = {
   reconcile_quota_per_unit?: boolean;
   reconcile_scope?: ReconcileScope;
-  rotation_delete_original_key?: boolean;
 };
 
 function useConnectionOptions(tenant: string, provider: GatewayProvider) {
@@ -83,31 +82,5 @@ export function ReconcileOptions({ tenant, provider }: ConnectionOptionsProps) {
         />
       </Field>
     </div>
-  );
-}
-
-export function RotationOriginalKeyOption({ tenant, provider }: ConnectionOptionsProps) {
-  const { t } = useTranslation("modelGateway");
-  const save = useConnectionOptions(tenant, provider);
-  const on = provider.rotation_delete_original_key ?? true;
-  return (
-    <Field orientation="horizontal" data-testid="rotation-original-key">
-      <Switch
-        id="rotation-delete-original-key"
-        checked={on}
-        disabled={save.isPending}
-        onCheckedChange={(next) => save.mutate({ rotation_delete_original_key: next })}
-      />
-      <div className="flex items-center gap-1.5">
-        <FieldLabel htmlFor="rotation-delete-original-key">
-          {t("connectionOptions.deleteOriginalKey")}
-        </FieldLabel>
-        <HelpTip
-          content={t(
-            on ? "connectionOptions.deleteOriginalKeyOn" : "connectionOptions.deleteOriginalKeyOff",
-          )}
-        />
-      </div>
-    </Field>
   );
 }

@@ -61,6 +61,7 @@ type PlatformService interface {
 	Overview(ctx context.Context, days int, tz string, now time.Time) (*service.PlatformOverviewView, error)
 	Settings(ctx context.Context) (*service.SystemSettings, error)
 	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
+	UpdateRuntimeVerificationSettings(ctx context.Context, v *service.VerificationSettings) (*service.SystemSettings, error)
 	GetImageBuildSettings(ctx context.Context) (domain.ImageBuildSettings, error)
 	UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error)
 	GetRelaySettings(ctx context.Context) (service.RelaySettingsView, error)

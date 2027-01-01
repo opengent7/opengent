@@ -241,7 +241,7 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const error = targets.error ?? nodes.error ?? instances.error ?? quota.error ?? null;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.dashboard")} />
       {error ? <ErrorAlert error={error} /> : null}
       <TenantSetupChecklist
@@ -360,7 +360,7 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
         ) : null}
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3">
         <RunningHoursTrendCard
           title={t("dashboard:trend.title", { days })}
           rangeLabel={t("dashboard:trend.rangeLabel")}
@@ -384,13 +384,13 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
           error={usage.error}
           onRetry={() => void usage.refetch()}
         />
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-6">
           {hasPendingScope ? (
             <Card>
               <CardHeader className="border-b">
-                <CardTitle className="flex items-center justify-between gap-2">
-                  <span>{t("dashboard:pendingActions.title")}</span>
-                  {totalPending > 0 ? (
+                <CardTitle>{t("dashboard:pendingActions.title")}</CardTitle>
+                {totalPending > 0 ? (
+                  <CardAction>
                     <Badge
                       variant="secondary"
                       className="bg-warning/15 text-warning-foreground tabular-nums"
@@ -399,8 +399,8 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
                         count: formatNumber(totalPending),
                       })}
                     </Badge>
-                  ) : null}
-                </CardTitle>
+                  </CardAction>
+                ) : null}
               </CardHeader>
               <CardContent className="min-h-16">
                 {pendingLoading && totalPending === 0 ? (
@@ -633,7 +633,7 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
         </Card>
       ) : null}
 
-      <div className="grid gap-5 @3xl:grid-cols-2">
+      <div className="grid gap-6 @3xl:grid-cols-2">
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:capacity.title")}</CardTitle>

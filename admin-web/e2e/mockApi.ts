@@ -2556,12 +2556,16 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "POST /projects/{id}:(archive|unarchive)": onProj((p, c) =>
       c.ok(Object.assign(p, { status: c.params[1] === "archive" ? "archived" : "active" })),
     ),
-    "GET /projects/{id}/members": (c) =>
-      c.list(
-        (state.projectMembers[c.params[0]!] ?? []).filter((m) =>
-          matchesQuery(c.q("q"), m.email, m.name),
+    "GET /projects/{id}/members": (c) => {
+      const ids = c.qAll("user_id");
+      return c.list(
+        (state.projectMembers[c.params[0]!] ?? []).filter(
+          (m) =>
+            (ids.length === 0 || ids.includes(m.user_id)) &&
+            matchesQuery(c.q("q"), m.email, m.name),
         ),
-      ),
+      );
+    },
     "POST /projects/{id}/members": (c) => {
       const b = c.rawBody<{ user_id: string; role: ProjectMemberRow["role"] }>();
       const m = state.members.find((x) => x.user_id === b.user_id)!;
@@ -2991,6 +2995,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       if (b.verification)
         state.verificationSettings = b.verification as S["RuntimeVerificationSettings"];
       return c.ok(settingsView(b));
+    },
+    "PUT /platform/runtime-verification-settings": (c) => {
+      const b = c.body<{ verification?: S["RuntimeVerificationSettings"] | null }>();
+      state.verificationSettings = b.verification ?? undefined;
+      return c.ok(
+        settingsView({
+          branding: { display_name: "OpenGent" },
+          default_locale: "zh-CN",
+          default_timezone: "Asia/Shanghai",
+        }),
+      );
     },
   };
 
