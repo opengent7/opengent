@@ -167,6 +167,25 @@ describe("Sidebar layout stability and interactions", () => {
       await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
     ).toBeVisible();
 
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.close") }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
+    ).toBeVisible();
+
+    const backdrop = container.querySelector<HTMLElement>('[data-slot="sidebar-mobile-backdrop"]')!;
+    await user.click(backdrop);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
+    ).toBeVisible();
+
     shouldFail = false;
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.retry") }));
     expect(await screen.findByText("Recovered Mobile Nav")).toBeVisible();

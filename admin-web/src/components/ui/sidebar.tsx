@@ -60,6 +60,14 @@ type MobileSidebarErrorFallbackProps = {
   onClose: () => void;
 };
 
+function restoreMobileSidebarFocus(previous: HTMLElement | null) {
+  const target =
+    previous && previous.isConnected && previous !== document.body
+      ? previous
+      : document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]');
+  target?.focus();
+}
+
 function MobileSidebarErrorFallback({
   error,
   side,
@@ -68,15 +76,22 @@ function MobileSidebarErrorFallback({
 }: MobileSidebarErrorFallbackProps) {
   const { t } = useTranslation(["shell", "common"]);
   const closeRef = React.useRef<HTMLButtonElement>(null);
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
+
+  const handleClose = () => {
+    onClose();
+    restoreMobileSidebarFocus(returnFocusRef.current);
+  };
 
   React.useEffect(() => {
+    const active = document.activeElement;
+    returnFocusRef.current = active instanceof HTMLElement ? active : null;
     closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
-        const trigger = document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]');
-        trigger?.focus();
+        restoreMobileSidebarFocus(returnFocusRef.current);
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -85,7 +100,12 @@ function MobileSidebarErrorFallback({
 
   return (
     <div className="fixed inset-0 z-50 flex" data-slot="sidebar-mobile-error">
-      <div aria-hidden="true" className="fixed inset-0 bg-foreground/20" onClick={onClose} />
+      <div
+        aria-hidden="true"
+        data-slot="sidebar-mobile-backdrop"
+        className="fixed inset-0 bg-foreground/20"
+        onClick={handleClose}
+      />
       <div
         role="dialog"
         aria-modal="true"
@@ -103,7 +123,7 @@ function MobileSidebarErrorFallback({
       >
         <ErrorAlert error={error} onRetry={onRetry} />
         <div className="flex justify-end">
-          <Button ref={closeRef} type="button" variant="outline" size="sm" onClick={onClose}>
+          <Button ref={closeRef} type="button" variant="outline" size="sm" onClick={handleClose}>
             {t("common:actions.close")}
           </Button>
         </div>
