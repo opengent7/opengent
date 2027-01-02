@@ -8,11 +8,8 @@ import type {
   RouteGroup,
   UpstreamCloudConfig,
 } from "~/features/model-gateway/api";
-import {
-  autoPublishRouteGroupsForProvider,
-  type AutoPublishModelTarget,
-  isExplicitModelAlias,
-} from "~/features/model-gateway/autoPublishRoutes";
+import { isExplicitModelAlias } from "~/features/model-gateway/autoPublishAlias";
+import type { AutoPublishModelTarget } from "~/features/model-gateway/autoPublishRoutes";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import type { DraftUrls } from "~/features/model-gateway/providerDraft";
 import type { ProviderDraftModel } from "~/features/model-gateway/useProviderModels";
@@ -260,6 +257,8 @@ export async function runAutoPublishRoutes(opts: {
   t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
 }) {
   try {
+    const { autoPublishRouteGroupsForProvider } =
+      await import("~/features/model-gateway/autoPublishRoutes");
     const summary = await autoPublishRouteGroupsForProvider(
       opts.tenant,
       opts.created,

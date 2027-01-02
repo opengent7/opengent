@@ -11,7 +11,7 @@ import {
   TriangleAlertIcon,
   WifiOffIcon,
 } from "~/components/icons";
-import { useId, useState } from "react";
+import { memo, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -55,6 +55,7 @@ import {
   isVersionConflict,
 } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
 import { useRowWindow } from "~/hooks/useRowWindow";
 import { useCountdownTick } from "~/hooks/useSecondTick";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -62,8 +63,28 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 const AUTO_REFRESH_MS = 10_000;
 const HEALTH_ACCOUNTS_VIRTUAL_THRESHOLD = 40;
 const HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD = 100;
+const HEALTH_MEMBERS_COLLAPSE_THRESHOLD = 20;
+const HEALTH_MEMBERS_VIRTUAL_THRESHOLD = 25;
+const HEALTH_MEMBER_ESTIMATED_HEIGHT = 120;
+const HEALTH_MEMBERS_VIEWPORT_HEIGHT = 640;
+const HEALTH_MEMBERS_OVERSCAN = 4;
+const MAX_AUTO_EXPANDED_ATTENTION_MEMBERS = 5;
 const HEALTH_ACCOUNT_ROW_HEIGHT = 64;
 const HEALTH_TABLE_MAX_HEIGHT = 384;
+
+type ManualExpandOverride = {
+  expanded: boolean;
+  wasAttention: boolean;
+};
+
+type MemberCardActions = {
+  onToggleExpanded: (memberKey: string, currentExpanded: boolean, needsAttention: boolean) => void;
+  onTriggerReset: (body: ResetRouteCooldownRequest) => void;
+};
+
+function buildMemberKey(groupId: string, member: RouteMemberHealth): string {
+  return `${groupId}-${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`;
+}
 
 type RouteMemberHealth = RouteGroupHealth["members"][number];
 
@@ -133,8 +154,8 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const queryClient = useQueryClient();
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [resetError, setResetError] = useState<unknown>(null);
-  const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
-  const [prevMemberAttention, setPrevMemberAttention] = useState<Record<string, boolean>>({});
+  const [expandedMembers, setExpandedMembers] = useState<Record<string, ManualExpandOverride>>({});
+  const [degradedOnly, setDegradedOnly] = useState(false);
 
   const query = useQuery({
     ...routeGroupHealthQuery(tenant, group.id),
@@ -175,6 +196,92 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       });
     },
     toastError: false,
+  });
+
+  const liveData = query.data?.published ? query.data : null;
+
+  const members = liveData?.members ?? [];
+  let totalAccounts = 0;
+  let attentionCount = 0;
+  let anyResettable = false;
+  const annotatedMembers = members.map((member, memberListIdx) => {
+    totalAccounts += member.accounts.length;
+    const needsAttention = memberHasAttentionState(member);
+    const attentionRank = needsAttention ? attentionCount : -1;
+    if (needsAttention) attentionCount += 1;
+    if (!anyResettable && member.accounts.some(accountHasResettableState)) {
+      anyResettable = true;
+    }
+    return {
+      member,
+      memberKey: buildMemberKey(group.id, member),
+      memberListIdx,
+      needsAttention,
+      attentionRank,
+    };
+  });
+
+  const showDegradedFilter = attentionCount > 0 && members.length > 5;
+  const effectiveDegradedOnly = showDegradedFilter && degradedOnly;
+  const filteredMembers = effectiveDegradedOnly
+    ? annotatedMembers.filter((entry) => entry.needsAttention)
+    : annotatedMembers;
+
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: filteredMembers.length,
+      estimatedRowHeight: HEALTH_MEMBER_ESTIMATED_HEIGHT,
+      defaultViewportHeight: HEALTH_MEMBERS_VIEWPORT_HEIGHT,
+      threshold: HEALTH_MEMBERS_VIRTUAL_THRESHOLD,
+      overscan: HEALTH_MEMBERS_OVERSCAN,
+      resetKey: `${group.id}\u0000${effectiveDegradedOnly ? "1" : "0"}`,
+      hasHeader: false,
+    });
+
+  const hasReplicaId = Boolean(liveData?.gateway_instance_id);
+  const canReset = Boolean(liveData?.gateway_reachable && hasReplicaId && !query.isError);
+
+  const triggerReset = (body: ResetRouteCooldownRequest) => {
+    if (!canReset || !liveData) return;
+    setResetError(null);
+    const payload: ResetRouteCooldownRequest = {
+      ...(liveData.revision_id ? { expected_revision_id: liveData.revision_id } : {}),
+      expected_gateway_instance_id: liveData.gateway_instance_id,
+      ...body,
+    };
+    resetMutation.mutate(payload, {
+      onError: (err) => {
+        setResetError(err);
+        if (isVersionConflict(err) || isResetOutcomeUnknown(err)) {
+          void queryClient.invalidateQueries({
+            queryKey: modelGatewayKeys.routeGroupHealth(tenant, group.id),
+          });
+        }
+      },
+    });
+  };
+
+  const handleToggleExpanded = (
+    memberKey: string,
+    currentExpanded: boolean,
+    needsAttention: boolean,
+  ) => {
+    setExpandedMembers((prev) => ({
+      ...prev,
+      [memberKey]: { expanded: !currentExpanded, wasAttention: needsAttention },
+    }));
+  };
+
+  const cardActionsRef = useRef<MemberCardActions>({
+    onToggleExpanded: handleToggleExpanded,
+    onTriggerReset: triggerReset,
+  });
+
+  useLayoutEffect(() => {
+    cardActionsRef.current = {
+      onToggleExpanded: handleToggleExpanded,
+      onTriggerReset: triggerReset,
+    };
   });
 
   if (query.isPending) {
@@ -238,67 +345,44 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     );
   }
 
-  const totalAccounts = data.members.reduce((sum, m) => sum + m.accounts.length, 0);
-  const collapseEnabled = totalAccounts > HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD;
+  const collapseEnabled =
+    totalAccounts > HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD ||
+    members.length > HEALTH_MEMBERS_COLLAPSE_THRESHOLD;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+  const visibleMembers = virtualWindow
+    ? filteredMembers.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : filteredMembers;
 
-  const currentMemberAttention: Record<string, boolean> = {};
-  const newlyAttentionKeys: string[] = [];
-  let attentionChanged = false;
-  for (const member of data.members) {
-    const memberKey = `${group.id}-${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`;
-    const needsAttention = memberHasAttentionState(member);
-    currentMemberAttention[memberKey] = needsAttention;
-    const prevAttention = prevMemberAttention[memberKey];
-    if (prevAttention !== needsAttention) {
-      attentionChanged = true;
-      if (prevAttention === false && needsAttention) {
-        newlyAttentionKeys.push(memberKey);
-      }
-    }
-  }
-  if (!attentionChanged) {
-    const prevKeys = Object.keys(prevMemberAttention);
-    if (prevKeys.length !== Object.keys(currentMemberAttention).length) {
-      attentionChanged = true;
-    }
-  }
-  if (attentionChanged) {
-    setPrevMemberAttention(currentMemberAttention);
-    if (newlyAttentionKeys.length > 0) {
-      setExpandedMembers((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const key of newlyAttentionKeys) {
-          if (key in next) {
-            delete next[key];
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }
-  }
-  const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
-  const hasReplicaId = Boolean(data.gateway_instance_id);
-  const canReset = data.gateway_reachable && hasReplicaId && !query.isError;
-  const triggerReset = (body: ResetRouteCooldownRequest) => {
-    if (!canReset) return;
-    setResetError(null);
-    const payload: ResetRouteCooldownRequest = {
-      ...(data.revision_id ? { expected_revision_id: data.revision_id } : {}),
-      expected_gateway_instance_id: data.gateway_instance_id,
-      ...body,
-    };
-    resetMutation.mutate(payload, {
-      onError: (err) => {
-        setResetError(err);
-        if (isVersionConflict(err) || isResetOutcomeUnknown(err)) {
-          void queryClient.invalidateQueries({
-            queryKey: modelGatewayKeys.routeGroupHealth(tenant, group.id),
-          });
-        }
-      },
-    });
+  const renderMemberCard = (entry: (typeof annotatedMembers)[number]) => {
+    const { member, memberKey, memberListIdx, needsAttention, attentionRank } = entry;
+    const collapsible = collapseEnabled && member.accounts.length > 0;
+    const defaultExpanded =
+      memberListIdx === 0 ||
+      (needsAttention && attentionRank < MAX_AUTO_EXPANDED_ATTENTION_MEMBERS);
+    const override = expandedMembers[memberKey];
+    const autoExpandOnTransition =
+      override !== undefined && !override.expanded && !override.wasAttention && needsAttention;
+    const expanded = collapsible
+      ? autoExpandOnTransition
+        ? true
+        : (override?.expanded ?? defaultExpanded)
+      : true;
+    return (
+      <RouteMemberHealthCard
+        key={memberKey}
+        memberKey={memberKey}
+        member={member}
+        needsAttention={needsAttention}
+        strategy={data.strategy}
+        dataUpdatedAt={query.dataUpdatedAt}
+        gatewayReachable={data.gateway_reachable}
+        canReset={canReset}
+        resetPending={resetMutation.isPending}
+        collapsible={collapsible}
+        expanded={expanded}
+        actionsRef={cardActionsRef}
+      />
+    );
   };
 
   return (
@@ -332,6 +416,19 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {showDegradedFilter ? (
+            <Button
+              type="button"
+              variant={effectiveDegradedOnly ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={effectiveDegradedOnly}
+              data-testid="route-health-degraded-filter"
+              onClick={() => setDegradedOnly((v) => !v)}
+            >
+              {t("modelGateway:healthOverview.cards.attention")} ({attentionCount})
+            </Button>
+          ) : null}
+
           <div className="flex items-center gap-2">
             <Switch
               id="route-health-auto-refresh"
@@ -418,31 +515,42 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         <ErrorAlert error={resetError} message={gatewayErrorMessage(resetError, "routeHealth")} />
       ) : null}
 
-      <div className="flex flex-col gap-3">
-        {data.members.map((member, memberListIdx) => {
-          const memberKey = `${group.id}-${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`;
-          const collapsible = collapseEnabled && member.accounts.length > 0;
-          const defaultExpanded = memberListIdx === 0 || memberHasAttentionState(member);
-          const expanded = collapsible ? (expandedMembers[memberKey] ?? defaultExpanded) : true;
-          return (
-            <RouteMemberHealthCard
-              key={memberKey}
-              member={member}
-              strategy={data.strategy}
-              dataUpdatedAt={query.dataUpdatedAt}
-              gatewayReachable={data.gateway_reachable}
-              canReset={canReset}
-              resetPending={resetMutation.isPending}
-              collapsible={collapsible}
-              expanded={expanded}
-              onToggleExpanded={() =>
-                setExpandedMembers((prev) => ({ ...prev, [memberKey]: !expanded }))
-              }
-              onTriggerReset={triggerReset}
+      {isVirtualized ? (
+        <div
+          ref={scrollerRef}
+          data-testid="route-health-members-list"
+          className="flex max-h-[70vh] flex-col overflow-y-auto"
+        >
+          {virtualWindow && virtualWindow.topSpacer > 0 ? (
+            <div
+              aria-hidden="true"
+              data-slot="list-spacer"
+              className="shrink-0"
+              style={{ height: virtualWindow.topSpacer }}
             />
-          );
-        })}
-      </div>
+          ) : null}
+          {visibleMembers.map((entry, i) => (
+            <div
+              key={entry.memberKey}
+              ref={measureRow}
+              data-virtual-index={startOffset + i}
+              className="pb-3"
+            >
+              {renderMemberCard(entry)}
+            </div>
+          ))}
+          {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+            <div
+              aria-hidden="true"
+              data-slot="list-spacer"
+              className="shrink-0"
+              style={{ height: virtualWindow.bottomSpacer }}
+            />
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">{visibleMembers.map(renderMemberCard)}</div>
+      )}
 
       <p className="text-xs text-muted-foreground">
         {t("modelGateway:routeHealth.inMemoryNotice")}
@@ -452,7 +560,9 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 }
 
 type RouteMemberHealthCardProps = {
+  memberKey: string;
   member: RouteMemberHealth;
+  needsAttention: boolean;
   strategy: RouteGroupHealth["strategy"];
   dataUpdatedAt: number;
   gatewayReachable: boolean;
@@ -460,12 +570,13 @@ type RouteMemberHealthCardProps = {
   resetPending: boolean;
   collapsible: boolean;
   expanded: boolean;
-  onToggleExpanded: () => void;
-  onTriggerReset: (body: ResetRouteCooldownRequest) => void;
+  actionsRef: RefObject<MemberCardActions>;
 };
 
-function RouteMemberHealthCard({
+const RouteMemberHealthCard = memo(function RouteMemberHealthCard({
+  memberKey,
   member,
+  needsAttention,
   strategy,
   dataUpdatedAt,
   gatewayReachable,
@@ -473,12 +584,12 @@ function RouteMemberHealthCard({
   resetPending,
   collapsible,
   expanded,
-  onToggleExpanded,
-  onTriggerReset,
+  actionsRef,
 }: RouteMemberHealthCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const bodyId = useId();
   const memberResettable = member.accounts.some(accountHasResettableState);
+  const triggerReset = (body: ResetRouteCooldownRequest) => actionsRef.current.onTriggerReset(body);
 
   return (
     <div
@@ -495,7 +606,9 @@ function RouteMemberHealthCard({
               aria-expanded={expanded}
               aria-controls={bodyId}
               aria-label={`${member.provider_name} ${member.backend_model}`}
-              onClick={onToggleExpanded}
+              onClick={() =>
+                actionsRef.current.onToggleExpanded(memberKey, expanded, needsAttention)
+              }
             >
               {expanded ? (
                 <ChevronDownIcon className="size-3.5" />
@@ -543,7 +656,7 @@ function RouteMemberHealthCard({
               className="h-7 px-2 text-xs"
               disabled={resetPending}
               onClick={() =>
-                onTriggerReset({
+                triggerReset({
                   ...(member.member_id
                     ? { member_id: member.member_id }
                     : { member_index: member.member_index }),
@@ -580,13 +693,13 @@ function RouteMemberHealthCard({
             gatewayReachable={gatewayReachable}
             canReset={canReset}
             resetPending={resetPending}
-            onTriggerReset={onTriggerReset}
+            onTriggerReset={triggerReset}
           />
         </div>
       ) : null}
     </div>
   );
-}
+});
 
 type MemberAccountsTableProps = {
   member: RouteMemberHealth;

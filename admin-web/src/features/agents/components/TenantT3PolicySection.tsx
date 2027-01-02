@@ -86,6 +86,7 @@ const RUNTIME_MODE_RANK: Record<T3RuntimeMode, number> = {
 
 const POLICY_CLIENTS: readonly T3PolicyClient[] = ["desktop", "local-browser", "remote"];
 const TOGGLE_STATES: readonly T3PolicyToggle[] = ["inherit", "enabled", "disabled"];
+const MANAGED_SETTINGS_PAGE_SIZE = 20;
 
 type ParsedSetting = ReturnType<typeof parseT3ManagedSettingDraft>;
 
@@ -195,21 +196,82 @@ function clientsEqual(a: readonly T3PolicyClient[], b: readonly T3PolicyClient[]
   return true;
 }
 
-function managedRowsDirty(
+type ManagedRowsAnalysis = {
+  rowByKey: Map<string, ManagedSettingRow>;
+  invalidCount: number;
+  dirty: boolean;
+  lockedKeys: Set<string>;
+  conflicts: T3PolicyConflict[];
+};
+
+const managedRowsAnalysisCache = new WeakMap<
+  readonly ManagedSettingRow[],
+  WeakMap<PolicyBaseline, ManagedRowsAnalysis>
+>();
+
+function analyzeManagedRows(
   rows: readonly ManagedSettingRow[],
-  baselineByKey: ReadonlyMap<string, ManagedSettingRow>,
-): boolean {
-  if (rows.length !== baselineByKey.size) return true;
+  baseline: PolicyBaseline,
+): ManagedRowsAnalysis {
+  let byBaseline = managedRowsAnalysisCache.get(rows);
+  if (byBaseline) {
+    const cached = byBaseline.get(baseline);
+    if (cached) return cached;
+  } else {
+    byBaseline = new WeakMap();
+    managedRowsAnalysisCache.set(rows, byBaseline);
+  }
+
+  const rowByKey = new Map<string, ManagedSettingRow>();
+  const lockedKeys = new Set<string>();
+  const conflicts: T3PolicyConflict[] = [];
+  const seenKeys = new Set<string>();
+  let invalidCount = 0;
+  let dirty = rows.length !== baseline.rowByKey.size;
+
   for (const row of rows) {
-    const base = baselineByKey.get(row.key);
-    if (!base || base.locked !== row.locked) return true;
-    if (row.parsed.ok && base.parsed.ok) {
-      if (base.valueJson !== row.valueJson) return true;
-    } else if (base.valueText !== row.valueText) {
-      return true;
+    rowByKey.set(row.key, row);
+    if (!row.parsed.ok) invalidCount += 1;
+    if (!dirty) {
+      const base = baseline.rowByKey.get(row.key);
+      if (!base || base.locked !== row.locked) {
+        dirty = true;
+      } else if (row.parsed.ok && base.parsed.ok) {
+        if (base.valueJson !== row.valueJson) dirty = true;
+      } else if (base.valueText !== row.valueText) {
+        dirty = true;
+      }
+    }
+    if (!baseline.allowedKeySet.has(row.key)) {
+      const dedupKey = `managed_settings\0${row.key}`;
+      if (!seenKeys.has(dedupKey)) {
+        seenKeys.add(dedupKey);
+        conflicts.push({ field: "managed_settings", reason: "invalid_key", key: row.key });
+      }
+    }
+    const lockedValueJson = baseline.platformLockedValueJson.get(row.key);
+    if (
+      lockedValueJson !== undefined &&
+      (!row.locked || !row.parsed.ok || lockedValueJson !== row.valueJson)
+    ) {
+      lockedKeys.add(row.key);
+      const dedupKey = `managed_settings\0${row.key}`;
+      if (!seenKeys.has(dedupKey)) {
+        seenKeys.add(dedupKey);
+        conflicts.push({ field: "managed_settings", reason: "platform_locked", key: row.key });
+      }
     }
   }
-  return false;
+
+  const result: ManagedRowsAnalysis = {
+    rowByKey,
+    invalidCount,
+    dirty,
+    lockedKeys,
+    conflicts,
+  };
+  byBaseline.set(baseline, result);
+  return result;
 }
 
 function effectiveToggleFor(
@@ -365,8 +427,9 @@ const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection(
   onUpdateLocked,
   onRemove,
 }: TenantManagedSettingsSectionProps) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const [selectedNewKey, setSelectedNewKey] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(MANAGED_SETTINGS_PAGE_SIZE);
   const usedKeys = new Set(managedRows.map((row) => row.key));
   const availableSettingKeys = allowedSettingKeys.filter(
     (key) => !usedKeys.has(key) && !platformLockedValueJson.has(key),
@@ -375,14 +438,16 @@ const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection(
     selectedNewKey && availableSettingKeys.includes(selectedNewKey)
       ? selectedNewKey
       : (availableSettingKeys[0] ?? "");
+  const visibleRows =
+    managedRows.length > visibleLimit ? managedRows.slice(0, visibleLimit) : managedRows;
 
   const settingLabel = (key: string) =>
-    t(`t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
+    t(`agents:t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
 
   return (
     <AdvancedSection
-      title={t("t3Policy.managedSettings.title")}
-      description={t("t3Policy.managedSettings.description")}
+      title={t("agents:t3Policy.managedSettings.title")}
+      description={t("agents:t3Policy.managedSettings.description")}
       badge={managedRows.length > 0 ? String(managedRows.length) : undefined}
       defaultOpen={managedRows.length > 0 || hasManagedConflicts}
       forceOpen={hasManagedConflicts || hasInvalidSettings}
@@ -391,7 +456,7 @@ const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection(
       {availableSettingKeys.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <OptionSelect
-            label={t("t3Policy.managedSettings.selectKey")}
+            label={t("agents:t3Policy.managedSettings.selectKey")}
             className="w-full sm:w-72"
             value={addKeyCandidate}
             options={availableSettingKeys.map((key) => ({
@@ -407,32 +472,37 @@ const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection(
             disabled={!addKeyCandidate}
             onClick={() => {
               if (!addKeyCandidate) return;
+              if (managedRows.length + 1 > visibleLimit) {
+                setVisibleLimit(managedRows.length + 1);
+              }
               onAddRow(addKeyCandidate, effectiveMode);
               setSelectedNewKey("");
             }}
           >
             <PlusIcon data-icon="inline-start" />
-            {t("t3Policy.managedSettings.add")}
+            {t("agents:t3Policy.managedSettings.add")}
           </Button>
         </div>
       ) : null}
 
       {platformEntries.map((entry) => (
         <p key={entry.key} className="text-xs break-all text-muted-foreground">
-          {t("t3Policy.conflicts.platformSetting", {
+          {t("agents:t3Policy.conflicts.platformSetting", {
             key: settingLabel(entry.key),
             value: entry.valueJson,
             state: entry.locked
-              ? t("t3Policy.managedSettings.locked")
-              : t("t3Policy.managedSettings.defaultOnly"),
+              ? t("agents:t3Policy.managedSettings.locked")
+              : t("agents:t3Policy.managedSettings.defaultOnly"),
           })}
         </p>
       ))}
       {managedRows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{t("t3Policy.managedSettings.empty")}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("agents:t3Policy.managedSettings.empty")}
+        </p>
       ) : (
         <div className="flex flex-col gap-2" data-testid="t3-policy-managed-settings">
-          {managedRows.map((row) => (
+          {visibleRows.map((row) => (
             <TenantManagedSettingRow
               key={row.key}
               row={row}
@@ -443,6 +513,27 @@ const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection(
               onRemove={onRemove}
             />
           ))}
+          {managedRows.length > visibleRows.length ? (
+            <div
+              data-testid="t3-policy-managed-settings-more"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+            >
+              <span className="tabular-nums">
+                {t("common:table.showingOf", {
+                  shown: visibleRows.length,
+                  total: managedRows.length,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setVisibleLimit((prev) => prev + MANAGED_SETTINGS_PAGE_SIZE)}
+              >
+                {t("common:actions.showMore")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </AdvancedSection>
@@ -502,13 +593,10 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   }
 
   const modeOutcome = effectiveModeFor(maxRuntimeMode, policy.platform_max_runtime_mode_ceiling);
-
-  let invalidSettingsCount = 0;
-  const rowByKey = new Map<string, ManagedSettingRow>();
-  for (const row of managedRows) {
-    rowByKey.set(row.key, row);
-    if (!row.parsed.ok) invalidSettingsCount += 1;
-  }
+  const managedAnalysis = analyzeManagedRows(managedRows, baseline);
+  const invalidSettingsCount = managedAnalysis.invalidCount;
+  const rowByKey = managedAnalysis.rowByKey;
+  const lockedKeys = managedAnalysis.lockedKeys;
 
   const supportUrlValid = isValidSupportUrl(supportUrl);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -538,7 +626,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
     allowPreviewTunnel !== policy.allow_preview_tunnel ||
     allowWorktreeLayoutCommands !== policy.allow_worktree_layout_commands ||
     allowLinkedEnvironments !== policy.allow_linked_environments ||
-    managedRowsDirty(managedRows, baseline.rowByKey);
+    managedAnalysis.dirty;
 
   const buildPayload = (): UpdateTenantT3PolicyRequest => {
     const parsedSettings: Record<string, T3ManagedSettingRule> = {};
@@ -578,9 +666,15 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   });
 
   const conflicts: T3PolicyConflict[] = [...(policy.conflicts ?? [])];
+  const seenConflicts = new Set<string>(
+    conflicts.map((issue) => `${issue.field}\0${issue.key ?? ""}`),
+  );
   const addConflict = (field: string, reason: string, key?: string) => {
-    if (!conflicts.some((issue) => issue.field === field && issue.key === key))
+    const dedup = `${field}\0${key ?? ""}`;
+    if (!seenConflicts.has(dedup)) {
+      seenConflicts.add(dedup);
       conflicts.push({ field, reason, key });
+    }
   };
   if (platformInvalid) addConflict("platform_policy", "invalid_platform_policy");
   if (!RUNTIME_MODES.includes(maxRuntimeMode)) addConflict("max_runtime_mode", "invalid_value");
@@ -591,18 +685,8 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
       selectedClients.includes("local-browser") ? "platform_restricted" : "local_browser_required",
     );
   if (!supportUrlValid && policy.support_url) addConflict("support_url", "https_required");
-  const lockedKeys = new Set<string>();
-  for (const row of managedRows) {
-    if (!baseline.allowedKeySet.has(row.key))
-      addConflict("managed_settings", "invalid_key", row.key);
-    const lockedValueJson = baseline.platformLockedValueJson.get(row.key);
-    if (
-      lockedValueJson !== undefined &&
-      (!row.locked || !row.parsed.ok || lockedValueJson !== row.valueJson)
-    ) {
-      lockedKeys.add(row.key);
-      addConflict("managed_settings", "platform_locked", row.key);
-    }
+  for (const issue of managedAnalysis.conflicts) {
+    addConflict(issue.field, issue.reason, issue.key);
   }
 
   const repairConflict = (conflict: T3PolicyConflict) => {

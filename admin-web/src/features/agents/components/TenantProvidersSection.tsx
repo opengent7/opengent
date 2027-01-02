@@ -11,7 +11,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -50,6 +50,8 @@ type TenantProvidersSectionProps = {
 
 const AUTO_PROTOCOL = " auto";
 const MAX_MODEL_SUGGESTIONS = 60;
+const GATEWAY_PROVIDERS_PAGE_SIZE = 20;
+const NON_GATEWAY_PROVIDERS_PAGE_SIZE = 20;
 const EMPTY_SLUGS: string[] = [];
 
 function providerRowKey(item: Pick<TenantProvider, "driver" | "acp_key">): string {
@@ -114,7 +116,11 @@ function inheritedDefaultForProtocol(
 }
 
 export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) {
-  const { t } = useTranslation("agents");
+  return <TenantProvidersSectionBody key={tenant} tenant={tenant} />;
+}
+
+function TenantProvidersSectionBody({ tenant }: TenantProvidersSectionProps) {
+  const { t } = useTranslation(["agents", "common"]);
   const providers = useQuery(tenantProvidersQuery(tenant));
   const tenantRes = useQuery({
     ...tenantQuery(tenant),
@@ -122,6 +128,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
   });
   const canManageGateway = useCan("model_gateway.manage");
   const [routeGroupsOpenedFor, setRouteGroupsOpenedFor] = useState<string | null>(null);
+  const [visibleGatewayLimit, setVisibleGatewayLimit] = useState(GATEWAY_PROVIDERS_PAGE_SIZE);
   const routeGroupsOpened = routeGroupsOpenedFor === tenant;
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
@@ -139,6 +146,10 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
 
   const items = (providers.data?.items ?? []) as TenantProvider[];
   const gatewayProviders = items.filter((p) => p.category === "gateway" || p.category === "acp");
+  const visibleGatewayProviders =
+    gatewayProviders.length > visibleGatewayLimit
+      ? gatewayProviders.slice(0, visibleGatewayLimit)
+      : gatewayProviders;
   const nonGatewayProviders = items.filter(
     (p) => p.category === "hybrid" || p.category === "account_only",
   );
@@ -158,25 +169,25 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
   };
 
   return (
-    <section className="flex flex-col gap-4" aria-label={t("providers.title")}>
+    <section className="flex flex-col gap-4" aria-label={t("agents:providers.title")}>
       <Card>
         <CardHeader>
-          <CardTitle>{t("providers.title")}</CardTitle>
+          <CardTitle>{t("agents:providers.title")}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {allProvidersDisabled ? (
             <Alert data-testid="all-providers-disabled-alert">
               <TriangleAlertIcon className="text-warning-foreground" />
-              <AlertTitle>{t("providers.allDisabledTitle")}</AlertTitle>
-              <AlertDescription>{t("providers.allDisabledDescription")}</AlertDescription>
+              <AlertTitle>{t("agents:providers.allDisabledTitle")}</AlertTitle>
+              <AlertDescription>{t("agents:providers.allDisabledDescription")}</AlertDescription>
             </Alert>
           ) : null}
 
           {gatewayProviders.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("providers.empty")}</p>
+            <p className="text-xs text-muted-foreground">{t("agents:providers.empty")}</p>
           ) : (
             <div className="flex flex-col gap-3">
-              {gatewayProviders.map((item) => {
+              {visibleGatewayProviders.map((item) => {
                 const effectiveProtocol = item.effective_protocol ?? item.default_protocol;
                 const protocolSlugs = effectiveProtocol
                   ? (groupedSlugs.byProtocol.get(effectiveProtocol) ?? EMPTY_SLUGS)
@@ -200,6 +211,29 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
                   />
                 );
               })}
+              {gatewayProviders.length > visibleGatewayProviders.length ? (
+                <div
+                  data-testid="tenant-gateway-providers-more"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <span className="tabular-nums">
+                    {t("common:table.showingOf", {
+                      shown: visibleGatewayProviders.length,
+                      total: gatewayProviders.length,
+                    })}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                      setVisibleGatewayLimit((prev) => prev + GATEWAY_PROVIDERS_PAGE_SIZE)
+                    }
+                  >
+                    {t("common:actions.showMore")}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           )}
         </CardContent>
@@ -212,7 +246,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
   );
 }
 
-function GatewayProviderRow({
+const GatewayProviderRow = memo(function GatewayProviderRow({
   tenant,
   item,
   canSuggest,
@@ -424,7 +458,7 @@ function GatewayProviderRow({
       </div>
     </div>
   );
-}
+});
 
 function DefaultModelControl({
   displayName,
@@ -450,9 +484,24 @@ function DefaultModelControl({
   onSave: (value: string) => void;
 }) {
   const { t } = useTranslation(["agents", "common"]);
+  const listboxId = useId();
   const [draft, setDraft] = useState(saved);
+  const [autocompleteActive, setAutocompleteActive] = useState(false);
   const [popupOpen, setPopupOpen] = useState(false);
   const lastSubmittedRef = useRef(saved);
+  const autoInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAutoFocusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!autocompleteActive || !pendingAutoFocusRef.current) return;
+    pendingAutoFocusRef.current = false;
+    const el = autoInputRef.current;
+    if (el && document.activeElement !== el) {
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [autocompleteActive]);
 
   const commit = (raw: string) => {
     const next = raw.trim();
@@ -480,7 +529,7 @@ function DefaultModelControl({
   const exactMatches: string[] = [];
   const partialMatches: string[] = [];
   let totalMatches = 0;
-  if (popupOpen && suggestions.length > 0) {
+  if (autocompleteActive && popupOpen && suggestions.length > 0) {
     const needle = draft.trim().toLowerCase();
     for (const slug of suggestions) {
       const slugLower = needle ? slug.toLowerCase() : "";
@@ -510,70 +559,103 @@ function DefaultModelControl({
         }}
       >
         {canSuggest ? (
-          <Autocomplete.Root
-            items={visibleSuggestions}
-            filteredItems={visibleSuggestions}
-            value={draft}
-            openOnInputClick
-            onOpenChange={(open, details) => {
-              setPopupOpen(open);
-              if (open && details.reason !== "input-change") onRequestSuggestions();
-            }}
-            onValueChange={(next, details) => {
-              setDraft(next);
-              lastSubmittedRef.current = saved;
-              if (details.reason === "item-press") commit(next);
-            }}
-          >
-            <Autocomplete.Input
+          autocompleteActive ? (
+            <Autocomplete.Root
+              items={visibleSuggestions}
+              filteredItems={visibleSuggestions}
+              value={draft}
+              open={popupOpen}
+              openOnInputClick
+              onOpenChange={(open, details) => {
+                setPopupOpen(open);
+                if (open && details.reason !== "input-change") onRequestSuggestions();
+              }}
+              onValueChange={(next, details) => {
+                setDraft(next);
+                lastSubmittedRef.current = saved;
+                if (details.reason === "item-press") {
+                  setPopupOpen(false);
+                  commit(next);
+                }
+              }}
+            >
+              <Autocomplete.Input
+                ref={autoInputRef}
+                aria-label={t("agents:providers.defaultModelSelectAria", { name: displayName })}
+                placeholder={placeholder}
+                disabled={disabled}
+                onFocus={onRequestSuggestions}
+                onBlur={() => commit(draft)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.defaultPrevented) {
+                    e.preventDefault();
+                    commit(draft);
+                  }
+                }}
+                render={<Input className={inputClassName} />}
+              />
+              {showPopup ? (
+                <Autocomplete.Portal>
+                  <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                    <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                      <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                        {suggestionsLoading ? (
+                          <Spinner className="mx-auto size-3.5" />
+                        ) : (
+                          t("agents:providers.defaultModelNoMatch")
+                        )}
+                      </Autocomplete.Empty>
+                      <Autocomplete.List>
+                        {(slug: string) => (
+                          <Autocomplete.Item
+                            key={slug}
+                            value={slug}
+                            className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                          >
+                            {slug}
+                          </Autocomplete.Item>
+                        )}
+                      </Autocomplete.List>
+                      {totalMatches > MAX_MODEL_SUGGESTIONS ? (
+                        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                          {t("common:search.refineCount", {
+                            count: visibleSuggestions.length,
+                            total: totalMatches,
+                          })}
+                        </p>
+                      ) : null}
+                    </Autocomplete.Popup>
+                  </Autocomplete.Positioner>
+                </Autocomplete.Portal>
+              ) : null}
+            </Autocomplete.Root>
+          ) : (
+            <Input
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls={listboxId}
+              aria-expanded={false}
               aria-label={t("agents:providers.defaultModelSelectAria", { name: displayName })}
               placeholder={placeholder}
               disabled={disabled}
-              onFocus={onRequestSuggestions}
-              onBlur={() => commit(draft)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.defaultPrevented) {
-                  e.preventDefault();
-                  commit(draft);
-                }
+              value={draft}
+              className={inputClassName}
+              onFocus={() => {
+                pendingAutoFocusRef.current = true;
+                setAutocompleteActive(true);
+                setPopupOpen(true);
+                onRequestSuggestions();
               }}
-              render={<Input className={inputClassName} />}
+              onChange={(e) => {
+                pendingAutoFocusRef.current = true;
+                setDraft(e.target.value);
+                lastSubmittedRef.current = saved;
+                setAutocompleteActive(true);
+                setPopupOpen(true);
+                onRequestSuggestions();
+              }}
             />
-            {showPopup ? (
-              <Autocomplete.Portal>
-                <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
-                  <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
-                    <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
-                      {suggestionsLoading ? (
-                        <Spinner className="mx-auto size-3.5" />
-                      ) : (
-                        t("agents:providers.defaultModelNoMatch")
-                      )}
-                    </Autocomplete.Empty>
-                    <Autocomplete.List>
-                      {(slug: string) => (
-                        <Autocomplete.Item
-                          key={slug}
-                          value={slug}
-                          className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                        >
-                          {slug}
-                        </Autocomplete.Item>
-                      )}
-                    </Autocomplete.List>
-                    {totalMatches > MAX_MODEL_SUGGESTIONS ? (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                        {t("common:search.refineCount", {
-                          count: visibleSuggestions.length,
-                          total: totalMatches,
-                        })}
-                      </p>
-                    ) : null}
-                  </Autocomplete.Popup>
-                </Autocomplete.Positioner>
-              </Autocomplete.Portal>
-            ) : null}
-          </Autocomplete.Root>
+          )
         ) : (
           <Input
             aria-label={t("agents:providers.defaultModelAria", { name: displayName })}
@@ -617,6 +699,40 @@ function DefaultModelControl({
   );
 }
 
+function NonGatewayProvidersList({ tenant, items }: { tenant: string; items: TenantProvider[] }) {
+  const { t } = useTranslation(["common"]);
+  const [visibleLimit, setVisibleLimit] = useState(NON_GATEWAY_PROVIDERS_PAGE_SIZE);
+  const visibleItems = items.length > visibleLimit ? items.slice(0, visibleLimit) : items;
+  return (
+    <div className="flex flex-col gap-2">
+      {visibleItems.map((item) => (
+        <NonGatewayProviderRow key={providerRowKey(item)} tenant={tenant} item={item} />
+      ))}
+      {items.length > visibleItems.length ? (
+        <div
+          data-testid="tenant-non-gateway-providers-more"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <span className="tabular-nums">
+            {t("common:table.showingOf", {
+              shown: visibleItems.length,
+              total: items.length,
+            })}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => setVisibleLimit((prev) => prev + NON_GATEWAY_PROVIDERS_PAGE_SIZE)}
+          >
+            {t("common:actions.showMore")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function NonGatewayProvidersCard({ tenant, items }: { tenant: string; items: TenantProvider[] }) {
   const { t } = useTranslation("agents");
   const hasPersonalLoginAllowed = items.some((item) => item.personal_login_allowed);
@@ -632,11 +748,7 @@ function NonGatewayProvidersCard({ tenant, items }: { tenant: string; items: Ten
           title={t("providers.nonGateway.compactSummary", { count: items.length })}
         >
           <p className="text-xs text-muted-foreground">{t("providers.nonGateway.description")}</p>
-          <div className="flex flex-col gap-2">
-            {items.map((item) => (
-              <NonGatewayProviderRow key={providerRowKey(item)} tenant={tenant} item={item} />
-            ))}
-          </div>
+          <NonGatewayProvidersList tenant={tenant} items={items} />
         </AdvancedSection>
       </div>
     );
@@ -686,19 +798,19 @@ function NonGatewayProvidersCardContent({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">{t("providers.nonGateway.description")}</p>
-        {expanded ? (
-          <div className="flex flex-col gap-2">
-            {items.map((item) => (
-              <NonGatewayProviderRow key={providerRowKey(item)} tenant={tenant} item={item} />
-            ))}
-          </div>
-        ) : null}
+        {expanded ? <NonGatewayProvidersList tenant={tenant} items={items} /> : null}
       </CardContent>
     </Card>
   );
 }
 
-function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantProvider }) {
+const NonGatewayProviderRow = memo(function NonGatewayProviderRow({
+  tenant,
+  item,
+}: {
+  tenant: string;
+  item: TenantProvider;
+}) {
   const { t } = useTranslation("agents");
   const switchId = `non-gateway-provider-switch-${providerRowKey(item)}`;
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -788,4 +900,4 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
       ) : null}
     </div>
   );
-}
+});

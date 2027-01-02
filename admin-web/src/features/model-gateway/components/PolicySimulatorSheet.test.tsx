@@ -1,8 +1,9 @@
 import type { components } from "@opengent/sdk";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { api } from "~/api/client";
 import type { RouteGroup } from "~/features/model-gateway/api";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
 import { i18n } from "~/i18n";
@@ -185,6 +186,79 @@ describe("PolicySimulatorSheet capped quick-picks and render isolation", () => {
 
     expect(screen.getByLabelText(i18n.t("modelGateway:policies.simulator.modelSlug"))).toHaveValue(
       "model-slug-079",
+    );
+  });
+
+  it("virtualizes 1,500 simulation candidates and matched policies with shrink-0 spacers and defers picker fetches", async () => {
+    const user = userEvent.setup();
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: makeProjects(3),
+    } as never);
+    const listRouteGroups = vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: makeRouteGroups(3),
+    } as never);
+    vi.spyOn(api.modelGatewayPolicies, "simulateModelGatewayRouting").mockResolvedValue({
+      content_routing_enabled: false,
+      policy_stage: {
+        content_inspection_enabled: false,
+        skipped_content_policies: 0,
+        denied: false,
+        require_pii_redaction: false,
+        matched: Array.from({ length: 1500 }, (_, i) => ({
+          policy_id: `pol_${i}`,
+          name: `Matched Policy ${String(i).padStart(4, "0")}`,
+          priority: i + 1,
+          mode: "enforce" as const,
+          actions: {},
+        })),
+      },
+      content_route_stage: {
+        evaluated: false,
+        matched: false,
+        decision_model_configured: false,
+      },
+      candidate_order: Array.from({ length: 1500 }, (_, i) => ({
+        member_index: i,
+        provider_id: `mgw_${i}`,
+        provider_name: `Provider ${String(i).padStart(4, "0")}`,
+        backend_model: `model-${String(i).padStart(4, "0")}`,
+        protocol: "anthropic" as const,
+        priority: i,
+        weight: 1,
+      })),
+      effective_outcome: { allowed: true, pii_masking_effective: false },
+      overrides: [],
+    } as never);
+
+    renderWithQueryClient(<PolicySimulatorSheet tenant="acme" canManage onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: "运行模拟" })).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "运行模拟" }));
+    const candidatesList = await screen.findByTestId("simulator-candidates-list");
+    const matchedList = screen.getByTestId("simulator-matched-list");
+
+    expect(candidatesList.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+    expect(matchedList.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+    expect(
+      candidatesList.querySelector('div[data-slot="list-spacer"]:last-child')?.className,
+    ).toContain("shrink-0");
+    expect(
+      matchedList.querySelector('div[data-slot="list-spacer"]:last-child')?.className,
+    ).toContain("shrink-0");
+
+    candidatesList.scrollTop = 1500 * 40;
+    fireEvent.scroll(candidatesList);
+    await waitFor(() =>
+      expect(within(candidatesList).getByText("Provider 1499")).toBeInTheDocument(),
+    );
+
+    matchedList.scrollTop = 1500 * 46;
+    fireEvent.scroll(matchedList);
+    await waitFor(() =>
+      expect(within(matchedList).getByText("Matched Policy 1499")).toBeInTheDocument(),
     );
   });
 });

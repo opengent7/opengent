@@ -5,7 +5,13 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { BoxIcon, CopyIcon, ExternalLinkIcon } from "~/components/icons";
+import {
+  BoxIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+} from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,11 +20,13 @@ import { errorRequestId, isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "~/components/ui/sheet";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
@@ -39,15 +47,11 @@ import {
   type UpstreamCloudConfig,
   validGatewayURL,
 } from "~/features/model-gateway/api";
-import {
-  type AutoPublishModelTarget,
-  isExplicitModelAlias,
-} from "~/features/model-gateway/autoPublishRoutes";
+import { isExplicitModelAlias } from "~/features/model-gateway/autoPublishAlias";
+import type { AutoPublishModelTarget } from "~/features/model-gateway/autoPublishRoutes";
 import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
 import { ProviderAccountsSection } from "~/features/model-gateway/components/ProviderAccountsSection";
-import { ProviderAdvancedSection } from "~/features/model-gateway/components/ProviderAdvancedSection";
 import { ProviderBaseUrlSection } from "~/features/model-gateway/components/ProviderBaseUrlSection";
-import { ProviderCloudConfigSection } from "~/features/model-gateway/components/ProviderCloudConfigSection";
 import {
   defaultCloudConfigForUpstream,
   defaultPlaceholderForProtocol,
@@ -59,7 +63,6 @@ import {
   syncProviderCatalogModels,
 } from "~/features/model-gateway/components/providerEditorHelpers";
 import { ProviderModelsSection } from "~/features/model-gateway/components/ProviderModelsSection";
-import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
 import type { ExternalPluginKey } from "~/features/model-gateway/constants";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { displayHost, legacyBaseToVersionedUrl } from "~/features/model-gateway/modelFamilies";
@@ -99,6 +102,21 @@ const loadCatalogDialog = () =>
 const loadSubscriptionSignInDialog = () =>
   import("~/features/model-gateway/components/SubscriptionSignInDialog").then((m) => ({
     default: m.SubscriptionSignInDialog,
+  }));
+
+const loadProviderPresetPicker = () =>
+  import("~/features/model-gateway/components/ProviderPresetPicker").then((m) => ({
+    default: m.ProviderPresetPicker,
+  }));
+
+const loadProviderCloudConfigSection = () =>
+  import("~/features/model-gateway/components/ProviderCloudConfigSection").then((m) => ({
+    default: m.ProviderCloudConfigSection,
+  }));
+
+const loadProviderAdvancedSection = () =>
+  import("~/features/model-gateway/components/ProviderAdvancedSection").then((m) => ({
+    default: m.ProviderAdvancedSection,
   }));
 
 function isAbortError(err: unknown): boolean {
@@ -1466,14 +1484,18 @@ function NativeProviderEditor({
             ) : null}
 
             {!editing && !duplicateFrom ? (
-              <ProviderPresetPicker
-                tenant={tenant}
-                selectedPresetId={selectedPresetId}
-                selectedRegionId={selectedRegionId}
-                onSelectPreset={handleSelectPreset}
-                onClearPreset={handleClearPreset}
-                disabled={saveMutation.isPending}
-                subscriptionAllowed={subscriptionAllowed}
+              <LazyPanelBoundary
+                load={loadProviderPresetPicker}
+                fallback={<Skeleton className="h-24 w-full" />}
+                componentProps={{
+                  tenant,
+                  selectedPresetId,
+                  selectedRegionId,
+                  onSelectPreset: handleSelectPreset,
+                  onClearPreset: handleClearPreset,
+                  disabled: saveMutation.isPending,
+                  subscriptionAllowed,
+                }}
               />
             ) : null}
 
@@ -1554,25 +1576,29 @@ function NativeProviderEditor({
             ) : null}
 
             {isCloudProvider ? (
-              <ProviderCloudConfigSection
-                effectiveCloudProvider={effectiveCloudProvider}
-                editing={editing}
-                upstreamConfig={upstreamConfig}
-                onUpstreamConfigChange={setUpstreamConfig}
-                currentDraftUrls={currentDraftUrls}
-                onApplySyncedUrls={(urls) => {
-                  setUrlsTouched(true);
-                  invalidateAsyncProbes();
-                  guard.reconcileKeysForUrls(
-                    editing,
-                    accounts.hasDraftKey,
-                    urls,
-                    accounts.clearDraftKeysUi,
-                    { upstreamProvider: effectiveCloudProvider },
-                  );
-                  applyDraftUrls(urls, true);
+              <LazyPanelBoundary
+                load={loadProviderCloudConfigSection}
+                fallback={<Skeleton className="h-28 w-full" />}
+                componentProps={{
+                  effectiveCloudProvider,
+                  editing,
+                  upstreamConfig,
+                  onUpstreamConfigChange: setUpstreamConfig,
+                  currentDraftUrls,
+                  onApplySyncedUrls: (urls) => {
+                    setUrlsTouched(true);
+                    invalidateAsyncProbes();
+                    guard.reconcileKeysForUrls(
+                      editing,
+                      accounts.hasDraftKey,
+                      urls,
+                      accounts.clearDraftKeysUi,
+                      { upstreamProvider: effectiveCloudProvider },
+                    );
+                    applyDraftUrls(urls, true);
+                  },
+                  onBaseApiChange: setBaseApi,
                 }}
-                onBaseApiChange={setBaseApi}
               />
             ) : null}
 
@@ -1727,35 +1753,122 @@ function NativeProviderEditor({
               }}
             />
 
-            <ProviderAdvancedSection
-              tenant={tenant}
-              isSubscriptionProvider={isSubscriptionProvider}
-              advanced={{
-                ...advanced,
-                onAuthHeaderChange: (next) => {
-                  invalidateAsyncProbes();
-                  advanced.onAuthHeaderChange(next);
-                },
-              }}
-              endpoints={{
-                showMoreEndpoints,
-                onToggleMoreEndpoints: () => setShowMoreEndpoints((v) => !v),
-                otherProtocols,
-                chatBaseUrl,
-                responsesBaseUrl,
-                anthropicBaseUrl,
-                geminiBaseUrl,
-                onProtocolUrlChange: (proto, val) => setProtocolUrl(proto, val, false),
-                modelsUrl,
-                onModelsUrlChange: (nextVal) => {
-                  guard.resetBlurKeyGuard();
-                  const res = transitionModelsUrl(currentDraftState(), nextVal);
-                  applyUrlTransition(res, { urlsTouched: false, resetSyncBaseline: true });
-                },
-                onUrlBlur: handleUrlInputBlur,
-                defaultPlaceholderForProtocol,
-              }}
-            />
+            <div className="flex flex-col gap-3">
+              <div className="border-t pt-3">
+                <button
+                  type="button"
+                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  aria-expanded={advanced.showAdvanced}
+                  onClick={advanced.onToggleAdvanced}
+                >
+                  {advanced.showAdvanced ? (
+                    <ChevronDownIcon className="size-3.5" />
+                  ) : (
+                    <ChevronRightIcon className="size-3.5" />
+                  )}
+                  <span>{t("modelGateway:providerEditor.advanced")}</span>
+                </button>
+                {advanced.showAdvanced ? (
+                  <LazyPanelBoundary
+                    load={loadProviderAdvancedSection}
+                    fallback={<Skeleton className="mt-3 h-40 w-full" />}
+                    componentProps={{
+                      tenant,
+                      isSubscriptionProvider,
+                      advanced: {
+                        ...advanced,
+                        onAuthHeaderChange: (next) => {
+                          invalidateAsyncProbes();
+                          advanced.onAuthHeaderChange(next);
+                        },
+                      },
+                    }}
+                  />
+                ) : null}
+              </div>
+
+              {!isSubscriptionProvider ? (
+                <div className="border-t pt-3">
+                  <button
+                    type="button"
+                    className="flex items-center gap-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    aria-expanded={showMoreEndpoints}
+                    onClick={() => setShowMoreEndpoints((v) => !v)}
+                  >
+                    {showMoreEndpoints ? (
+                      <ChevronDownIcon className="size-3.5" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" />
+                    )}
+                    <span>{t("modelGateway:providerEditor.moreEndpoints")}</span>
+                  </button>
+                  {showMoreEndpoints ? (
+                    <div className="mt-2.5 flex flex-col gap-2.5">
+                      {otherProtocols.map((proto) => {
+                        const labelKey =
+                          proto === "chat"
+                            ? "chatUrlLabel"
+                            : proto === "responses"
+                              ? "responsesUrlLabel"
+                              : proto === "gemini"
+                                ? "geminiUrlLabel"
+                                : "anthropicUrlLabel";
+                        const val =
+                          proto === "chat"
+                            ? chatBaseUrl
+                            : proto === "responses"
+                              ? responsesBaseUrl
+                              : proto === "gemini"
+                                ? geminiBaseUrl
+                                : anthropicBaseUrl;
+                        const inputId = `mgw-ed-url-${proto}`;
+                        return (
+                          <div
+                            key={proto}
+                            className="grid grid-cols-1 gap-1.5 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3"
+                          >
+                            <Label htmlFor={inputId} className="text-xs text-muted-foreground">
+                              {t(`modelGateway:providerEditor.${labelKey}`)}
+                            </Label>
+                            <Input
+                              id={inputId}
+                              className="h-8 font-mono text-xs"
+                              placeholder={defaultPlaceholderForProtocol(proto)}
+                              value={val}
+                              onChange={(e) => setProtocolUrl(proto, e.target.value, false)}
+                              onBlur={handleUrlInputBlur}
+                            />
+                          </div>
+                        );
+                      })}
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[120px_1fr] sm:items-center sm:gap-3">
+                        <Label
+                          htmlFor="mgw-ed-url-models"
+                          className="text-xs text-muted-foreground"
+                        >
+                          {t("modelGateway:providerEditor.modelsUrlLabel")}
+                        </Label>
+                        <Input
+                          id="mgw-ed-url-models"
+                          className="h-8 font-mono text-xs"
+                          placeholder="https://.../v1/models"
+                          value={modelsUrl}
+                          onChange={(e) => {
+                            guard.resetBlurKeyGuard();
+                            const res = transitionModelsUrl(currentDraftState(), e.target.value);
+                            applyUrlTransition(res, {
+                              urlsTouched: false,
+                              resetSyncBaseline: true,
+                            });
+                          }}
+                          onBlur={handleUrlInputBlur}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
 

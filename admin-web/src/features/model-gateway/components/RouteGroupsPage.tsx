@@ -10,7 +10,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
 } from "~/components/icons";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -54,7 +54,6 @@ import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatew
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ROUTE_GROUPS_VIEWS, type RouteGroupsView } from "~/features/model-gateway/search";
-import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -177,6 +176,8 @@ export function RouteGroupsPage({
 }
 
 const ROUTE_GROUP_CARD_PAGE_SIZE = 40;
+const MAX_VISIBLE_MEMBER_CHIPS = 8;
+const MEMBER_CHIPS_BATCH_SIZE = 40;
 
 function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
@@ -187,18 +188,17 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   const [simOpen, setSimOpen] = useState(false);
 
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
-  const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
-  const projectsQuery = useQuery({
-    ...tenantProjectsQuery(tenant),
-    enabled: simOpen,
-  });
   const globalHealthQuery = useQuery(globalRouteHealthQuery(tenant));
-  const healthStatusByGroup = new Map<string, SummaryStatus>(
-    (globalHealthQuery.data?.items ?? []).map((it) => [
-      it.route_group_id,
-      summarizeRouteGroupHealthStatus(it.health),
-    ]),
-  );
+  const healthStatusByGroup = new Map<string, SummaryStatus>();
+  const healthProviderNames = new Map<string, string>();
+  for (const it of globalHealthQuery.data?.items ?? []) {
+    healthStatusByGroup.set(it.route_group_id, summarizeRouteGroupHealthStatus(it.health));
+    for (const m of it.health?.members ?? []) {
+      if (m.provider_id && m.provider_name && !healthProviderNames.has(m.provider_id)) {
+        healthProviderNames.set(m.provider_id, m.provider_name);
+      }
+    }
+  }
   const pagination = useCursorPage(
     cursor,
     setCursor,
@@ -222,10 +222,8 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   }
   const allGroupsQuery = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: Boolean(filterQuery) || simOpen,
+    enabled: Boolean(filterQuery),
   });
-
-  const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
 
   const items = query.data?.items ?? [];
   const searchSource = filterQuery ? (allGroupsQuery.data ?? items) : items;
@@ -239,6 +237,19 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
       );
   const visibleItems =
     filteredItems.length > visibleLimit ? filteredItems.slice(0, visibleLimit) : filteredItems;
+
+  const hasUnresolvedProviderName = visibleItems.some((g) =>
+    g.members.some((m) => Boolean(m.provider_id) && !healthProviderNames.has(m.provider_id)),
+  );
+  const providersQuery = useQuery({
+    ...allGatewayProvidersQuery(tenant),
+    enabled: !globalHealthQuery.isPending && hasUnresolvedProviderName,
+  });
+
+  const providerNames = new Map(healthProviderNames);
+  for (const p of providersQuery.data ?? []) {
+    providerNames.set(p.id, p.name);
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -314,7 +325,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
               group={group}
               providerNames={providerNames}
               healthStatus={healthStatusByGroup.get(group.id)}
-              onEdit={() => setEditorTarget(group)}
+              onEdit={setEditorTarget}
             />
           ))}
           {filteredItems.length > visibleItems.length ? (
@@ -376,8 +387,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
           componentProps={{
             tenant,
             canManage: true,
-            projects: projectsQuery.data ?? [],
-            routeGroups: allGroupsQuery.data ?? items,
+            quickPickRouteGroups: allGroupsQuery.data ?? items,
             onClose: () => setSimOpen(false),
           }}
           onClose={() => setSimOpen(false)}
@@ -392,10 +402,10 @@ type RouteGroupCardProps = {
   group: RouteGroup;
   providerNames: Map<string, string>;
   healthStatus?: SummaryStatus;
-  onEdit: () => void;
+  onEdit: (group: RouteGroup) => void;
 };
 
-function RouteGroupCard({
+const RouteGroupCard = memo(function RouteGroupCard({
   tenant,
   group: g,
   providerNames,
@@ -406,6 +416,7 @@ function RouteGroupCard({
   const { formatDateTime } = useTimeZoneFormats();
   const [strategyOpen, setStrategyOpen] = useState(false);
   const [showMoreStrategies, setShowMoreStrategies] = useState(false);
+  const [visibleMembersLimit, setVisibleMembersLimit] = useState(MAX_VISIBLE_MEMBER_CHIPS);
   const isAdvancedStrategy = ADVANCED_ROUTE_STRATEGIES.includes(g.strategy);
   const visibleStrategies =
     showMoreStrategies || isAdvancedStrategy
@@ -418,6 +429,24 @@ function RouteGroupCard({
   const firstEnabledId = enabledMembers[0]?.id ?? "";
   const activeManualId = g.manual_member_ref || firstEnabledId;
   const rulesCount = g.content_routing?.rules?.length ?? 0;
+
+  const cappedMembers = (() => {
+    if (g.members.length <= visibleMembersLimit) {
+      return g.members.map((member, idx) => ({ member, idx }));
+    }
+    const activeManualIdx =
+      g.strategy === "manual" && activeManualId
+        ? g.members.findIndex((m) => m.enabled !== false && m.id === activeManualId)
+        : -1;
+    if (activeManualIdx >= visibleMembersLimit) {
+      const head = g.members
+        .slice(0, Math.max(0, visibleMembersLimit - 1))
+        .map((member, idx) => ({ member, idx }));
+      return [...head, { member: g.members[activeManualIdx]!, idx: activeManualIdx }];
+    }
+    return g.members.slice(0, visibleMembersLimit).map((member, idx) => ({ member, idx }));
+  })();
+  const hiddenMembersCount = Math.max(0, g.members.length - cappedMembers.length);
 
   const invalidateKeys = [
     modelGatewayKeys.routeGroups(tenant),
@@ -466,7 +495,7 @@ function RouteGroupCard({
     if (next === g.strategy) return;
     if (hasDirtyDraft) {
       toast.add({ type: "info", title: t("modelGateway:routeEditor.dirtyQuickSwitchWarn") });
-      onEdit();
+      onEdit(g);
       return;
     }
     quickUpdate.mutate({
@@ -479,7 +508,7 @@ function RouteGroupCard({
     if (!memberId || memberId === activeManualId) return;
     if (hasDirtyDraft) {
       toast.add({ type: "info", title: t("modelGateway:routeEditor.dirtyQuickSwitchWarn") });
-      onEdit();
+      onEdit(g);
       return;
     }
     quickUpdate.mutate({ manual_member_ref: memberId });
@@ -548,7 +577,7 @@ function RouteGroupCard({
           ) : null}
         </div>
         <div className="flex items-center gap-2.5">
-          <Button variant="outline" size="sm" onClick={onEdit}>
+          <Button variant="outline" size="sm" onClick={() => onEdit(g)}>
             <PencilIcon data-icon="inline-start" />
             {t("common:actions.edit")}
           </Button>
@@ -569,73 +598,100 @@ function RouteGroupCard({
         {g.members.length === 0 ? (
           <span className="text-xs text-muted-foreground">{t("modelGateway:members.empty")}</span>
         ) : (
-          g.members.map((m, idx) => {
-            const mEnabled = m.enabled !== false;
-            const provName = providerNames.get(m.provider_id) ?? m.provider_id;
-            const isManualActive =
-              g.strategy === "manual" && mEnabled && Boolean(m.id) && m.id === activeManualId;
-            const clickableManual = g.strategy === "manual" && mEnabled && Boolean(m.id);
+          <>
+            {cappedMembers.map(({ member: m, idx }) => {
+              const mEnabled = m.enabled !== false;
+              const provName = providerNames.get(m.provider_id) ?? m.provider_id;
+              const isManualActive =
+                g.strategy === "manual" && mEnabled && Boolean(m.id) && m.id === activeManualId;
+              const clickableManual = g.strategy === "manual" && mEnabled && Boolean(m.id);
 
-            const content = (
-              <>
-                {isManualActive ? <CheckIcon className="size-3 text-primary" /> : null}
-                <span className="font-medium">{provName}</span>
-                <span className="text-muted-foreground">/</span>
-                <span className="font-mono">{m.backend_model}</span>
-                <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
-                  {protoTag(m.protocol)}
-                </span>
-                {g.strategy === "weighted" && mEnabled ? (
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    ×{m.weight ?? 1}
-                  </span>
-                ) : null}
-                {m.reasoning_effort ? (
+              const content = (
+                <>
+                  {isManualActive ? <CheckIcon className="size-3 text-primary" /> : null}
+                  <span className="font-medium">{provName}</span>
+                  <span className="text-muted-foreground">/</span>
+                  <span className="font-mono">{m.backend_model}</span>
                   <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
-                    {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
+                    {protoTag(m.protocol)}
                   </span>
-                ) : null}
-                {!mEnabled ? (
-                  <span className="text-xs text-muted-foreground">
-                    ({t("modelGateway:routeEditor.memberDisabledTag")})
-                  </span>
-                ) : null}
-              </>
-            );
+                  {g.strategy === "weighted" && mEnabled ? (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      ×{m.weight ?? 1}
+                    </span>
+                  ) : null}
+                  {m.reasoning_effort ? (
+                    <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
+                      {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
+                    </span>
+                  ) : null}
+                  {!mEnabled ? (
+                    <span className="text-xs text-muted-foreground">
+                      ({t("modelGateway:routeEditor.memberDisabledTag")})
+                    </span>
+                  ) : null}
+                </>
+              );
 
-            if (clickableManual) {
+              if (clickableManual) {
+                return (
+                  <button
+                    key={m.id || `${idx}-${m.provider_id}-${m.backend_model}`}
+                    type="button"
+                    disabled={quickUpdate.isPending}
+                    onClick={() => handleManualPick(m.id!)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
+                      isManualActive
+                        ? "border-primary/60 bg-primary/10 text-foreground"
+                        : "border-border bg-background hover:border-foreground/30",
+                    )}
+                  >
+                    {content}
+                  </button>
+                );
+              }
+
               return (
-                <button
+                <span
                   key={m.id || `${idx}-${m.provider_id}-${m.backend_model}`}
-                  type="button"
-                  disabled={quickUpdate.isPending}
-                  onClick={() => handleManualPick(m.id!)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
-                    isManualActive
-                      ? "border-primary/60 bg-primary/10 text-foreground"
-                      : "border-border bg-background hover:border-foreground/30",
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs",
+                    mEnabled
+                      ? "border-border bg-muted/25 text-foreground"
+                      : "border-dashed bg-muted/10 text-muted-foreground line-through opacity-60",
                   )}
                 >
                   {content}
-                </button>
+                </span>
               );
-            }
-
-            return (
-              <span
-                key={m.id || `${idx}-${m.provider_id}-${m.backend_model}`}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs",
-                  mEnabled
-                    ? "border-border bg-muted/25 text-foreground"
-                    : "border-dashed bg-muted/10 text-muted-foreground line-through opacity-60",
-                )}
+            })}
+            {hiddenMembersCount > 0 ? (
+              <button
+                type="button"
+                data-testid={`route-group-members-more-${g.id}`}
+                onClick={() => setVisibleMembersLimit((n) => n + MEMBER_CHIPS_BATCH_SIZE)}
+                className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
               >
-                {content}
-              </span>
-            );
-          })
+                {hiddenMembersCount > MEMBER_CHIPS_BATCH_SIZE
+                  ? t("modelGateway:providerEditor.showMoreBatch", {
+                      next: MEMBER_CHIPS_BATCH_SIZE,
+                      remaining: hiddenMembersCount,
+                    })
+                  : t("modelGateway:providerEditor.showMore", { count: hiddenMembersCount })}
+              </button>
+            ) : null}
+            {visibleMembersLimit > MAX_VISIBLE_MEMBER_CHIPS &&
+            g.members.length > MAX_VISIBLE_MEMBER_CHIPS ? (
+              <button
+                type="button"
+                onClick={() => setVisibleMembersLimit(MAX_VISIBLE_MEMBER_CHIPS)}
+                className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+              >
+                {t("modelGateway:providerEditor.showLess")}
+              </button>
+            ) : null}
+          </>
         )}
       </div>
 
@@ -744,4 +800,4 @@ function RouteGroupCard({
       </div>
     </div>
   );
-}
+});

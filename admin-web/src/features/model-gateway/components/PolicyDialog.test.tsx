@@ -6,6 +6,7 @@ import { api } from "~/api/client";
 import type { GatewayPolicy } from "~/features/model-gateway/api";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import {
+  formatUtcHourInTimeZone,
   isPolicyDraftDirty,
   type PolicyDraftSnapshot,
 } from "~/features/model-gateway/components/PolicyDialogBody";
@@ -413,5 +414,18 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateSpy.mock.calls[0]?.[0].body.conditions?.request_bytes_gt).toBe(1024);
+  });
+
+  it("caches Intl.DateTimeFormat instances in formatUtcHourInTimeZone and falls back on invalid time zones", () => {
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    const first = formatUtcHourInTimeZone(0, "en-US", "Pacific/Auckland");
+    const second = formatUtcHourInTimeZone(12, "en-US", "Pacific/Auckland");
+    const third = formatUtcHourInTimeZone(23, "en-US", "Pacific/Auckland");
+    expect(first).toMatch(/^\d{2}:\d{2}$/);
+    expect(second).toMatch(/^\d{2}:\d{2}$/);
+    expect(third).toMatch(/^\d{2}:\d{2}$/);
+    expect(dtfSpy).toHaveBeenCalledTimes(1);
+
+    expect(formatUtcHourInTimeZone(7, "en-US", "Invalid/TimeZone_Test")).toBe("07:00");
   });
 });

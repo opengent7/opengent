@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -43,6 +42,7 @@ import {
   tenantProvidersQuery,
 } from "~/features/agents/api";
 import { configKeys } from "~/features/config/api";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useMemberNames } from "~/features/projects/api";
 import { tenantKeys, tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -56,6 +56,8 @@ type TenantSecurityPolicy = components["schemas"]["TenantSecurityPolicy"];
 type ProviderRequestsSectionProps = {
   tenant: string;
 };
+
+const ALL_PROJECTS = "__all__";
 
 const STATUS_FILTERS: readonly ProviderRequestStatusFilter[] = [
   "pending",
@@ -76,6 +78,7 @@ function ProviderRequestsScope({ tenant }: ProviderRequestsSectionProps) {
   const { t } = useTranslation("agents");
   const [status, setStatus] = useState<ProviderRequestStatusFilter>("pending");
   const [projectId, setProjectId] = useState<string | undefined>(undefined);
+  const [projectFilterOpened, setProjectFilterOpened] = useState(false);
   const tenantRes = useQuery({
     ...tenantQuery(tenant),
     retry: false,
@@ -136,6 +139,8 @@ function ProviderRequestsScope({ tenant }: ProviderRequestsSectionProps) {
           tenant={tenant}
           status={status}
           projectId={projectId}
+          projectFilterOpened={projectFilterOpened}
+          onProjectFilterOpen={() => setProjectFilterOpened(true)}
           onStatusChange={setStatus}
           onProjectIdChange={setProjectId}
         />
@@ -148,6 +153,8 @@ type ProviderRequestsTableContentProps = {
   tenant: string;
   status: ProviderRequestStatusFilter;
   projectId?: string;
+  projectFilterOpened: boolean;
+  onProjectFilterOpen: () => void;
   onStatusChange: (status: ProviderRequestStatusFilter) => void;
   onProjectIdChange: (projectId?: string) => void;
 };
@@ -156,6 +163,8 @@ function ProviderRequestsTableContent({
   tenant,
   status,
   projectId,
+  projectFilterOpened,
+  onProjectFilterOpen,
   onStatusChange,
   onProjectIdChange,
 }: ProviderRequestsTableContentProps) {
@@ -173,8 +182,14 @@ function ProviderRequestsTableContent({
     query.isPlaceholderData,
     { list: "provider_requests", tenant, status, projectId },
   );
-  const providers = useQuery(tenantProvidersQuery(tenant));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const providers = useQuery({
+    ...tenantProvidersQuery(tenant),
+    enabled: items.length > 0,
+  });
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: items.length > 0 || Boolean(projectId) || projectFilterOpened,
+  });
   const members = useMemberNames(
     tenant,
     items.map((r) => r.requested_by),
@@ -182,13 +197,22 @@ function ProviderRequestsTableContent({
   const [approving, setApproving] = useState<ProviderEnableRequest | null>(null);
   const [rejecting, setRejecting] = useState<ProviderEnableRequest | null>(null);
 
+  const projectItems = projects.data ?? [];
   const providerNameByKey = new Map(
     (providers.data?.items ?? []).map((p) => [
       `${p.driver}\u0000${p.acp_key ?? ""}`,
       p.display_name,
     ]),
   );
-  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectNameById = new Map(projectItems.map((p) => [p.id, p.name]));
+  const showProjectFilter = Boolean(projectId) || !projects.isSuccess || projectItems.length > 0;
+  const projectOptions = [
+    { value: ALL_PROJECTS, label: t("agents:providerRequests.fields.allProjects") },
+    ...(projectId && !projectNameById.has(projectId)
+      ? [{ value: projectId, label: projectId }]
+      : []),
+    ...projectItems.map((p) => ({ value: p.id, label: p.name })),
+  ];
   const providerLabel = (req: Pick<ProviderEnableRequest, "driver" | "acp_key">) =>
     providerNameByKey.get(`${req.driver}\u0000${req.acp_key ?? ""}`) ?? providerCode(req);
   const projectName = (id: string) => projectNameById.get(id) ?? id;
@@ -311,13 +335,22 @@ function ProviderRequestsTableContent({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            {(projects.data?.length ?? 0) > 0 ? (
-              <FilterSelect
+            {showProjectFilter ? (
+              <OptionSelect
+                className="w-44"
                 label={t("agents:providerRequests.fields.projectFilter")}
-                allLabel={t("agents:providerRequests.fields.allProjects")}
-                value={projectId}
-                options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-                onChange={(v) => onProjectIdChange(v)}
+                value={projectId ?? ALL_PROJECTS}
+                options={projectOptions}
+                searchable
+                loading={projects.isFetching}
+                onOpenChange={(open) => {
+                  if (!open) return;
+                  onProjectFilterOpen();
+                  if (projects.isError && !projects.isFetching) {
+                    void projects.refetch({ cancelRefetch: false });
+                  }
+                }}
+                onChange={(v) => onProjectIdChange(v === ALL_PROJECTS ? undefined : v)}
               />
             ) : null}
             {projectId ? (

@@ -1,5 +1,5 @@
 import { type components, OpenGentApiError } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -234,6 +234,69 @@ describe("GatewaySettingsDrawer and GatewaySettingsForm", () => {
     expect(screen.getByRole("switch", { name: "采集请求与回复内容" })).toHaveAttribute(
       "aria-disabled",
       "true",
+    );
+  });
+
+  it("virtualizes 1,500 subscription approvals with shrink-0 spacers and avoids JSON.stringify on unrelated TTL keystrokes", async () => {
+    vi.spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPlugins").mockResolvedValue({
+      items: [],
+    } as never);
+    const approvals = Array.from({ length: 1500 }, (_, i) => ({
+      spec: `@community/sub-${String(i).padStart(4, "0")}@1.0.0`,
+      integrity: `sha512-${String(i).padStart(86, "A")}==`,
+      tos_ack: true,
+    }));
+
+    renderWithQueryClient(
+      <Sheet open>
+        <SheetContent>
+          <GatewaySettingsForm
+            tenant="acme"
+            policy={{
+              ...BASE_POLICY,
+              allow_model_virtual_keys: true,
+              model_virtual_key_max_ttl_days: 90,
+              model_gateway_provider_plugins: true,
+              platform_model_gateway_d129: {
+                allow_body_capture: false,
+                allow_otlp_body_export: false,
+                allow_pii_audit_records: false,
+                allow_upstream_error_echo: false,
+                allow_policy_system_prompt: false,
+                allow_policy_regex: false,
+                allow_provider_plugins: true,
+                allow_tenant_subscription_plugin_approval: true,
+                body_capture_max_bytes: 16384,
+                body_capture_retention_days: 7,
+              },
+              subscription_plugin_approvals: approvals,
+            }}
+            onClose={vi.fn()}
+          />
+        </SheetContent>
+      </Sheet>,
+    );
+
+    const list = await screen.findByTestId("subscription-approvals-list");
+    expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+    expect(within(list).getByText("@community/sub-0000@1.0.0")).toBeInTheDocument();
+    expect(within(list).queryByText("@community/sub-1499@1.0.0")).toBeNull();
+    expect(list.querySelector('li[data-slot="list-spacer"]:last-child')?.className).toContain(
+      "shrink-0",
+    );
+
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const ttlInput = screen.getByLabelText("模型 API Key 最长有效期（天）");
+    fireEvent.change(ttlInput, { target: { value: "60" } });
+    fireEvent.change(ttlInput, { target: { value: "45" } });
+    expect(
+      stringifySpy.mock.calls.filter(([arg]) => Array.isArray(arg) && arg.length > 100),
+    ).toEqual([]);
+
+    list.scrollTop = 1500 * 54;
+    fireEvent.scroll(list);
+    await waitFor(() =>
+      expect(within(list).getByText("@community/sub-1499@1.0.0")).toBeInTheDocument(),
     );
   });
 });

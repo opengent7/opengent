@@ -20,16 +20,17 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { CatalogEntry, DetectProtocolsResponse, Protocol } from "~/features/model-gateway/api";
-import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { type FamilyGroup, formatContextTokens } from "~/features/model-gateway/modelFamilies";
 import type {
@@ -38,6 +39,11 @@ import type {
 } from "~/features/model-gateway/useProviderModels";
 import { useRowWindow } from "~/hooks/useRowWindow";
 import { cn } from "~/lib/utils";
+
+const loadProviderProbeResultsPanel = () =>
+  import("~/features/model-gateway/components/ProviderProbeResultsPanel").then((m) => ({
+    default: m.ProviderProbeResultsPanel,
+  }));
 
 const FAMILY_PREVIEW_LIMIT = 12;
 const FAMILY_BATCH_SIZE = 48;
@@ -830,10 +836,14 @@ export function ProviderModelsSection({
         {probeMatrixResult?.model_matrix &&
         probeMatrixResult.model_matrix.length > 0 &&
         onUseDetected ? (
-          <ProviderProbeResultsPanel
-            probeResult={probeMatrixResult}
-            probeStale={probeStale}
-            onUseDetected={onUseDetected}
+          <LazyPanelBoundary
+            load={loadProviderProbeResultsPanel}
+            fallback={<Skeleton className="h-24 w-full" />}
+            componentProps={{
+              probeResult: probeMatrixResult,
+              probeStale,
+              onUseDetected,
+            }}
           />
         ) : null}
 

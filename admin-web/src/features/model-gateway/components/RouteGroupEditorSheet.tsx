@@ -4,6 +4,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  PlusIcon,
   RouteIcon,
   TriangleAlertIcon,
   XIcon,
@@ -15,6 +16,7 @@ import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -50,12 +52,8 @@ import {
   toMemberInput,
   validWeight,
 } from "~/features/model-gateway/api";
-import {
-  ContentRoutingEditor,
-  validateContentRouting,
-} from "~/features/model-gateway/components/ContentRoutingEditor";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
-import { MemberModelPicker } from "~/features/model-gateway/components/MemberModelPicker";
+import { validateContentRouting } from "~/features/model-gateway/contentRoutingValidation";
 import { modelKeyKeys } from "~/features/model-keys/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
@@ -67,6 +65,16 @@ import { cn } from "~/lib/utils";
 
 const MAX_MEMBERS = 20;
 const MEMBERS_PAGE_SIZE = 30;
+
+const loadContentRoutingEditor = () =>
+  import("~/features/model-gateway/components/ContentRoutingEditor").then((m) => ({
+    default: m.ContentRoutingEditor,
+  }));
+
+const loadMemberModelPicker = () =>
+  import("~/features/model-gateway/components/MemberModelPicker").then((m) => ({
+    default: m.MemberModelPicker,
+  }));
 const EMPTY_PROVIDER_NAMES = new Map<string, string>();
 const providerNamesMapCache = new WeakMap<readonly GatewayProvider[], Map<string, string>>();
 const memberEffortOptionsCache = new Map<string, { value: string; label: string }[]>();
@@ -566,6 +574,7 @@ export function RouteGroupEditorSheet({
   );
   const [error, setError] = useState<unknown>(null);
   const [visibleMemberLimit, setVisibleMemberLimit] = useState(MEMBERS_PAGE_SIZE);
+  const [memberPickerMounted, setMemberPickerMounted] = useState(false);
 
   const draft: RouteGroupDraft = {
     name,
@@ -999,24 +1008,49 @@ export function RouteGroupEditorSheet({
                 <Label>
                   {t("modelGateway:routeEditor.membersTitle")} ({members.length}/{MAX_MEMBERS})
                 </Label>
-                <MemberModelPicker
-                  tenant={tenant}
-                  existing={members}
-                  disabled={members.length >= MAX_MEMBERS}
-                  onAdd={(m) => {
-                    const withId: RouteMemberInput = m.id ? m : { ...m, id: nextDraftMemberId() };
-                    setMembers((prev) => {
-                      const next = [...prev, withId];
-                      if (next.length > visibleMemberLimit) {
-                        setVisibleMemberLimit(next.length);
-                      }
-                      return next;
-                    });
-                    if (strategy === "manual" && !manualMemberRef && withId.id) {
-                      setManualMemberRef(withId.id);
+                {memberPickerMounted ? (
+                  <LazyPanelBoundary
+                    load={loadMemberModelPicker}
+                    fallback={
+                      <Button type="button" variant="outline" size="sm" disabled>
+                        <Spinner data-icon="inline-start" />
+                        {t("modelGateway:members.add")}
+                      </Button>
                     }
-                  }}
-                />
+                    componentProps={{
+                      tenant,
+                      existing: members,
+                      disabled: members.length >= MAX_MEMBERS,
+                      defaultOpen: true,
+                      onAdd: (m) => {
+                        const withId: RouteMemberInput = m.id
+                          ? m
+                          : { ...m, id: nextDraftMemberId() };
+                        setMembers((prev) => {
+                          const next = [...prev, withId];
+                          if (next.length > visibleMemberLimit) {
+                            setVisibleMemberLimit(next.length);
+                          }
+                          return next;
+                        });
+                        if (strategy === "manual" && !manualMemberRef && withId.id) {
+                          setManualMemberRef(withId.id);
+                        }
+                      },
+                    }}
+                  />
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={members.length >= MAX_MEMBERS}
+                    onClick={() => setMemberPickerMounted(true)}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    {t("modelGateway:members.add")}
+                  </Button>
+                )}
               </div>
 
               {members.length === 0 ? (
@@ -1134,12 +1168,15 @@ export function RouteGroupEditorSheet({
                   defaultOpen={hasContentRouting}
                   testId="route-content-routing-section"
                 >
-                  <ContentRoutingEditor
-                    tenant={tenant}
-                    members={members}
-                    providerNames={providerNames}
-                    value={contentRouting}
-                    onChange={setContentRouting}
+                  <LazyPanelBoundary
+                    load={loadContentRoutingEditor}
+                    componentProps={{
+                      tenant,
+                      members,
+                      providerNames,
+                      value: contentRouting,
+                      onChange: setContentRouting,
+                    }}
                   />
                 </AdvancedSection>
               )}

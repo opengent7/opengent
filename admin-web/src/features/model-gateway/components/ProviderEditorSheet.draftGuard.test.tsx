@@ -925,7 +925,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "高级" }));
-    const authSelect = screen.getByRole("combobox", { name: "认证头" });
+    const authSelect = await screen.findByRole("combobox", { name: "认证头" });
     await user.click(authSelect);
     await user.click(await screen.findByRole("option", { name: /x-api-key/ }));
 
@@ -978,7 +978,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       />,
     );
 
-    expect(screen.getByLabelText("GCP 区域")).toHaveAttribute("list", "mgw-gcp-locations");
+    expect(await screen.findByLabelText("GCP 区域")).toHaveAttribute("list", "mgw-gcp-locations");
     expect(screen.getByRole("button", { name: "Anthropic（Claude rawPredict）" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: /Express Mode/ }));

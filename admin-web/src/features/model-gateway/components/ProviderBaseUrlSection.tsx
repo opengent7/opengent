@@ -3,9 +3,11 @@ import type { MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
@@ -14,8 +16,12 @@ import {
   type Protocol,
 } from "~/features/model-gateway/api";
 import { defaultPlaceholderForProtocol } from "~/features/model-gateway/components/providerEditorHelpers";
-import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+
+const loadProviderProbeResultsPanel = () =>
+  import("~/features/model-gateway/components/ProviderProbeResultsPanel").then((m) => ({
+    default: m.ProviderProbeResultsPanel,
+  }));
 
 export function ProviderBaseUrlSection({
   baseApi,
@@ -116,10 +122,14 @@ export function ProviderBaseUrlSection({
         ) : null}
 
         {showProtocolProbeResult ? (
-          <ProviderProbeResultsPanel
-            probeResult={probeResult}
-            probeStale={probeStale}
-            onUseDetected={onUseDetected}
+          <LazyPanelBoundary
+            load={loadProviderProbeResultsPanel}
+            fallback={<Skeleton className="h-24 w-full" />}
+            componentProps={{
+              probeResult,
+              probeStale,
+              onUseDetected,
+            }}
           />
         ) : null}
       </div>

@@ -273,4 +273,63 @@ describe("LlmRequestsTable deferred pickers and lazy diagnostics drawer", () => 
     await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(routeGroupCombo).toHaveTextContent("Claude Sonnet"));
   });
+
+  it("keeps provider and route-group dropdowns open when async queries resolve >60 options mid-open", async () => {
+    const user = userEvent.setup();
+    let resolveProviders!: (val: unknown) => void;
+    let resolveRouteGroups!: (val: unknown) => void;
+    const listProviders = vi.spyOn(api.modelGateway, "listProviders").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveProviders = resolve;
+        }) as never,
+    );
+    const listRouteGroups = vi.spyOn(api.modelRouteGroups, "list").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRouteGroups = resolve;
+        }) as never,
+    );
+    vi.spyOn(api.llmUsage, "listRequests").mockResolvedValue({
+      from: "2026-10-22",
+      to: "2026-10-23",
+      tz: "UTC",
+      items: [REQUEST_ROW],
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <LlmRequestsTable
+          access={ADMIN_ACME}
+          filters={{ from: "2026-10-22", to: "2026-10-23", tz: "UTC" }}
+          search={BASE_SEARCH}
+          onSearch={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Alice")).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1));
+    resolveProviders({
+      items: Array.from({ length: 80 }, (_, i) => ({
+        id: `mgw_${i}`,
+        name: `Provider ${String(i).padStart(2, "0")}`,
+      })),
+    });
+    expect(await screen.findByRole("option", { name: "Provider 00" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("combobox", { name: "路由组筛选" }));
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+    resolveRouteGroups({
+      items: Array.from({ length: 80 }, (_, i) => ({
+        id: `mrg_${i}`,
+        name: `Route Group ${String(i).padStart(2, "0")}`,
+      })),
+    });
+    expect(await screen.findByRole("option", { name: "Route Group 00" })).toBeVisible();
+  });
 });
