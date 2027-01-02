@@ -712,21 +712,51 @@ type gzipBlockResult struct {
 }
 
 type parallelGzipWriter struct {
-	dst       io.Writer
-	workers   int
-	cur       []byte
-	started   bool
-	closed    bool
-	wroteAny  bool
-	aborted   atomic.Bool
-	jobs      chan gzipBlockJob
-	ordered   chan chan gzipBlockResult
-	freeRaw   chan []byte
-	freeOut   chan []byte
-	writerErr chan error
-	wg        sync.WaitGroup
-	syncGzip  *kgzip.Writer
-	syncBuf   bytes.Buffer
+	dst            io.Writer
+	workers        int
+	cur            []byte
+	started        bool
+	workersStopped bool
+	closed         bool
+	wroteAny       bool
+	aborted        atomic.Bool
+	asyncErr       atomic.Pointer[error]
+	jobs           chan gzipBlockJob
+	ordered        chan chan gzipBlockResult
+	freeRaw        chan []byte
+	freeOut        chan []byte
+	writerErr      chan error
+	wg             sync.WaitGroup
+	syncGzip       *kgzip.Writer
+	syncBuf        bytes.Buffer
+}
+
+func (w *parallelGzipWriter) setAsyncErr(err error) {
+	if err == nil {
+		return
+	}
+	cp := err
+	w.asyncErr.CompareAndSwap(nil, &cp)
+}
+
+func (w *parallelGzipWriter) getAsyncErr() error {
+	if p := w.asyncErr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (w *parallelGzipWriter) shutdownWorkers() error {
+	if !w.started || w.workersStopped {
+		return w.getAsyncErr()
+	}
+	w.workersStopped = true
+	close(w.jobs)
+	close(w.ordered)
+	w.wg.Wait()
+	writeErr := <-w.writerErr
+	w.setAsyncErr(writeErr)
+	return writeErr
 }
 
 func newParallelGzipWriter(dst io.Writer) *parallelGzipWriter {
@@ -810,7 +840,7 @@ func (w *parallelGzipWriter) startWorkers() {
 			defer w.wg.Done()
 			var zw *kgzip.Writer
 			for job := range w.jobs {
-				if w.aborted.Load() {
+				if w.aborted.Load() || w.getAsyncErr() != nil {
 					w.putRawBuf(job.data)
 					job.done <- gzipBlockResult{}
 					continue
@@ -819,6 +849,7 @@ func (w *parallelGzipWriter) startWorkers() {
 				err := compressGzipMember(&zw, buf, job.data)
 				w.putRawBuf(job.data)
 				if err != nil {
+					w.setAsyncErr(err)
 					w.putOutBuf(buf.Bytes())
 					job.done <- gzipBlockResult{err: err}
 					continue
@@ -838,12 +869,14 @@ func (w *parallelGzipWriter) startWorkers() {
 			}
 			if res.err != nil {
 				firstErr = res.err
+				w.setAsyncErr(firstErr)
 				w.putOutBuf(res.compressed)
 				continue
 			}
 			if len(res.compressed) > 0 {
 				if _, err := w.dst.Write(res.compressed); err != nil {
 					firstErr = err
+					w.setAsyncErr(firstErr)
 				}
 			}
 			w.putOutBuf(res.compressed)
@@ -853,16 +886,28 @@ func (w *parallelGzipWriter) startWorkers() {
 }
 
 func (w *parallelGzipWriter) enqueueBlock(block []byte) error {
+	if err := w.getAsyncErr(); err != nil {
+		w.putRawBuf(block)
+		return err
+	}
 	w.wroteAny = true
 	if w.workers <= 1 {
 		if err := compressGzipMember(&w.syncGzip, &w.syncBuf, block); err != nil {
+			w.setAsyncErr(err)
 			return err
 		}
-		_, err := w.dst.Write(w.syncBuf.Bytes())
-		return err
+		if _, err := w.dst.Write(w.syncBuf.Bytes()); err != nil {
+			w.setAsyncErr(err)
+			return err
+		}
+		return nil
 	}
 	if !w.started {
 		w.startWorkers()
+	}
+	if err := w.getAsyncErr(); err != nil {
+		w.putRawBuf(block)
+		return err
 	}
 	done := make(chan gzipBlockResult, 1)
 	w.ordered <- done
@@ -871,11 +916,17 @@ func (w *parallelGzipWriter) enqueueBlock(block []byte) error {
 }
 
 func (w *parallelGzipWriter) Write(p []byte) (int, error) {
+	if err := w.getAsyncErr(); err != nil {
+		return 0, err
+	}
 	if w.closed || w.aborted.Load() {
 		return 0, errors.New("gzip writer closed")
 	}
 	written := 0
 	for len(p) > 0 {
+		if err := w.getAsyncErr(); err != nil {
+			return written, err
+		}
 		if w.cur == nil {
 			if w.started {
 				w.cur = w.getRawBuf()
@@ -910,34 +961,37 @@ func (w *parallelGzipWriter) Write(p []byte) (int, error) {
 }
 
 func (w *parallelGzipWriter) Close() error {
-	if w.closed {
-		return nil
+	if w.closed || w.aborted.Load() {
+		return w.getAsyncErr()
 	}
 	w.closed = true
+	if err := w.getAsyncErr(); err != nil {
+		w.cur = nil
+		_ = w.shutdownWorkers()
+		return err
+	}
 	var flushErr error
 	if len(w.cur) > 0 || !w.wroteAny {
 		block := w.cur
 		w.cur = nil
 		if !w.started {
 			if err := compressGzipMember(&w.syncGzip, &w.syncBuf, block); err != nil {
+				w.setAsyncErr(err)
 				return err
 			}
-			_, err := w.dst.Write(w.syncBuf.Bytes())
-			return err
+			if _, err := w.dst.Write(w.syncBuf.Bytes()); err != nil {
+				w.setAsyncErr(err)
+				return err
+			}
+			return nil
 		}
 		flushErr = w.enqueueBlock(block)
 	}
-	if w.started {
-		close(w.jobs)
-		close(w.ordered)
-		w.wg.Wait()
-		writeErr := <-w.writerErr
-		if flushErr != nil {
-			return flushErr
-		}
-		return writeErr
+	writeErr := w.shutdownWorkers()
+	if flushErr != nil {
+		return flushErr
 	}
-	return flushErr
+	return writeErr
 }
 
 func (w *parallelGzipWriter) Abort() {
@@ -945,12 +999,7 @@ func (w *parallelGzipWriter) Abort() {
 		return
 	}
 	w.cur = nil
-	if w.started {
-		close(w.jobs)
-		close(w.ordered)
-		w.wg.Wait()
-		<-w.writerErr
-	}
+	_ = w.shutdownWorkers()
 }
 
 type artifactWriter struct {

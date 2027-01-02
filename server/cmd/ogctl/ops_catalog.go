@@ -1,4 +1,4 @@
-//go:generate go test -run '^TestOpsCatalogGen$' -update
+//go:generate go test -run "^TestOpsCatalogGen$" -update
 
 package main
 

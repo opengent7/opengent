@@ -118,4 +118,14 @@ func TestSearchFilterAndAddressParity(t *testing.T) {
 			}
 		}
 	}
+
+	stdioUpper := Search(ctx, KindMCP, "STDIO", "", nil)
+	stdioLower := Search(ctx, KindMCP, "stdio", "", nil)
+	if len(stdioLower.Items) == 0 || len(stdioUpper.Items) != len(stdioLower.Items) {
+		t.Fatalf("ASCII case category filter mismatch: upper=%d lower=%d", len(stdioUpper.Items), len(stdioLower.Items))
+	}
+	unicodeFold := Search(ctx, KindMCP, "\u017Ftdio", "", nil)
+	if len(unicodeFold.Items) != 0 {
+		t.Fatalf("expected Unicode long-s category filter not to match stdio, got %d items", len(unicodeFold.Items))
+	}
 }

@@ -85,6 +85,7 @@ type Item struct {
 	Origin        string         `json:"origin,omitempty"`
 	addrs         []string
 	searchBlob    string
+	categoryLower string
 }
 
 type rawServer struct {
@@ -392,6 +393,7 @@ func normalizeRawServer(s rawServer, idPrefix, origin string) (Item, bool) {
 		addrs:         addrsOf(addrInputs...),
 	}
 	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.RepositoryURL)
+	item.categoryLower = strings.ToLower(item.Category)
 	return item, true
 }
 
@@ -445,6 +447,7 @@ func normalizeRawSkill(s rawSkill, idPrefix, origin string) (Item, bool) {
 		},
 	}
 	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + repo)
+	item.categoryLower = strings.ToLower(item.Category)
 	return item, true
 }
 
@@ -501,6 +504,7 @@ func loadPlugins(c *catalog) {
 			Origin:        OriginBundled,
 		}
 		item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.Author + " " + item.Category)
+		item.categoryLower = strings.ToLower(item.Category)
 		c.byKind[KindPlugin] = append(c.byKind[KindPlugin], item)
 		c.byID[id] = item
 	}
@@ -617,7 +621,7 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 		}
 	}
 
-	catFilter := strings.TrimSpace(category)
+	catFilter := strings.ToLower(strings.TrimSpace(category))
 	tokens := strings.Fields(strings.ToLower(rawQ))
 
 	type scoredItem struct {
@@ -646,8 +650,14 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 
 	addFrom := func(items []Item, isOnline bool) {
 		for _, it := range items {
-			if catFilter != "" && !strings.EqualFold(it.Category, catFilter) {
-				continue
+			if catFilter != "" {
+				catLower := it.categoryLower
+				if catLower == "" && it.Category != "" {
+					catLower = strings.ToLower(it.Category)
+				}
+				if catLower != catFilter {
+					continue
+				}
 			}
 			if addr != "" && it.Kind == KindMCP {
 				score := AddrScore(addr, it.addrs)

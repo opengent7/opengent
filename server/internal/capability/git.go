@@ -43,8 +43,9 @@ type GitSource struct {
 var ErrFetch = errors.New("git fetch failed")
 
 type Fetcher struct {
-	Timeout    time.Duration
-	allowLocal bool
+	Timeout       time.Duration
+	allowLocal    bool
+	maxCloneBytes int64
 }
 
 var installClient sync.Once
@@ -304,20 +305,6 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 
 const ogFetchedRef = plumbing.ReferenceName("refs/heads/og-fetch")
 
-func isSafeShortRef(ref string) bool {
-	if ref == "" || ref == "HEAD" || plumbing.IsHash(ref) {
-		return false
-	}
-	if strings.HasPrefix(ref, "+") ||
-		strings.HasPrefix(ref, "refs/") ||
-		strings.HasPrefix(ref, "heads/") ||
-		strings.HasPrefix(ref, "tags/") ||
-		strings.HasPrefix(ref, "remotes/") {
-		return false
-	}
-	return !strings.ContainsAny(ref, ":* \t\r\n")
-}
-
 func isFatalGitFetchErr(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
@@ -411,10 +398,14 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 		return nil, "", nil, fetchErr(err)
 	}
 	cleanup := func() { _ = os.RemoveAll(tmp) }
+	cloneLimit := f.maxCloneBytes
+	if cloneLimit <= 0 {
+		cloneLimit = maxGitCloneBytes
+	}
 	newStorage := func() *filesystem.Storage {
 		repoDir := filepath.Join(tmp, "repo")
 		_ = os.RemoveAll(repoDir)
-		fs := newQuotaFilesystem(osfs.New(repoDir), maxGitCloneBytes)
+		fs := newQuotaFilesystem(osfs.New(repoDir), cloneLimit)
 		return filesystem.NewStorage(fs, cache.NewObjectLRUDefault())
 	}
 	opts := &git.CloneOptions{URL: src.URL, NoCheckout: true, Tags: git.NoTags}
@@ -511,31 +502,19 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 		}
 	case src.Ref != "":
-		if isSafeShortRef(src.Ref) {
-			repo, err = fetchShallowSpec(config.RefSpec(src.Ref + ":" + string(ogFetchedRef)))
+		refs, lerr := listRemoteRefs()
+		if lerr != nil {
+			err = lerr
+		} else if matchedRef, ok := resolveRemoteBranchOrTag(refs, src.Ref); !ok {
+			err = plumbing.ErrReferenceNotFound
+		} else {
+			repo, err = fetchShallowSpec(config.RefSpec(string(matchedRef) + ":" + string(ogFetchedRef)))
 			if err == nil {
 				refObj, rerr := repo.Reference(ogFetchedRef, true)
 				if rerr != nil {
 					err = rerr
 				} else {
 					fetchedHash = resolveCommitHash(repo, refObj.Hash())
-				}
-			}
-		} else {
-			refs, lerr := listRemoteRefs()
-			if lerr != nil {
-				err = lerr
-			} else if matchedRef, ok := resolveRemoteBranchOrTag(refs, src.Ref); !ok {
-				err = plumbing.ErrReferenceNotFound
-			} else {
-				repo, err = fetchShallowSpec(config.RefSpec(string(matchedRef) + ":" + string(ogFetchedRef)))
-				if err == nil {
-					refObj, rerr := repo.Reference(ogFetchedRef, true)
-					if rerr != nil {
-						err = rerr
-					} else {
-						fetchedHash = resolveCommitHash(repo, refObj.Hash())
-					}
 				}
 			}
 		}

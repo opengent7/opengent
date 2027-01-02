@@ -11,7 +11,9 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -156,6 +158,32 @@ func (f *failAfterNWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type failFirstWriteWriter struct {
+	err       error
+	calls     atomic.Int32
+	failedCh  chan struct{}
+	closeOnce sync.Once
+}
+
+func (f *failFirstWriteWriter) Write(_ []byte) (int, error) {
+	f.calls.Add(1)
+	f.closeOnce.Do(func() { close(f.failedCh) })
+	return 0, f.err
+}
+
+func waitForGoroutineCount(t *testing.T, maxAllowed int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runtime.NumGoroutine() <= maxAllowed {
+			return
+		}
+		runtime.Gosched()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("goroutines leaked: got %d, want <= %d", runtime.NumGoroutine(), maxAllowed)
+}
+
 func TestParallelGzipWriterRFC1952ParityDeterminismAndErrorCleanup(t *testing.T) {
 	var seed uint64 = 7
 	for _, size := range []int{0, 128, parallelGzipBlockSize - 1, parallelGzipBlockSize, parallelGzipBlockSize + 1, 3*parallelGzipBlockSize + 137} {
@@ -209,7 +237,61 @@ func TestParallelGzipWriterRFC1952ParityDeterminismAndErrorCleanup(t *testing.T)
 		})
 	}
 
+	t.Run("downstream first write error fails subsequent Write before Close with zero goroutine leaks", func(t *testing.T) {
+		for _, procs := range []int{1, 4} {
+			t.Run(fmt.Sprintf("GOMAXPROCS_%d", procs), func(t *testing.T) {
+				prev := runtime.GOMAXPROCS(procs)
+				defer runtime.GOMAXPROCS(prev)
+
+				baseGoroutines := runtime.NumGoroutine()
+				wantErr := errors.New("broken downstream pipe")
+				dst := &failFirstWriteWriter{err: wantErr, failedCh: make(chan struct{})}
+				w := newParallelGzipWriter(dst)
+
+				block := []byte(makeRealisticMixedBundle(parallelGzipBlockSize, 123))
+				_, firstErr := w.Write(block)
+				if procs == 1 {
+					if !errors.Is(firstErr, wantErr) {
+						t.Fatalf("sync first Write err = %v, want %v", firstErr, wantErr)
+					}
+				} else {
+					if firstErr != nil && !errors.Is(firstErr, wantErr) {
+						t.Fatalf("async first Write unexpected err = %v", firstErr)
+					}
+					select {
+					case <-dst.failedCh:
+					case <-time.After(5 * time.Second):
+						t.Fatal("timed out waiting for first downstream write failure")
+					}
+				}
+
+				var observedErr error
+				for range 32 {
+					if _, err := w.Write(block); err != nil {
+						observedErr = err
+						break
+					}
+					runtime.Gosched()
+					time.Sleep(5 * time.Millisecond)
+				}
+				if !errors.Is(observedErr, wantErr) {
+					t.Fatalf("subsequent Write before Close did not surface %v (got %v)", wantErr, observedErr)
+				}
+				if gotCalls := dst.calls.Load(); gotCalls != 1 {
+					t.Fatalf("downstream Write called %d times, want 1", gotCalls)
+				}
+
+				w.Abort()
+				if closeErr := w.Close(); !errors.Is(closeErr, wantErr) {
+					t.Fatalf("Close after Abort err = %v, want %v", closeErr, wantErr)
+				}
+				waitForGoroutineCount(t, baseGoroutines+1)
+			})
+		}
+	})
+
 	t.Run("downstream write error propagates cleanly without deadlock", func(t *testing.T) {
+		baseGoroutines := runtime.NumGoroutine()
 		wantErr := errors.New("disk full")
 		dst := &failAfterNWriter{limit: 64 * 1024, err: wantErr}
 		w := newParallelGzipWriter(dst)
@@ -219,9 +301,12 @@ func TestParallelGzipWriterRFC1952ParityDeterminismAndErrorCleanup(t *testing.T)
 		if !errors.Is(writeErr, wantErr) && !errors.Is(closeErr, wantErr) {
 			t.Fatalf("expected disk full error, got writeErr=%v closeErr=%v", writeErr, closeErr)
 		}
+		w.Abort()
+		waitForGoroutineCount(t, baseGoroutines+1)
 	})
 
 	t.Run("abort mid-stream exits workers cleanly", func(t *testing.T) {
+		baseGoroutines := runtime.NumGoroutine()
 		w := newParallelGzipWriter(io.Discard)
 		payload := []byte(makeRealisticMixedBundle(3*parallelGzipBlockSize+512, 42))
 		if _, err := w.Write(payload); err != nil {
@@ -229,5 +314,9 @@ func TestParallelGzipWriterRFC1952ParityDeterminismAndErrorCleanup(t *testing.T)
 		}
 		w.Abort()
 		w.Abort()
+		if err := w.Close(); err != nil {
+			t.Fatalf("Close after Abort with no error = %v", err)
+		}
+		waitForGoroutineCount(t, baseGoroutines+1)
 	})
 }
