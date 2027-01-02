@@ -221,7 +221,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
       hasNodes);
   const reclaimable = useQuery({
     ...reclaimablePlacementsQuery(tenant, targetId),
-    enabled: query.data !== undefined && !readOnly && current === "reclaimable",
+    enabled: query.data !== undefined && !readOnly,
     retry: false,
   });
   const reclaimableCount = reclaimable.data?.items.length ?? 0;
