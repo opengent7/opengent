@@ -700,7 +700,7 @@ func decodeLLMUsageExportPageRow(groupBy string, costVisible bool, r sqlc.LLMUsa
 	return row, nil
 }
 
-func (s *LLMUsageService) attachLLMUsageLabels(ctx context.Context, readScope store.Scope, tenantID, groupBy string, items []LLMUsageReportRow) error {
+func attachLLMUsageLabelsWithQueries(ctx context.Context, q *sqlc.Queries, tenantID, groupBy string, items []LLMUsageReportRow) error {
 	if !llmUsageGroupNeedsLabels(groupBy) || len(items) == 0 {
 		return nil
 	}
@@ -708,12 +708,8 @@ func (s *LLMUsageService) attachLLMUsageLabels(ctx context.Context, readScope st
 	for i := range items {
 		pageKeys[i] = items[i].Key
 	}
-	var labels map[string]string
-	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
-		var err error
-		labels, err = llmUsageLabels(ctx, q, tenantID, groupBy, pageKeys)
-		return err
-	}); err != nil {
+	labels, err := llmUsageLabels(ctx, q, tenantID, groupBy, pageKeys)
+	if err != nil {
 		return err
 	}
 	for i := range items {
@@ -722,6 +718,15 @@ func (s *LLMUsageService) attachLLMUsageLabels(ctx context.Context, readScope st
 		}
 	}
 	return nil
+}
+
+func (s *LLMUsageService) attachLLMUsageLabels(ctx context.Context, readScope store.Scope, tenantID, groupBy string, items []LLMUsageReportRow) error {
+	if !llmUsageGroupNeedsLabels(groupBy) || len(items) == 0 {
+		return nil
+	}
+	return withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		return attachLLMUsageLabelsWithQueries(ctx, q, tenantID, groupBy, items)
+	})
 }
 
 type PreparedLLMUsageCSVExport struct {
@@ -743,6 +748,14 @@ type PreparedLLMUsageCSVExport struct {
 	nextAfterRequestCount int64
 	nextAfterKey          string
 	chunkSize             int
+	snap                  *exportSnapshotTx
+}
+
+func (p *PreparedLLMUsageCSVExport) Close() {
+	if p == nil {
+		return
+	}
+	p.snap.Close(context.Background())
 }
 
 func (s *LLMUsageService) PrepareExportCSV(ctx context.Context, in LLMUsageReportInput, now time.Time) (*PreparedLLMUsageCSVExport, error) {
@@ -772,23 +785,40 @@ func (s *LLMUsageService) PrepareExportCSV(ctx context.Context, in LLMUsageRepor
 		return nil, fmt.Errorf("llm usage report: %w", err)
 	}
 
+	snap, err := openExportSnapshotTx(ctx, s.store, readScope)
+	if err != nil {
+		return nil, fmt.Errorf("llm usage report: %w", err)
+	}
+	keepSnap := false
+	defer func() {
+		if !keepSnap {
+			snap.Close(ctx)
+		}
+	}()
+
 	chunkSize := usageCSVExportChunkSize
+	pageParams := sqlc.LLMUsageReportExportPageParams{
+		GroupBy:    in.GroupBy,
+		Tz:         win.Loc.String(),
+		TenantID:   sc.TenantID,
+		Since:      ts(win.Since),
+		Until:      ts(win.Until),
+		ProjectID:  optText(in.ProjectID),
+		ProjectIds: v.projects,
+		UserID:     optText(v.userID),
+		PageLimit:  int64(chunkSize + 1),
+	}
 	var pageRows []sqlc.LLMUsageReportExportPageRow
-	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
-		var err error
-		pageRows, err = q.LLMUsageReportExportPage(ctx, sqlc.LLMUsageReportExportPageParams{
-			GroupBy:    in.GroupBy,
-			Tz:         win.Loc.String(),
-			TenantID:   sc.TenantID,
-			Since:      ts(win.Since),
-			Until:      ts(win.Until),
-			ProjectID:  optText(in.ProjectID),
-			ProjectIds: v.projects,
-			UserID:     optText(v.userID),
-			PageLimit:  int64(chunkSize + 1),
+	if snap != nil {
+		pageRows, err = snap.queries().LLMUsageReportExportPage(ctx, pageParams)
+	} else {
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var qerr error
+			pageRows, qerr = q.LLMUsageReportExportPage(ctx, pageParams)
+			return qerr
 		})
-		return err
-	}); err != nil {
+	}
+	if err != nil {
 		return nil, fmt.Errorf("llm usage report: %w", err)
 	}
 
@@ -861,10 +891,18 @@ func (s *LLMUsageService) PrepareExportCSV(ctx context.Context, in LLMUsageRepor
 				prep.nextAfterRequestCount = last.Metrics.RequestCount
 				prep.nextAfterKey = last.Key
 			}
-			if err := s.attachLLMUsageLabels(ctx, readScope, sc.TenantID, in.GroupBy, prep.firstChunk); err != nil {
+			if snap != nil {
+				err = attachLLMUsageLabelsWithQueries(ctx, snap.queries(), sc.TenantID, in.GroupBy, prep.firstChunk)
+			} else {
+				err = s.attachLLMUsageLabels(ctx, readScope, sc.TenantID, in.GroupBy, prep.firstChunk)
+			}
+			if err != nil {
 				return nil, fmt.Errorf("llm usage report: %w", err)
 			}
 		}
+	}
+	if !prep.hasMore {
+		snap.Close(ctx)
 	}
 
 	if s.audit != nil {
@@ -880,6 +918,10 @@ func (s *LLMUsageService) PrepareExportCSV(ctx context.Context, in LLMUsageRepor
 			return nil, fmt.Errorf("audit llm usage export: %w", err)
 		}
 	}
+	if prep.hasMore && snap != nil {
+		prep.snap = snap
+		keepSnap = true
+	}
 	return prep, nil
 }
 
@@ -887,6 +929,7 @@ func (s *LLMUsageService) WritePreparedExportCSV(ctx context.Context, prep *Prep
 	if prep == nil {
 		return errors.New("llm usage csv export not prepared")
 	}
+	defer prep.snap.Close(ctx)
 	bw := bufio.NewWriterSize(w, exportStreamBufferBytes)
 	cw := csv.NewWriter(bw)
 	if err := cw.Write(llmUsageCSVHeader(prep.GroupBy, prep.CostVisible, prep.Currencies)); err != nil {
@@ -913,24 +956,35 @@ func (s *LLMUsageService) WritePreparedExportCSV(ctx context.Context, prep *Prep
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		pageParams := sqlc.LLMUsageReportExportPageParams{
+			GroupBy:           prep.GroupBy,
+			Tz:                prep.TZ,
+			TenantID:          prep.tenantID,
+			Since:             ts(prep.since),
+			Until:             ts(prep.until),
+			ProjectID:         optText(prep.projectID),
+			ProjectIds:        prep.projects,
+			UserID:            optText(prep.userID),
+			AfterKey:          pgtype.Text{String: afterKey, Valid: true},
+			AfterRequestCount: pgtype.Int8{Int64: afterReqCount, Valid: true},
+			PageLimit:         int64(chunkSize + 1),
+		}
 		var pageRows []sqlc.LLMUsageReportExportPageRow
-		if err := withScopeReadBatch(ctx, s.store, prep.readScope, func(q *sqlc.Queries) error {
-			var err error
-			pageRows, err = q.LLMUsageReportExportPage(ctx, sqlc.LLMUsageReportExportPageParams{
-				GroupBy:           prep.GroupBy,
-				Tz:                prep.TZ,
-				TenantID:          prep.tenantID,
-				Since:             ts(prep.since),
-				Until:             ts(prep.until),
-				ProjectID:         optText(prep.projectID),
-				ProjectIds:        prep.projects,
-				UserID:            optText(prep.userID),
-				AfterKey:          pgtype.Text{String: afterKey, Valid: true},
-				AfterRequestCount: pgtype.Int8{Int64: afterReqCount, Valid: true},
-				PageLimit:         int64(chunkSize + 1),
+		var err error
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("llm usage csv export snapshot closed")
+			}
+			pageRows, err = q.LLMUsageReportExportPage(ctx, pageParams)
+		} else {
+			err = withScopeReadBatch(ctx, s.store, prep.readScope, func(q *sqlc.Queries) error {
+				var qerr error
+				pageRows, qerr = q.LLMUsageReportExportPage(ctx, pageParams)
+				return qerr
 			})
-			return err
-		}); err != nil {
+		}
+		if err != nil {
 			return fmt.Errorf("llm usage report: %w", err)
 		}
 		if len(pageRows) == 0 || !pageRows[0].HasItem {
@@ -946,7 +1000,16 @@ func (s *LLMUsageService) WritePreparedExportCSV(ctx context.Context, prep *Prep
 			}
 			chunkBuf = append(chunkBuf, row)
 		}
-		if err := s.attachLLMUsageLabels(ctx, prep.readScope, prep.tenantID, prep.GroupBy, chunkBuf); err != nil {
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("llm usage csv export snapshot closed")
+			}
+			err = attachLLMUsageLabelsWithQueries(ctx, q, prep.tenantID, prep.GroupBy, chunkBuf)
+		} else {
+			err = s.attachLLMUsageLabels(ctx, prep.readScope, prep.tenantID, prep.GroupBy, chunkBuf)
+		}
+		if err != nil {
 			return fmt.Errorf("llm usage report: %w", err)
 		}
 		for _, row := range chunkBuf {
@@ -969,6 +1032,7 @@ func (s *LLMUsageService) StreamExportCSV(ctx context.Context, in LLMUsageReport
 	if err != nil {
 		return nil, err
 	}
+	defer prep.snap.Close(ctx)
 	if err := s.WritePreparedExportCSV(ctx, prep, w); err != nil {
 		return nil, err
 	}

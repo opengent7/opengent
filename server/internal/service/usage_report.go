@@ -14,8 +14,10 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -174,7 +176,7 @@ func usageTotalsFromPageRow(r sqlc.UsageReportPageRow) UsageMetrics {
 	}
 }
 
-func (s *UsageService) attachUsageLabels(ctx context.Context, readScope store.Scope, tenantID, groupBy string, items []UsageReportRow) error {
+func attachUsageLabelsWithQueries(ctx context.Context, q *sqlc.Queries, tenantID, groupBy string, items []UsageReportRow) error {
 	if !usageGroupNeedsLabels(groupBy) || len(items) == 0 {
 		return nil
 	}
@@ -182,12 +184,8 @@ func (s *UsageService) attachUsageLabels(ctx context.Context, readScope store.Sc
 	for i := range items {
 		pageKeys[i] = items[i].Key
 	}
-	var labels map[string]string
-	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
-		var err error
-		labels, err = usageLabels(ctx, q, tenantID, groupBy, pageKeys)
-		return err
-	}); err != nil {
+	labels, err := usageLabels(ctx, q, tenantID, groupBy, pageKeys)
+	if err != nil {
 		return err
 	}
 	for i := range items {
@@ -196,6 +194,15 @@ func (s *UsageService) attachUsageLabels(ctx context.Context, readScope store.Sc
 		}
 	}
 	return nil
+}
+
+func (s *UsageService) attachUsageLabels(ctx context.Context, readScope store.Scope, tenantID, groupBy string, items []UsageReportRow) error {
+	if !usageGroupNeedsLabels(groupBy) || len(items) == 0 {
+		return nil
+	}
+	return withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		return attachUsageLabelsWithQueries(ctx, q, tenantID, groupBy, items)
+	})
 }
 
 func (s *UsageService) reportFallbackNaN(
@@ -503,6 +510,72 @@ func usageCSVRecord(row UsageReportRow) []string {
 	}
 }
 
+const exportSnapshotSetScopeSQL = "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)"
+
+type exportSnapshotTx struct {
+	mu     sync.Mutex
+	tx     pgx.Tx
+	q      *sqlc.Queries
+	closed bool
+}
+
+func openExportSnapshotTx(ctx context.Context, st Store, scope store.Scope) (*exportSnapshotTx, error) {
+	concrete, ok := st.(*store.Store)
+	if !ok || concrete == nil || concrete.Pool() == nil {
+		return nil, nil
+	}
+	tx, err := concrete.Pool().BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("begin export snapshot tx: %w", err)
+	}
+	platformArg := ""
+	if scope.Platform {
+		platformArg = "on"
+	}
+	if _, err := tx.Exec(ctx, exportSnapshotSetScopeSQL, scope.TenantID, scope.UserID, platformArg); err != nil {
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = tx.Rollback(rbCtx)
+		cancel()
+		return nil, fmt.Errorf("set export snapshot scope: %w", err)
+	}
+	return &exportSnapshotTx{tx: tx, q: sqlc.New(tx)}, nil
+}
+
+func (e *exportSnapshotTx) queries() *sqlc.Queries {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.q
+}
+
+func (e *exportSnapshotTx) Close(ctx context.Context) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	if e.closed || e.tx == nil {
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	tx := e.tx
+	e.tx = nil
+	e.q = nil
+	e.mu.Unlock()
+	baseCtx := context.Background()
+	if ctx != nil {
+		baseCtx = context.WithoutCancel(ctx)
+	}
+	rbCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+	defer cancel()
+	_ = tx.Rollback(rbCtx)
+}
+
 type PreparedUsageCSVExport struct {
 	GroupBy   string
 	From, To  time.Time
@@ -520,6 +593,14 @@ type PreparedUsageCSVExport struct {
 	nextAfterRunning float64
 	nextAfterKey     string
 	chunkSize        int
+	snap             *exportSnapshotTx
+}
+
+func (p *PreparedUsageCSVExport) Close() {
+	if p == nil {
+		return
+	}
+	p.snap.Close(context.Background())
 }
 
 func (s *UsageService) PrepareExportCSV(ctx context.Context, in UsageReportInput, now time.Time) (*PreparedUsageCSVExport, error) {
@@ -540,21 +621,38 @@ func (s *UsageService) PrepareExportCSV(ctx context.Context, in UsageReportInput
 		return nil, fmt.Errorf("usage report: %w", err)
 	}
 
+	snap, err := openExportSnapshotTx(ctx, s.store, readScope)
+	if err != nil {
+		return nil, fmt.Errorf("usage report: %w", err)
+	}
+	keepSnap := false
+	defer func() {
+		if !keepSnap {
+			snap.Close(ctx)
+		}
+	}()
+
 	chunkSize := usageCSVExportChunkSize
+	pageParams := sqlc.UsageReportPageParams{
+		GroupBy:    in.GroupBy,
+		TenantID:   sc.TenantID,
+		Since:      ts(win.Since.UTC()),
+		Until:      ts(win.Until.UTC()),
+		ProjectID:  optText(in.ProjectID),
+		ProjectIds: projects,
+		PageLimit:  pgtype.Int8{Int64: int64(chunkSize + 1), Valid: true},
+	}
 	var pageRows []sqlc.UsageReportPageRow
-	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
-		var err error
-		pageRows, err = q.UsageReportPage(ctx, sqlc.UsageReportPageParams{
-			GroupBy:    in.GroupBy,
-			TenantID:   sc.TenantID,
-			Since:      ts(win.Since.UTC()),
-			Until:      ts(win.Until.UTC()),
-			ProjectID:  optText(in.ProjectID),
-			ProjectIds: projects,
-			PageLimit:  pgtype.Int8{Int64: int64(chunkSize + 1), Valid: true},
+	if snap != nil {
+		pageRows, err = snap.queries().UsageReportPage(ctx, pageParams)
+	} else {
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var qerr error
+			pageRows, qerr = q.UsageReportPage(ctx, pageParams)
+			return qerr
 		})
-		return err
-	}); err != nil {
+	}
+	if err != nil {
 		return nil, fmt.Errorf("usage report: %w", err)
 	}
 
@@ -573,6 +671,7 @@ func (s *UsageService) PrepareExportCSV(ctx context.Context, in UsageReportInput
 	}
 	if len(pageRows) > 0 {
 		if math.IsNaN(pageRows[0].TotalInstanceRunningSeconds) {
+			snap.Close(ctx)
 			fallbackIn := in
 			fallbackIn.PageSize = 0
 			fallbackIn.PageToken = ""
@@ -598,11 +697,19 @@ func (s *UsageService) PrepareExportCSV(ctx context.Context, in UsageReportInput
 					prep.nextAfterRunning = last.Metrics.InstanceRunningSeconds
 					prep.nextAfterKey = last.Key
 				}
-				if err := s.attachUsageLabels(ctx, readScope, sc.TenantID, in.GroupBy, prep.firstChunk); err != nil {
+				if snap != nil {
+					err = attachUsageLabelsWithQueries(ctx, snap.queries(), sc.TenantID, in.GroupBy, prep.firstChunk)
+				} else {
+					err = s.attachUsageLabels(ctx, readScope, sc.TenantID, in.GroupBy, prep.firstChunk)
+				}
+				if err != nil {
 					return nil, fmt.Errorf("usage report: %w", err)
 				}
 			}
 		}
+	}
+	if !prep.hasMore {
+		snap.Close(ctx)
 	}
 
 	if s.audit != nil {
@@ -617,6 +724,10 @@ func (s *UsageService) PrepareExportCSV(ctx context.Context, in UsageReportInput
 		}); err != nil {
 			return nil, fmt.Errorf("audit usage export: %w", err)
 		}
+	}
+	if prep.hasMore && snap != nil {
+		prep.snap = snap
+		keepSnap = true
 	}
 	return prep, nil
 }
@@ -639,6 +750,7 @@ func (s *UsageService) WritePreparedExportCSV(ctx context.Context, prep *Prepare
 	if prep == nil {
 		return errors.New("usage csv export not prepared")
 	}
+	defer prep.snap.Close(ctx)
 	bw := bufio.NewWriterSize(w, exportStreamBufferBytes)
 	cw := csv.NewWriter(bw)
 	if err := cw.Write(usageCSVHeader(prep.GroupBy)); err != nil {
@@ -665,22 +777,33 @@ func (s *UsageService) WritePreparedExportCSV(ctx context.Context, prep *Prepare
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		pageParams := sqlc.UsageReportPageParams{
+			GroupBy:             prep.GroupBy,
+			TenantID:            prep.tenantID,
+			Since:               ts(prep.since),
+			Until:               ts(prep.until),
+			ProjectID:           optText(prep.projectID),
+			ProjectIds:          prep.projects,
+			AfterKey:            pgtype.Text{String: afterKey, Valid: true},
+			AfterRunningSeconds: pgtype.Float8{Float64: afterRunning, Valid: true},
+			PageLimit:           pgtype.Int8{Int64: int64(chunkSize + 1), Valid: true},
+		}
 		var pageRows []sqlc.UsageReportPageRow
-		if err := withScopeReadBatch(ctx, s.store, prep.readScope, func(q *sqlc.Queries) error {
-			var err error
-			pageRows, err = q.UsageReportPage(ctx, sqlc.UsageReportPageParams{
-				GroupBy:             prep.GroupBy,
-				TenantID:            prep.tenantID,
-				Since:               ts(prep.since),
-				Until:               ts(prep.until),
-				ProjectID:           optText(prep.projectID),
-				ProjectIds:          prep.projects,
-				AfterKey:            pgtype.Text{String: afterKey, Valid: true},
-				AfterRunningSeconds: pgtype.Float8{Float64: afterRunning, Valid: true},
-				PageLimit:           pgtype.Int8{Int64: int64(chunkSize + 1), Valid: true},
+		var err error
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("usage csv export snapshot closed")
+			}
+			pageRows, err = q.UsageReportPage(ctx, pageParams)
+		} else {
+			err = withScopeReadBatch(ctx, s.store, prep.readScope, func(q *sqlc.Queries) error {
+				var qerr error
+				pageRows, qerr = q.UsageReportPage(ctx, pageParams)
+				return qerr
 			})
-			return err
-		}); err != nil {
+		}
+		if err != nil {
 			return fmt.Errorf("usage report: %w", err)
 		}
 		if len(pageRows) == 0 || !pageRows[0].HasItem {
@@ -692,7 +815,16 @@ func (s *UsageService) WritePreparedExportCSV(ctx context.Context, prep *Prepare
 		for i := range limit {
 			chunkBuf = append(chunkBuf, usageRowFromPageRow(pageRows[i]))
 		}
-		if err := s.attachUsageLabels(ctx, prep.readScope, prep.tenantID, prep.GroupBy, chunkBuf); err != nil {
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("usage csv export snapshot closed")
+			}
+			err = attachUsageLabelsWithQueries(ctx, q, prep.tenantID, prep.GroupBy, chunkBuf)
+		} else {
+			err = s.attachUsageLabels(ctx, prep.readScope, prep.tenantID, prep.GroupBy, chunkBuf)
+		}
+		if err != nil {
 			return fmt.Errorf("usage report: %w", err)
 		}
 		for _, row := range chunkBuf {
@@ -715,6 +847,7 @@ func (s *UsageService) StreamExportCSV(ctx context.Context, in UsageReportInput,
 	if err != nil {
 		return nil, err
 	}
+	defer prep.snap.Close(ctx)
 	if err := s.WritePreparedExportCSV(ctx, prep, w); err != nil {
 		return nil, err
 	}
