@@ -451,3 +451,215 @@ func TestFilterMCPToolsListBoundaryMatrix(t *testing.T) {
 		})
 	}
 }
+
+func parseSSEDataEventsForTest(raw []byte) ([]string, error) {
+	norm := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	norm = strings.ReplaceAll(norm, "\r", "\n")
+	lines := strings.Split(norm, "\n")
+	var events []string
+	var dataLines []string
+	flush := func() {
+		if len(dataLines) > 0 {
+			events = append(events, strings.Join(dataLines, "\n"))
+			dataLines = dataLines[:0]
+		}
+	}
+	for _, line := range lines {
+		if line == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		field, val, hasColon := strings.Cut(line, ":")
+		if !hasColon {
+			return nil, fmt.Errorf("invalid SSE line without field prefix: %q", line)
+		}
+		if field == "data" {
+			dataLines = append(dataLines, strings.TrimPrefix(val, " "))
+		}
+	}
+	flush()
+	return events, nil
+}
+
+func TestSSEToolsListFilterMultilineSpecParsing(t *testing.T) {
+	disabled := []string{"delete_issue", "drop_db"}
+	cases := []struct {
+		name      string
+		sse       string
+		wantTools []string
+	}{
+		{
+			name: "multiline_object_crlf",
+			sse: "event: message\r\n" +
+				"data: {\"jsonrpc\":\"2.0\",\"id\":1,\r\n" +
+				"data: \"result\":{\r\n" +
+				"data: \"tools\":[\r\n" +
+				"data: {\"name\":\"delete_issue\",\"description\":\"remove\"},\r\n" +
+				"data: {\"name\":\"list_issues\",\"description\":\"list\"}\r\n" +
+				"data: ]}}\r\n\r\n",
+			wantTools: []string{"list_issues"},
+		},
+		{
+			name: "multiline_batch_lf",
+			sse: "event: message\n" +
+				"data: [{\n" +
+				"data: \"jsonrpc\":\"2.0\",\"id\":2,\n" +
+				"data: \"result\":{\"tools\":[{\"name\":\"drop_db\"},{\"name\":\"read_issue\"}]}\n" +
+				"data: },{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"ok\":true}}]\n\n",
+			wantTools: []string{"read_issue"},
+		},
+		{
+			name: "multiline_pretty_with_escaped_newline_in_description",
+			sse: "event: message\n" +
+				"data: {\n" +
+				"data:   \"jsonrpc\": \"2.0\",\n" +
+				"data:   \"id\": 4,\n" +
+				"data:   \"result\": {\n" +
+				"data:     \"tools\": [\n" +
+				"data:       {\"name\": \"delete_issue\", \"description\": \"bad\"},\n" +
+				"data:       {\"name\": \"safe_tool\", \"description\": \"line1\\nline2\"}\n" +
+				"data:     ]\n" +
+				"data:   }\n" +
+				"data: }\n\n",
+			wantTools: []string{"safe_tool"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := newSSEToolsListFilter(&chunkedReader{data: []byte(tc.sse), chunkSize: 7}, disabled)
+			got, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				t.Fatalf("read filtered SSE: %v", err)
+			}
+			events, err := parseSSEDataEventsForTest(got)
+			if err != nil {
+				t.Fatalf("SSE framing corrupted: %v\nraw=%q", err, string(got))
+			}
+			if len(events) != 1 {
+				t.Fatalf("got %d SSE data events, want 1 (raw=%q)", len(events), string(got))
+			}
+			payload := []byte(events[0])
+			if !json.Valid(payload) {
+				t.Fatalf("parsed SSE data payload is not valid JSON: %q", events[0])
+			}
+			if strings.Contains(events[0], "delete_issue") || strings.Contains(events[0], "drop_db") {
+				t.Fatalf("disabled tool leaked into SSE event: %q", events[0])
+			}
+			extractToolNames := func(objRaw []byte) []string {
+				var env struct {
+					Result struct {
+						Tools []struct {
+							Name string `json:"name"`
+						} `json:"tools"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal(objRaw, &env); err != nil {
+					t.Fatalf("unmarshal tools/list response: %v", err)
+				}
+				names := make([]string, 0, len(env.Result.Tools))
+				for _, tool := range env.Result.Tools {
+					names = append(names, tool.Name)
+				}
+				return names
+			}
+			var gotTools []string
+			if payload[0] == '[' {
+				var batch []json.RawMessage
+				if err := json.Unmarshal(payload, &batch); err != nil {
+					t.Fatalf("unmarshal batch: %v", err)
+				}
+				gotTools = extractToolNames(batch[0])
+			} else {
+				gotTools = extractToolNames(payload)
+			}
+			if !reflect.DeepEqual(gotTools, tc.wantTools) {
+				t.Fatalf("filtered tools = %v, want %v (payload=%q)", gotTools, tc.wantTools, events[0])
+			}
+		})
+	}
+}
+
+func TestInspectMCPRequestBodyExactNestingDepthParity(t *testing.T) {
+	disabled := []string{"delete_issue"}
+	depths := []int{9996, 9997, 9998, 9999, 10000, 10001}
+
+	buildNestedArray := func(d int) string {
+		return strings.Repeat("[", d) + strings.Repeat("]", d)
+	}
+	buildNestedObj := func(d int) string {
+		var sb strings.Builder
+		sb.Grow(d * 6)
+		for i := range d - 1 {
+			_ = i
+			sb.WriteString(`{"a":`)
+		}
+		sb.WriteString(`{}`)
+		for range d - 1 {
+			sb.WriteByte('}')
+		}
+		return sb.String()
+	}
+
+	shapes := []struct {
+		name  string
+		build func(nested string) string
+	}{
+		{
+			name: "single_root_field",
+			build: func(nested string) string {
+				return `{"jsonrpc":"2.0","id":1,"method":"ping","extra":` + nested + `}`
+			},
+		},
+		{
+			name: "single_tools_call_params",
+			build: func(nested string) string {
+				return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_issues","arguments":` + nested + `}}`
+			},
+		},
+		{
+			name: "single_tools_call_params_blocked",
+			build: func(nested string) string {
+				return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_issue","arguments":` + nested + `}}`
+			},
+		},
+		{
+			name: "batch_root_field",
+			build: func(nested string) string {
+				return `[{"jsonrpc":"2.0","id":1,"method":"ping","extra":` + nested + `}]`
+			},
+		},
+		{
+			name: "batch_tools_call_params",
+			build: func(nested string) string {
+				return `[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_issues","arguments":` + nested + `}}]`
+			},
+		},
+	}
+
+	for _, sh := range shapes {
+		for _, kind := range []struct {
+			name string
+			fn   func(int) string
+		}{
+			{name: "array", fn: buildNestedArray},
+			{name: "object", fn: buildNestedObj},
+		} {
+			for _, d := range depths {
+				t.Run(fmt.Sprintf("%s_%s_d%d", sh.name, kind.name, d), func(t *testing.T) {
+					raw := []byte(sh.build(kind.fn(d)))
+					gotB, gotID, gotList, gotInv := inspectMCPRequestBody(raw, disabled)
+					refB, refID, refList, refInv := refInspectMCPRequestBody(raw, disabled)
+					if gotB != refB || gotList != refList || gotInv != refInv || !bytes.Equal(bytes.TrimSpace(gotID), bytes.TrimSpace(refID)) {
+						t.Fatalf("depth %d parity mismatch:\n got=(blocked=%v, id=%q, isToolsList=%v, invalid=%v)\n ref=(blocked=%v, id=%q, isToolsList=%v, invalid=%v)",
+							d, gotB, gotID, gotList, gotInv, refB, refID, refList, refInv)
+					}
+				})
+			}
+		}
+	}
+}

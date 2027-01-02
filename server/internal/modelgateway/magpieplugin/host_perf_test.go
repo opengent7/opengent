@@ -516,10 +516,93 @@ func TestEncodeFetchFrameParityAndScrubbing(t *testing.T) {
 		if len(capturedSlice) == 0 {
 			t.Fatal("expected non-empty captured slice")
 		}
-		for i, b := range capturedSlice {
+		for i, b := range capturedSlice[:cap(capturedSlice)] {
 			if b != 0 {
 				t.Fatalf("buffer byte %d was not cleared after writeFetchFrame: got 0x%02x", i, b)
 			}
+		}
+	})
+
+	t.Run("escaped_metadata_exact_tail_growth_no_reallocation_after_auth_and_body", func(t *testing.T) {
+		body4K := bytes.Repeat([]byte("s"), 4<<10)
+		auth := json.RawMessage(`{"type":"oauth","access":"tok_secret_exact_cap_test"}`)
+		req := FetchRequest{
+			ProviderID: "prov",
+			AccountKey: "acc",
+			Model:      strings.Repeat("\n", 150),
+			NPM:        "@ai-sdk/openai",
+			URL:        "https://example.com/v1/chat/completions",
+			Method:     http.MethodPost,
+			Headers: map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer secret-header-\n-value",
+			},
+			Body:      body4K,
+			AuthJSON:  auth,
+			Options:   map[string]bool{"fast": true},
+			SessionID: "sess_exact",
+		}
+
+		frame, err := encodeFetchFrame("f_exact_cap", req)
+		if err != nil {
+			t.Fatalf("encodeFetchFrame: %v", err)
+		}
+		if !json.Valid(bytes.TrimSuffix(frame, []byte("\n"))) {
+			t.Fatalf("encoded frame is not valid JSON")
+		}
+		bodyPrefixIdx := bytes.Index(frame, []byte(fetchBodyFieldPrefix))
+		if bodyPrefixIdx <= 0 {
+			t.Fatalf("missing %s in frame", fetchBodyFieldPrefix)
+		}
+		wantTail, ok := fetchFrameTailLen(base64.StdEncoding.EncodedLen(len(body4K)), len(auth))
+		if !ok {
+			t.Fatal("fetchFrameTailLen failed")
+		}
+		if gotTail := len(frame) - bodyPrefixIdx; gotTail != wantTail {
+			t.Fatalf("tail len = %d, want %d", gotTail, wantTail)
+		}
+		exactGrowthCap := cap(make([]byte, bodyPrefixIdx, len(frame)))
+		if cap(frame) != exactGrowthCap {
+			t.Fatalf("frame cap = %d (len=%d), want exact single-growth cap %d (reallocated after body/auth write)", cap(frame), len(frame), exactGrowthCap)
+		}
+
+		for _, tc := range []struct {
+			name string
+			body []byte
+			auth json.RawMessage
+		}{
+			{name: "body_and_auth", body: body4K, auth: auth},
+			{name: "body_only", body: body4K},
+			{name: "auth_only", auth: auth},
+			{name: "neither"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				for nlCount := 140; nlCount <= 170; nlCount += 5 {
+					subReq := req
+					subReq.Model = strings.Repeat("\n", nlCount)
+					subReq.Body = tc.body
+					subReq.AuthJSON = tc.auth
+
+					var captured []byte
+					w := &sliceCapturingWriteCloser{onWrite: func(p []byte) {
+						captured = p
+					}}
+					p := &pluginProc{
+						stdin:   w,
+						calls:   make(map[string]*pendingCall),
+						fetches: make(map[string]*pendingFetch),
+						done:    make(chan struct{}),
+					}
+					if err := p.writeFetchFrame("f_sweep", subReq); err != nil {
+						t.Fatalf("nlCount=%d writeFetchFrame: %v", nlCount, err)
+					}
+					for i, b := range captured[:cap(captured)] {
+						if b != 0 {
+							t.Fatalf("nlCount=%d byte %d uncleared: 0x%02x", nlCount, i, b)
+						}
+					}
+				}
+			})
 		}
 	})
 }

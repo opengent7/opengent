@@ -217,7 +217,21 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read filtered multi-line SSE: %v", err)
 	}
-	if strings.Contains(string(gotMulti), "delete_issue") || !strings.Contains(string(gotMulti), "list_issues") {
-		t.Fatalf("expected multi-line SSE to strip delete_issue and keep list_issues, got: %q", string(gotMulti))
+	multiEvents, err := parseSSEDataEventsForTest(gotMulti)
+	if err != nil || len(multiEvents) != 1 || !json.Valid([]byte(multiEvents[0])) {
+		t.Fatalf("multi-line SSE did not produce a valid JSON SSE event: events=%q err=%v raw=%q", multiEvents, err, string(gotMulti))
+	}
+	var multiPayload struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(multiEvents[0]), &multiPayload); err != nil {
+		t.Fatalf("unmarshal filtered multi-line SSE JSON: %v (raw=%q)", err, multiEvents[0])
+	}
+	if len(multiPayload.Result.Tools) != 1 || multiPayload.Result.Tools[0].Name != "list_issues" {
+		t.Fatalf("expected multi-line SSE filtered tools=[list_issues], got %+v (raw=%q)", multiPayload.Result.Tools, string(gotMulti))
 	}
 }

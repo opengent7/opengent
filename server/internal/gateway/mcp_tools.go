@@ -564,11 +564,194 @@ func scanStrictMCPKey(
 	return end, mcpFieldOther, true, true
 }
 
-func scanStrictMCPParamsAt(src []byte, pos int) (end int, strictOK bool, hasName bool, nameSpan wire.Span, syntaxOK bool) {
+const (
+	mcpMaxJSONDepth      = 10000
+	mcpMaxDepthStackWord = (mcpMaxJSONDepth + 63) / 64
+)
+
+func skipMCPJSONValueAtDepth(b []byte, pos, baseDepth int) (int, bool) {
+	n := len(b)
+	if pos >= n {
+		return 0, false
+	}
+	switch b[pos] {
+	case '"', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return wire.SkipJSONValue(b, pos)
+	case 't':
+		if pos+4 <= n && b[pos+1] == 'r' && b[pos+2] == 'u' && b[pos+3] == 'e' {
+			return pos + 4, true
+		}
+		return 0, false
+	case 'f':
+		if pos+5 <= n && b[pos+1] == 'a' && b[pos+2] == 'l' && b[pos+3] == 's' && b[pos+4] == 'e' {
+			return pos + 5, true
+		}
+		return 0, false
+	case 'n':
+		if pos+4 <= n && b[pos+1] == 'u' && b[pos+2] == 'l' && b[pos+3] == 'l' {
+			return pos + 4, true
+		}
+		return 0, false
+	case '{', '[':
+	default:
+		return 0, false
+	}
+
+	var stackArr [16]uint64
+	stack := stackArr[:]
+	depth := 0
+
+	for {
+		if pos >= n {
+			return 0, false
+		}
+		switch b[pos] {
+		case '{':
+			if baseDepth+depth >= mcpMaxJSONDepth {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == '}' {
+				pos++
+			} else {
+				word := depth >> 6
+				if word >= len(stack) {
+					newLen := addBoundedMCPCap(len(stack), len(stack), mcpMaxDepthStackWord)
+					if newLen <= word {
+						newLen = mcpMaxDepthStackWord
+					}
+					grown := make([]uint64, newLen)
+					copy(grown, stack)
+					stack = grown
+				}
+				stack[word] |= uint64(1) << (uint(depth) & 63)
+				depth++
+
+				if b[pos] != '"' {
+					return 0, false
+				}
+				var ok bool
+				pos, ok = wire.SkipJSONValue(b, pos)
+				if !ok {
+					return 0, false
+				}
+				pos = wire.SkipJSONSpace(b, pos)
+				if pos >= n || b[pos] != ':' {
+					return 0, false
+				}
+				pos = wire.SkipJSONSpace(b, pos+1)
+				continue
+			}
+		case '[':
+			if baseDepth+depth >= mcpMaxJSONDepth {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == ']' {
+				pos++
+			} else {
+				word := depth >> 6
+				if word >= len(stack) {
+					newLen := addBoundedMCPCap(len(stack), len(stack), mcpMaxDepthStackWord)
+					if newLen <= word {
+						newLen = mcpMaxDepthStackWord
+					}
+					grown := make([]uint64, newLen)
+					copy(grown, stack)
+					stack = grown
+				}
+				stack[word] &^= uint64(1) << (uint(depth) & 63)
+				depth++
+				continue
+			}
+		case '"', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			var ok bool
+			pos, ok = wire.SkipJSONValue(b, pos)
+			if !ok {
+				return 0, false
+			}
+		case 't':
+			if pos+4 > n || b[pos+1] != 'r' || b[pos+2] != 'u' || b[pos+3] != 'e' {
+				return 0, false
+			}
+			pos += 4
+		case 'f':
+			if pos+5 > n || b[pos+1] != 'a' || b[pos+2] != 'l' || b[pos+3] != 's' || b[pos+4] != 'e' {
+				return 0, false
+			}
+			pos += 5
+		case 'n':
+			if pos+4 > n || b[pos+1] != 'u' || b[pos+2] != 'l' || b[pos+3] != 'l' {
+				return 0, false
+			}
+			pos += 4
+		default:
+			return 0, false
+		}
+
+		for {
+			if depth == 0 {
+				return pos, true
+			}
+			pos = wire.SkipJSONSpace(b, pos)
+			if pos >= n {
+				return 0, false
+			}
+			d := depth - 1
+			isObj := (stack[d>>6] & (uint64(1) << (uint(d) & 63))) != 0
+			if isObj {
+				switch b[pos] {
+				case ',':
+					pos = wire.SkipJSONSpace(b, pos+1)
+					if pos >= n || b[pos] != '"' {
+						return 0, false
+					}
+					var ok bool
+					pos, ok = wire.SkipJSONValue(b, pos)
+					if !ok {
+						return 0, false
+					}
+					pos = wire.SkipJSONSpace(b, pos)
+					if pos >= n || b[pos] != ':' {
+						return 0, false
+					}
+					pos = wire.SkipJSONSpace(b, pos+1)
+				case '}':
+					pos++
+					depth--
+					continue
+				default:
+					return 0, false
+				}
+			} else {
+				switch b[pos] {
+				case ',':
+					pos = wire.SkipJSONSpace(b, pos+1)
+				case ']':
+					pos++
+					depth--
+					continue
+				default:
+					return 0, false
+				}
+			}
+			break
+		}
+	}
+}
+
+func scanStrictMCPParamsAt(src []byte, pos, baseDepth int) (end int, strictOK bool, hasName bool, nameSpan wire.Span, syntaxOK bool) {
 	n := len(src)
-	if pos >= n || src[pos] != '{' {
+	if pos >= n || src[pos] != '{' || baseDepth >= mcpMaxJSONDepth {
 		return 0, false, false, wire.Span{}, false
 	}
+	fieldDepth := baseDepth + 1
 	pos = wire.SkipJSONSpace(src, pos+1)
 	if pos >= n {
 		return 0, false, false, wire.Span{}, false
@@ -611,7 +794,7 @@ func scanStrictMCPParamsAt(src []byte, pos int) (end int, strictOK bool, hasName
 			return 0, false, false, wire.Span{}, false
 		}
 		valStart := wire.SkipJSONSpace(src, pos+1)
-		valEnd, ok := wire.SkipJSONValue(src, valStart)
+		valEnd, ok := skipMCPJSONValueAtDepth(src, valStart, fieldDepth)
 		if !ok {
 			return 0, false, false, wire.Span{}, false
 		}
@@ -637,11 +820,12 @@ func scanStrictMCPParamsAt(src []byte, pos int) (end int, strictOK bool, hasName
 	}
 }
 
-func inspectStrictMCPObjAt(src []byte, pos int, disabled []string) (nextPos int, blocked bool, blockedID json.RawMessage, isToolsList bool, invalid bool) {
+func inspectStrictMCPObjAt(src []byte, pos, baseDepth int, disabled []string) (nextPos int, blocked bool, blockedID json.RawMessage, isToolsList bool, invalid bool) {
 	n := len(src)
-	if pos >= n || src[pos] != '{' {
+	if pos >= n || src[pos] != '{' || baseDepth >= mcpMaxJSONDepth {
 		return 0, false, nil, false, true
 	}
+	fieldDepth := baseDepth + 1
 	pos = wire.SkipJSONSpace(src, pos+1)
 	if pos >= n {
 		return 0, false, nil, false, true
@@ -681,21 +865,21 @@ func inspectStrictMCPObjAt(src []byte, pos int, disabled []string) (nextPos int,
 			hasParams = true
 			if valStart < n && src[valStart] == '{' {
 				var pSyntaxOK bool
-				valEnd, paramsStrictOK, paramsHasName, paramsNameSpan, pSyntaxOK = scanStrictMCPParamsAt(src, valStart)
+				valEnd, paramsStrictOK, paramsHasName, paramsNameSpan, pSyntaxOK = scanStrictMCPParamsAt(src, valStart, fieldDepth)
 				if !pSyntaxOK {
 					return 0, false, nil, false, true
 				}
 				paramsIsObj = true
 			} else {
 				var ok bool
-				valEnd, ok = wire.SkipJSONValue(src, valStart)
+				valEnd, ok = skipMCPJSONValueAtDepth(src, valStart, fieldDepth)
 				if !ok {
 					return 0, false, nil, false, true
 				}
 			}
 		} else {
 			var ok bool
-			valEnd, ok = wire.SkipJSONValue(src, valStart)
+			valEnd, ok = skipMCPJSONValueAtDepth(src, valStart, fieldDepth)
 			if !ok {
 				return 0, false, nil, false, true
 			}
@@ -774,7 +958,7 @@ func inspectMCPRequestBody(body []byte, disabled []string) (blocked bool, blocke
 			return false, nil, false, false
 		}
 		for {
-			nextPos, b, id, list, inv := inspectStrictMCPObjAt(trimmed, pos, disabled)
+			nextPos, b, id, list, inv := inspectStrictMCPObjAt(trimmed, pos, 1, disabled)
 			if inv {
 				return false, nil, false, true
 			}
@@ -804,7 +988,7 @@ func inspectMCPRequestBody(body []byte, disabled []string) (blocked bool, blocke
 			return false, nil, false, true
 		}
 	}
-	nextPos, b, id, list, inv := inspectStrictMCPObjAt(trimmed, 0, disabled)
+	nextPos, b, id, list, inv := inspectStrictMCPObjAt(trimmed, 0, 0, disabled)
 	if inv || wire.SkipJSONSpace(trimmed, nextPos) != len(trimmed) {
 		return false, nil, false, true
 	}
@@ -1030,6 +1214,18 @@ func filterMCPToolsListObjectSlow(raw []byte, matcher *mcpDisabledToolMatcher) (
 	return out, true
 }
 
+func compactIfMultilineJSON(raw []byte) []byte {
+	if bytes.IndexByte(raw, '\n') < 0 && bytes.IndexByte(raw, '\r') < 0 {
+		return raw
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(raw))
+	if err := json.Compact(&buf, raw); err != nil {
+		return raw
+	}
+	return buf.Bytes()
+}
+
 func filterMCPToolsListObjectWithMatcher(raw []byte, matcher *mcpDisabledToolMatcher) ([]byte, bool) {
 	if len(matcher.list) == 0 || len(bytes.TrimSpace(raw)) == 0 {
 		return raw, false
@@ -1045,7 +1241,7 @@ func filterMCPToolsListObjectWithMatcher(raw []byte, matcher *mcpDisabledToolMat
 	outCap := splicedMCPToolsListLen(raw, plan)
 	out := make([]byte, 0, outCap)
 	out = appendSplicedMCPToolsListObject(out, raw, plan)
-	return out, true
+	return compactIfMultilineJSON(out), true
 }
 
 func filterMCPToolsListJSON(body []byte, disabled []string) ([]byte, bool) {
@@ -1107,7 +1303,7 @@ func filterMCPToolsListJSON(body []byte, disabled []string) ([]byte, bool) {
 			return body, false
 		}
 		out = append(out, ']')
-		return out, true
+		return compactIfMultilineJSON(out), true
 	}
 	return filterMCPToolsListObjectWithMatcher(trimmed, &matcher)
 }
@@ -1430,11 +1626,10 @@ func (f *sseToolsListFilter) flushEvent(trailingEOL []byte) {
 		}
 		if mayContainMCPToolsKey(joined) {
 			if filtered, changed := filterMCPToolsListJSON(joined, f.disabled); changed {
+				filtered = compactIfMultilineJSON(filtered)
 				f.filteredBuf = f.filteredBuf[:0]
 				f.appendEventMetaToFiltered()
-				f.filteredBuf = append(f.filteredBuf, "data: "...)
-				f.filteredBuf = append(f.filteredBuf, filtered...)
-				f.filteredBuf = append(f.filteredBuf, '\n')
+				appendSSEDataPayload(&f.filteredBuf, filtered)
 				f.filteredBuf = append(f.filteredBuf, trailingEOL...)
 				f.resetEvent()
 				f.out = f.filteredBuf
@@ -1445,6 +1640,33 @@ func (f *sseToolsListFilter) flushEvent(trailingEOL []byte) {
 	f.eventRaw = append(f.eventRaw, trailingEOL...)
 	f.out = f.eventRaw
 	f.needReset = true
+}
+
+func appendSSEDataPayload(dst *[]byte, payload []byte) {
+	if bytes.IndexByte(payload, '\n') < 0 && bytes.IndexByte(payload, '\r') < 0 {
+		*dst = append(*dst, "data: "...)
+		*dst = append(*dst, payload...)
+		*dst = append(*dst, '\n')
+		return
+	}
+	rem := payload
+	for {
+		idx := indexCRLF(rem)
+		if idx < 0 {
+			*dst = append(*dst, "data: "...)
+			*dst = append(*dst, rem...)
+			*dst = append(*dst, '\n')
+			return
+		}
+		*dst = append(*dst, "data: "...)
+		*dst = append(*dst, rem[:idx]...)
+		*dst = append(*dst, '\n')
+		end := idx + 1
+		if rem[idx] == '\r' && end < len(rem) && rem[end] == '\n' {
+			end++
+		}
+		rem = rem[end:]
+	}
 }
 
 func (f *sseToolsListFilter) appendEventMetaToFiltered() {

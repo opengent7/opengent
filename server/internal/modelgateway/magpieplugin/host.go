@@ -1377,6 +1377,59 @@ func (p *pluginProc) writeJSON(v any) error {
 	return err
 }
 
+const (
+	fetchBodyFieldPrefix = `,"body_base64":"`
+	fetchBodyFieldSuffix = `"`
+	fetchAuthFieldPrefix = `,"auth":`
+	fetchFrameSuffix     = "}}\n"
+)
+
+func fetchFrameTailLen(encBodyLen, authLen int) (int, bool) {
+	tailNeed := len(fetchFrameSuffix)
+	if encBodyLen > 0 {
+		bodyFraming := len(fetchBodyFieldPrefix) + len(fetchBodyFieldSuffix)
+		if encBodyLen > math.MaxInt-bodyFraming-tailNeed {
+			return 0, false
+		}
+		tailNeed += bodyFraming + encBodyLen
+	}
+	if authLen > 0 {
+		authFraming := len(fetchAuthFieldPrefix)
+		if authLen > math.MaxInt-authFraming-tailNeed {
+			return 0, false
+		}
+		tailNeed += authFraming + authLen
+	}
+	return tailNeed, true
+}
+
+func appendBytesScrubOld(dst []byte, s string) []byte {
+	old := dst
+	dst = append(dst, s...)
+	if cap(dst) != cap(old) {
+		clear(old[:cap(old)])
+	}
+	return dst
+}
+
+func appendByteScrubOld(dst []byte, b byte) []byte {
+	old := dst
+	dst = append(dst, b)
+	if cap(dst) != cap(old) {
+		clear(old[:cap(old)])
+	}
+	return dst
+}
+
+func appendJSONStringScrubOld(dst []byte, s string) []byte {
+	old := dst
+	dst = wire.AppendJSONString(dst, s)
+	if cap(dst) != cap(old) {
+		clear(old[:cap(old)])
+	}
+	return dst
+}
+
 func encodeFetchFrame(id string, req FetchRequest) ([]byte, error) {
 	if len(req.Body) > (math.MaxInt-2)/4*3 {
 		return nil, errors.New("encode fetch body: size overflow")
@@ -1436,84 +1489,71 @@ func encodeFetchFrame(id string, req FetchRequest) ([]byte, error) {
 	}
 	if b64Prealloc > 0 {
 		capEst = addBoundedCap(capEst, b64Prealloc, maxFetchFramePrealloc)
-		capEst = addBoundedCap(capEst, 20, maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, len(fetchBodyFieldPrefix)+len(fetchBodyFieldSuffix), maxFetchFramePrealloc)
 	}
 	if len(authCompact) > 0 {
 		capEst = addBoundedCap(capEst, len(authCompact), maxFetchFramePrealloc)
-		capEst = addBoundedCap(capEst, 12, maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, len(fetchAuthFieldPrefix), maxFetchFramePrealloc)
 	}
+	capEst = addBoundedCap(capEst, len(fetchFrameSuffix), maxFetchFramePrealloc)
 
 	buf := make([]byte, 0, capEst)
-	buf = append(buf, `{"id":`...)
-	buf = wire.AppendJSONString(buf, id)
-	buf = append(buf, `,"method":"fetch","params":{"provider_id":`...)
-	buf = wire.AppendJSONString(buf, req.ProviderID)
-	buf = append(buf, `,"account_key":`...)
-	buf = wire.AppendJSONString(buf, req.AccountKey)
-	buf = append(buf, `,"model":`...)
-	buf = wire.AppendJSONString(buf, req.Model)
-	buf = append(buf, `,"npm":`...)
-	buf = wire.AppendJSONString(buf, req.NPM)
-	buf = append(buf, `,"url":`...)
-	buf = wire.AppendJSONString(buf, req.URL)
-	buf = append(buf, `,"method":`...)
-	buf = wire.AppendJSONString(buf, req.Method)
-	buf = append(buf, `,"headers":`...)
+	buf = appendBytesScrubOld(buf, `{"id":`)
+	buf = appendJSONStringScrubOld(buf, id)
+	buf = appendBytesScrubOld(buf, `,"method":"fetch","params":{"provider_id":`)
+	buf = appendJSONStringScrubOld(buf, req.ProviderID)
+	buf = appendBytesScrubOld(buf, `,"account_key":`)
+	buf = appendJSONStringScrubOld(buf, req.AccountKey)
+	buf = appendBytesScrubOld(buf, `,"model":`)
+	buf = appendJSONStringScrubOld(buf, req.Model)
+	buf = appendBytesScrubOld(buf, `,"npm":`)
+	buf = appendJSONStringScrubOld(buf, req.NPM)
+	buf = appendBytesScrubOld(buf, `,"url":`)
+	buf = appendJSONStringScrubOld(buf, req.URL)
+	buf = appendBytesScrubOld(buf, `,"method":`)
+	buf = appendJSONStringScrubOld(buf, req.Method)
+	buf = appendBytesScrubOld(buf, `,"headers":`)
 	if req.Headers == nil {
-		buf = append(buf, "null"...)
+		buf = appendBytesScrubOld(buf, "null")
 	} else {
-		buf = append(buf, '{')
+		buf = appendByteScrubOld(buf, '{')
 		first := true
 		for k, v := range req.Headers {
 			if !first {
-				buf = append(buf, ',')
+				buf = appendByteScrubOld(buf, ',')
 			}
 			first = false
-			buf = wire.AppendJSONString(buf, k)
-			buf = append(buf, ':')
-			buf = wire.AppendJSONString(buf, v)
+			buf = appendJSONStringScrubOld(buf, k)
+			buf = appendByteScrubOld(buf, ':')
+			buf = appendJSONStringScrubOld(buf, v)
 		}
-		buf = append(buf, '}')
+		buf = appendByteScrubOld(buf, '}')
 	}
-	buf = append(buf, `,"options":`...)
+	buf = appendBytesScrubOld(buf, `,"options":`)
 	if req.Options == nil {
-		buf = append(buf, "null"...)
+		buf = appendBytesScrubOld(buf, "null")
 	} else {
-		buf = append(buf, '{')
+		buf = appendByteScrubOld(buf, '{')
 		first := true
 		for k, v := range req.Options {
 			if !first {
-				buf = append(buf, ',')
+				buf = appendByteScrubOld(buf, ',')
 			}
 			first = false
-			buf = wire.AppendJSONString(buf, k)
+			buf = appendJSONStringScrubOld(buf, k)
 			if v {
-				buf = append(buf, ":true"...)
+				buf = appendBytesScrubOld(buf, ":true")
 			} else {
-				buf = append(buf, ":false"...)
+				buf = appendBytesScrubOld(buf, ":false")
 			}
 		}
-		buf = append(buf, '}')
+		buf = appendByteScrubOld(buf, '}')
 	}
-	buf = append(buf, `,"session_id":`...)
-	buf = wire.AppendJSONString(buf, req.SessionID)
+	buf = appendBytesScrubOld(buf, `,"session_id":`)
+	buf = appendJSONStringScrubOld(buf, req.SessionID)
 
-	tailNeed := 3
-	if encBodyLen > 0 {
-		if encBodyLen > math.MaxInt-16-tailNeed {
-			clear(buf[:cap(buf)])
-			return nil, errors.New("encode fetch frame: size overflow")
-		}
-		tailNeed += 16 + encBodyLen
-	}
-	if len(authCompact) > 0 {
-		if len(authCompact) > math.MaxInt-8-tailNeed {
-			clear(buf[:cap(buf)])
-			return nil, errors.New("encode fetch frame: size overflow")
-		}
-		tailNeed += 8 + len(authCompact)
-	}
-	if tailNeed > math.MaxInt-len(buf) {
+	tailNeed, ok := fetchFrameTailLen(encBodyLen, len(authCompact))
+	if !ok || tailNeed > math.MaxInt-len(buf) {
 		clear(buf[:cap(buf)])
 		return nil, errors.New("encode fetch frame: size overflow")
 	}
@@ -1526,17 +1566,21 @@ func encodeFetchFrame(id string, req FetchRequest) ([]byte, error) {
 	}
 
 	if encBodyLen > 0 {
-		buf = append(buf, `,"body_base64":"`...)
+		buf = appendBytesScrubOld(buf, fetchBodyFieldPrefix)
 		start := len(buf)
 		buf = buf[:start+encBodyLen]
 		base64.StdEncoding.Encode(buf[start:], req.Body)
-		buf = append(buf, '"')
+		buf = appendBytesScrubOld(buf, fetchBodyFieldSuffix)
 	}
 	if len(authCompact) > 0 {
-		buf = append(buf, `,"auth":`...)
+		buf = appendBytesScrubOld(buf, fetchAuthFieldPrefix)
+		old := buf
 		buf = append(buf, authCompact...)
+		if cap(buf) != cap(old) {
+			clear(old[:cap(old)])
+		}
 	}
-	buf = append(buf, "}}\n"...)
+	buf = appendBytesScrubOld(buf, fetchFrameSuffix)
 	return buf, nil
 }
 
