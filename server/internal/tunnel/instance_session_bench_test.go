@@ -157,3 +157,135 @@ func BenchmarkCheckInstanceSessionStampede(b *testing.B) {
 		})
 	}
 }
+
+type benchSerialOwnerStore struct {
+	rtt  time.Duration
+	rpcs atomic.Int64
+}
+
+func (o *benchSerialOwnerStore) Get(context.Context, string) (string, bool, error) {
+	return "hub-1", true, nil
+}
+
+func (o *benchSerialOwnerStore) Set(context.Context, string, string, time.Duration) error {
+	return nil
+}
+
+func (o *benchSerialOwnerStore) CompareAndDelete(context.Context, string, string) (bool, error) {
+	return true, nil
+}
+
+func (o *benchSerialOwnerStore) CompareAndExpire(ctx context.Context, _, _ string, _ time.Duration) (bool, error) {
+	o.rpcs.Add(1)
+	if o.rtt > 0 {
+		timer := time.NewTimer(o.rtt)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return false, ctx.Err()
+		}
+	}
+	return true, nil
+}
+
+type benchBatchOwnerStore struct {
+	benchSerialOwnerStore
+}
+
+func (o *benchBatchOwnerStore) CompareAndExpireBatch(ctx context.Context, keys []string, _ string, _ time.Duration) ([]bool, error) {
+	o.rpcs.Add(1)
+	if o.rtt > 0 {
+		timer := time.NewTimer(o.rtt)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		}
+	}
+	res := make([]bool, len(keys))
+	for i := range res {
+		res[i] = true
+	}
+	return res, nil
+}
+
+func BenchmarkRunInstanceFastTickOwnerRenewal(b *testing.B) {
+	for _, sessions := range []int{4000, 10000} {
+		for _, rtt := range []time.Duration{0, 2 * time.Millisecond, 10 * time.Millisecond} {
+			for _, batched := range []bool{false, true} {
+				mode := "Serial_OwnerStore"
+				if batched {
+					mode = "Batch_BatchOwnerStore"
+				}
+				name := fmt.Sprintf("Sessions%d/RTT_%dms/%s", sessions, rtt.Milliseconds(), mode)
+				b.Run(name, func(b *testing.B) {
+					var (
+						owners OwnerStore
+						rpcs   *atomic.Int64
+					)
+					if batched {
+						bo := &benchBatchOwnerStore{benchSerialOwnerStore: benchSerialOwnerStore{rtt: rtt}}
+						owners = bo
+						rpcs = &bo.rpcs
+					} else {
+						so := &benchSerialOwnerStore{rtt: rtt}
+						owners = so
+						rpcs = &so.rpcs
+					}
+
+					h := NewHub(HubConfig{
+						Logger:   quiet,
+						Owners:   owners,
+						Self:     "hub-1",
+						OwnerTTL: 45 * time.Second,
+					})
+					ctx, cancel := context.WithCancel(context.Background())
+					h.watcher.watched = make(map[*session]*watchedInstanceSession, sessions)
+					exp := time.Now().Add(time.Hour)
+					for i := range sessions {
+						id := fmt.Sprintf("ins_bench_%05d", i)
+						s := &session{
+							nodeID:        id,
+							certSerial:    "ser-1",
+							certExpiresAt: exp,
+							gen:           "1",
+							instance:      true,
+							done:          make(chan struct{}),
+							cancel:        func() {},
+						}
+						h.sessions[id] = s
+						h.watcher.watched[s] = &watchedInstanceSession{
+							session:  s,
+							ownerKey: ownerKey(id),
+							ctxDone:  ctx.Done(),
+							active:   true,
+						}
+					}
+
+					pool := newOwnerCheckPool(h)
+					defer func() {
+						cancel()
+						pool.drainAndWait()
+					}()
+
+					rpcs.Store(0)
+					locksBefore := h.watcher.mu.lockCount()
+
+					b.ReportAllocs()
+					b.ResetTimer()
+					for range b.N {
+						h.runInstanceFastTick(ctx, pool)
+						pool.waitIdle()
+					}
+					b.StopTimer()
+
+					locksDelta := h.watcher.mu.lockCount() - locksBefore
+					b.ReportMetric(float64(rpcs.Load())/float64(b.N), "rpcs/op")
+					b.ReportMetric(float64(locksDelta)/float64(b.N), "watcher_locks/op")
+				})
+			}
+		}
+	}
+}

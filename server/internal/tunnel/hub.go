@@ -103,6 +103,10 @@ type OwnerStore interface {
 	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
 }
 
+type BatchOwnerStore interface {
+	CompareAndExpireBatch(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error)
+}
+
 func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
 
 const (

@@ -4,6 +4,7 @@ package cache
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,4 +30,24 @@ func TestRedis(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	exercise(t, c, 400*time.Millisecond, time.Sleep)
+	r, ok := c.(*Redis)
+	if !ok {
+		t.Fatalf("expected *Redis, got %T", c)
+	}
+	if err := r.Set(ctx, "batch:a", "hub-1", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Set(ctx, "batch:b", "hub-2", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cli.ScriptFlush(ctx).Err(); err != nil {
+		t.Fatalf("script flush: %v", err)
+	}
+	got, err := r.CompareAndExpireBatch(ctx, []string{"batch:a", "batch:b", "batch:missing"}, "hub-1", 2*time.Second)
+	if err != nil {
+		t.Fatalf("CompareAndExpireBatch after SCRIPT FLUSH: %v", err)
+	}
+	if !slices.Equal(got, []bool{true, false, false}) {
+		t.Fatalf("CompareAndExpireBatch = %v, want [true false false]", got)
+	}
 }

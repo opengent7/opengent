@@ -1142,6 +1142,837 @@ func (o *countingLeaseOwners) renewals(key string) int {
 	return o.hits[key]
 }
 
+var _ BatchOwnerStore = (*cache.Redis)(nil)
+
+type batchTestOwners struct {
+	*cache.Memory
+	batchCalls   atomic.Int64
+	singleCalls  atomic.Int64
+	lastBatchLen atomic.Int64
+
+	mu      sync.Mutex
+	onBatch func(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error, bool)
+	hits    map[string]int
+}
+
+func newBatchTestOwners() *batchTestOwners {
+	return &batchTestOwners{
+		Memory: cache.NewMemory(),
+		hits:   make(map[string]int),
+	}
+}
+
+func (o *batchTestOwners) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	o.singleCalls.Add(1)
+	return o.Memory.CompareAndExpire(ctx, key, value, ttl)
+}
+
+func (o *batchTestOwners) CompareAndExpireBatch(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error) {
+	o.batchCalls.Add(1)
+	o.lastBatchLen.Store(int64(len(keys)))
+	o.mu.Lock()
+	hook := o.onBatch
+	o.mu.Unlock()
+	if hook != nil {
+		res, err, handled := hook(ctx, keys, value, ttl)
+		if handled {
+			return res, err
+		}
+	}
+	res := make([]bool, len(keys))
+	for i, k := range keys {
+		ok, err := o.Memory.CompareAndExpire(ctx, k, value, ttl)
+		if err != nil {
+			return nil, err
+		}
+		res[i] = ok
+		if ok {
+			o.mu.Lock()
+			o.hits[k]++
+			o.mu.Unlock()
+		}
+	}
+	return res, nil
+}
+
+func (o *batchTestOwners) renewals(key string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.hits[key]
+}
+
+func TestHubBatchOwnerStoreSelectiveEvictionIn256Chunk(t *testing.T) {
+	const total = instanceWatchBatchChunkSize
+	v := newBatchTestValidator(nil)
+	owners := newBatchTestOwners()
+
+	h := NewHub(HubConfig{
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Instances: v,
+		Owners:    owners,
+		Self:      "hub-1",
+		OwnerTTL:  120 * time.Millisecond,
+	})
+
+	type rec struct {
+		id     string
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   <-chan struct{}
+	}
+	recs := make([]rec, total)
+	for i := range total {
+		id := fmt.Sprintf("ins_bowner_sel_%03d", i)
+		ser := fmt.Sprintf("ser_%03d", i)
+		v.mu.Lock()
+		v.serials[id] = ser
+		v.mu.Unlock()
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
+		recs[i] = rec{id: id, ctx: ctx, cancel: cancel, done: done}
+	}
+	t.Cleanup(func() {
+		for _, r := range recs {
+			r.cancel()
+		}
+		for _, r := range recs {
+			<-r.done
+		}
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for owners.batchCalls.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected >= 2 batch owner ticks, got %d", owners.batchCalls.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := owners.singleCalls.Load(); got != 0 {
+		t.Fatalf("single CompareAndExpire called %d times, want 0", got)
+	}
+	if got := owners.lastBatchLen.Load(); got != total {
+		t.Fatalf("lastBatchLen = %d, want %d", got, total)
+	}
+
+	evicted := map[int]bool{0: true, 1: true, 127: true, 254: true, 255: true}
+	for idx := range evicted {
+		if err := owners.Set(t.Context(), ownerKey(recs[idx].id), "hub-other", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for idx := range evicted {
+		select {
+		case <-recs[idx].ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("evicted session %d (%s) was not canceled", idx, recs[idx].id)
+		}
+		select {
+		case <-recs[idx].done:
+		case <-time.After(time.Second):
+			t.Fatalf("evicted session %d (%s) ownerDone did not close", idx, recs[idx].id)
+		}
+	}
+
+	before := owners.batchCalls.Load()
+	deadline = time.Now().Add(2 * time.Second)
+	for owners.batchCalls.Load() < before+2 {
+		if time.Now().After(deadline) {
+			t.Fatal("subsequent batch owner ticks did not run")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i, r := range recs {
+		if evicted[i] {
+			continue
+		}
+		if r.ctx.Err() != nil {
+			t.Fatalf("healthy session %d (%s) was unexpectedly canceled", i, r.id)
+		}
+	}
+}
+
+func TestHubBatchOwnerStoreSingleDisconnectMidBatchDoesNotAbortChunkOrHang(t *testing.T) {
+	t.Run("one_of_256_disconnects_mid_batch", func(t *testing.T) {
+		const total = instanceWatchBatchChunkSize
+		v := newBatchTestValidator(nil)
+		owners := newBatchTestOwners()
+
+		inFlight := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var pausedOnce atomic.Bool
+		var ctxCanceledInFlight atomic.Bool
+
+		owners.mu.Lock()
+		owners.onBatch = func(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error, bool) {
+			if pausedOnce.CompareAndSwap(false, true) {
+				select {
+				case inFlight <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					ctxCanceledInFlight.Store(true)
+					return nil, ctx.Err(), true
+				}
+			}
+			res := make([]bool, len(keys))
+			for i, k := range keys {
+				ok, err := owners.Memory.CompareAndExpire(ctx, k, value, ttl)
+				if err != nil {
+					return nil, err, true
+				}
+				res[i] = ok
+			}
+			return res, nil, true
+		}
+		owners.mu.Unlock()
+
+		h := NewHub(HubConfig{
+			Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Instances: v,
+			Owners:    owners,
+			Self:      "hub-1",
+			OwnerTTL:  120 * time.Millisecond,
+		})
+
+		type rec struct {
+			id     string
+			ctx    context.Context
+			cancel context.CancelFunc
+			done   <-chan struct{}
+		}
+		recs := make([]rec, total)
+		for i := range total {
+			id := fmt.Sprintf("ins_bowner_disc_%03d", i)
+			ser := fmt.Sprintf("ser_%03d", i)
+			v.mu.Lock()
+			v.serials[id] = ser
+			v.mu.Unlock()
+			if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
+			recs[i] = rec{id: id, ctx: ctx, cancel: cancel, done: done}
+		}
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(func() {
+			unblock()
+			for _, r := range recs {
+				r.cancel()
+			}
+			for _, r := range recs {
+				<-r.done
+			}
+		})
+
+		select {
+		case <-inFlight:
+		case <-time.After(2 * time.Second):
+			t.Fatal("batch owner RPC did not enter in-flight state")
+		}
+
+		const victim = 42
+		recs[victim].cancel()
+
+		select {
+		case <-recs[victim].done:
+			t.Fatal("disconnected session ownerDone closed while batch RPC still referenced it")
+		case <-time.After(60 * time.Millisecond):
+		}
+		if ctxCanceledInFlight.Load() {
+			t.Fatal("single session disconnect aborted the shared chunk RPC for 255 healthy sessions")
+		}
+
+		unblock()
+
+		select {
+		case <-recs[victim].done:
+		case <-time.After(time.Second):
+			t.Fatal("disconnected session ownerDone hung after batch RPC finished")
+		}
+
+		before := owners.batchCalls.Load()
+		deadline := time.Now().Add(2 * time.Second)
+		for owners.batchCalls.Load() < before+2 {
+			if time.Now().After(deadline) {
+				t.Fatal("subsequent batch ticks did not run for remaining 255 sessions")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		for i, r := range recs {
+			if i == victim {
+				continue
+			}
+			if r.ctx.Err() != nil {
+				t.Fatalf("healthy session %d (%s) was canceled when session %d disconnected", i, r.id, victim)
+			}
+		}
+	})
+
+	t.Run("last_session_disconnect_cancels_chunk_and_leaks_zero_goroutines", func(t *testing.T) {
+		v := newBatchTestValidator(nil)
+		id := "ins_bowner_last_1"
+		v.serials[id] = "ser-1"
+
+		entered := make(chan struct{}, 1)
+		chunkCanceled := make(chan struct{}, 1)
+		allowReturn := make(chan struct{})
+
+		owners := newBatchTestOwners()
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		var interceptOnce sync.Once
+		owners.mu.Lock()
+		owners.onBatch = func(ctx context.Context, _ []string, _ string, _ time.Duration) ([]bool, error, bool) {
+			intercept := false
+			interceptOnce.Do(func() { intercept = true })
+			if intercept {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				select {
+				case chunkCanceled <- struct{}{}:
+				default:
+				}
+				<-allowReturn
+				return nil, ctx.Err(), true
+			}
+			return nil, nil, false
+		}
+		owners.mu.Unlock()
+
+		h := NewHub(HubConfig{
+			Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Instances: v,
+			Owners:    owners,
+			Self:      "hub-1",
+			OwnerTTL:  60 * time.Millisecond,
+		})
+
+		runtime.GC()
+		baseline := runtime.NumGoroutine()
+
+		_, _, cancel, done := newTestWatchedSession(t, h, id, "ser-1", time.Now().Add(time.Hour))
+
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("batch owner RPC did not start")
+		}
+
+		cancel()
+		select {
+		case <-chunkCanceled:
+		case <-time.After(time.Second):
+			t.Fatal("chunk ctx was not canceled when last session disconnected")
+		}
+		select {
+		case <-done:
+			t.Fatal("ownerDone closed before in-flight batch owner RPC returned")
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		close(allowReturn)
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("ownerDone did not close after batch owner RPC returned")
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for runtime.NumGoroutine() > baseline+2 {
+			if time.Now().After(deadline) {
+				t.Fatalf("goroutine leak detected: baseline=%d current=%d", baseline, runtime.NumGoroutine())
+			}
+			runtime.Gosched()
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+}
+
+func TestHubBatchOwnerStoreFailureModesFailClosedPerChunk(t *testing.T) {
+	const total = instanceWatchBatchChunkSize + 4
+	const smallChunkLen = total - instanceWatchBatchChunkSize
+
+	for _, tc := range []struct {
+		name  string
+		reply func(keys []string) ([]bool, error)
+	}{
+		{
+			name: "redis_connection_drop",
+			reply: func(_ []string) ([]bool, error) {
+				return nil, io.EOF
+			},
+		},
+		{
+			name: "short_results_slice",
+			reply: func(keys []string) ([]bool, error) {
+				res := make([]bool, len(keys)-1)
+				for i := range res {
+					res[i] = true
+				}
+				return res, nil
+			},
+		},
+		{
+			name: "oversized_results_slice",
+			reply: func(keys []string) ([]bool, error) {
+				res := make([]bool, len(keys)+1)
+				for i := range res {
+					res[i] = true
+				}
+				return res, nil
+			},
+		},
+		{
+			name: "chunk_timeout",
+			reply: func(_ []string) ([]bool, error) {
+				return nil, context.DeadlineExceeded
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newBatchTestValidator(nil)
+			owners := newBatchTestOwners()
+
+			var failArmed atomic.Bool
+			failedChunkKeys := make(map[string]bool)
+			var chunkMu sync.Mutex
+
+			owners.mu.Lock()
+			owners.onBatch = func(_ context.Context, keys []string, _ string, _ time.Duration) ([]bool, error, bool) {
+				if failArmed.Load() && len(keys) == smallChunkLen {
+					chunkMu.Lock()
+					for _, k := range keys {
+						failedChunkKeys[k] = true
+					}
+					chunkMu.Unlock()
+					res, err := tc.reply(keys)
+					return res, err, true
+				}
+				return nil, nil, false
+			}
+			owners.mu.Unlock()
+
+			h := NewHub(HubConfig{
+				Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Instances: v,
+				Owners:    owners,
+				Self:      "hub-1",
+				OwnerTTL:  90 * time.Millisecond,
+			})
+
+			type rec struct {
+				id     string
+				ctx    context.Context
+				cancel context.CancelFunc
+				done   <-chan struct{}
+			}
+			recs := make([]rec, total)
+			for i := range total {
+				id := fmt.Sprintf("ins_bowner_fail_%s_%03d", tc.name, i)
+				ser := fmt.Sprintf("ser_%03d", i)
+				v.mu.Lock()
+				v.serials[id] = ser
+				v.mu.Unlock()
+				if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+					t.Fatal(err)
+				}
+				_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
+				recs[i] = rec{id: id, ctx: ctx, cancel: cancel, done: done}
+			}
+			t.Cleanup(func() {
+				for _, r := range recs {
+					r.cancel()
+				}
+				for _, r := range recs {
+					<-r.done
+				}
+			})
+
+			deadline := time.Now().Add(2 * time.Second)
+			for owners.batchCalls.Load() < 2 {
+				if time.Now().After(deadline) {
+					t.Fatalf("expected >= 2 initial batch calls, got %d", owners.batchCalls.Load())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			failArmed.Store(true)
+
+			deadline = time.Now().Add(2 * time.Second)
+			for {
+				chunkMu.Lock()
+				nFailed := len(failedChunkKeys)
+				chunkMu.Unlock()
+				if nFailed == smallChunkLen {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("failing chunk did not execute, recorded=%d", nFailed)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			chunkMu.Lock()
+			snapshot := make(map[string]bool, len(failedChunkKeys))
+			for k, val := range failedChunkKeys {
+				snapshot[k] = val
+			}
+			chunkMu.Unlock()
+
+			for _, r := range recs {
+				if snapshot[ownerKey(r.id)] {
+					select {
+					case <-r.ctx.Done():
+					case <-time.After(2 * time.Second):
+						t.Fatalf("session %s in failed chunk did not fail closed", r.id)
+					}
+				} else if r.ctx.Err() != nil {
+					t.Fatalf("session %s in healthy chunk was unexpectedly canceled", r.id)
+				}
+			}
+		})
+	}
+}
+
+func TestHubBatchOwnerStoreWatcherLockReduction(t *testing.T) {
+	const total = 4 * instanceWatchBatchChunkSize
+
+	measure := func(t *testing.T, owners OwnerStore) (locks uint64, rpcs int64) {
+		t.Helper()
+		h := NewHub(HubConfig{
+			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Owners:   owners,
+			Self:     "hub-1",
+			OwnerTTL: time.Minute,
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		h.watcher.watched = make(map[*session]*watchedInstanceSession, total)
+		for i := range total {
+			id := fmt.Sprintf("ins_locks_%04d", i)
+			if err := owners.Set(ctx, ownerKey(id), "hub-1", time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			s := &session{
+				nodeID:        id,
+				certSerial:    "ser-1",
+				certExpiresAt: time.Now().Add(time.Hour),
+				gen:           "1",
+				instance:      true,
+				done:          make(chan struct{}),
+				cancel:        func() {},
+			}
+			h.sessions[id] = s
+			h.watcher.watched[s] = &watchedInstanceSession{
+				session:  s,
+				ownerKey: ownerKey(id),
+				ctxDone:  ctx.Done(),
+				active:   true,
+			}
+		}
+
+		pool := newOwnerCheckPool(h)
+		defer func() {
+			cancel()
+			pool.drainAndWait()
+		}()
+
+		locksBefore := h.watcher.mu.lockCount()
+		h.runInstanceFastTick(ctx, pool)
+		pool.waitIdle()
+		locksAfter := h.watcher.mu.lockCount()
+
+		switch o := owners.(type) {
+		case *batchTestOwners:
+			return locksAfter - locksBefore, o.batchCalls.Load()
+		case *countingLeaseOwners:
+			return locksAfter - locksBefore, int64(total)
+		default:
+			t.Fatalf("unexpected owners type %T", owners)
+			return 0, 0
+		}
+	}
+
+	batchOwners := newBatchTestOwners()
+	batchLocks, batchRPCs := measure(t, batchOwners)
+	if batchRPCs != 4 {
+		t.Fatalf("batch RPCs = %d, want 4", batchRPCs)
+	}
+	if batchLocks != 5 {
+		t.Fatalf("batch watcher.mu locks = %d, want 5 (1 snapshot + 4 chunk releases)", batchLocks)
+	}
+
+	serialOwners := &countingLeaseOwners{Memory: cache.NewMemory()}
+	serialLocks, _ := measure(t, serialOwners)
+	wantSerialLocks := uint64(1 + 3*total)
+	if serialLocks != wantSerialLocks {
+		t.Fatalf("serial watcher.mu locks = %d, want %d", serialLocks, wantSerialLocks)
+	}
+}
+
+func TestHubBatchOwnerStoreSlowChunkDoesNotStarveOtherChunksOrDB(t *testing.T) {
+	const total = instanceWatchBatchChunkSize + 4
+	const smallChunkLen = total - instanceWatchBatchChunkSize
+
+	v := newBatchTestValidator(nil)
+	owners := newBatchTestOwners()
+
+	slowEntered := make(chan struct{}, 1)
+	releaseSlow := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockSlow := func() { releaseOnce.Do(func() { close(releaseSlow) }) }
+	defer unblockSlow()
+
+	var pausedOnce atomic.Bool
+	var fastKeyMu sync.Mutex
+	var fastKey string
+
+	owners.mu.Lock()
+	owners.onBatch = func(ctx context.Context, keys []string, _ string, _ time.Duration) ([]bool, error, bool) {
+		if len(keys) == smallChunkLen && pausedOnce.CompareAndSwap(false, true) {
+			select {
+			case slowEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseSlow:
+			case <-ctx.Done():
+				return nil, ctx.Err(), true
+			}
+		}
+		if len(keys) == instanceWatchBatchChunkSize {
+			fastKeyMu.Lock()
+			if fastKey == "" {
+				fastKey = keys[0]
+			}
+			fastKeyMu.Unlock()
+		}
+		return nil, nil, false
+	}
+	owners.mu.Unlock()
+
+	h := NewHub(HubConfig{
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Instances: v,
+		Owners:    owners,
+		Self:      "hub-1",
+		OwnerTTL:  90 * time.Millisecond,
+	})
+
+	type rec struct {
+		id     string
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   <-chan struct{}
+	}
+	recs := make([]rec, total)
+	byKey := make(map[string]rec, total)
+	for i := range total {
+		id := fmt.Sprintf("ins_bowner_slow_%03d", i)
+		ser := fmt.Sprintf("ser_%03d", i)
+		v.mu.Lock()
+		v.serials[id] = ser
+		v.mu.Unlock()
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
+		r := rec{id: id, ctx: ctx, cancel: cancel, done: done}
+		recs[i] = r
+		byKey[ownerKey(id)] = r
+	}
+	t.Cleanup(func() {
+		unblockSlow()
+		for _, r := range recs {
+			r.cancel()
+		}
+		for _, r := range recs {
+			<-r.done
+		}
+	})
+
+	select {
+	case <-slowEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow chunk did not enter CompareAndExpireBatch")
+	}
+
+	var targetKey string
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		fastKeyMu.Lock()
+		targetKey = fastKey
+		fastKeyMu.Unlock()
+		if targetKey != "" && owners.renewals(targetKey) >= 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("healthy chunk did not renew >= 3 times while slow chunk was blocked (key=%q hits=%d)",
+				targetKey, owners.renewals(targetKey))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	targetRec := byKey[targetKey]
+	v.mu.Lock()
+	delete(v.serials, targetRec.id)
+	v.mu.Unlock()
+
+	select {
+	case <-targetRec.ctx.Done():
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("slow Redis owner chunk blocked DB revocation of healthy session")
+	}
+}
+
+func TestHubBatchOwnerStoreChunkCompactionAndDrainEdgeCases(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		cancelIndices  []int
+		wantRPCs       int64
+		wantKeysPassed int
+	}{
+		{name: "none_canceled", cancelIndices: nil, wantRPCs: 1, wantKeysPassed: 4},
+		{name: "first_canceled", cancelIndices: []int{0}, wantRPCs: 1, wantKeysPassed: 3},
+		{name: "middle_canceled", cancelIndices: []int{1, 2}, wantRPCs: 1, wantKeysPassed: 2},
+		{name: "last_canceled", cancelIndices: []int{3}, wantRPCs: 1, wantKeysPassed: 3},
+		{name: "all_canceled_skips_rpc", cancelIndices: []int{0, 1, 2, 3}, wantRPCs: 0, wantKeysPassed: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owners := newBatchTestOwners()
+			var seenKeys []string
+			owners.mu.Lock()
+			owners.onBatch = func(_ context.Context, keys []string, _ string, _ time.Duration) ([]bool, error, bool) {
+				seenKeys = append([]string(nil), keys...)
+				res := make([]bool, len(keys))
+				for i := range res {
+					res[i] = true
+				}
+				return res, nil, true
+			}
+			owners.mu.Unlock()
+
+			h := NewHub(HubConfig{
+				Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Owners:   owners,
+				Self:     "hub-1",
+				OwnerTTL: time.Minute,
+			})
+			wCtx, wCancel := context.WithCancel(t.Context())
+			pool := newOwnerCheckPool(h)
+			defer func() {
+				wCancel()
+				pool.drainAndWait()
+			}()
+
+			canceledSet := make(map[int]bool, len(tc.cancelIndices))
+			for _, idx := range tc.cancelIndices {
+				canceledSet[idx] = true
+			}
+
+			chunk := make([]*watchedInstanceSession, 4)
+			for i := range 4 {
+				id := fmt.Sprintf("ins_compact_%d", i)
+				sCtx, sCancel := context.WithCancel(t.Context())
+				if canceledSet[i] {
+					sCancel()
+				} else {
+					t.Cleanup(sCancel)
+				}
+				s := &session{
+					nodeID:        id,
+					certSerial:    "ser-1",
+					certExpiresAt: time.Now().Add(time.Hour),
+					gen:           "1",
+					instance:      true,
+					done:          make(chan struct{}),
+					cancel:        sCancel,
+				}
+				h.sessions[id] = s
+				entry := &watchedInstanceSession{
+					session:  s,
+					ownerKey: ownerKey(id),
+					ctxDone:  sCtx.Done(),
+					active:   !canceledSet[i],
+					inFlight: 1,
+				}
+				entry.ownerCheckInFlight.Store(true)
+				chunk[i] = entry
+			}
+
+			pool.enqueue(wCtx, chunk)
+			pool.waitIdle()
+
+			if got := owners.batchCalls.Load(); got != tc.wantRPCs {
+				t.Fatalf("batchCalls = %d, want %d", got, tc.wantRPCs)
+			}
+			if len(seenKeys) != tc.wantKeysPassed {
+				t.Fatalf("seenKeys len = %d (%v), want %d", len(seenKeys), seenKeys, tc.wantKeysPassed)
+			}
+			for i, entry := range chunk {
+				h.watcher.mu.Lock()
+				inFlight := entry.inFlight
+				h.watcher.mu.Unlock()
+				if inFlight != 0 {
+					t.Fatalf("entry %d inFlight = %d, want 0", i, inFlight)
+				}
+				if entry.ownerCheckInFlight.Load() {
+					t.Fatalf("entry %d ownerCheckInFlight still true", i)
+				}
+			}
+		})
+	}
+
+	t.Run("canceled_ctx_enqueue_and_drain_release_entries", func(t *testing.T) {
+		owners := newBatchTestOwners()
+		h := NewHub(HubConfig{
+			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Owners:   owners,
+			Self:     "hub-1",
+			OwnerTTL: time.Minute,
+		})
+		pool := newOwnerCheckPool(h)
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		s := &session{nodeID: "ins_drain", done: make(chan struct{}), cancel: func() {}}
+		entry := &watchedInstanceSession{
+			session:  s,
+			ownerKey: ownerKey(s.nodeID),
+			ctxDone:  t.Context().Done(),
+			active:   true,
+			inFlight: 1,
+			drained:  make(chan struct{}),
+		}
+		entry.ownerCheckInFlight.Store(true)
+		drained := entry.drained
+
+		pool.enqueue(canceledCtx, []*watchedInstanceSession{entry})
+		select {
+		case <-drained:
+		default:
+			t.Fatal("drained was not closed when enqueueing on canceled ctx")
+		}
+		if entry.ownerCheckInFlight.Load() {
+			t.Fatal("ownerCheckInFlight was not cleared")
+		}
+		if owners.batchCalls.Load() != 0 {
+			t.Fatalf("batchCalls = %d, want 0", owners.batchCalls.Load())
+		}
+	})
+}
+
 func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing.T) {
 	runtime.GC()
 	baseline := runtime.NumGoroutine()

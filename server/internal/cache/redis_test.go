@@ -2,8 +2,12 @@ package cache
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,4 +133,443 @@ func TestNewRedisEnablesContextTimeoutAndBoundsTCPBlackhole(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("WindowAllow ignored ctx deadline on TCP blackhole: took %v", elapsed)
 	}
+}
+
+type fakeRedisEntry struct {
+	value     string
+	expiresAt time.Time
+}
+
+type fakeCompareAndExpireHook struct {
+	t             *testing.T
+	mu            sync.Mutex
+	now           time.Time
+	entries       map[string]fakeRedisEntry
+	scriptLoaded  bool
+	stayUnloaded  bool
+	loadErr       error
+	forcePipeErr  error
+	failKey       map[string]error
+	pipelineCalls int
+	pipelineSizes []int
+	loadCalls     int
+	seenTTLs      []int64
+}
+
+func newFakeCompareAndExpireRedis(t *testing.T, hook *fakeCompareAndExpireHook) *Redis {
+	t.Helper()
+	cli := redis.NewClient(&redis.Options{
+		Dialer: func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("fakeCompareAndExpireHook must not dial TCP")
+			return nil, nil
+		},
+	})
+	t.Cleanup(func() { _ = cli.Close() })
+	cli.AddHook(hook)
+	return &Redis{cli: cli}
+}
+
+func (h *fakeCompareAndExpireHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *fakeCompareAndExpireHook) ProcessHook(_ redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		args := cmd.Args()
+		if cmd.Name() != "script" || len(args) != 3 || args[1] != "load" {
+			h.t.Errorf("unexpected single command: %v", args)
+			err := errors.New("unexpected command")
+			cmd.SetErr(err)
+			return err
+		}
+		h.loadCalls++
+		if h.loadErr != nil {
+			cmd.SetErr(h.loadErr)
+			return h.loadErr
+		}
+		if !h.stayUnloaded {
+			h.scriptLoaded = true
+		}
+		strCmd, ok := cmd.(*redis.StringCmd)
+		if !ok {
+			h.t.Fatalf("script load command has type %T", cmd)
+		}
+		strCmd.SetVal(compareAndExpire.Hash())
+		return nil
+	}
+}
+
+func (h *fakeCompareAndExpireHook) ProcessPipelineHook(_ redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(_ context.Context, cmds []redis.Cmder) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.pipelineCalls++
+		h.pipelineSizes = append(h.pipelineSizes, len(cmds))
+		if h.forcePipeErr != nil {
+			for _, cmd := range cmds {
+				cmd.SetErr(h.forcePipeErr)
+			}
+			return h.forcePipeErr
+		}
+		var firstErr error
+		wantHash := compareAndExpire.Hash()
+		for _, cmder := range cmds {
+			args := cmder.Args()
+			if cmder.Name() != "evalsha" || len(args) != 6 || args[1] != wantHash || args[2] != 1 {
+				h.t.Errorf("unexpected pipeline command: %v", args)
+				err := errors.New("unexpected pipeline command")
+				cmder.SetErr(err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			key, _ := args[3].(string)
+			val, _ := args[4].(string)
+			ttlMs, ok := args[5].(int64)
+			if !ok {
+				h.t.Errorf("ttl arg has type %T, want int64", args[5])
+			}
+			h.seenTTLs = append(h.seenTTLs, ttlMs)
+			if err, fail := h.failKey[key]; fail {
+				cmder.SetErr(err)
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if !h.scriptLoaded {
+				cmder.SetErr(redis.ErrNoScript)
+				if firstErr == nil {
+					firstErr = redis.ErrNoScript
+				}
+				continue
+			}
+			cmd, ok := cmder.(*redis.Cmd)
+			if !ok {
+				h.t.Fatalf("pipeline command has type %T", cmder)
+			}
+			entry, exists := h.entries[key]
+			if !exists || !h.now.Before(entry.expiresAt) {
+				delete(h.entries, key)
+				cmd.SetVal(int64(0))
+				continue
+			}
+			if entry.value != val {
+				cmd.SetVal(int64(0))
+				continue
+			}
+			entry.expiresAt = h.now.Add(time.Duration(ttlMs) * time.Millisecond)
+			h.entries[key] = entry
+			cmd.SetVal(int64(1))
+		}
+		return firstErr
+	}
+}
+
+func TestRedisCompareAndExpireBatch(t *testing.T) {
+	baseNow := time.Unix(1_700_000_000, 0)
+
+	t.Run("empty_keys_returns_nil_without_rpc", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{t: t, now: baseNow, scriptLoaded: true}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		got, err := r.CompareAndExpireBatch(t.Context(), nil, "hub-1", time.Second)
+		if err != nil || got != nil {
+			t.Fatalf("nil keys: got=%v err=%v", got, err)
+		}
+		got, err = r.CompareAndExpireBatch(t.Context(), []string{}, "hub-1", time.Second)
+		if err != nil || got != nil {
+			t.Fatalf("empty keys: got=%v err=%v", got, err)
+		}
+		if hook.pipelineCalls != 0 {
+			t.Fatalf("pipelineCalls = %d, want 0", hook.pipelineCalls)
+		}
+	})
+
+	t.Run("invalid_ttl_returns_ErrInvalidTTL", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{t: t, now: baseNow, scriptLoaded: true}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		for _, ttl := range []time.Duration{0, -time.Millisecond} {
+			if _, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", ttl); !errors.Is(err, ErrInvalidTTL) {
+				t.Fatalf("ttl=%v: err=%v, want ErrInvalidTTL", ttl, err)
+			}
+			if _, err := r.CompareAndExpireBatch(t.Context(), nil, "hub-1", ttl); !errors.Is(err, ErrInvalidTTL) {
+				t.Fatalf("nil keys ttl=%v: err=%v, want ErrInvalidTTL", ttl, err)
+			}
+		}
+		if hook.pipelineCalls != 0 {
+			t.Fatalf("pipelineCalls = %d, want 0", hook.pipelineCalls)
+		}
+	})
+
+	t.Run("mixed_batch_semantics_and_ttl_extension", func(t *testing.T) {
+		initialExp := baseNow.Add(10 * time.Second)
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: true,
+			entries: map[string]fakeRedisEntry{
+				"k_match_1":  {value: "hub-1", expiresAt: initialExp},
+				"k_mismatch": {value: "hub-2", expiresAt: initialExp},
+				"k_expired":  {value: "hub-1", expiresAt: baseNow.Add(-time.Second)},
+				"k_match_2":  {value: "hub-1", expiresAt: baseNow.Add(5 * time.Second)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		keys := []string{"k_match_1", "k_mismatch", "k_missing", "k_expired", "k_match_2"}
+		got, err := r.CompareAndExpireBatch(t.Context(), keys, "hub-1", 45*time.Second)
+		if err != nil {
+			t.Fatalf("CompareAndExpireBatch: %v", err)
+		}
+		want := []bool{true, false, false, false, true}
+		if !slices.Equal(got, want) {
+			t.Fatalf("results = %v, want %v", got, want)
+		}
+		if hook.pipelineCalls != 1 || !slices.Equal(hook.pipelineSizes, []int{5}) {
+			t.Fatalf("pipelines = %d sizes=%v, want 1 [5]", hook.pipelineCalls, hook.pipelineSizes)
+		}
+		wantExtended := baseNow.Add(45 * time.Second)
+		if !hook.entries["k_match_1"].expiresAt.Equal(wantExtended) {
+			t.Fatalf("k_match_1 expiry = %v, want %v", hook.entries["k_match_1"].expiresAt, wantExtended)
+		}
+		if !hook.entries["k_match_2"].expiresAt.Equal(wantExtended) {
+			t.Fatalf("k_match_2 expiry = %v, want %v", hook.entries["k_match_2"].expiresAt, wantExtended)
+		}
+		if !hook.entries["k_mismatch"].expiresAt.Equal(initialExp) {
+			t.Fatalf("k_mismatch expiry was modified: got %v, want %v", hook.entries["k_mismatch"].expiresAt, initialExp)
+		}
+	})
+
+	t.Run("sub_millisecond_positive_ttl_clamps_to_1ms", func(t *testing.T) {
+		for _, tc := range []struct {
+			ttl  time.Duration
+			want int64
+		}{
+			{ttl: time.Nanosecond, want: 1},
+			{ttl: time.Millisecond - time.Nanosecond, want: 1},
+			{ttl: time.Millisecond, want: 1},
+			{ttl: 1500 * time.Microsecond, want: 1},
+			{ttl: time.Second, want: 1000},
+		} {
+			hook := &fakeCompareAndExpireHook{
+				t:            t,
+				now:          baseNow,
+				scriptLoaded: true,
+				entries: map[string]fakeRedisEntry{
+					"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+				},
+			}
+			r := newFakeCompareAndExpireRedis(t, hook)
+			got, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", tc.ttl)
+			if err != nil || !slices.Equal(got, []bool{true}) {
+				t.Fatalf("ttl=%v: got=%v err=%v", tc.ttl, got, err)
+			}
+			if !slices.Equal(hook.seenTTLs, []int64{tc.want}) {
+				t.Fatalf("ttl=%v: seenTTLs=%v, want [%d]", tc.ttl, hook.seenTTLs, tc.want)
+			}
+		}
+	})
+
+	t.Run("multi_chunk_600_keys_chunks_at_256_and_preserves_order", func(t *testing.T) {
+		const n = 600
+		entries := make(map[string]fakeRedisEntry, n)
+		keys := make([]string, n)
+		want := make([]bool, n)
+		for i := range n {
+			k := fmt.Sprintf("k_%04d", i)
+			keys[i] = k
+			switch i % 3 {
+			case 0:
+				entries[k] = fakeRedisEntry{value: "hub-1", expiresAt: baseNow.Add(time.Minute)}
+				want[i] = true
+			case 1:
+				entries[k] = fakeRedisEntry{value: "hub-other", expiresAt: baseNow.Add(time.Minute)}
+				want[i] = false
+			}
+		}
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: true,
+			entries:      entries,
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		got, err := r.CompareAndExpireBatch(t.Context(), keys, "hub-1", 30*time.Second)
+		if err != nil {
+			t.Fatalf("CompareAndExpireBatch: %v", err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatal("multi-chunk results mismatch")
+		}
+		if hook.pipelineCalls != 3 || !slices.Equal(hook.pipelineSizes, []int{256, 256, 88}) {
+			t.Fatalf("pipelines=%d sizes=%v, want 3 [256 256 88]", hook.pipelineCalls, hook.pipelineSizes)
+		}
+	})
+
+	t.Run("noscript_loads_script_and_retries_once", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: false,
+			entries: map[string]fakeRedisEntry{
+				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+				"k2": {value: "hub-2", expiresAt: baseNow.Add(time.Minute)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		got, err := r.CompareAndExpireBatch(t.Context(), []string{"k1", "k2", "k3"}, "hub-1", 30*time.Second)
+		if err != nil {
+			t.Fatalf("CompareAndExpireBatch after NOSCRIPT: %v", err)
+		}
+		if !slices.Equal(got, []bool{true, false, false}) {
+			t.Fatalf("results = %v, want [true false false]", got)
+		}
+		if hook.loadCalls != 1 || hook.pipelineCalls != 2 {
+			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 2", hook.loadCalls, hook.pipelineCalls)
+		}
+	})
+
+	t.Run("persistent_noscript_fails_closed_after_single_retry", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: false,
+			stayUnloaded: true,
+			entries: map[string]fakeRedisEntry{
+				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		got, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", 30*time.Second)
+		if err == nil || !errors.Is(err, redis.ErrNoScript) {
+			t.Fatalf("persistent NOSCRIPT: got=%v err=%v, want redis.ErrNoScript", got, err)
+		}
+		if hook.loadCalls != 1 || hook.pipelineCalls != 2 {
+			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 2", hook.loadCalls, hook.pipelineCalls)
+		}
+	})
+
+	t.Run("script_load_failure_fails_closed", func(t *testing.T) {
+		loadFailure := errors.New("script load failed")
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: false,
+			loadErr:      loadFailure,
+			entries: map[string]fakeRedisEntry{
+				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		if _, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", 30*time.Second); !errors.Is(err, loadFailure) {
+			t.Fatalf("load failure: err=%v, want %v", err, loadFailure)
+		}
+		if hook.loadCalls != 1 || hook.pipelineCalls != 1 {
+			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 1", hook.loadCalls, hook.pipelineCalls)
+		}
+	})
+
+	t.Run("partial_non_noscript_error_fails_closed_without_retry", func(t *testing.T) {
+		wrongType := errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: false,
+			failKey:      map[string]error{"k2": wrongType},
+			entries: map[string]fakeRedisEntry{
+				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		if _, err := r.CompareAndExpireBatch(t.Context(), []string{"k1", "k2"}, "hub-1", 30*time.Second); !errors.Is(err, wrongType) {
+			t.Fatalf("partial non-NOSCRIPT error: err=%v, want %v", err, wrongType)
+		}
+		if hook.loadCalls != 0 || hook.pipelineCalls != 1 {
+			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 0 and 1", hook.loadCalls, hook.pipelineCalls)
+		}
+	})
+
+	t.Run("cancelled_ctx_fails_closed_without_pipeline", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{t: t, now: baseNow, scriptLoaded: true}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := r.CompareAndExpireBatch(ctx, []string{"k1"}, "hub-1", time.Second); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled ctx: err=%v, want context.Canceled", err)
+		}
+		if hook.pipelineCalls != 0 {
+			t.Fatalf("pipelineCalls = %d, want 0", hook.pipelineCalls)
+		}
+	})
+
+	t.Run("dropped_tcp_connection_and_blackhole_fail_closed", func(t *testing.T) {
+		dropLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen drop: %v", err)
+		}
+		defer func() { _ = dropLn.Close() }()
+		go func() {
+			for {
+				conn, aerr := dropLn.Accept()
+				if aerr != nil {
+					return
+				}
+				go func(c net.Conn) {
+					buf := make([]byte, 256)
+					_, _ = c.Read(buf)
+					_ = c.Close()
+				}(conn)
+			}
+		}()
+
+		dropRedis, err := NewRedis("redis://" + dropLn.Addr().String() + "/0")
+		if err != nil {
+			t.Fatalf("NewRedis drop: %v", err)
+		}
+		defer func() { _ = dropRedis.Close() }()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		if _, err := dropRedis.CompareAndExpireBatch(ctx, []string{"k1", "k2"}, "hub-1", time.Minute); err == nil {
+			t.Fatal("expected dropped TCP connection to fail closed")
+		}
+
+		blackholeLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen blackhole: %v", err)
+		}
+		bhDone := make(chan struct{})
+		defer func() {
+			close(bhDone)
+			_ = blackholeLn.Close()
+		}()
+		go func() {
+			for {
+				conn, aerr := blackholeLn.Accept()
+				if aerr != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer func() { _ = c.Close() }()
+					<-bhDone
+				}(conn)
+			}
+		}()
+
+		bhRedis, err := NewRedis("redis://" + blackholeLn.Addr().String() + "/0")
+		if err != nil {
+			t.Fatalf("NewRedis blackhole: %v", err)
+		}
+		defer func() { _ = bhRedis.Close() }()
+
+		bhCtx, bhCancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer bhCancel()
+		start := time.Now()
+		if _, err := bhRedis.CompareAndExpireBatch(bhCtx, []string{"k1", "k2"}, "hub-1", time.Minute); err == nil {
+			t.Fatal("expected blackhole CompareAndExpireBatch to fail with timeout")
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("CompareAndExpireBatch ignored ctx deadline on TCP blackhole: took %v", elapsed)
+		}
+	})
 }

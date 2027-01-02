@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	instanceWatchBatchChunkSize   = 256
-	instanceWatchDBConcurrency    = 8
-	instanceWatchOwnerConcurrency = 32
-	instanceWatchCheckTimeout     = 2 * time.Second
-	sessionCheckFlightShards      = 16
+	instanceWatchBatchChunkSize        = 256
+	instanceWatchDBConcurrency         = 8
+	instanceWatchOwnerBatchConcurrency = 8
+	instanceWatchOwnerConcurrency      = 32
+	instanceWatchCheckTimeout          = 2 * time.Second
+	sessionCheckFlightShards           = 16
 )
 
 type InstanceTunnelCheck struct {
@@ -45,6 +46,7 @@ type InstanceReadyHandler interface {
 
 type watchedInstanceSession struct {
 	session            *session
+	ownerKey           string
 	ctxDone            <-chan struct{}
 	active             bool
 	inFlight           int
@@ -63,8 +65,29 @@ func (e *watchedInstanceSession) canceled() bool {
 	}
 }
 
+type watcherMutex struct {
+	mu    sync.Mutex
+	locks uint64
+}
+
+func (m *watcherMutex) Lock() {
+	m.mu.Lock()
+	m.locks++
+}
+
+func (m *watcherMutex) Unlock() {
+	m.mu.Unlock()
+}
+
+func (m *watcherMutex) lockCount() uint64 {
+	m.mu.Lock()
+	n := m.locks
+	m.mu.Unlock()
+	return n
+}
+
 type instanceWatcher struct {
-	mu          sync.Mutex
+	mu          watcherMutex
 	watched     map[*session]*watchedInstanceSession
 	stopCancel  context.CancelFunc
 	watcherDone chan struct{}
@@ -498,9 +521,10 @@ func (h *Hub) watchInstanceBatch(ctx context.Context, s *session, validator Batc
 
 func (h *Hub) registerWatchedInstance(ctx context.Context, s *session, validator BatchInstanceSessionValidator) *watchedInstanceSession {
 	entry := &watchedInstanceSession{
-		session: s,
-		ctxDone: ctx.Done(),
-		active:  true,
+		session:  s,
+		ownerKey: ownerKey(s.nodeID),
+		ctxDone:  ctx.Done(),
+		active:   true,
 	}
 	h.watcher.mu.Lock()
 	if h.watcher.watched == nil {
@@ -565,6 +589,24 @@ func (h *Hub) releaseWatchedEntry(entry *watchedInstanceSession) {
 	if entry.inFlight == 0 && entry.drained != nil {
 		close(entry.drained)
 		entry.drained = nil
+	}
+	h.watcher.mu.Unlock()
+}
+
+func (h *Hub) releaseWatchedEntriesBatch(entries []*watchedInstanceSession, clearOwnerInFlight bool) {
+	if len(entries) == 0 {
+		return
+	}
+	h.watcher.mu.Lock()
+	for _, entry := range entries {
+		if clearOwnerInFlight {
+			entry.ownerCheckInFlight.Store(false)
+		}
+		entry.inFlight--
+		if entry.inFlight == 0 && entry.drained != nil {
+			close(entry.drained)
+			entry.drained = nil
+		}
 	}
 	h.watcher.mu.Unlock()
 }
@@ -639,6 +681,9 @@ func (h *Hub) runInstanceFastTick(wCtx context.Context, ownerPool *ownerCheckPoo
 	)
 
 	h.watcher.mu.Lock()
+	if tracksOwners && len(h.watcher.watched) > 0 {
+		toRedis = make([]*watchedInstanceSession, 0, len(h.watcher.watched))
+	}
 	for s, entry := range h.watcher.watched {
 		if !entry.active || entry.failed.Load() || entry.canceled() {
 			continue
@@ -662,8 +707,8 @@ func (h *Hub) runInstanceFastTick(wCtx context.Context, ownerPool *ownerCheckPoo
 
 	for _, entry := range expired {
 		h.cancelWatchedSessionIfCurrent(entry, "", false)
-		h.releaseWatchedEntry(entry)
 	}
+	h.releaseWatchedEntriesBatch(expired, false)
 
 	if len(toRedis) > 0 {
 		ownerPool.enqueue(wCtx, toRedis)
@@ -803,24 +848,35 @@ func (h *Hub) validateInstanceChunk(wCtx context.Context, validator BatchInstanc
 }
 
 type ownerCheckPool struct {
-	hub     *Hub
-	mu      sync.Mutex
-	queue   []*watchedInstanceSession
-	workers int
-	busy    int
-	wake    chan struct{}
-	wg      sync.WaitGroup
+	hub         *Hub
+	batchOwners BatchOwnerStore
+	maxWorkers  int
+	mu          sync.Mutex
+	queue       []*watchedInstanceSession
+	batchQueue  [][]*watchedInstanceSession
+	workers     int
+	busy        int
+	wake        chan struct{}
+	wg          sync.WaitGroup
+	pending     sync.WaitGroup
 }
 
 func newOwnerCheckPool(hub *Hub) *ownerCheckPool {
+	batchOwners, _ := hub.cfg.Owners.(BatchOwnerStore)
+	maxWorkers := instanceWatchOwnerConcurrency
+	if batchOwners != nil {
+		maxWorkers = instanceWatchOwnerBatchConcurrency
+	}
 	return &ownerCheckPool{
-		hub:  hub,
-		wake: make(chan struct{}, instanceWatchOwnerConcurrency),
+		hub:         hub,
+		batchOwners: batchOwners,
+		maxWorkers:  maxWorkers,
+		wake:        make(chan struct{}, maxWorkers),
 	}
 }
 
 func (p *ownerCheckPool) signal(n int) {
-	for range min(n, instanceWatchOwnerConcurrency) {
+	for range min(n, p.maxWorkers) {
 		select {
 		case p.wake <- struct{}{}:
 		default:
@@ -834,16 +890,34 @@ func (p *ownerCheckPool) enqueue(ctx context.Context, entries []*watchedInstance
 		return
 	}
 	if ctx.Err() != nil {
-		for _, entry := range entries {
-			entry.ownerCheckInFlight.Store(false)
-			p.hub.releaseWatchedEntry(entry)
+		p.hub.releaseWatchedEntriesBatch(entries, true)
+		return
+	}
+	if p.batchOwners != nil {
+		chunkCount := (len(entries) + instanceWatchBatchChunkSize - 1) / instanceWatchBatchChunkSize
+		p.mu.Lock()
+		for start := 0; start < len(entries); start += instanceWatchBatchChunkSize {
+			end := min(start+instanceWatchBatchChunkSize, len(entries))
+			p.batchQueue = append(p.batchQueue, entries[start:end])
 		}
+		p.pending.Add(chunkCount)
+		queued := len(p.batchQueue)
+		want := min(p.maxWorkers, p.busy+queued)
+		for p.workers < want {
+			p.workers++
+			p.wg.Add(1)
+			go p.worker(ctx)
+		}
+		wakeCount := min(queued, p.workers)
+		p.mu.Unlock()
+		p.signal(wakeCount)
 		return
 	}
 	p.mu.Lock()
 	p.queue = append(p.queue, entries...)
+	p.pending.Add(len(entries))
 	queued := len(p.queue)
-	want := min(instanceWatchOwnerConcurrency, p.busy+queued)
+	want := min(p.maxWorkers, p.busy+queued)
 	for p.workers < want {
 		p.workers++
 		p.wg.Add(1)
@@ -875,11 +949,45 @@ func (p *ownerCheckPool) pop() *watchedInstanceSession {
 	return entry
 }
 
+func (p *ownerCheckPool) popBatch() []*watchedInstanceSession {
+	p.mu.Lock()
+	if len(p.batchQueue) == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	chunk := p.batchQueue[0]
+	p.batchQueue[0] = nil
+	p.batchQueue = p.batchQueue[1:]
+	if len(p.batchQueue) == 0 {
+		p.batchQueue = p.batchQueue[:0]
+	}
+	p.busy++
+	more := len(p.batchQueue)
+	p.mu.Unlock()
+	if more > 0 {
+		p.signal(1)
+	}
+	return chunk
+}
+
 func (p *ownerCheckPool) worker(ctx context.Context) {
 	defer p.wg.Done()
 	for {
 		if ctx.Err() != nil {
 			return
+		}
+		if p.batchOwners != nil {
+			chunk := p.popBatch()
+			if chunk == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-p.wake:
+					continue
+				}
+			}
+			p.runBatchCheck(ctx, chunk)
+			continue
 		}
 		entry := p.pop()
 		if entry == nil {
@@ -894,6 +1002,53 @@ func (p *ownerCheckPool) worker(ctx context.Context) {
 	}
 }
 
+func (p *ownerCheckPool) runBatchCheck(ctx context.Context, chunk []*watchedInstanceSession) {
+	defer func() {
+		p.mu.Lock()
+		p.busy--
+		p.mu.Unlock()
+		p.hub.releaseWatchedEntriesBatch(chunk, true)
+		p.pending.Done()
+	}()
+	if ctx.Err() != nil {
+		return
+	}
+	active := chunk
+	keys := make([]string, 0, len(chunk))
+	for i, entry := range chunk {
+		if entry.canceled() || entry.failed.Load() {
+			if len(keys) == i {
+				active = make([]*watchedInstanceSession, i, len(chunk)-1)
+				copy(active, chunk[:i])
+			}
+			continue
+		}
+		if len(keys) != i {
+			active = append(active, entry)
+		}
+		keys = append(keys, entry.ownerKey)
+	}
+	if len(keys) == 0 {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, instanceWatchCheckTimeout)
+	results, err := p.batchOwners.CompareAndExpireBatch(checkCtx, keys, p.hub.cfg.Self, p.hub.cfg.OwnerTTL)
+	cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	postNow := time.Now()
+	batchFailed := err != nil || len(results) != len(active)
+	for i, entry := range active {
+		if entry.canceled() || entry.failed.Load() {
+			continue
+		}
+		if batchFailed || !results[i] || isCertExpired(entry.session, postNow) {
+			p.hub.cancelWatchedSessionIfCurrent(entry, "", false)
+		}
+	}
+}
+
 func (p *ownerCheckPool) runCheck(ctx context.Context, entry *watchedInstanceSession) {
 	defer func() {
 		p.mu.Lock()
@@ -901,6 +1056,7 @@ func (p *ownerCheckPool) runCheck(ctx context.Context, entry *watchedInstanceSes
 		p.mu.Unlock()
 		entry.ownerCheckInFlight.Store(false)
 		p.hub.releaseWatchedEntry(entry)
+		p.pending.Done()
 	}()
 	if ctx.Err() != nil || entry.canceled() || entry.failed.Load() {
 		return
@@ -921,7 +1077,7 @@ func (p *ownerCheckPool) runCheck(ctx context.Context, entry *watchedInstanceSes
 		cancel()
 	}()
 	s := entry.session
-	ok, err := p.hub.cfg.Owners.CompareAndExpire(checkCtx, ownerKey(s.nodeID), p.hub.cfg.Self, p.hub.cfg.OwnerTTL)
+	ok, err := p.hub.cfg.Owners.CompareAndExpire(checkCtx, entry.ownerKey, p.hub.cfg.Self, p.hub.cfg.OwnerTTL)
 	if ctx.Err() != nil || entry.canceled() {
 		return
 	}
@@ -930,14 +1086,24 @@ func (p *ownerCheckPool) runCheck(ctx context.Context, entry *watchedInstanceSes
 	}
 }
 
+func (p *ownerCheckPool) waitIdle() {
+	p.pending.Wait()
+}
+
 func (p *ownerCheckPool) drainAndWait() {
 	p.wg.Wait()
 	p.mu.Lock()
 	remaining := p.queue
 	p.queue = nil
+	remainingBatches := p.batchQueue
+	p.batchQueue = nil
 	p.mu.Unlock()
-	for _, entry := range remaining {
-		entry.ownerCheckInFlight.Store(false)
-		p.hub.releaseWatchedEntry(entry)
+	if len(remaining) > 0 {
+		p.hub.releaseWatchedEntriesBatch(remaining, true)
+		p.pending.Add(-len(remaining))
+	}
+	for _, chunk := range remainingBatches {
+		p.hub.releaseWatchedEntriesBatch(chunk, true)
+		p.pending.Done()
 	}
 }
