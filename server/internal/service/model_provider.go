@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -157,6 +159,10 @@ func sealLegacyKey(box *secret.Box, tenantID, providerID string, value []byte) (
 }
 
 func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Box, tenantID, secretID string, value []byte) (bool, error) {
+	return syncLegacyProviderKeysTx(ctx, nil, q, box, tenantID, secretID, value)
+}
+
+func syncLegacyProviderKeysTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, box *secret.Box, tenantID, secretID string, value []byte) (bool, error) {
 	providers, err := q.ListModelProvidersUsingSecret(ctx, sqlc.ListModelProvidersUsingSecretParams{
 		TenantID: tenantID, SecretID: text(secretID),
 	})
@@ -192,7 +198,7 @@ func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Bo
 		if allProjects {
 			directScope = nil
 		}
-		if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, directScope); err != nil {
+		if err := markLegacyProviderModelRestartRequiredTx(ctx, tx, q, tenantID, directScope); err != nil {
 			return false, err
 		}
 	}
@@ -230,7 +236,78 @@ func mergeModelRestartProjectScope(a, b []string) []string {
 	return slices.Compact(out)
 }
 
+const (
+	emitEventsTenantAdvisoryLockSQL = `SELECT pg_advisory_xact_lock(hashtext('opengent.events:' || $1::text))`
+
+	emitInstanceEventsBatchSQL = `
+WITH payload AS (
+	SELECT u.ord, u.project_id, u.instance_id, u.owner_id, u.data
+	FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) WITH ORDINALITY AS u(project_id, instance_id, owner_id, data, ord)
+	ORDER BY u.ord
+),
+inserted AS (
+	INSERT INTO instance_events (tenant_id, project_id, instance_id, owner_id, type, data)
+	SELECT $1::text, p.project_id, p.instance_id, p.owner_id, $2::text, p.data::jsonb
+	FROM payload p
+	ORDER BY p.ord
+	RETURNING seq, tenant_id, project_id, instance_id, owner_id, type, data
+)
+SELECT count(pg_notify('og_events', jsonb_build_object(
+	'seq', i.seq,
+	'tenant_id', i.tenant_id,
+	'project_id', i.project_id,
+	'instance_id', i.instance_id,
+	'owner_id', i.owner_id,
+	'type', i.type,
+	'data', i.data
+)::text))
+FROM inserted i`
+)
+
+func emitModelRestartWarningsBatch(ctx context.Context, tx pgx.Tx, tenantID string, rows []sqlc.MarkTenantRunningInstancesModelRestartRequiredRow) error {
+	n := len(rows)
+	projectIDs := make([]string, n)
+	instanceIDs := make([]string, n)
+	ownerIDs := make([]string, n)
+	datas := make([]string, n)
+	for i, r := range rows {
+		b, err := json.Marshal(map[string]any{
+			"code":        lifecycle.WarningModelRestartRequired,
+			"instance_id": r.ID,
+			"message":     lifecycle.ModelRestartRequiredMessage,
+		})
+		if err != nil {
+			return fmt.Errorf("encode instance warning: %w", err)
+		}
+		projectIDs[i] = r.ProjectID
+		instanceIDs[i] = r.ID
+		ownerIDs[i] = r.OwnerID
+		datas[i] = string(b)
+	}
+	batch := &pgx.Batch{}
+	batch.Queue(emitEventsTenantAdvisoryLockSQL, tenantID)
+	batch.Queue(emitInstanceEventsBatchSQL, tenantID, lifecycle.EventInstanceWarning, projectIDs, instanceIDs, ownerIDs, datas)
+	br := tx.SendBatch(ctx, batch)
+	if _, err := br.Exec(); err != nil {
+		_ = br.Close()
+		return fmt.Errorf("lock tenant events: %w", err)
+	}
+	var notified int64
+	if err := br.QueryRow().Scan(&notified); err != nil {
+		_ = br.Close()
+		return fmt.Errorf("emit instance warnings batch: %w", err)
+	}
+	if err := br.Close(); err != nil {
+		return fmt.Errorf("emit instance warnings batch: %w", err)
+	}
+	return nil
+}
+
 func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string, mode string) error {
+	return markRunningInstancesModelRestartRequiredTx(ctx, nil, q, tenantID, projectIDs, mode)
+}
+
+func markRunningInstancesModelRestartRequiredTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, projectIDs []string, mode string) error {
 	if projectIDs == nil {
 		projectIDs = []string{}
 	} else {
@@ -245,8 +322,11 @@ func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queri
 	if err != nil {
 		return err
 	}
-	if mode != domain.ModelRestartWarn {
+	if mode != domain.ModelRestartWarn || len(rows) == 0 {
 		return nil
+	}
+	if tx != nil && len(rows) > 1 {
+		return emitModelRestartWarningsBatch(ctx, tx, tenantID, rows)
 	}
 	for _, r := range rows {
 		if err := lifecycle.EmitInstanceWarning(ctx, q, sqlc.AgentInstance{
@@ -261,7 +341,7 @@ func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queri
 	return nil
 }
 
-func markProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string, requireDirectKeys bool) error {
+func markProviderModelRestartRequiredTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, projectIDs []string, requireDirectKeys bool) error {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
 		return err
@@ -273,15 +353,15 @@ func markProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tena
 	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders || (requireDirectKeys && !policy.AllowDirectModelKeys) {
 		return nil
 	}
-	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
+	return markRunningInstancesModelRestartRequiredTx(ctx, tx, q, tenantID, projectIDs, policy.RestartChanges())
 }
 
-func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
-	return markProviderModelRestartRequired(ctx, q, tenantID, projectIDs, false)
+func markLegacyProviderModelRestartRequiredTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	return markProviderModelRestartRequiredTx(ctx, tx, q, tenantID, projectIDs, false)
 }
 
-func markDirectFallbackModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
-	return markProviderModelRestartRequired(ctx, q, tenantID, projectIDs, true)
+func markDirectFallbackModelRestartRequiredTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	return markProviderModelRestartRequiredTx(ctx, tx, q, tenantID, projectIDs, true)
 }
 
 func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -337,13 +417,27 @@ func providerViewWithLast4(p sqlc.ModelProvider, secretLast4 pgtype.Text) (*Mode
 	return newModelProvider(p, models, keyLast4), nil
 }
 
-func (s *ModelProviderService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelProviderManage, func(q *sqlc.Queries, tenantID, userID string) error {
-		if err := q.LockTenantModelProviders(ctx, tenantID); err != nil {
+func (s *ModelProviderService) changeTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID, userID string) error) error {
+	var changedTenantID string
+	err := withTenantTx(ctx, s.store, authz.ModelProviderManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		changedTenantID = sc.TenantID
+		if err := q.LockTenantModelProviders(ctx, sc.TenantID); err != nil {
 			return err
 		}
-		return fn(q, tenantID, userID)
-	}); err != nil {
+		if err := fn(q, tx, sc.TenantID, sc.UserID); err != nil {
+			return err
+		}
+		if s.instanceSync != nil {
+			if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, ""); err != nil {
+				return err
+			}
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
+	})
+	if err == nil && changedTenantID != "" {
+		invalidateModelGatewayCache(changedTenantID)
+	}
+	if err != nil {
 		return fmt.Errorf("model provider: %w", err)
 	}
 	return nil
@@ -531,7 +625,7 @@ func checkLegacySecretDestination(ctx context.Context, q *sqlc.Queries, tenantID
 	return nil
 }
 
-func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value, boundDest string) (string, error) {
+func (s *ModelProviderService) newProviderKey(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID, userID, providerType, value, boundDest string) (string, error) {
 	baseName := providerKeyName(providerType)
 	rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: tenantID, UserID: userID})
 	if err != nil {
@@ -564,7 +658,7 @@ func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queri
 		destAllowed := (existing.BoundDestination != "" && domain.BoundDestinationAllowsKey(existing.BoundDestination, boundDest)) ||
 			(existing.BoundDestination == "" && existing.CreatedBy.Valid && existing.CreatedBy.String == userID)
 		if cnt == 0 && !bound && capCnt == 0 && len(existing.AllowedProjectIds) == 0 && destAllowed {
-			return existing.ID, s.rotateKey(ctx, q, tenantID, existing.ID, value, boundDest)
+			return existing.ID, s.rotateKey(ctx, tx, q, tenantID, existing.ID, value, boundDest)
 		}
 		chosenName = baseName + "-" + ids.New(ids.ModelProvider)
 		if len(chosenName) > 64 {
@@ -599,7 +693,7 @@ func createBoundProviderSecret(ctx context.Context, q *sqlc.Queries, box *secret
 	return sec, nil
 }
 
-func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value, boundDest string) error {
+func (s *ModelProviderService) rotateKey(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID, secretID, value, boundDest string) error {
 	enc, aadVer, err := sealSecretForDestination(s.box, tenantID, secretID, value, boundDest)
 	if err != nil {
 		return err
@@ -614,7 +708,7 @@ func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, t
 	if _, err := q.UpdateSecret(ctx, arg); err != nil {
 		return err
 	}
-	if _, err := syncLegacyProviderKeys(ctx, q, s.box, tenantID, secretID, []byte(value)); err != nil {
+	if _, err := syncLegacyProviderKeysTx(ctx, tx, q, s.box, tenantID, secretID, []byte(value)); err != nil {
 		return err
 	}
 	return s.audit.Record(ctx, q, audit.Entry{
@@ -639,7 +733,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		return nil, err
 	}
 	var out *ModelProvider
-	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.changeTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID, userID string) error {
 		allowed := []string{}
 		if in.AllowedProjectIDs != nil {
 			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
@@ -690,7 +784,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 					return err
 				}
 			}
-		} else if secretID, err = s.newProviderKey(ctx, q, tenantID, userID, in.Type, *in.APIKey, targetDest); err != nil {
+		} else if secretID, err = s.newProviderKey(ctx, tx, q, tenantID, userID, in.Type, *in.APIKey, targetDest); err != nil {
 			return err
 		} else {
 			key = []byte(*in.APIKey)
@@ -717,7 +811,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		}); err != nil {
 			return err
 		}
-		if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, allowed); err != nil {
+		if err := markLegacyProviderModelRestartRequiredTx(ctx, tx, q, tenantID, allowed); err != nil {
 			return err
 		}
 		out, err = providerView(ctx, q, p)
@@ -737,7 +831,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		return nil, err
 	}
 	var out *ModelProvider
-	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.changeTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID, userID string) error {
 		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model provider")
@@ -837,7 +931,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 				createNewSecret = destChanged && sharedCount > 1
 			}
 			if createNewSecret {
-				secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
+				secretID, err := s.newProviderKey(ctx, tx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
 				if err != nil {
 					return err
 				}
@@ -848,7 +942,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 				arg.ApiKeyLast4 = text(secret.Last4(*in.APIKey))
 				arg.SecretID, changed["api_key_changed"] = text(secretID), true
 			} else {
-				if err := s.rotateKey(ctx, q, tenantID, cur.SecretID.String, *in.APIKey, targetDest); err != nil {
+				if err := s.rotateKey(ctx, tx, q, tenantID, cur.SecretID.String, *in.APIKey, targetDest); err != nil {
 					return err
 				}
 				changed["api_key_changed"] = true
@@ -877,11 +971,11 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			(involvesDirect && (baseURLChanged || keyChanged))
 		scope := mergeModelRestartProjectScope(cur.AllowedProjectIds, p.AllowedProjectIds)
 		if runtimeConfigChanged {
-			if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, scope); err != nil {
+			if err := markLegacyProviderModelRestartRequiredTx(ctx, tx, q, tenantID, scope); err != nil {
 				return err
 			}
 		} else if !s.credentialProxyConfigured && (baseURLChanged || keyChanged) {
-			if err := markDirectFallbackModelRestartRequired(ctx, q, tenantID, scope); err != nil {
+			if err := markDirectFallbackModelRestartRequiredTx(ctx, tx, q, tenantID, scope); err != nil {
 				return err
 			}
 		}
@@ -892,7 +986,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 }
 
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
-	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.changeTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID, _ string) error {
 		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model provider")
@@ -907,7 +1001,7 @@ func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 		if err := s.audit.Record(ctx, q, audit.Entry{Action: "deleteModelProvider", ResourceType: "model_provider", ResourceID: id}); err != nil {
 			return err
 		}
-		return markLegacyProviderModelRestartRequired(ctx, q, tenantID, cur.AllowedProjectIds)
+		return markLegacyProviderModelRestartRequiredTx(ctx, tx, q, tenantID, cur.AllowedProjectIds)
 	})
 }
 
@@ -987,11 +1081,575 @@ func secretDeliveryReadiness(opts lifecycle.ConfigOptions) domain.SecretDelivery
 	}
 }
 
+type serviceBatchExecCaptureDBTX struct {
+	batch *pgx.Batch
+	count int
+}
+
+func (c *serviceBatchExecCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.batch.Queue(sql, args...)
+	c.count++
+	return pgconn.CommandTag{}, nil
+}
+
+func (c *serviceBatchExecCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.batch.Queue(sql, args...)
+	return nil, errServiceBatchQueued
+}
+
+func (c *serviceBatchExecCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	c.batch.Queue(sql, args...)
+	return serviceBatchCaptureRow{}
+}
+
+func buildTenantProviderStateFromRows(
+	rows []sqlc.TenantProvider,
+	agents []sqlc.AgentDefinition,
+	taRows []sqlc.TenantAgent,
+) (tenantProviderState, preloadedAgentCatalogRows, error) {
+	byKey := make(map[string]sqlc.TenantProvider, len(rows))
+	for _, r := range rows {
+		byKey[providerKey(r.Driver, r.AcpKey)] = r
+	}
+	taByAgent := make(map[string]sqlc.TenantAgent, len(taRows))
+	for _, ta := range taRows {
+		taByAgent[ta.AgentID] = ta
+	}
+	var acpList []tenantACPState
+	for _, a := range agents {
+		if a.Kind != domain.AgentKindACP {
+			continue
+		}
+		spec, err := ACPSpecOf(a)
+		if err != nil {
+			return tenantProviderState{}, preloadedAgentCatalogRows{}, err
+		}
+		if spec == nil {
+			continue
+		}
+		st := tenantACPState{agent: a, spec: *spec}
+		tp, hasTP := byKey[providerKey(domain.ProviderDriverACPRegistry, a.Key)]
+		ta, hasTA := taByAgent[a.ID]
+		st.enabled, st.configured, st.updatedAt = resolveTenantACPEnablement(tp, hasTP, ta, hasTA)
+		if hasTP {
+			st.protocolOverride = tp.RouteProtocolOverride
+			st.defaultModel = tp.DefaultModel
+		}
+		acpList = append(acpList, st)
+	}
+	return tenantProviderState{
+		hasRows:   len(rows) > 0,
+		byKey:     byKey,
+		acpAgents: acpList,
+	}, preloadedAgentCatalogRows{agents: agents, tenantAgents: taRows}, nil
+}
+
+func (s *ModelProviderService) instanceConfigPooled(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	inst sqlc.AgentInstance,
+	opts lifecycle.ConfigOptions,
+	readiness domain.SecretDeliveryReadiness,
+	cfg *runtimeagent.ConfigRequest,
+) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer conn.Release()
+
+	pgxConn := conn.Conn()
+	committed := false
+	defer func() {
+		if !committed {
+			cleanupPooledTxConn(ctx, pgxConn)
+		}
+	}()
+
+	isEphemeral := domain.IsEphemeral(inst.DataClass)
+	hasProject := inst.ProjectID != ""
+
+	s1 := &pgx.Batch{}
+	s1.Queue("begin")
+	s1.Queue(instanceAccessSetScopeSQL, inst.TenantID, "", "")
+	s1CapQ := sqlc.New(&serviceBatchCaptureDBTX{batch: s1})
+	_, _ = s1CapQ.GetTenantSecurityPolicy(ctx, inst.TenantID)
+	_, _ = s1CapQ.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	_, _ = s1CapQ.ListTenantProviders(ctx, inst.TenantID)
+	_, _ = s1CapQ.ListAgentDefinitions(ctx)
+	_, _ = s1CapQ.ListTenantAgents(ctx, inst.TenantID)
+	_, _ = s1CapQ.GetPlatformProviderPolicy(ctx)
+	_, _ = s1CapQ.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	_, _ = s1CapQ.ListInstanceModelRoutes(ctx, inst.TenantID)
+	if hasProject {
+		_, _ = s1CapQ.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+	}
+	if isEphemeral {
+		_, _ = s1CapQ.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	}
+
+	s1BR := pgxConn.SendBatch(ctx, s1)
+	if _, err := s1BR.Exec(); err != nil {
+		_ = s1BR.Close()
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	if _, err := s1BR.Exec(); err != nil {
+		_ = s1BR.Close()
+		return fmt.Errorf("set scope: %w", err)
+	}
+	s1RepQ := sqlc.New(&serviceBatchReplayDBTX{br: s1BR})
+	rawPolicy, err := s1RepQ.GetTenantSecurityPolicy(ctx, inst.TenantID)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	onPool, err := s1RepQ.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	tpRows, err := s1RepQ.ListTenantProviders(ctx, inst.TenantID)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	agentDefs, err := s1RepQ.ListAgentDefinitions(ctx)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	taRows, err := s1RepQ.ListTenantAgents(ctx, inst.TenantID)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	rawPlatProviderPolicy, err := s1RepQ.GetPlatformProviderPolicy(ctx)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	secretRows, err := s1RepQ.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	routeGroups, err := s1RepQ.ListInstanceModelRoutes(ctx, inst.TenantID)
+	if err != nil {
+		_ = s1BR.Close()
+		return err
+	}
+	var projDef domain.ModelGatewayDefaultModels
+	if hasProject {
+		rawProj, perr := s1RepQ.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+			_ = s1BR.Close()
+			return perr
+		}
+		if perr == nil {
+			if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProj); derr == nil {
+				projDef = parsed
+			}
+		}
+	}
+	var (
+		hasEvalLease bool
+		evalTrialID  string
+	)
+	if isEphemeral {
+		lease, lerr := s1RepQ.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+			_ = s1BR.Close()
+			return lerr
+		}
+		if lerr == nil && lease.OwnerKind == domain.EphemeralOwnerAgentEval {
+			hasEvalLease = true
+			evalTrialID = lease.OwnerRefID
+		}
+	}
+	if err := s1BR.Close(); err != nil {
+		return err
+	}
+
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return err
+	}
+	platProviderPolicy, err := domain.ParsePlatformProviderPolicy(rawPlatProviderPolicy)
+	if err != nil {
+		return err
+	}
+	providerState, _, err := buildTenantProviderStateFromRows(tpRows, agentDefs, taRows)
+	if err != nil {
+		return err
+	}
+	effPersonal := domain.EffectivePersonalLoginDrivers(platProviderPolicy, policy.ProviderPolicySwitches)
+
+	source := domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway)
+	cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
+	cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
+	cfg.AllowUnroutedMemberModelEnv = cfg.ModelGatewayOnly && !policy.AllModelEnvManaged()
+	cfg.EntryModelEnv = opts.ProviderHotReload && cfg.ModelGatewayOnly
+
+	needRoutes := cfg.ModelGatewayOnly && (source == domain.ModelSourceGateway || (policy.InstanceModelGateway && !policy.AllModelEnvManaged()))
+	var (
+		allowedGroups []parsedProjectRouteGroup
+		providerIDs   []string
+	)
+	if needRoutes {
+		allowedGroups, providerIDs, err = parseProjectRouteGroups(routeGroups, inst.ProjectID)
+		if err != nil {
+			return err
+		}
+	}
+	needEvalTrial := needRoutes && hasEvalLease
+	needLegacyProviders := !cfg.ModelGatewayOnly
+	needSecretHelpers := readiness.CanDeliverInstanceSecrets() && len(secretRows) > 0
+
+	var (
+		routeProviders []sqlc.ListModelRouteProvidersRow
+		routeEntries   []sqlc.ListModelRouteCatalogEntriesRow
+		routeAccounts  []sqlc.ListModelRouteAccountsRow
+		evalTrial      sqlc.EvalTrial
+		hasEvalTrial   bool
+		legacyRows     []sqlc.ListModelProvidersWithKeysRow
+		platSettings   sqlc.PlatformSetting
+		mcpRows        []sqlc.McpServer
+		ownerRole      string
+	)
+	if len(providerIDs) > 0 || needEvalTrial || needLegacyProviders || needSecretHelpers {
+		s2 := &pgx.Batch{}
+		s2CapQ := sqlc.New(&serviceBatchCaptureDBTX{batch: s2})
+		if len(providerIDs) > 0 {
+			_, _ = s2CapQ.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+			_, _ = s2CapQ.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+			_, _ = s2CapQ.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: inst.TenantID, ProviderIds: providerIDs})
+		}
+		if needEvalTrial {
+			_, _ = s2CapQ.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: inst.TenantID, ID: evalTrialID})
+		}
+		if needLegacyProviders {
+			_, _ = s2CapQ.ListModelProvidersWithKeys(ctx, inst.TenantID)
+		}
+		if needSecretHelpers {
+			_, _ = s2CapQ.GetPlatformSettings(ctx)
+			_, _ = s2CapQ.ListMcpServers(ctx, inst.TenantID)
+			_, _ = s2CapQ.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID})
+		}
+		s2BR := pgxConn.SendBatch(ctx, s2)
+		s2RepQ := sqlc.New(&serviceBatchReplayDBTX{br: s2BR})
+		if len(providerIDs) > 0 {
+			if routeProviders, err = s2RepQ.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: inst.TenantID, ProviderIds: providerIDs}); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+			if routeEntries, err = s2RepQ.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: inst.TenantID, ProviderIds: providerIDs}); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+			if routeAccounts, err = s2RepQ.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: inst.TenantID, ProviderIds: providerIDs}); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+		}
+		if needEvalTrial {
+			evalTrial, err = s2RepQ.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: inst.TenantID, ID: evalTrialID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				_ = s2BR.Close()
+				return err
+			}
+			hasEvalTrial = err == nil
+		}
+		if needLegacyProviders {
+			if legacyRows, err = s2RepQ.ListModelProvidersWithKeys(ctx, inst.TenantID); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+		}
+		if needSecretHelpers {
+			if platSettings, err = s2RepQ.GetPlatformSettings(ctx); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+			if mcpRows, err = s2RepQ.ListMcpServers(ctx, inst.TenantID); err != nil {
+				_ = s2BR.Close()
+				return err
+			}
+			ownerRole, err = s2RepQ.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				_ = s2BR.Close()
+				return err
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				ownerRole = ""
+			}
+		}
+		if err := s2BR.Close(); err != nil {
+			return err
+		}
+	}
+
+	var (
+		routes                  instanceGatewayRoutes
+		allowedGatewayProtocols map[string]bool
+		warnings                []map[string]any
+		auditEntries            []audit.Entry
+	)
+	if cfg.ModelGatewayOnly {
+		if needRoutes {
+			assembled := assembleProjectGatewayRoutes(
+				allowedGroups, inst.ProjectID, instanceGatewayProtocols,
+				routeProviders, routeEntries, routeAccounts,
+				policy.ModelGatewayDefaultModels, projDef,
+			)
+			if hasEvalTrial {
+				assembled = filterInstanceGatewayRoutesForEvalArm(assembled, evalTrial.RouteGroupID, evalTrial.RequestedModel)
+			}
+			if source == domain.ModelSourceGateway {
+				routes = assembled
+				cfg.ManagedModelTypes = routes.managedTypes()
+			} else {
+				cfg.ManagedModelTypes = assembled.managedTypes()
+			}
+		}
+		providerPol := buildInstanceProviderPolicy(providerState, effPersonal, routes.availableProtocols(), onPool)
+		cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
+		if providerPol.enforced {
+			cfg.DriverPolicyEnforced = true
+			cfg.DriverPolicies = providerPol.driverPolicies
+			allowedGatewayProtocols = providerPol.neededProtocols
+		}
+		if len(providerPol.poolDisabledDrivers) > 0 {
+			warnings = append(warnings, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers))
+		}
+		if source == domain.ModelSourceGateway {
+			cfg.ModelProviders = append(cfg.ModelProviders, routes.entriesForProtocols(allowedGatewayProtocols)...)
+		}
+		routes.applyEnvForProtocols(cfg.Env, allowedGatewayProtocols)
+		if providerPol.enforced {
+			warnings = append(warnings, routes.missingDriverWarnings(source, providerPol.warnTargets)...)
+		} else {
+			warnings = append(warnings, routes.missingBuiltinWarnings(source)...)
+		}
+	} else {
+		directAllowed := policy.AllowDirectModelKeys && readiness.CanDeliverDirectProviderSecrets() && !onPool
+		type deliverableRow struct {
+			row      sqlc.ListModelProvidersWithKeysRow
+			delivery string
+			models   []adapter.Model
+		}
+		deliverable := make([]deliverableRow, 0, len(legacyRows))
+		availableTypes := make([]string, 0, len(legacyRows))
+		for _, r := range legacyRows {
+			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
+				!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
+				continue
+			}
+			delivery := domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed)
+			if delivery == domain.DeliverNone {
+				continue
+			}
+			if delivery == domain.DeliverSubstitute && !slices.Contains(cfg.ManagedModelTypes, r.Type) {
+				cfg.ManagedModelTypes = append(cfg.ManagedModelTypes, r.Type)
+			}
+			var models []adapter.Model
+			if err := json.Unmarshal(r.Models, &models); err != nil {
+				return fmt.Errorf("decode models of %s: %w", r.ID, err)
+			}
+			deliverable = append(deliverable, deliverableRow{row: r, delivery: delivery, models: models})
+			availableTypes = append(availableTypes, r.Type)
+		}
+		availableProtocols := protocolsFromProviderTypes(availableTypes)
+		providerPol := buildInstanceProviderPolicy(providerState, effPersonal, availableProtocols, onPool)
+		cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
+		var neededTypes map[string]bool
+		if providerPol.enforced {
+			cfg.DriverPolicyEnforced = true
+			cfg.DriverPolicies = providerPol.driverPolicies
+			neededTypes = providerTypesFromProtocols(providerPol.neededProtocols)
+			for _, t := range providerPol.warnTargets {
+				if t.protocol != "" && !slices.Contains(availableProtocols, t.protocol) {
+					warnings = append(warnings, noModelRouteWarning(t.agentKey, t.protocol, noModelRouteNoRouteGroup))
+				}
+			}
+		}
+		if len(providerPol.poolDisabledDrivers) > 0 {
+			warnings = append(warnings, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers))
+		}
+		used := make([]string, 0, len(deliverable))
+		for _, d := range deliverable {
+			if neededTypes != nil && !neededTypes[d.row.Type] {
+				continue
+			}
+			r := d.row
+			if d.delivery == domain.DeliverSubstitute {
+				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: d.models})
+				continue
+			}
+			if !readiness.CanDeliverDirectProviderSecrets() {
+				continue
+			}
+			var key []byte
+			if r.SecretID.Valid {
+				if !domain.BoundDestinationAllowsURL(r.KeyBoundDestination, domain.LegacyModelProviderEffectiveURL(r.Type, r.BaseUrl), false) {
+					continue
+				}
+				key, err = openSecretValue(s.box, r.TenantID, r.SecretID.String, r.KeyEnc, r.KeyBoundDestination, r.KeyAadVersion)
+			} else {
+				key, err = s.box.Open(r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID))
+			}
+			if err != nil {
+				return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
+			}
+			cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
+				ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: d.models,
+			})
+			clear(key)
+			used = append(used, r.ID)
+		}
+		if len(used) > 0 {
+			auditEntries = append(auditEntries, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
+				ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
+			})
+		}
+	}
+	if policy.AllModelEnvManaged() {
+		cfg.ManagedModelTypes = slices.Clone(domain.ModelProviderTypes)
+	} else {
+		slices.Sort(cfg.ManagedModelTypes)
+	}
+
+	var (
+		secrets   []runtimeagent.Secret
+		secretIDs []string
+		skipped   []string
+	)
+	if !readiness.CanDeliverInstanceSecrets() {
+		for _, r := range secretRows {
+			skipped = append(skipped, r.ID)
+		}
+	} else if len(secretRows) > 0 {
+		envSet, err := domain.ParseSecretEnvSettings(platSettings.SecretEnv)
+		if err != nil {
+			return err
+		}
+		gwSecrets, err := gatewayMcpSecretSetFromRows(mcpRows)
+		if err != nil {
+			return err
+		}
+		ownerIsProjectMember := ownerRole != ""
+		for _, r := range secretRows {
+			if !usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember) || (r.Type == domain.SecretTypeEnv && domain.ValidEnvNameAllowing(r.EnvName, envSet.BindableT3CodeEnvNames) != nil) {
+				skipped = append(skipped, r.ID)
+				continue
+			}
+			value, err := openSecretValue(s.box, r.TenantID, r.ID, r.ValueEnc, r.BoundDestination, r.AadVersion)
+			if err != nil {
+				return fmt.Errorf("decrypt secret %s: %w", r.ID, err)
+			}
+			secrets = append(secrets, runtimeagent.Secret{FileName: r.FileName, EnvName: r.EnvName, Value: string(value)})
+			clear(value)
+			secretIDs = append(secretIDs, r.ID)
+		}
+	}
+	withheld := withholdModelEnv(policy, secrets)
+	cfg.Secrets = secrets
+
+	if readiness.CanDeliverT3SecretStoreKey() && s.box != nil && s.box.Configured() {
+		t3Key, err := deriveInstanceT3SecretStoreKey(s.box, inst)
+		if err != nil {
+			return err
+		}
+		auditEntries = append(auditEntries, audit.Entry{
+			TenantID:     inst.TenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      "lifecycle",
+			Action:       "useInstanceSecretStoreKey",
+			ResourceType: "instance",
+			ResourceID:   inst.ID,
+			Params: map[string]any{
+				"operation":   "derive",
+				"key_version": t3SecretStoreActiveKeyVersion,
+			},
+		})
+		cfg.T3SecretStoreKey = t3Key
+	}
+	if len(routes.RouteGroupIDs) > 0 {
+		entries := routes.entriesForProtocols(allowedGatewayProtocols)
+		if len(entries) > 0 {
+			protocols := make([]string, 0, len(entries))
+			for _, e := range entries {
+				protocols = append(protocols, e.Gateway)
+			}
+			auditEntries = append(auditEntries, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
+				ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
+			})
+		}
+	}
+	if len(secretIDs) > 0 || len(skipped) > 0 {
+		params := map[string]any{"secret_ids": secretIDs, "skipped_secret_ids": skipped}
+		if len(withheld) > 0 {
+			params["withheld_env_names"] = withheld
+		}
+		auditEntries = append(auditEntries, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useInstanceSecrets",
+			ResourceType: "instance", ResourceID: inst.ID, Params: params,
+		})
+	}
+
+	s3 := &pgx.Batch{}
+	capExec := &serviceBatchExecCaptureDBTX{batch: s3}
+	capExecQ := sqlc.New(capExec)
+	for _, w := range warnings {
+		if err := lifecycle.EmitInstanceWarning(ctx, capExecQ, inst, w); err != nil {
+			return err
+		}
+	}
+	if len(auditEntries) > 0 {
+		if err := s.audit.RecordBatch(ctx, capExecQ, auditEntries); err != nil {
+			return err
+		}
+	}
+	s3.Queue("commit")
+
+	s3BR := pgxConn.SendBatch(ctx, s3)
+	for range capExec.count {
+		if _, err := s3BR.Exec(); err != nil {
+			_ = s3BR.Close()
+			return err
+		}
+	}
+	tag, commitErr := s3BR.Exec()
+	closeErr := s3BR.Close()
+	if commitErr != nil {
+		return fmt.Errorf("commit tx: %w", commitErr)
+	}
+	if tag.String() == "ROLLBACK" {
+		return fmt.Errorf("commit tx: %w", pgx.ErrTxCommitRollback)
+	}
+	if tag.String() != "COMMIT" {
+		return fmt.Errorf("commit tx: unexpected command tag %q", tag.String())
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close batch: %w", closeErr)
+	}
+	committed = true
+	return nil
+}
+
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	readiness := secretDeliveryReadiness(opts)
 	cfg := runtimeagent.ConfigRequest{
 		Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy,
 		ImageCLIVersions: opts.ImageManifest.ImageCLIInventory(),
+	}
+	if pool := storePool(s.store); pool != nil {
+		if err := s.instanceConfigPooled(ctx, pool, inst, opts, readiness, &cfg); err != nil {
+			return runtimeagent.ConfigRequest{}, fmt.Errorf("instance %s config: %w", inst.ID, err)
+		}
+		return cfg, nil
 	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)

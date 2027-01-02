@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -1189,6 +1190,425 @@ func (s *RuntimeRolloutService) auditFailedRolloutCleanup(ctx context.Context, q
 	})
 }
 
+const (
+	actionableForwardRolloutChangesSQL = `
+SELECT ri.tenant_id, ri.rollout_id, ri.instance_id, ri.operation_id, ri.status,
+       ri.created_at, ri.updated_at, ri.previous_runtime_version_id, ri.previous_image,
+       ri.previous_custom_image_id, ri.previous_custom_image_build_id,
+       ri.applied_mutation_seq, ri.rollback_state, ri.rollback_operation_id,
+       ri.rollback_reason
+FROM runtime_rollout_instances ri
+JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
+WHERE ri.rollout_id = $1 AND ri.rollback_state = ''
+  AND (
+      (
+          ri.status = 'upgrading'
+          AND NOT (
+              ri.operation_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1 FROM operations o
+                  WHERE o.tenant_id = ri.tenant_id
+                    AND o.id = ri.operation_id
+                    AND o.instance_id = ri.instance_id
+                    AND o.type = 'restart'
+                    AND o.actor_type = 'system'
+                    AND o.created_at >= ri.created_at
+                    AND o.status IN ('pending', 'running')
+              )
+          )
+      )
+      OR (
+          ri.status IN ('pending', 'waiting_image')
+          AND (
+              i.state = 'purged'
+              OR i.runtime_version_id = $2
+              OR i.last_runtime_rollout_id <> ri.rollout_id
+              OR i.runtime_version_mutation_seq <> ri.applied_mutation_seq
+              OR (i.pending_image IS NOT NULL AND i.pending_image <> 'null'::jsonb)
+              OR (ri.status = 'pending' AND i.pending_runtime_version_id IS DISTINCT FROM $2)
+              OR (ri.status = 'waiting_image' AND i.pending_runtime_version_id IS NOT NULL)
+          )
+      )
+  )
+ORDER BY ri.instance_id`
+
+	forwardRolloutTrackedBatchSQL = `
+SELECT tenant_id, rollout_id, instance_id, operation_id, status, created_at, updated_at,
+       previous_runtime_version_id, previous_image, previous_custom_image_id,
+       previous_custom_image_build_id, applied_mutation_seq, rollback_state,
+       rollback_operation_id, rollback_reason
+FROM runtime_rollout_instances
+WHERE rollout_id = $1 AND instance_id = ANY($2::text[])`
+
+	tenantMaintenanceWindowsBatchSQL = `
+SELECT id, maintenance_window, default_timezone
+FROM tenants
+WHERE id = ANY($1::text[])`
+
+	actionableRollbackInstancesAllSQL = `
+SELECT rri.tenant_id, rri.rollout_id, rri.instance_id, rri.operation_id, rri.status,
+       rri.created_at, rri.updated_at, rri.previous_runtime_version_id, rri.previous_image,
+       rri.previous_custom_image_id, rri.previous_custom_image_build_id,
+       rri.applied_mutation_seq, rri.rollback_state, rri.rollback_operation_id,
+       rri.rollback_reason
+FROM runtime_rollout_instances rri
+WHERE rri.rollout_id = $1
+  AND rri.rollback_state NOT IN ('rolled_back', 'failed', 'skipped_incompatible', 'skipped_overridden', 'skipped_not_applied')
+ORDER BY rri.instance_id`
+
+	actionableRollbackInstancesFilteredSQL = `
+SELECT rri.tenant_id, rri.rollout_id, rri.instance_id, rri.operation_id, rri.status,
+       rri.created_at, rri.updated_at, rri.previous_runtime_version_id, rri.previous_image,
+       rri.previous_custom_image_id, rri.previous_custom_image_build_id,
+       rri.applied_mutation_seq, rri.rollback_state, rri.rollback_operation_id,
+       rri.rollback_reason
+FROM runtime_rollout_instances rri
+WHERE rri.rollout_id = $1
+  AND rri.rollback_state NOT IN ('rolled_back', 'failed', 'skipped_incompatible', 'skipped_overridden', 'skipped_not_applied')
+  AND NOT (
+      rri.rollback_state = 'waiting_active_op'
+      AND rri.rollback_reason = 'active_operation'
+      AND rri.status <> 'upgrading'
+      AND EXISTS (
+          SELECT 1 FROM agent_instances ai
+          WHERE ai.tenant_id = rri.tenant_id
+            AND ai.id = rri.instance_id
+            AND ai.state <> 'purged'
+      )
+      AND EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = rri.tenant_id
+            AND o.instance_id = rri.instance_id
+            AND o.status IN ('pending', 'running')
+      )
+  )
+  AND NOT (
+      rri.rollback_state = 'rolling_back'
+      AND rri.rollback_operation_id IS NOT NULL
+      AND EXISTS (
+          SELECT 1 FROM agent_instances ai
+          WHERE ai.tenant_id = rri.tenant_id
+            AND ai.id = rri.instance_id
+            AND ai.state <> 'purged'
+            AND ai.last_runtime_rollout_id = rri.rollout_id
+            AND ai.runtime_version_mutation_seq = rri.applied_mutation_seq
+      )
+      AND EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = rri.tenant_id
+            AND o.id = rri.rollback_operation_id
+            AND o.instance_id = rri.instance_id
+            AND o.status IN ('pending', 'running')
+            AND o.created_at >= rri.created_at
+            AND o.type IN ('start', 'wake', 'restart', 'rebuild', 'restore', 'retry')
+            AND (o.applied_rollout_id IS NULL) = (o.applied_rollout_seq IS NULL)
+            AND (
+                o.applied_rollout_id IS NULL
+                OR (o.applied_rollout_id = rri.rollout_id AND o.applied_rollout_seq = rri.applied_mutation_seq)
+            )
+      )
+  )
+ORDER BY rri.instance_id`
+
+	rollbackSummaryAggregateSQL = `
+SELECT
+	COUNT(*) FILTER (WHERE rri.rollback_state NOT IN ('rolling_back', 'rolled_back', 'failed', 'skipped_incompatible', 'skipped_overridden', 'skipped_not_applied', 'waiting_active_op'))::bigint AS pending,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'rolling_back')::bigint AS rolling_back,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'rolled_back')::bigint AS rolled_back,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'failed')::bigint AS failed,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'skipped_incompatible')::bigint AS skipped_incompatible,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'skipped_overridden')::bigint AS skipped_overridden,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'skipped_not_applied')::bigint AS skipped_not_applied,
+	COUNT(*) FILTER (WHERE rri.rollback_state = 'waiting_active_op')::bigint AS waiting_active_op,
+	COUNT(*) FILTER (
+		WHERE rri.status = 'upgrading'
+		  AND rri.operation_id IS NOT NULL
+		  AND NOT (rri.rollback_state = 'failed' AND rri.rollback_reason = 'operation_timeout_manual_recovery')
+		  AND EXISTS (
+			  SELECT 1 FROM operations o
+			  WHERE o.tenant_id = rri.tenant_id
+			    AND o.id = rri.operation_id
+			    AND o.status IN ('pending', 'running')
+		  )
+	)::bigint AS active_rollout_ops
+FROM runtime_rollout_instances rri
+WHERE rri.rollout_id = $1`
+)
+
+type tenantWindowCacheEntry struct {
+	open bool
+	err  error
+}
+
+func scanRuntimeRolloutInstanceRow(rows pgx.Rows) (sqlc.RuntimeRolloutInstance, error) {
+	var tr sqlc.RuntimeRolloutInstance
+	err := rows.Scan(
+		&tr.TenantID,
+		&tr.RolloutID,
+		&tr.InstanceID,
+		&tr.OperationID,
+		&tr.Status,
+		&tr.CreatedAt,
+		&tr.UpdatedAt,
+		&tr.PreviousRuntimeVersionID,
+		&tr.PreviousImage,
+		&tr.PreviousCustomImageID,
+		&tr.PreviousCustomImageBuildID,
+		&tr.AppliedMutationSeq,
+		&tr.RollbackState,
+		&tr.RollbackOperationID,
+		&tr.RollbackReason,
+	)
+	return tr, err
+}
+
+func canSkipForwardCandidateContinue(
+	r sqlc.RuntimeRollout,
+	inst sqlc.AgentInstance,
+	targetRV sqlc.RuntimeVersion,
+	targetKnown []int,
+	targetMigOK bool,
+	hasActivity bool,
+	windowOpen bool,
+	now time.Time,
+) bool {
+	if inst.CustomImageID.Valid {
+		return false
+	}
+	if effectiveInstanceRuntimeVersionID(inst) != targetRV.ID {
+		if !targetMigOK || (inst.T3MigrationUnverifiedRuntimeID != "" && inst.T3MigrationUnverifiedRuntimeID != targetRV.ID) {
+			return false
+		}
+		recorded, err := domain.ParseT3RecordedMigrations(inst.T3RecordedMigrations)
+		if err != nil {
+			return false
+		}
+		compat := domain.EvaluateT3MigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, nil, false, targetRV.ID)
+		if !compat.Compatible {
+			return false
+		}
+	}
+	if r.Strategy == "on_next_start" {
+		return true
+	}
+	if r.Strategy == "scheduled" && !windowOpen {
+		return true
+	}
+	return !hasActivity || !lifecycle.IdleCandidate(inst, now)
+}
+
+func (s *RuntimeRolloutService) sweepForwardPooled(ctx context.Context, pool *pgxpool.Pool, r sqlc.RuntimeRollout, now time.Time) error {
+	var (
+		targetRV     sqlc.RuntimeVersion
+		targetLoaded bool
+		targetKnown  []int
+		targetMigOK  bool
+		windowByTen  = map[string]tenantWindowCacheEntry{}
+	)
+	after := ""
+	for {
+		var rows []sqlc.AgentInstance
+		var targetErr error
+		if err := runPlatformBatchSQL(ctx, pool, true, func(b *pgx.Batch) {
+			capQ := sqlc.New(&serviceBatchCaptureDBTX{batch: b})
+			if !targetLoaded {
+				_, _ = capQ.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+			}
+			_, _ = capQ.ListRuntimeRolloutCandidates(ctx, sqlc.ListRuntimeRolloutCandidatesParams{
+				RuntimeVersionID: r.RuntimeVersionID,
+				AfterID:          after,
+				MaxRows:          runtimeRolloutBatch,
+			})
+		}, func(br pgx.BatchResults) error {
+			repQ := sqlc.New(&serviceBatchReplayDBTX{br: br})
+			if !targetLoaded {
+				targetRV, targetErr = repQ.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+				if targetErr != nil && !errors.Is(targetErr, pgx.ErrNoRows) {
+					return targetErr
+				}
+			}
+			var cerr error
+			rows, cerr = repQ.ListRuntimeRolloutCandidates(ctx, sqlc.ListRuntimeRolloutCandidatesParams{
+				RuntimeVersionID: r.RuntimeVersionID,
+				AfterID:          after,
+				MaxRows:          runtimeRolloutBatch,
+			})
+			return cerr
+		}); err != nil {
+			return err
+		}
+		if !targetLoaded {
+			targetLoaded = true
+			if errors.Is(targetErr, pgx.ErrNoRows) || forwardRolloutPauseReason(r, targetRV) != "" {
+				return nil
+			}
+			if parsed, perr := domain.ParseRuntimeT3V2Migrations(targetRV.T3V2Migrations); perr == nil {
+				targetKnown = parsed
+				targetMigOK = true
+			}
+		}
+		if len(rows) > 0 {
+			instIDs := make([]string, len(rows))
+			var (
+				checkTenants    []string
+				checkInstances  []string
+				checkRollouts   []string
+				checkSeqs       []int64
+				checkPending    []string
+				uncachedTenants []string
+				seenUncached    map[string]struct{}
+			)
+			for i, inst := range rows {
+				instIDs[i] = inst.ID
+				if inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" && inst.LastRuntimeRolloutID != r.ID {
+					checkTenants = append(checkTenants, inst.TenantID)
+					checkInstances = append(checkInstances, inst.ID)
+					checkRollouts = append(checkRollouts, inst.LastRuntimeRolloutID)
+					checkSeqs = append(checkSeqs, inst.RuntimeVersionMutationSeq)
+					checkPending = append(checkPending, inst.PendingRuntimeVersionID.String)
+				}
+				if r.Strategy == "scheduled" {
+					if _, cached := windowByTen[inst.TenantID]; !cached {
+						if seenUncached == nil {
+							seenUncached = make(map[string]struct{})
+						}
+						if _, dup := seenUncached[inst.TenantID]; !dup {
+							seenUncached[inst.TenantID] = struct{}{}
+							uncachedTenants = append(uncachedTenants, inst.TenantID)
+						}
+					}
+				}
+			}
+
+			trackedByInst := make(map[string]sqlc.RuntimeRolloutInstance, len(rows))
+			var cancelledSet map[string]bool
+			if err := runPlatformBatchSQL(ctx, pool, true, func(b *pgx.Batch) {
+				b.Queue(forwardRolloutTrackedBatchSQL, r.ID, instIDs)
+				if len(checkInstances) > 0 {
+					capQ := sqlc.New(&serviceBatchCaptureDBTX{batch: b})
+					_, _ = capQ.ListCancelledRolloutPendingInstances(ctx, sqlc.ListCancelledRolloutPendingInstancesParams{
+						TenantIds:       checkTenants,
+						InstanceIds:     checkInstances,
+						RolloutIds:      checkRollouts,
+						MutationSeqs:    checkSeqs,
+						PendingRuntimes: checkPending,
+					})
+				}
+				if len(uncachedTenants) > 0 {
+					b.Queue(tenantMaintenanceWindowsBatchSQL, uncachedTenants)
+				}
+			}, func(br pgx.BatchResults) error {
+				tRows, err := br.Query()
+				if err != nil {
+					return err
+				}
+				for tRows.Next() {
+					tr, serr := scanRuntimeRolloutInstanceRow(tRows)
+					if serr != nil {
+						tRows.Close()
+						return serr
+					}
+					trackedByInst[tr.InstanceID] = tr
+				}
+				if err := tRows.Err(); err != nil {
+					tRows.Close()
+					return err
+				}
+				tRows.Close()
+
+				if len(checkInstances) > 0 {
+					repQ := sqlc.New(&serviceBatchReplayDBTX{br: br})
+					cIDs, cerr := repQ.ListCancelledRolloutPendingInstances(ctx, sqlc.ListCancelledRolloutPendingInstancesParams{
+						TenantIds:       checkTenants,
+						InstanceIds:     checkInstances,
+						RolloutIds:      checkRollouts,
+						MutationSeqs:    checkSeqs,
+						PendingRuntimes: checkPending,
+					})
+					if cerr != nil {
+						return cerr
+					}
+					cancelledSet = make(map[string]bool, len(cIDs))
+					for _, id := range cIDs {
+						cancelledSet[id] = true
+					}
+				}
+				if len(uncachedTenants) > 0 {
+					wRows, werr := br.Query()
+					if werr != nil {
+						return werr
+					}
+					for _, tid := range uncachedTenants {
+						windowByTen[tid] = tenantWindowCacheEntry{}
+					}
+					for wRows.Next() {
+						var (
+							tid    string
+							rawWin []byte
+							defTZ  string
+						)
+						if serr := wRows.Scan(&tid, &rawWin, &defTZ); serr != nil {
+							wRows.Close()
+							return serr
+						}
+						win, perr := domain.ParseMaintenanceWindow(rawWin)
+						if perr != nil {
+							windowByTen[tid] = tenantWindowCacheEntry{err: perr}
+						} else {
+							windowByTen[tid] = tenantWindowCacheEntry{open: win.Contains(now, defTZ)}
+						}
+					}
+					if err := wRows.Err(); err != nil {
+						wRows.Close()
+						return err
+					}
+					wRows.Close()
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+
+			for _, inst := range rows {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				var trackedPtr *sqlc.RuntimeRolloutInstance
+				if tr, ok := trackedByInst[inst.ID]; ok && tr.TenantID == inst.TenantID {
+					trackedPtr = &tr
+				}
+				act := rolloutCandidateWithCancelled(r, inst, trackedPtr, cancelledSet[inst.ID])
+				if act == candidateSkip || act == candidateWaitOperation {
+					continue
+				}
+				var (
+					hasCachedWindow  bool
+					cachedWindowOpen bool
+				)
+				if r.Strategy == "scheduled" {
+					wEntry, ok := windowByTen[inst.TenantID]
+					if ok && wEntry.err == nil {
+						hasCachedWindow = true
+						cachedWindowOpen = wEntry.open
+					}
+				}
+				if act == candidateContinue &&
+					(r.Strategy != "scheduled" || hasCachedWindow) &&
+					canSkipForwardCandidateContinue(r, inst, targetRV, targetKnown, targetMigOK, s.activity != nil, cachedWindowOpen, now) {
+					continue
+				}
+				if err := s.advanceWithWindow(ctx, r, inst, now, hasCachedWindow, cachedWindowOpen); err != nil {
+					return fmt.Errorf("advance runtime rollout instance %s: %w", inst.ID, err)
+				}
+			}
+		}
+		if len(rows) < runtimeRolloutBatch {
+			return nil
+		}
+		after = rows[len(rows)-1].ID
+	}
+}
+
 func (s *RuntimeRolloutService) sweepForward(ctx context.Context, now time.Time) error {
 	var r sqlc.RuntimeRollout
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -1204,6 +1624,13 @@ func (s *RuntimeRolloutService) sweepForward(ctx context.Context, now time.Time)
 	}
 	active, err := s.refresh(ctx, r.ID, now)
 	if err != nil || !active {
+		return err
+	}
+	if pool := storePool(s.store); pool != nil {
+		if err := s.sweepForwardPooled(ctx, pool, r, now); err != nil {
+			return err
+		}
+		_, err = s.refresh(ctx, r.ID, now)
 		return err
 	}
 	after := ""
@@ -1379,11 +1806,39 @@ func (s *RuntimeRolloutService) reconcileNonUpgradingRow(
 }
 
 func (s *RuntimeRolloutService) reconcileForwardRows(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, cancelling bool) error {
-	rows, err := q.ListForwardRolloutChanges(ctx, sqlc.ListForwardRolloutChangesParams{
-		RolloutID: r.ID, TargetRuntime: text(r.RuntimeVersionID), Paused: r.Status == "paused", Cancelling: cancelling,
-	})
-	if err != nil {
-		return err
+	return s.reconcileForwardRowsTx(ctx, nil, q, r, cancelling)
+}
+
+func (s *RuntimeRolloutService) reconcileForwardRowsTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, r sqlc.RuntimeRollout, cancelling bool) error {
+	var (
+		rows []sqlc.RuntimeRolloutInstance
+		err  error
+	)
+	if tx != nil && !cancelling {
+		qRows, qerr := tx.Query(ctx, actionableForwardRolloutChangesSQL, r.ID, r.RuntimeVersionID)
+		if qerr != nil {
+			return qerr
+		}
+		for qRows.Next() {
+			tr, serr := scanRuntimeRolloutInstanceRow(qRows)
+			if serr != nil {
+				qRows.Close()
+				return serr
+			}
+			rows = append(rows, tr)
+		}
+		if err := qRows.Err(); err != nil {
+			qRows.Close()
+			return err
+		}
+		qRows.Close()
+	} else {
+		rows, err = q.ListForwardRolloutChanges(ctx, sqlc.ListForwardRolloutChangesParams{
+			RolloutID: r.ID, TargetRuntime: text(r.RuntimeVersionID), Paused: r.Status == "paused", Cancelling: cancelling,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	for _, tr := range rows {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tr.TenantID, ID: tr.InstanceID})
@@ -1413,49 +1868,69 @@ func (s *RuntimeRolloutService) reconcileForwardRows(ctx context.Context, q *sql
 	return nil
 }
 
+func (s *RuntimeRolloutService) refreshBody(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, id string, now time.Time) (bool, error) {
+	r, err := q.LockRuntimeRollout(ctx, id)
+	if err != nil || r.RollbackStatus != "" {
+		return false, err
+	}
+	if r.Status == "paused" {
+		return false, s.reconcileForwardRowsTx(ctx, tx, q, r, false)
+	}
+	if r.Status != "active" {
+		return false, nil
+	}
+	target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+	if err != nil {
+		return false, err
+	}
+	if reason := forwardRolloutPauseReason(r, target); reason != "" {
+		r.Status = "paused"
+		if err := s.reconcileForwardRowsTx(ctx, tx, q, r, false); err != nil {
+			return false, err
+		}
+		return false, s.pauseRollout(ctx, q, r, reason, now)
+	}
+	if err := s.reconcileForwardRowsTx(ctx, tx, q, r, false); err != nil {
+		return false, err
+	}
+	progress, err := q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID})
+	if err != nil {
+		return false, err
+	}
+	if r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(progress.Applied, progress.Failed, r.FailureThresholdPercent) {
+		return false, s.pauseRollout(ctx, q, r, "failure_threshold_exceeded", now)
+	}
+	if (r.Strategy == "canary" && r.CanaryPercent < 100) || progress.Pending != 0 || progress.WaitingImage != 0 || progress.Upgrading != 0 {
+		return true, nil
+	}
+	v, err := s.viewWithProgress(ctx, q, r, &progress)
+	if err != nil {
+		return false, err
+	}
+	if v.RemainingEligible != 0 {
+		return true, nil
+	}
+	r, err = q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: "completed", CanaryPercent: r.CanaryPercent})
+	if err != nil {
+		return false, err
+	}
+	return false, s.record(ctx, q, r, "completeRuntimeRollout", true)
+}
+
 func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time.Time) (bool, error) {
 	active := false
+	if pool := storePool(s.store); pool != nil {
+		err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			var rerr error
+			active, rerr = s.refreshBody(ctx, tx, q, id, now)
+			return rerr
+		})
+		return active, err
+	}
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		r, err := q.LockRuntimeRollout(ctx, id)
-		if err != nil || r.RollbackStatus != "" {
-			return err
-		}
-		if r.Status == "paused" {
-			return s.reconcileForwardRows(ctx, q, r, false)
-		}
-		if r.Status != "active" {
-			return nil
-		}
-		target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
-		if err != nil {
-			return err
-		}
-		if reason := forwardRolloutPauseReason(r, target); reason != "" {
-			r.Status = "paused"
-			if err := s.reconcileForwardRows(ctx, q, r, false); err != nil {
-				return err
-			}
-			return s.pauseRollout(ctx, q, r, reason, now)
-		}
-		if err := s.reconcileForwardRows(ctx, q, r, false); err != nil {
-			return err
-		}
-		v, err := s.view(ctx, q, r)
-		if err != nil {
-			return err
-		}
-		if r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(v.Progress.Applied, v.Progress.Failed, r.FailureThresholdPercent) {
-			return s.pauseRollout(ctx, q, r, "failure_threshold_exceeded", now)
-		}
-		if (r.Strategy == "canary" && r.CanaryPercent < 100) || v.RemainingEligible != 0 || v.Progress.Pending != 0 || v.Progress.WaitingImage != 0 || v.Progress.Upgrading != 0 {
-			active = true
-			return nil
-		}
-		r, err = q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: "completed", CanaryPercent: r.CanaryPercent})
-		if err != nil {
-			return err
-		}
-		return s.record(ctx, q, r, "completeRuntimeRollout", true)
+		var rerr error
+		active, rerr = s.refreshBody(ctx, nil, q, id, now)
+		return rerr
 	})
 	return active, err
 }
@@ -1472,14 +1947,22 @@ func (s *RuntimeRolloutService) pauseRollout(ctx context.Context, q *sqlc.Querie
 }
 
 func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.RuntimeRollout, candidate sqlc.AgentInstance, now time.Time) error {
+	return s.advanceWithWindow(ctx, rollout, candidate, now, false, false)
+}
+
+func (s *RuntimeRolloutService) advanceWithWindow(ctx context.Context, rollout sqlc.RuntimeRollout, candidate sqlc.AgentInstance, now time.Time, hasCachedWindow, cachedWindowOpen bool) error {
 	permit := idleRestartPermit{inUse: true}
 	mayRestart := rollout.Strategy != "on_next_start" && candidate.DataClass == domain.DataClassDurable && rolloutIncludes(rollout, candidate)
 	if mayRestart && rollout.Strategy == "scheduled" && lifecycle.IdleCandidate(candidate, now) {
-		open, err := s.maintenanceWindowOpen(ctx, candidate.TenantID, now)
-		if err != nil {
-			return err
+		if hasCachedWindow {
+			mayRestart = cachedWindowOpen
+		} else {
+			open, err := s.maintenanceWindowOpen(ctx, candidate.TenantID, now)
+			if err != nil {
+				return err
+			}
+			mayRestart = open
 		}
-		mayRestart = open
 	}
 	if mayRestart {
 		var perr error
@@ -1926,6 +2409,32 @@ func rolloutRecoveryExpired(r sqlc.RuntimeRollout, now time.Time) bool {
 	return !start.Valid || !now.Before(start.Time.Add(runtimeRolloutRecoveryTimeout))
 }
 
+func (s *RuntimeRolloutService) listActionableRollbackInstancesPooled(ctx context.Context, pool *pgxpool.Pool, r sqlc.RuntimeRollout, now time.Time) ([]sqlc.RuntimeRolloutInstance, error) {
+	query := actionableRollbackInstancesFilteredSQL
+	if rolloutRecoveryExpired(r, now) {
+		query = actionableRollbackInstancesAllSQL
+	}
+	var out []sqlc.RuntimeRolloutInstance
+	err := runPlatformBatchSQL(ctx, pool, true, func(b *pgx.Batch) {
+		b.Queue(query, r.ID)
+	}, func(br pgx.BatchResults) error {
+		rows, err := br.Query()
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			tr, serr := scanRuntimeRolloutInstanceRow(rows)
+			if serr != nil {
+				return serr
+			}
+			out = append(out, tr)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, now time.Time) error {
 	var rollouts []sqlc.RuntimeRollout
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -1935,17 +2444,26 @@ func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, now time.Tim
 	}); err != nil {
 		return fmt.Errorf("list rolling back runtime rollouts: %w", err)
 	}
+	pool := storePool(s.store)
 	for _, r := range rollouts {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var rows []sqlc.RuntimeRolloutInstance
-		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		if pool != nil {
 			var err error
-			rows, err = q.ListRuntimeRolloutInstancesForRollout(ctx, sqlc.ListRuntimeRolloutInstancesForRolloutParams{RolloutID: r.ID})
-			return err
-		}); err != nil {
-			return fmt.Errorf("list rollback instances for rollout %s: %w", r.ID, err)
+			rows, err = s.listActionableRollbackInstancesPooled(ctx, pool, r, now)
+			if err != nil {
+				return fmt.Errorf("list rollback instances for rollout %s: %w", r.ID, err)
+			}
+		} else {
+			if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+				var err error
+				rows, err = q.ListRuntimeRolloutInstancesForRollout(ctx, sqlc.ListRuntimeRolloutInstancesForRolloutParams{RolloutID: r.ID})
+				return err
+			}); err != nil {
+				return fmt.Errorf("list rollback instances for rollout %s: %w", r.ID, err)
+			}
 		}
 		for _, tr := range rows {
 			if err := ctx.Err(); err != nil {
@@ -2420,6 +2938,58 @@ func countActiveRollbackOps(ctx context.Context, q *sqlc.Queries, rows []sqlc.Ru
 }
 
 func (s *RuntimeRolloutService) finalizeRollbackProgress(ctx context.Context, rolloutID string) error {
+	if pool := storePool(s.store); pool != nil {
+		return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			r, err := q.LockRuntimeRollout(ctx, rolloutID)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.RollbackStatus != domain.RuntimeRolloutRollbackRollingBack) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var (
+				summary          RuntimeRolloutRollbackSummary
+				activeRolloutOps int64
+			)
+			if err := tx.QueryRow(ctx, rollbackSummaryAggregateSQL, r.ID).Scan(
+				&summary.Pending,
+				&summary.RollingBack,
+				&summary.RolledBack,
+				&summary.Failed,
+				&summary.SkippedIncompatible,
+				&summary.SkippedOverridden,
+				&summary.SkippedNotApplied,
+				&summary.WaitingActiveOp,
+				&activeRolloutOps,
+			); err != nil {
+				return err
+			}
+			summaryRaw, err := json.Marshal(summary)
+			if err != nil {
+				return err
+			}
+			done := rollbackFinished(summary, activeRolloutOps)
+			nextStatus := domain.RuntimeRolloutRollbackRollingBack
+			if done {
+				nextStatus = domain.RuntimeRolloutRollbackRolledBack
+			}
+			if _, err := q.UpdateRuntimeRolloutRollbackProgress(ctx, sqlc.UpdateRuntimeRolloutRollbackProgressParams{
+				ID:              r.ID,
+				RollbackStatus:  nextStatus,
+				RollbackSummary: summaryRaw,
+			}); err != nil {
+				return err
+			}
+			if !done {
+				return nil
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				ActorType: audit.ActorSystem, ActorID: "system",
+				Action: "completeRuntimeRolloutRollback", ResourceType: "runtime_rollout", ResourceID: r.ID,
+				Params: map[string]any{"runtime_version_id": r.RuntimeVersionID, "summary": summary},
+			})
+		})
+	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		r, err := q.LockRuntimeRollout(ctx, rolloutID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.RollbackStatus != domain.RuntimeRolloutRollbackRollingBack) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -125,6 +126,8 @@ type CapabilityService struct {
 	oauthCallbackLimiter Limiter
 	onlineMarketplace    *magpiemarket.OnlineClient
 	oauthHTTPClient      *http.Client
+	zipCacheOnce         sync.Once
+	zipCache             *capZipLRU
 	logger               *slog.Logger
 }
 
@@ -138,8 +141,21 @@ func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git Git
 		skillProbeLimiter:    memoryProbeLimiter{mem: ratelimit.NewMemory(SkillProbeRateLimitPerMinute, time.Minute, clock.Real{})},
 		onlineMarketLimiter:  memoryProbeLimiter{mem: ratelimit.NewMemory(onlineMarketRateLimitPerMinute, time.Minute, clock.Real{})},
 		oauthCallbackLimiter: ratelimit.NewMemory(20, time.Minute, clock.Real{}),
+		zipCache:             newCapZipLRU(capZipCacheMaxBytes, capZipCacheMaxEntries),
 		logger:               logger,
 	}
+}
+
+func (s *CapabilityService) getZipCache() *capZipLRU {
+	if s.zipCache != nil {
+		return s.zipCache
+	}
+	s.zipCacheOnce.Do(func() {
+		if s.zipCache == nil {
+			s.zipCache = newCapZipLRU(capZipCacheMaxBytes, capZipCacheMaxEntries)
+		}
+	})
+	return s.zipCache
 }
 
 func (s *CapabilityService) SetMCPTestLimiter(l ProbeLimiter) {
@@ -961,65 +977,80 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	return items, err
 }
 
-func loadTenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, tenantCapabilityRows, error) {
+func assembleTenantItems(
+	skills []sqlc.Skill,
+	skillVersions map[string]int32,
+	mcps []sqlc.McpServer,
+	plugins []sqlc.AgentPlugin,
+	pluginVersions map[string]int32,
+	instructions []sqlc.Instruction,
+	subagents []sqlc.Subagent,
+) ([]capItem, tenantCapabilityRows) {
+	rows := tenantCapabilityRows{
+		skills:       skills,
+		mcps:         mcps,
+		plugins:      plugins,
+		instructions: instructions,
+	}
 	var out []capItem
-	var rows tenantCapabilityRows
-	skills, err := q.ListSkills(ctx, tenantID)
-	if err != nil {
-		return nil, rows, err
-	}
-	rows.skills = skills
-	skillVersions, err := versionMap(q.SkillVersionNumbers(ctx, tenantID))
-	if err != nil {
-		return nil, rows, err
-	}
 	for _, r := range skills {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: skillVersions[r.ID], entry: domain.CapabilityEntry{
 			Type: domain.CapabilitySkill, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: r.CurrentVersionID.Valid,
 		}})
 	}
-	mcps, err := q.ListMcpServers(ctx, tenantID)
-	if err != nil {
-		return nil, rows, err
-	}
-	rows.mcps = mcps
 	for _, r := range mcps {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.ConfigVersion, entry: domain.CapabilityEntry{
 			Type: domain.CapabilityMCP, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
 		}})
-	}
-	plugins, err := q.ListAgentPlugins(ctx, tenantID)
-	if err != nil {
-		return nil, rows, err
-	}
-	rows.plugins = plugins
-	pluginVersions, err := pluginVersionMap(q.PluginVersionNumbers(ctx, tenantID))
-	if err != nil {
-		return nil, rows, err
 	}
 	for _, r := range plugins {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: pluginVersions[r.ID], entry: domain.CapabilityEntry{
 			Type: domain.CapabilityPlugin, Scope: "tenant", Status: r.Status, Published: r.CurrentVersionID.Valid,
 		}})
 	}
-	instructions, err := q.ListInstructions(ctx, tenantID)
-	if err != nil {
-		return nil, rows, err
-	}
-	rows.instructions = instructions
 	for _, r := range instructions {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: domain.CapabilityEntry{
 			Type: domain.CapabilityInstruction, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
 		}})
 	}
-	subagents, err := q.ListSubagents(ctx, tenantID)
-	if err != nil {
-		return nil, rows, err
-	}
 	for i := range subagents {
 		r := &subagents[i]
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: subagentEntry(*r), subagent: r})
 	}
+	return out, rows
+}
+
+func loadTenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, tenantCapabilityRows, error) {
+	var rows tenantCapabilityRows
+	skills, err := q.ListSkills(ctx, tenantID)
+	if err != nil {
+		return nil, rows, err
+	}
+	skillVersions, err := versionMap(q.SkillVersionNumbers(ctx, tenantID))
+	if err != nil {
+		return nil, rows, err
+	}
+	mcps, err := q.ListMcpServers(ctx, tenantID)
+	if err != nil {
+		return nil, rows, err
+	}
+	plugins, err := q.ListAgentPlugins(ctx, tenantID)
+	if err != nil {
+		return nil, rows, err
+	}
+	pluginVersions, err := pluginVersionMap(q.PluginVersionNumbers(ctx, tenantID))
+	if err != nil {
+		return nil, rows, err
+	}
+	instructions, err := q.ListInstructions(ctx, tenantID)
+	if err != nil {
+		return nil, rows, err
+	}
+	subagents, err := q.ListSubagents(ctx, tenantID)
+	if err != nil {
+		return nil, rows, err
+	}
+	out, rows := assembleTenantItems(skills, skillVersions, mcps, plugins, pluginVersions, instructions, subagents)
 	return out, rows, nil
 }
 
@@ -1274,19 +1305,13 @@ func instanceCapabilitiesWithSubagents(ctx context.Context, q *sqlc.Queries, ins
 	return items, subagents, err
 }
 
-func instanceCapabilitiesWithRows(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []capsync.Subagent, tenantCapabilityRows, error) {
-	items, rows, err := loadTenantItems(ctx, q, inst.TenantID)
-	if err != nil {
-		return nil, nil, tenantCapabilityRows{}, err
-	}
-	modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
-	if err != nil {
-		return nil, nil, tenantCapabilityRows{}, err
-	}
-	overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-	if err != nil {
-		return nil, nil, tenantCapabilityRows{}, err
-	}
+func assembleInstanceCapabilities(
+	inst sqlc.AgentInstance,
+	items []capItem,
+	rows tenantCapabilityRows,
+	modes capModes,
+	overrides []sqlc.InstanceCapability,
+) ([]InstanceCapability, []capsync.Subagent, tenantCapabilityRows) {
 	member := map[string]bool{}
 	for _, o := range overrides {
 		member[capKey(o.CapabilityType, o.CapabilityID)] = o.Enabled
@@ -1315,7 +1340,24 @@ func instanceCapabilitiesWithRows(ctx context.Context, q *sqlc.Queries, inst sql
 		}
 		out = append(out, item)
 	}
-	return out, selectWinningSubagents(out, subagents), rows, nil
+	return out, selectWinningSubagents(out, subagents), rows
+}
+
+func instanceCapabilitiesWithRows(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []capsync.Subagent, tenantCapabilityRows, error) {
+	items, rows, err := loadTenantItems(ctx, q, inst.TenantID)
+	if err != nil {
+		return nil, nil, tenantCapabilityRows{}, err
+	}
+	modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
+	if err != nil {
+		return nil, nil, tenantCapabilityRows{}, err
+	}
+	overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		return nil, nil, tenantCapabilityRows{}, err
+	}
+	out, subagents, rows := assembleInstanceCapabilities(inst, items, rows, modes, overrides)
+	return out, subagents, rows, nil
 }
 
 type InstanceCapabilityList struct {
