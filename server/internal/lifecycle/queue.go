@@ -499,6 +499,25 @@ func (q *Queue) insertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opt
 	return nil
 }
 
+func (q *Queue) insertMany(ctx context.Context, params []river.InsertManyParams, label string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	for start := 0; start < len(params); start += insertManyChunkSize {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		end := min(start+insertManyChunkSize, len(params))
+		if _, err := q.client.InsertMany(ctx, params[start:end]); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+	}
+	return nil
+}
+
 func (q *Queue) insertManyTx(ctx context.Context, tx pgx.Tx, params []river.InsertManyParams, label string) error {
 	if q == nil || q.client == nil {
 		return ErrQueueNotStarted
@@ -1429,14 +1448,15 @@ type platformEgressSyncWorker struct {
 }
 
 func (w *platformEgressSyncWorker) Work(ctx context.Context, job *river.Job[PlatformEgressSyncArgs]) error {
-	if w.c.queue != nil && w.c.queue.client != nil {
+	if w.c.egress == nil {
+		return nil
+	}
+	if pis, ok := w.c.egress.(PlatformInstanceEgressSyncer); ok && w.c.queue != nil && w.c.queue.client != nil {
 		if _, err := w.c.queue.client.JobDeleteMany(ctx, river.NewJobDeleteManyParams().
 			Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
 			First(egressSyncCoalesceLimit)); err != nil {
 			return fmt.Errorf("coalesce queued platform egress syncs: %w", err)
 		}
-	}
-	if pis, ok := w.c.egress.(PlatformInstanceEgressSyncer); ok && w.c.queue != nil && w.c.queue.client != nil {
 		targets, err := pis.ListPlatformEgressTargets(ctx)
 		if err != nil {
 			return err
@@ -1444,40 +1464,108 @@ func (w *platformEgressSyncWorker) Work(ctx context.Context, job *river.Job[Plat
 		if len(targets) == 0 {
 			return nil
 		}
+		if w.pool == nil {
+			seen := make(map[PlatformEgressTarget]struct{}, len(targets))
+			params := make([]river.InsertManyParams, 0, len(targets))
+			for _, t := range targets {
+				if _, exists := seen[t]; exists {
+					continue
+				}
+				seen[t] = struct{}{}
+				params = append(params, river.InsertManyParams{
+					Args: PlatformInstanceEgressSyncArgs(t),
+				})
+			}
+			if len(params) == 0 {
+				return nil
+			}
+			return w.c.queue.insertMany(ctx, params, "fan out platform instance egress syncs")
+		}
+		tx, err := w.pool.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin platform egress fan-out tx: %w", err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+egressPlatformSyncLockID+`)`); err != nil {
+			return fmt.Errorf("take the platform egress sync lock: %w", err)
+		}
+		queued := map[PlatformEgressTarget]struct{}{}
+		rows, err := tx.Query(ctx, `
+SELECT DISTINCT coalesce(args->>'tenant_id', ''), coalesce(args->>'instance_id', '')
+FROM river_job
+WHERE queue = $1
+  AND kind = $2
+  AND state IN ('available', 'pending', 'scheduled', 'retryable')`,
+			QueuePlatformEgress, PlatformInstanceEgressSyncArgs{}.Kind(),
+		)
+		if err != nil {
+			return fmt.Errorf("list queued platform instance egress syncs: %w", err)
+		}
+		for rows.Next() {
+			var t PlatformEgressTarget
+			if err := rows.Scan(&t.TenantID, &t.InstanceID); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan queued platform instance egress sync: %w", err)
+			}
+			queued[t] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("iterate queued platform instance egress syncs: %w", err)
+		}
+		rows.Close()
 		params := make([]river.InsertManyParams, 0, len(targets))
 		for _, t := range targets {
+			if _, exists := queued[t]; exists {
+				continue
+			}
+			queued[t] = struct{}{}
 			params = append(params, river.InsertManyParams{
 				Args: PlatformInstanceEgressSyncArgs(t),
 			})
 		}
-		if _, err := w.c.queue.client.InsertMany(ctx, params); err != nil {
-			return fmt.Errorf("fan out platform instance egress syncs: %w", err)
+		if len(params) > 0 {
+			if err := w.c.queue.insertManyTx(ctx, tx, params, "fan out platform instance egress syncs"); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit platform egress fan-out tx: %w", err)
 		}
 		return nil
+	}
+	if w.c.queue != nil && w.c.queue.client != nil {
+		if _, err := w.c.queue.client.JobDeleteMany(ctx, river.NewJobDeleteManyParams().
+			Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+			First(egressSyncCoalesceLimit)); err != nil {
+			return fmt.Errorf("coalesce queued platform egress syncs: %w", err)
+		}
 	}
 	ps, ok := w.c.egress.(PlatformEgressSyncer)
 	if !ok {
 		return nil
 	}
-	conn, err := w.pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire a connection for the platform egress sync lock: %w", err)
-	}
-	defer conn.Release()
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+egressPlatformSyncLockID+`)`).Scan(&locked); err != nil {
-		return fmt.Errorf("take the platform egress sync lock: %w", err)
-	}
-	if !locked {
-		return river.JobSnooze(egressSyncLockWait)
-	}
-	defer func() {
-		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(`+egressPlatformSyncLockID+`)`); err != nil {
-			_ = conn.Conn().Close(uctx)
+	if w.pool != nil {
+		conn, err := w.pool.Acquire(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire a connection for the platform egress sync lock: %w", err)
 		}
-	}()
+		defer conn.Release()
+		var locked bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+egressPlatformSyncLockID+`)`).Scan(&locked); err != nil {
+			return fmt.Errorf("take the platform egress sync lock: %w", err)
+		}
+		if !locked {
+			return river.JobSnooze(egressSyncLockWait)
+		}
+		defer func() {
+			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(`+egressPlatformSyncLockID+`)`); err != nil {
+				_ = conn.Conn().Close(uctx)
+			}
+		}()
+	}
 	retry, err := ps.SyncPlatformEgress(ctx, timeNow())
 	if err == nil && retry > 0 {
 		return river.JobSnooze(retry)

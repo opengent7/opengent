@@ -194,11 +194,15 @@ WHERE ctid IN (SELECT sub.ctid FROM egress_blocks sub WHERE sub.created_at < $1 
 -- scope: platform 原生出站策略同步任务列出运行中的沙箱实例。
 -- 包含曾下发过原生策略的实例，以便目标切回 tunnel 后收回策略。
 SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
-       c.egress_mode
+       c.egress_mode, c.driver,
+       coalesce(e.applied_digest, '')::text AS applied_digest,
+       coalesce(e.pending_digest, '')::text AS pending_digest,
+       (e.instance_id IS NOT NULL)::boolean AS has_state
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+LEFT JOIN instance_platform_egress e ON e.tenant_id = i.tenant_id AND e.instance_id = i.id
 WHERE i.state = 'running'
-  AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.instance_id = i.id))
+  AND (c.egress_mode = 'platform' OR e.instance_id IS NOT NULL)
 ORDER BY i.id;
 
 -- name: GetPlatformEgressInstance :one

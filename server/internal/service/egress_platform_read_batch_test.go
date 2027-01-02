@@ -1592,14 +1592,13 @@ func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
 		}
 	})
 
-	t.Run("PlatformBranch_Untouched", func(t *testing.T) {
+	t.Run("PlatformBranch_PostApplyDriftCheckBatched", func(t *testing.T) {
 		platformRow := sqlc.ListPlatformEgressInstancesRow{
 			ID: "ins_p", TenantID: "tnt_1", ProjectID: "prj_1", TargetID: "tgt_1", EgressMode: domain.SandboxEgressModePlatform,
 		}
 		type outcome struct {
-			again      bool
-			applied    []provider.NativeEgress
-			batchCalls int64
+			again   bool
+			applied []provider.NativeEgress
 		}
 		results := make(map[string]outcome, 2)
 		for _, mode := range egressPlatformRBStoreModes() {
@@ -1621,14 +1620,20 @@ func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
 				if again {
 					t.Fatalf("again = true, want false")
 				}
-				if base.batchCalls.Load() != 0 {
-					t.Fatalf("batchCalls = %d, want 0 (platform branch untouched)", base.batchCalls.Load())
+				if mode.batch {
+					if base.batchCalls.Load() != 1 || !reflect.DeepEqual(base.batchStepCounts, []int{12}) || base.readPhaseRTTs.Load() != 1 {
+						t.Fatalf("batchCalls=%d steps=%v readPhaseRTTs=%d, want 1/[12]/1", base.batchCalls.Load(), base.batchStepCounts, base.readPhaseRTTs.Load())
+					}
+				} else {
+					if base.batchCalls.Load() != 0 || base.readPhaseRTTs.Load() != 14 {
+						t.Fatalf("fallback batchCalls=%d readPhaseRTTs=%d, want 0/14", base.batchCalls.Load(), base.readPhaseRTTs.Load())
+					}
 				}
 				applied := drv.appliedSnapshot()
 				if len(applied) != 1 || applied[0].Minimal || !slices.Contains(applied[0].AllowDomains, "allowed.example.com") {
 					t.Fatalf("applied = %+v, want 1 non-minimal policy with allowed.example.com", applied)
 				}
-				results[mode.name] = outcome{again: again, applied: applied, batchCalls: base.batchCalls.Load()}
+				results[mode.name] = outcome{again: again, applied: applied}
 			})
 		}
 		if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {

@@ -551,10 +551,11 @@ type egressPlatformSnapshot struct {
 }
 
 type egressTenantSnapshot struct {
-	tenantRules  []domain.EgressRule
-	projectRules map[string][]domain.EgressRule
-	domains      []string
-	err          error
+	tenantRules    []domain.EgressRule
+	projectRules   map[string][]domain.EgressRule
+	loadedProjects map[string]struct{}
+	domains        []string
+	err            error
 }
 
 type egressRuleCacheKey struct {
@@ -639,6 +640,53 @@ func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects ma
 	if len(tenantProjects) == 0 {
 		return
 	}
+	type tenantLoadPlan struct {
+		tenantID string
+		projects []string
+		refresh  bool
+	}
+	var plans []tenantLoadPlan
+	for tenantID, projects := range tenantProjects {
+		existing := c.tenants[tenantID]
+		if existing == nil {
+			cloned := slices.Clone(projects)
+			sort.Strings(cloned)
+			cloned = slices.Compact(cloned)
+			plans = append(plans, tenantLoadPlan{tenantID: tenantID, projects: cloned})
+			continue
+		}
+		if existing.err != nil {
+			continue
+		}
+		hasMissing := false
+		for _, p := range projects {
+			if p == "" {
+				continue
+			}
+			if _, ok := existing.loadedProjects[p]; !ok {
+				hasMissing = true
+				break
+			}
+		}
+		if !hasMissing {
+			continue
+		}
+		combined := make([]string, 0, len(existing.loadedProjects))
+		for p := range existing.loadedProjects {
+			combined = append(combined, p)
+		}
+		for _, p := range projects {
+			if p != "" {
+				combined = append(combined, p)
+			}
+		}
+		sort.Strings(combined)
+		combined = slices.Compact(combined)
+		plans = append(plans, tenantLoadPlan{tenantID: tenantID, projects: combined, refresh: true})
+	}
+	if len(plans) == 0 {
+		return
+	}
 	c.preloadPlatform(ctx)
 
 	var (
@@ -646,16 +694,24 @@ func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects ma
 		g  errgroup.Group
 	)
 	g.SetLimit(egressSyncConcurrency)
-	for tenantID, projects := range tenantProjects {
+	for _, plan := range plans {
 		if ctx.Err() != nil {
 			break
 		}
-		sort.Strings(projects)
 		g.Go(func() error {
-			snap := c.loadTenant(ctx, tenantID, projects)
+			snap := c.loadTenant(ctx, plan.tenantID, plan.projects)
 			mu.Lock()
-			c.tenants[tenantID] = snap
+			c.tenants[plan.tenantID] = snap
 			mu.Unlock()
+			if plan.refresh {
+				c.rulesMu.Lock()
+				for k := range c.rules {
+					if k.tenantID == plan.tenantID {
+						delete(c.rules, k)
+					}
+				}
+				c.rulesMu.Unlock()
+			}
 			return nil
 		})
 	}
@@ -663,7 +719,10 @@ func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects ma
 }
 
 func (c *egressSweepCache) loadTenant(ctx context.Context, tenantID string, projects []string) *egressTenantSnapshot {
-	snap := &egressTenantSnapshot{projectRules: map[string][]domain.EgressRule{}}
+	snap := &egressTenantSnapshot{
+		projectRules:   map[string][]domain.EgressRule{},
+		loadedProjects: make(map[string]struct{}, len(projects)),
+	}
 	var (
 		rows     []sqlc.EgressRule
 		settings []sqlc.EgressPresetSetting
@@ -693,6 +752,11 @@ func (c *egressSweepCache) loadTenant(ctx context.Context, tenantID string, proj
 		return snap
 	}
 	snap.domains = domains
+	for _, p := range projects {
+		if p != "" {
+			snap.loadedProjects[p] = struct{}{}
+		}
+	}
 	for _, r := range rows {
 		rule := ruleFromRow(r)
 		if !r.ProjectID.Valid {
@@ -703,6 +767,24 @@ func (c *egressSweepCache) loadTenant(ctx context.Context, tenantID string, proj
 		}
 	}
 	return snap
+}
+
+func (c *egressSweepCache) platformEgressRules(tenantID, projectID string) ([]egress.Rule, error) {
+	snap, exists := c.tenants[tenantID]
+	if !exists {
+		return nil, fmt.Errorf("egress policy for %s: tenant snapshot not loaded", tenantID)
+	}
+	if snap.err != nil {
+		return nil, fmt.Errorf("egress policy for %s: %w", tenantID, snap.err)
+	}
+	if projectID != "" {
+		if _, loaded := snap.loadedProjects[projectID]; !loaded {
+			return nil, fmt.Errorf("egress policy for %s/%s: project snapshot not loaded", tenantID, projectID)
+		}
+	}
+	rules := slices.Clone(snap.tenantRules)
+	rules = append(rules, snap.projectRules[projectID]...)
+	return domain.BuildEgressPolicy(rules, snap.domains, c.now).Rules, nil
 }
 
 func (c *egressSweepCache) compiledRules(tenantID, projectID string, stripPrivateCIDRAllow bool) (*tunnelv1.EgressRules, error) {
@@ -724,6 +806,11 @@ func (c *egressSweepCache) compiledRules(tenantID, projectID string, stripPrivat
 	}
 	if snap.err != nil {
 		return nil, fmt.Errorf("egress policy for %s: %w", tenantID, snap.err)
+	}
+	if projectID != "" && snap.loadedProjects != nil {
+		if _, loaded := snap.loadedProjects[projectID]; !loaded {
+			return nil, fmt.Errorf("egress policy for %s/%s: project snapshot not loaded", tenantID, projectID)
+		}
 	}
 
 	rules := make([]domain.EgressRule, 0, len(c.svc.platform)+len(snap.tenantRules)+len(snap.projectRules[projectID]))
@@ -901,6 +988,10 @@ func (s *EgressService) enabledPresetDomainsWithCache(ctx context.Context, tenan
 }
 
 func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
+	return s.syncEgress(ctx, now, nil)
+}
+
+func (s *EgressService) syncEgress(ctx context.Context, now time.Time, cache *egressSweepCache) error {
 	if s.nodes == nil {
 		return nil
 	}
@@ -1088,7 +1179,9 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 		}
 	}
 
-	cache := newEgressSweepCache(s, now)
+	if cache == nil {
+		cache = newEgressSweepCache(s, now)
+	}
 	cache.preloadTenants(ctx, tenantProjects)
 
 	var sendGroup errgroup.Group
