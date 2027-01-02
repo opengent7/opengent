@@ -466,27 +466,33 @@ WHERE older.tenant_id = sqlc.arg('tenant_id')
 
 -- name: ListDuplicateImageBuildTagWinners :many
 -- scope: platform 清扫任务扫描同一镜像下存在多条不同产物声明同一排查标签的记录，先修复仓库标签再清理旧声明。
-WITH winners AS (
-    SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.image_tag)
-           b.id, b.tenant_id, b.custom_image_id, b.image_ref, b.image_tag
+WITH dup_groups AS (
+    SELECT b.tenant_id, b.custom_image_id, b.image_tag
     FROM custom_image_builds b
-    WHERE b.status = 'succeeded' AND b.image_tag <> '' AND b.image_ref <> ''
-    ORDER BY b.tenant_id, b.custom_image_id, b.image_tag, COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
+    WHERE b.image_tag <> ''
+      AND (sqlc.narg('after_tenant_id')::text IS NULL
+           OR (b.tenant_id, b.custom_image_id, b.image_tag) > (sqlc.narg('after_tenant_id')::text, sqlc.narg('after_custom_image_id')::text, sqlc.narg('after_image_tag')::text))
+    GROUP BY b.tenant_id, b.custom_image_id, b.image_tag
+    HAVING bool_or(b.status = 'succeeded' AND b.image_ref <> '')
+       AND min(b.image_ref) <> max(b.image_ref)
+    ORDER BY b.tenant_id, b.custom_image_id, b.image_tag
+    LIMIT sqlc.arg('max_rows')
 )
 SELECT w.id, w.tenant_id, w.custom_image_id, w.image_ref, w.image_tag
-FROM winners w
-WHERE (sqlc.narg('after_tenant_id')::text IS NULL
-       OR (w.tenant_id, w.custom_image_id, w.image_tag) > (sqlc.narg('after_tenant_id')::text, sqlc.narg('after_custom_image_id')::text, sqlc.narg('after_image_tag')::text))
-  AND EXISTS (
-      SELECT 1 FROM custom_image_builds older
-      WHERE older.tenant_id = w.tenant_id
-        AND older.custom_image_id = w.custom_image_id
-        AND older.image_tag = w.image_tag
-        AND older.id <> w.id
-        AND older.image_ref <> w.image_ref
-  )
-ORDER BY w.tenant_id, w.custom_image_id, w.image_tag
-LIMIT sqlc.arg('max_rows');
+FROM dup_groups g
+CROSS JOIN LATERAL (
+    SELECT b.id, b.tenant_id, b.custom_image_id, b.image_ref, b.image_tag
+    FROM custom_image_builds b
+    WHERE b.tenant_id = g.tenant_id
+      AND b.custom_image_id = g.custom_image_id
+      AND b.image_tag = g.image_tag
+      AND b.image_tag <> ''
+      AND b.status = 'succeeded'
+      AND b.image_ref <> ''
+    ORDER BY COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
+    LIMIT 1
+) w
+ORDER BY w.tenant_id, w.custom_image_id, w.image_tag;
 
 -- name: ClearDuplicateImageBuildTagsForWinner :exec
 UPDATE custom_image_builds older

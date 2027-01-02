@@ -1841,27 +1841,33 @@ func (q *Queries) ListCustomImages(ctx context.Context, tenantID string) ([]Cust
 }
 
 const listDuplicateImageBuildTagWinners = `-- name: ListDuplicateImageBuildTagWinners :many
-WITH winners AS (
-    SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.image_tag)
-           b.id, b.tenant_id, b.custom_image_id, b.image_ref, b.image_tag
+WITH dup_groups AS (
+    SELECT b.tenant_id, b.custom_image_id, b.image_tag
     FROM custom_image_builds b
-    WHERE b.status = 'succeeded' AND b.image_tag <> '' AND b.image_ref <> ''
-    ORDER BY b.tenant_id, b.custom_image_id, b.image_tag, COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
+    WHERE b.image_tag <> ''
+      AND ($1::text IS NULL
+           OR (b.tenant_id, b.custom_image_id, b.image_tag) > ($1::text, $2::text, $3::text))
+    GROUP BY b.tenant_id, b.custom_image_id, b.image_tag
+    HAVING bool_or(b.status = 'succeeded' AND b.image_ref <> '')
+       AND min(b.image_ref) <> max(b.image_ref)
+    ORDER BY b.tenant_id, b.custom_image_id, b.image_tag
+    LIMIT $4
 )
 SELECT w.id, w.tenant_id, w.custom_image_id, w.image_ref, w.image_tag
-FROM winners w
-WHERE ($1::text IS NULL
-       OR (w.tenant_id, w.custom_image_id, w.image_tag) > ($1::text, $2::text, $3::text))
-  AND EXISTS (
-      SELECT 1 FROM custom_image_builds older
-      WHERE older.tenant_id = w.tenant_id
-        AND older.custom_image_id = w.custom_image_id
-        AND older.image_tag = w.image_tag
-        AND older.id <> w.id
-        AND older.image_ref <> w.image_ref
-  )
+FROM dup_groups g
+CROSS JOIN LATERAL (
+    SELECT b.id, b.tenant_id, b.custom_image_id, b.image_ref, b.image_tag
+    FROM custom_image_builds b
+    WHERE b.tenant_id = g.tenant_id
+      AND b.custom_image_id = g.custom_image_id
+      AND b.image_tag = g.image_tag
+      AND b.image_tag <> ''
+      AND b.status = 'succeeded'
+      AND b.image_ref <> ''
+    ORDER BY COALESCE(b.finished_at, b.created_at) DESC, b.id DESC
+    LIMIT 1
+) w
 ORDER BY w.tenant_id, w.custom_image_id, w.image_tag
-LIMIT $4
 `
 
 type ListDuplicateImageBuildTagWinnersParams struct {

@@ -26,32 +26,288 @@ SELECT
     unnest(sqlc.arg('created_ats')::timestamptz[]);
 
 -- name: ListAuditLogsPage :many
-SELECT * FROM audit_logs
-WHERE tenant_id = sqlc.arg('tenant_id')
-  AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
-  AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
-  AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
-  AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
-  AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
-  AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
-  AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
-  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
-ORDER BY created_at DESC, id DESC
-LIMIT sqlc.arg('page_limit');
+WITH by_tenant AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE tenant_id = sqlc.arg('tenant_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND sqlc.narg('actor_id')::text IS NULL
+      AND sqlc.narg('action')::text IS NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND sqlc.narg('result')::text IS NULL
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+by_resource AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('resource_type')::text IS NOT NULL
+      AND sqlc.narg('resource_id')::text IS NOT NULL
+      AND tenant_id = sqlc.arg('tenant_id')
+      AND resource_type = sqlc.narg('resource_type')
+      AND resource_id = sqlc.narg('resource_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+by_action AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NOT NULL
+      AND tenant_id = sqlc.arg('tenant_id')
+      AND action = sqlc.narg('action')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND sqlc.narg('result')::text = 'failure'
+      AND tenant_id = sqlc.arg('tenant_id')
+      AND result = 'failure'
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+by_actor AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND (sqlc.narg('result')::text IS NULL OR sqlc.narg('result')::text <> 'failure')
+      AND sqlc.narg('actor_id')::text IS NOT NULL
+      AND tenant_id = sqlc.arg('tenant_id')
+      AND actor_id = sqlc.narg('actor_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+by_result AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND sqlc.narg('actor_id')::text IS NULL
+      AND sqlc.narg('result')::text IS NOT NULL
+      AND sqlc.narg('result')::text <> 'failure'
+      AND tenant_id = sqlc.arg('tenant_id')
+      AND result = sqlc.narg('result')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page AS (
+    SELECT id, created_at FROM by_tenant
+    UNION ALL
+    SELECT id, created_at FROM by_resource
+    UNION ALL
+    SELECT id, created_at FROM by_action
+    UNION ALL
+    SELECT id, created_at FROM by_failure
+    UNION ALL
+    SELECT id, created_at FROM by_actor
+    UNION ALL
+    SELECT id, created_at FROM by_result
+)
+SELECT a.*
+FROM page p
+JOIN audit_logs a ON a.tenant_id = sqlc.arg('tenant_id') AND a.id = p.id
+ORDER BY a.created_at DESC, a.id DESC;
 
 -- name: ListPlatformAuditLogsPage :many
 -- scope: platform 超级管理员分页查询跨租户审计日志。
-SELECT * FROM audit_logs
-WHERE (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))
-  AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
-  AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
-  AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
-  AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
-  AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
-  AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
-  AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
-  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
-ORDER BY created_at DESC, id DESC
-LIMIT sqlc.arg('page_limit');
+WITH t_by_tenant AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND sqlc.narg('actor_id')::text IS NULL
+      AND sqlc.narg('action')::text IS NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND sqlc.narg('result')::text IS NULL
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+t_by_resource AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND sqlc.narg('resource_type')::text IS NOT NULL
+      AND sqlc.narg('resource_id')::text IS NOT NULL
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND resource_type = sqlc.narg('resource_type')
+      AND resource_id = sqlc.narg('resource_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+t_by_action AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NOT NULL
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND action = sqlc.narg('action')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+t_by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND sqlc.narg('result')::text = 'failure'
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND result = 'failure'
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+t_by_actor AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND (sqlc.narg('result')::text IS NULL OR sqlc.narg('result')::text <> 'failure')
+      AND sqlc.narg('actor_id')::text IS NOT NULL
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND actor_id = sqlc.narg('actor_id')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+t_by_result AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NOT NULL
+      AND (sqlc.narg('resource_type')::text IS NULL OR sqlc.narg('resource_id')::text IS NULL)
+      AND sqlc.narg('action')::text IS NULL
+      AND sqlc.narg('actor_id')::text IS NULL
+      AND sqlc.narg('result')::text IS NOT NULL
+      AND sqlc.narg('result')::text <> 'failure'
+      AND tenant_id = sqlc.narg('tenant_id')
+      AND result = sqlc.narg('result')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+p_by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NULL
+      AND sqlc.narg('result')::text = 'failure'
+      AND result = 'failure'
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+p_all AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE sqlc.narg('tenant_id')::text IS NULL
+      AND (sqlc.narg('result')::text IS NULL OR sqlc.narg('result')::text <> 'failure')
+      AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since'))
+      AND (sqlc.narg('until')::timestamptz IS NULL OR created_at < sqlc.narg('until'))
+      AND (sqlc.narg('actor_id')::text IS NULL OR actor_id = sqlc.narg('actor_id'))
+      AND (sqlc.narg('action')::text IS NULL OR action = sqlc.narg('action'))
+      AND (sqlc.narg('resource_type')::text IS NULL OR resource_type = sqlc.narg('resource_type'))
+      AND (sqlc.narg('resource_id')::text IS NULL OR resource_id = sqlc.narg('resource_id'))
+      AND (sqlc.narg('result')::text IS NULL OR result = sqlc.narg('result'))
+      AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+           OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page AS (
+    SELECT id, created_at FROM t_by_tenant
+    UNION ALL
+    SELECT id, created_at FROM t_by_resource
+    UNION ALL
+    SELECT id, created_at FROM t_by_action
+    UNION ALL
+    SELECT id, created_at FROM t_by_failure
+    UNION ALL
+    SELECT id, created_at FROM t_by_actor
+    UNION ALL
+    SELECT id, created_at FROM t_by_result
+    UNION ALL
+    SELECT id, created_at FROM p_by_failure
+    UNION ALL
+    SELECT id, created_at FROM p_all
+)
+SELECT a.*
+FROM page p
+JOIN audit_logs a ON a.id = p.id
+ORDER BY a.created_at DESC, a.id DESC;

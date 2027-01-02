@@ -49,9 +49,13 @@ func (s *CredentialService) GetProjectBudgetAndUsage(ctx context.Context, tenant
 	if lim.BudgetUSDDaily == nil && lim.BudgetUSDMonthly == nil && lim.BudgetTokensDaily == nil {
 		return lim, usage, nil
 	}
+	queryMonthStart := monthStart
+	if lim.BudgetUSDMonthly == nil && dayStart.After(monthStart) {
+		queryMonthStart = dayStart
+	}
 	params := sqlc.GetProjectLLMUsageBudgetWindowParams{
 		DayStart:   ts(dayStart),
-		MonthStart: ts(monthStart),
+		MonthStart: ts(queryMonthStart),
 		TenantID:   tenantID,
 		ProjectID:  projectID,
 	}

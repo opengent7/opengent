@@ -1266,20 +1266,191 @@ WITH page_all AS (
     FROM llm_usage_events e
     WHERE coalesce($1::boolean, false) = false
       AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND $5::text IS NULL
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND $7::text IS NULL
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND ($9::text IS NULL OR e.status = $9)
+      AND $10::text IS NULL
+      AND $11::text IS NULL
+      AND $12::text IS NULL
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_virtual_key AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND $12::text IS NOT NULL
+      AND e.tenant_id = $2
+      AND e.virtual_key_id = $12
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
       AND ($5::text IS NULL OR e.project_id = $5)
       AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
       AND ($7::text IS NULL OR e.user_id = $7)
       AND ($8::text IS NULL
            OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
            OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
-      AND ($9::text IS NULL OR $9::text = 'succeeded')
       AND ($9::text IS NULL OR e.status = $9)
       AND ($10::text IS NULL OR e.provider_id = $10)
       AND ($11::text IS NULL OR e.route_group_id = $11)
-      AND ($12::text IS NULL OR e.virtual_key_id = $12)
-      AND ($13::text IS NULL OR $13::text = 'none')
       AND ($13::text IS NULL OR e.error_class = $13)
       AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_user AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND $12::text IS NULL
+      AND $7::text IS NOT NULL
+      AND e.tenant_id = $2
+      AND e.user_id = $7
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($5::text IS NULL OR e.project_id = $5)
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_project AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND $12::text IS NULL
+      AND $7::text IS NULL
+      AND $5::text IS NOT NULL
+      AND e.tenant_id = $2
+      AND e.project_id = $5
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_route_group AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND $12::text IS NULL
+      AND $7::text IS NULL
+      AND $5::text IS NULL
+      AND $11::text IS NOT NULL
+      AND e.tenant_id = $2
+      AND e.route_group_id = $11
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_provider AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
+      AND $12::text IS NULL
+      AND $7::text IS NULL
+      AND $5::text IS NULL
+      AND $11::text IS NULL
+      AND $10::text IS NOT NULL
+      AND e.tenant_id = $2
+      AND e.provider_id = $10
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND ($15::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -1314,6 +1485,7 @@ page_non_ok_status AS (
       AND ($12::text IS NULL OR e.virtual_key_id = $12)
       AND ($13::text IS NULL OR e.error_class = $13)
       AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND ($15::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -1347,6 +1519,7 @@ page_error_class AS (
       AND ($11::text IS NULL OR e.route_group_id = $11)
       AND ($12::text IS NULL OR e.virtual_key_id = $12)
       AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND ($15::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -1365,6 +1538,9 @@ page_retried AS (
     JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
     WHERE coalesce($1::boolean, false) = true
       AND r.tenant_id = $2 AND r.attempt_no = 2
+      AND r.started_at >= $3::timestamptz - interval '6 hours'
+      AND r.started_at < $4::timestamptz
+      AND r.started_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
       AND ($5::text IS NULL OR e.project_id = $5)
       AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
@@ -1378,6 +1554,7 @@ page_retried AS (
       AND ($12::text IS NULL OR e.virtual_key_id = $12)
       AND ($13::text IS NULL OR e.error_class = $13)
       AND ($14::int IS NULL OR e.status_code = $14)
+      AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND ($15::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -1385,6 +1562,16 @@ page_retried AS (
 ),
 page AS (
     SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_all
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_virtual_key
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_user
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_project
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_route_group
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_provider
     UNION ALL
     SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_non_ok_status
     UNION ALL

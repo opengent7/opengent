@@ -182,17 +182,74 @@ func (q *Queries) ListProjectRolesOfUser(ctx context.Context, arg ListProjectRol
 }
 
 const listVisibleInstanceEventsAfter = `-- name: ListVisibleInstanceEventsAfter :many
-SELECT seq, tenant_id, project_id, instance_id, owner_id, type, data, created_at, previous_owner_id FROM instance_events
-WHERE tenant_id = $1
-  AND seq > $2
-  AND (
-    $3::boolean
-    OR project_id = ANY($4::text[])
-    OR (owner_id = $5 AND ($6::boolean OR project_id = ANY($7::text[])))
-    OR previous_owner_id = $5
-  )
-ORDER BY seq
-LIMIT $8
+WITH by_all AS (
+    SELECT ie.seq FROM instance_events ie
+    WHERE ie.tenant_id = $1
+      AND ie.seq > $2
+      AND $3::boolean
+      AND ($4::text[] IS NULL OR true)
+      AND ($5::text IS NULL OR true)
+      AND ($6::boolean IS NULL OR true)
+      AND ($7::text[] IS NULL OR true)
+    ORDER BY ie.seq
+    LIMIT $8
+),
+by_admin AS (
+    SELECT e.seq
+    FROM (
+        SELECT DISTINCT ap.project_id
+        FROM unnest($4::text[]) AS ap(project_id)
+        WHERE NOT $3::boolean
+          AND coalesce(cardinality($4::text[]), 0) > 0
+    ) p
+    CROSS JOIN LATERAL (
+        SELECT ie.seq
+        FROM instance_events ie
+        WHERE ie.tenant_id = $1
+          AND ie.project_id = p.project_id
+          AND ie.seq > $2
+        ORDER BY ie.seq
+        LIMIT $8
+    ) e
+),
+by_owner AS (
+    SELECT ie.seq FROM instance_events ie
+    WHERE NOT $3::boolean
+      AND ($6::boolean OR coalesce(cardinality($7::text[]), 0) > 0)
+      AND ie.tenant_id = $1
+      AND ie.owner_id = $5
+      AND ie.seq > $2
+      AND ($6::boolean OR ie.project_id = ANY($7::text[]))
+    ORDER BY ie.seq
+    LIMIT $8
+),
+by_prev_owner AS (
+    SELECT ie.seq FROM instance_events ie
+    WHERE NOT $3::boolean
+      AND ie.tenant_id = $1
+      AND ie.previous_owner_id = $5
+      AND ie.seq > $2
+    ORDER BY ie.seq
+    LIMIT $8
+),
+visible AS (
+    SELECT DISTINCT u.seq
+    FROM (
+        SELECT a.seq FROM by_all a
+        UNION ALL
+        SELECT ad.seq FROM by_admin ad
+        UNION ALL
+        SELECT o.seq FROM by_owner o
+        UNION ALL
+        SELECT po.seq FROM by_prev_owner po
+    ) u
+    ORDER BY u.seq
+    LIMIT $8
+)
+SELECT e.seq, e.tenant_id, e.project_id, e.instance_id, e.owner_id, e.type, e.data, e.created_at, e.previous_owner_id
+FROM visible v
+JOIN instance_events e ON e.tenant_id = $1 AND e.seq = v.seq
+ORDER BY e.seq
 `
 
 type ListVisibleInstanceEventsAfterParams struct {

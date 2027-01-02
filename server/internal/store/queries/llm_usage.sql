@@ -297,20 +297,191 @@ WITH page_all AS (
     FROM llm_usage_events e
     WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
       AND e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND sqlc.narg('project_id')::text IS NULL
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND sqlc.narg('user_id')::text IS NULL
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND sqlc.narg('provider_id')::text IS NULL
+      AND sqlc.narg('route_group_id')::text IS NULL
+      AND sqlc.narg('virtual_key_id')::text IS NULL
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_virtual_key AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND sqlc.narg('virtual_key_id')::text IS NOT NULL
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.virtual_key_id = sqlc.narg('virtual_key_id')
+      AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
       AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
       AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
       AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
       AND (sqlc.narg('model')::text IS NULL
            OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
            OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
-      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
       AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
       AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
       AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
-      AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
-      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
       AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
       AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_user AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND sqlc.narg('virtual_key_id')::text IS NULL
+      AND sqlc.narg('user_id')::text IS NOT NULL
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.user_id = sqlc.narg('user_id')
+      AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+      AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_project AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND sqlc.narg('virtual_key_id')::text IS NULL
+      AND sqlc.narg('user_id')::text IS NULL
+      AND sqlc.narg('project_id')::text IS NOT NULL
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.project_id = sqlc.narg('project_id')
+      AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+      AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_route_group AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND sqlc.narg('virtual_key_id')::text IS NULL
+      AND sqlc.narg('user_id')::text IS NULL
+      AND sqlc.narg('project_id')::text IS NULL
+      AND sqlc.narg('route_group_id')::text IS NOT NULL
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.route_group_id = sqlc.narg('route_group_id')
+      AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_provider AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND (sqlc.narg('error_class')::text IS NULL OR sqlc.narg('error_class')::text = 'none')
+      AND (sqlc.narg('status')::text IS NULL OR sqlc.narg('status')::text = 'succeeded')
+      AND sqlc.narg('virtual_key_id')::text IS NULL
+      AND sqlc.narg('user_id')::text IS NULL
+      AND sqlc.narg('project_id')::text IS NULL
+      AND sqlc.narg('route_group_id')::text IS NULL
+      AND sqlc.narg('provider_id')::text IS NOT NULL
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.provider_id = sqlc.narg('provider_id')
+      AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -345,6 +516,7 @@ page_non_ok_status AS (
       AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
       AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
       AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -378,6 +550,7 @@ page_error_class AS (
       AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
       AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
       AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -396,6 +569,9 @@ page_retried AS (
     JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
     WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = true
       AND r.tenant_id = sqlc.arg('tenant_id') AND r.attempt_no = 2
+      AND r.started_at >= sqlc.arg('since')::timestamptz - interval '6 hours'
+      AND r.started_at < sqlc.arg('until')::timestamptz
+      AND r.started_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
       AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
       AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
@@ -409,6 +585,7 @@ page_retried AS (
       AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
       AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
       AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND e.occurred_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
     ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -416,6 +593,16 @@ page_retried AS (
 ),
 page AS (
     SELECT * FROM page_all
+    UNION ALL
+    SELECT * FROM page_virtual_key
+    UNION ALL
+    SELECT * FROM page_user
+    UNION ALL
+    SELECT * FROM page_project
+    UNION ALL
+    SELECT * FROM page_route_group
+    UNION ALL
+    SELECT * FROM page_provider
     UNION ALL
     SELECT * FROM page_non_ok_status
     UNION ALL
