@@ -4,6 +4,8 @@ import {
   deleteTenantSchema,
   deletionRemainingDays,
   exportRangeSchema,
+  isValidAlertEmail,
+  isValidEmailDomain,
   maintenanceWindowSchema,
 } from "~/features/settings/schema";
 
@@ -83,4 +85,41 @@ describe("audit export date range", () => {
   ])("rejects invalid range %j", (range) => {
     expect(exportRangeSchema.safeParse(range).success).toBe(false);
   });
+});
+
+describe("alert email and email domain validation", () => {
+  it.each(["ops@example.com", "a.b+tag@sub-1.example.co", "u@x.io", "first_last@a-b-c.org"])(
+    "accepts valid alert email %j",
+    (email) => {
+      expect(isValidAlertEmail(email)).toBe(true);
+    },
+  );
+
+  it.each([
+    "",
+    "not-an-email",
+    "a@foo-.com",
+    "a@-foo.com",
+    "a@sub.-foo.com",
+    "a@sub.foo-.com",
+    ".a@example.com",
+    "a..b@example.com",
+    "a@example",
+    "a@example.c",
+    "a@example..com",
+    "a@foo.com ",
+  ])("rejects malformed alert email %j", (email) => {
+    expect(isValidAlertEmail(email)).toBe(false);
+  });
+
+  it.each(["example.com", "sub-1.example.co.uk"])("accepts valid email domain %j", (domain) => {
+    expect(isValidEmailDomain(domain)).toBe(true);
+  });
+
+  it.each(["localhost", "foo-.com", "-foo.com", "a..b.com", ""])(
+    "rejects invalid email domain %j",
+    (domain) => {
+      expect(isValidEmailDomain(domain)).toBe(false);
+    },
+  );
 });
