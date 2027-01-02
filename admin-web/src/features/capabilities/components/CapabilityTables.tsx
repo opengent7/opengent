@@ -14,7 +14,7 @@ import {
   ShieldCheckIcon,
   TriangleAlertIcon,
 } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -44,8 +44,15 @@ import {
   subagentsQuery,
 } from "~/features/capabilities/api";
 import type { CustomMcpPrefill } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
-import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
+import {
+  CapabilityMenu,
+  useCapabilityTableActions,
+} from "~/features/capabilities/components/CapabilityMenu";
+import {
+  type Mode,
+  ModeSelect,
+  useCapabilityModeMutation,
+} from "~/features/capabilities/components/ModeSelect";
 
 const loadSkillDialog = () =>
   import("~/features/capabilities/components/SkillDialog").then((m) => ({
@@ -104,6 +111,290 @@ type McpTableProps = CapabilityTableProps & {
   onClearPrefill?: () => void;
 };
 type PluginsTableProps = { tenant: string };
+type McpScanFinding = NonNullable<Mcp["scan_report"]>["findings"][number];
+
+const CAPABILITY_MODES: readonly Mode[] = ["default", "optional"];
+const SCAN_FINDING_ESTIMATED_HEIGHT = 84;
+const SCAN_FINDING_VIEWPORT_HEIGHT = 288;
+const SCAN_FINDING_VIRTUAL_THRESHOLD = 40;
+const SCAN_FINDING_OVERSCAN = 8;
+const EMPTY_FINDING_HEIGHTS: ReadonlyMap<number, number> = new Map();
+const EMPTY_FINDING_OFFSETS = new Float64Array(0);
+
+function getCapabilityId<T extends { id: string }>(item: T): string {
+  return item.id;
+}
+
+function buildFindingOffsets(count: number, heights: ReadonlyMap<number, number>): Float64Array {
+  const offsets = new Float64Array(count + 1);
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    offsets[i] = total;
+    total += heights.get(i) ?? SCAN_FINDING_ESTIMATED_HEIGHT;
+  }
+  offsets[count] = total;
+  return offsets;
+}
+
+function findOffsetIndex(offsets: Float64Array, targetY: number, count: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1]! <= targetY) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function computeMeasuredFindingWindow(
+  offsets: Float64Array,
+  count: number,
+  scrollTop: number,
+  viewportHeight: number,
+) {
+  if (count <= 0) {
+    return {
+      firstVisible: 0,
+      startIndex: 0,
+      endIndex: 0,
+      topSpacer: 0,
+      bottomSpacer: 0,
+    };
+  }
+  const totalHeight = offsets[count] ?? 0;
+  const safeHeight = viewportHeight > 0 ? viewportHeight : SCAN_FINDING_VIEWPORT_HEIGHT;
+  const clampedScrollTop = Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - safeHeight)));
+  const firstVisible = findOffsetIndex(offsets, clampedScrollTop, count);
+  const lastVisible = findOffsetIndex(offsets, clampedScrollTop + safeHeight, count);
+  const startIndex = Math.max(0, firstVisible - SCAN_FINDING_OVERSCAN);
+  const endIndex = Math.min(count, lastVisible + 1 + SCAN_FINDING_OVERSCAN);
+  const topSpacer = offsets[startIndex] ?? 0;
+  const bottomSpacer = Math.max(0, totalHeight - (offsets[endIndex] ?? totalHeight));
+  return {
+    firstVisible,
+    startIndex,
+    endIndex,
+    topSpacer,
+    bottomSpacer,
+  };
+}
+
+function readElementBlockSize(el: HTMLElement, entry?: ResizeObserverEntry): number {
+  if (entry) {
+    const box = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+    if (box?.blockSize && box.blockSize > 0) return box.blockSize;
+    if (entry.contentRect?.height && entry.contentRect.height > 0) return entry.contentRect.height;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.height > 0 ? rect.height : el.offsetHeight;
+}
+
+function McpScanFindingsList({ findings }: { findings: readonly McpScanFinding[] }) {
+  const { t } = useTranslation("capabilities");
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: SCAN_FINDING_VIEWPORT_HEIGHT,
+  });
+  const [heightSnapshot, setHeightSnapshot] = useState<{
+    source: readonly McpScanFinding[];
+    map: ReadonlyMap<number, number>;
+  }>(() => ({ source: findings, map: EMPTY_FINDING_HEIGHTS }));
+  const heightsMirrorRef = useRef<{
+    source: readonly McpScanFinding[];
+    map: Map<number, number>;
+  }>({ source: findings, map: new Map() });
+  const lastMetricsRef = useRef({ scrollTop: 0, viewportHeight: SCAN_FINDING_VIEWPORT_HEIGHT });
+
+  const count = findings.length;
+  const enabled = count > SCAN_FINDING_VIRTUAL_THRESHOLD;
+  const activeHeights =
+    heightSnapshot.source === findings ? heightSnapshot.map : EMPTY_FINDING_HEIGHTS;
+  const offsets = enabled ? buildFindingOffsets(count, activeHeights) : EMPTY_FINDING_OFFSETS;
+  const range = enabled
+    ? computeMeasuredFindingWindow(
+        offsets,
+        count,
+        scrollMetrics.scrollTop,
+        scrollMetrics.viewportHeight,
+      )
+    : {
+        firstVisible: 0,
+        startIndex: 0,
+        endIndex: count,
+        topSpacer: 0,
+        bottomSpacer: 0,
+      };
+  const rendered = findings.slice(range.startIndex, range.endIndex);
+  const { firstVisible, startIndex, endIndex } = range;
+
+  useLayoutEffect(() => {
+    if (heightsMirrorRef.current.source !== findings) {
+      heightsMirrorRef.current = { source: findings, map: new Map() };
+    }
+    const scroller = scrollerRef.current;
+    if (!scroller || !enabled) return;
+    let rafId: number | null = null;
+    let scheduled = false;
+    const syncScroll = () => {
+      const viewportHeight =
+        scroller.clientHeight > 0 ? scroller.clientHeight : SCAN_FINDING_VIEWPORT_HEIGHT;
+      const nextScrollTop = scroller.scrollTop;
+      const prev = lastMetricsRef.current;
+      if (
+        Math.abs(prev.scrollTop - nextScrollTop) >= 0.5 ||
+        Math.abs(prev.viewportHeight - viewportHeight) >= 0.5
+      ) {
+        const updated = { scrollTop: nextScrollTop, viewportHeight };
+        lastMetricsRef.current = updated;
+        setScrollMetrics(updated);
+      }
+    };
+    const cancelScheduled = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      scheduled = false;
+    };
+    const scheduleSync = () => {
+      if (scheduled) return;
+      scheduled = true;
+      const id = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        syncScroll();
+      });
+      if (scheduled) {
+        rafId = id;
+      }
+    };
+    const onResize = () => {
+      cancelScheduled();
+      syncScroll();
+    };
+    scheduleSync();
+    scroller.addEventListener("scroll", scheduleSync, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
+    observer?.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+      cancelScheduled();
+    };
+  }, [enabled, findings]);
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const listEl = listRef.current;
+    if (!listEl) return;
+    if (heightsMirrorRef.current.source !== findings) {
+      heightsMirrorRef.current = { source: findings, map: new Map() };
+    }
+    const mirror = heightsMirrorRef.current.map;
+
+    const applyMeasurements = (entries?: readonly ResizeObserverEntry[]) => {
+      let changed = false;
+      let aboveDelta = 0;
+      const recordNode = (el: HTMLElement, entry?: ResizeObserverEntry) => {
+        const idxAttr = el.getAttribute("data-finding-index");
+        if (idxAttr === null) return;
+        const idx = Number(idxAttr);
+        if (!Number.isInteger(idx) || idx < startIndex || idx >= endIndex) return;
+        const measured = readElementBlockSize(el, entry);
+        if (measured <= 0) return;
+        const prev = mirror.get(idx) ?? SCAN_FINDING_ESTIMATED_HEIGHT;
+        if (Math.abs(measured - prev) >= 0.5) {
+          mirror.set(idx, measured);
+          changed = true;
+          if (idx < firstVisible) {
+            aboveDelta += measured - prev;
+          }
+        }
+      };
+
+      if (entries && entries.length > 0) {
+        for (const entry of entries) {
+          if (entry.target instanceof HTMLElement) {
+            recordNode(entry.target, entry);
+          }
+        }
+      } else {
+        const nodes = listEl.querySelectorAll<HTMLElement>("[data-finding-index]");
+        for (const node of nodes) {
+          recordNode(node);
+        }
+      }
+
+      if (!changed) return;
+      const scroller = scrollerRef.current;
+      if (aboveDelta !== 0 && scroller && scroller.scrollTop > 0) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + aboveDelta);
+      }
+      setHeightSnapshot({ source: findings, map: new Map(mirror) });
+    };
+
+    const nodes = listEl.querySelectorAll<HTMLElement>("[data-finding-index]");
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver((entries) => {
+        applyMeasurements(entries);
+      });
+      for (const node of nodes) {
+        observer.observe(node);
+      }
+      const rafId = requestAnimationFrame(() => applyMeasurements());
+      return () => {
+        cancelAnimationFrame(rafId);
+        observer.disconnect();
+      };
+    }
+
+    const rafId = requestAnimationFrame(() => applyMeasurements());
+    return () => cancelAnimationFrame(rafId);
+  }, [enabled, findings, startIndex, endIndex, firstVisible]);
+
+  return (
+    <div
+      ref={scrollerRef}
+      data-slot="mcp-scan-findings-scroller"
+      className="max-h-72 overflow-y-auto"
+    >
+      <div ref={listRef} style={{ paddingTop: range.topSpacer, paddingBottom: range.bottomSpacer }}>
+        {rendered.map((f, localIdx) => {
+          const index = range.startIndex + localIdx;
+          return (
+            <div
+              key={`${f.rule_id}-${f.path}-${f.line ?? 0}-${f.message}`}
+              data-finding-index={index}
+              className={index < count - 1 ? "pb-2" : undefined}
+            >
+              <div className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    variant={
+                      f.severity === "critical" || f.severity === "high" ? "destructive" : "outline"
+                    }
+                    className="text-xs"
+                  >
+                    {t(`scan.severity.${f.severity}`)}
+                  </Badge>
+                  <span className="font-mono font-medium break-all">{f.rule_id}</span>
+                  <span className="font-mono text-muted-foreground break-all">{f.path}</span>
+                </div>
+                <p className="text-muted-foreground break-words">{f.message}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function agentsColumn<T extends { applicable_agents: string[] }>(
   t: (k: never, opts?: { defaultValue: string }) => string,
@@ -167,6 +458,8 @@ function matchesNeedle(needle: string, fields: readonly (string | undefined | nu
 export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
+  const canManageProject = useCan("project.manage", { projectId });
+  const canManage = projectId ? admin || canManageProject : admin;
   const query = useQuery(skillsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
   const [uploading, setUploading] = useState<Skill | null>(null);
@@ -178,6 +471,15 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
   const rows = scopedRows?.filter((s) => matchesNeedle(needle, [s.name, s.description]));
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, "skill", projectId);
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind: "skill",
+    projectId,
+    items: scopedRows,
+    canBlock: admin,
+    canManage,
+  });
   const columns: ColumnDef<Skill>[] = [
     {
       id: "name",
@@ -219,8 +521,10 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={selectMode}
+          pending={isPendingFor(row.original.id)}
         />
       ),
     },
@@ -239,6 +543,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="skill"
           item={row.original}
           canBlock={admin}
+          controller={actionsController}
           actions={[
             {
               key: "upload",
@@ -268,7 +573,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -350,6 +655,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
@@ -359,6 +665,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const admin = useCan("capabilities.view");
   const canAudit = useCan("audit.view");
   const canManageProject = useCan("project.manage", { projectId });
+  const canManage = projectId ? admin || canManageProject : admin;
   const query = useQuery(mcpQuery(tenant, projectId));
   const [editing, setEditing] = useState<Mcp | "new" | null>(null);
   const [egress, setEgress] = useState<Mcp | null>(null);
@@ -366,7 +673,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const [oauthMcp, setOauthMcp] = useState<Mcp | null>(null);
   const [scanMcp, setScanMcp] = useState<Mcp | null>(null);
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const testConnection = useMutation({
+  const { mutate: runTestConnection } = useMutation({
     mutationFn: (m: Mcp) =>
       api.mcpServers.test({ headers: { "X-OpenGent-Tenant": tenant }, path: { mcp_server: m.id } }),
     onMutate: (m) =>
@@ -431,6 +738,15 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const rows = scopedRows?.filter((s) =>
     matchesNeedle(needle, [s.name, s.description, s.remote?.url, s.stdio?.command]),
   );
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, "mcp", projectId);
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind: "mcp",
+    projectId,
+    items: scopedRows,
+    canBlock: admin,
+    canManage,
+  });
   const columns: ColumnDef<Mcp>[] = [
     {
       id: "name",
@@ -540,8 +856,10 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={selectMode}
+          pending={isPendingFor(row.original.id)}
         />
       ),
     },
@@ -565,6 +883,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
             kind="mcp"
             item={row.original}
             canBlock={admin}
+            controller={actionsController}
             actions={[
               {
                 key: "edit",
@@ -579,7 +898,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                         ? t("capabilities:mcp.testing")
                         : t("capabilities:mcp.test"),
                       disabled: testingIds.has(row.original.id),
-                      onSelect: () => testConnection.mutate(row.original),
+                      onSelect: () => runTestConnection(row.original),
                     },
                   ]
                 : []),
@@ -624,7 +943,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -753,30 +1072,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                 ) : null}
               </div>
               {scanMcp.scan_report && scanMcp.scan_report.findings.length > 0 ? (
-                <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-                  {scanMcp.scan_report.findings.map((f) => (
-                    <div
-                      key={`${f.rule_id}-${f.path}-${f.line ?? 0}`}
-                      className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge
-                          variant={
-                            f.severity === "critical" || f.severity === "high"
-                              ? "destructive"
-                              : "outline"
-                          }
-                          className="text-xs"
-                        >
-                          {t(`capabilities:scan.severity.${f.severity}`)}
-                        </Badge>
-                        <span className="font-mono font-medium">{f.rule_id}</span>
-                        <span className="font-mono text-muted-foreground">{f.path}</span>
-                      </div>
-                      <p className="text-muted-foreground">{f.message}</p>
-                    </div>
-                  ))}
-                </div>
+                <McpScanFindingsList findings={scanMcp.scan_report.findings} />
               ) : (
                 <p className="rounded-md border border-dashed p-4 text-center text-muted-foreground">
                   {t("capabilities:scan.mcpReport.empty")}
@@ -786,12 +1082,14 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
           </DialogContent>
         </Dialog>
       ) : null}
+      {confirmDialog}
     </>
   );
 }
 
 export function PluginsTable({ tenant }: PluginsTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
   const query = useQuery(pluginsQuery(tenant));
   const [editing, setEditing] = useState<Plugin | "new" | null>(null);
   const [uploading, setUploading] = useState<Plugin | null>(null);
@@ -801,9 +1099,16 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
   const [searchText, setSearchText] = useState("");
   const deferredSearch = useDeferredValue(searchText);
   const needle = deferredSearch.trim().toLowerCase();
-  const rows = query.data?.items.filter((p) =>
-    matchesNeedle(needle, [p.name, p.description, p.agent]),
-  );
+  const scopedRows = query.data?.items;
+  const rows = scopedRows?.filter((p) => matchesNeedle(needle, [p.name, p.description, p.agent]));
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, "plugin");
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind: "plugin",
+    items: scopedRows,
+    canBlock: admin,
+    canManage: admin,
+  });
   const columns: ColumnDef<Plugin>[] = [
     {
       id: "name",
@@ -850,7 +1155,9 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
+          onSelectMode={selectMode}
+          pending={isPendingFor(row.original.id)}
         />
       ),
     },
@@ -869,6 +1176,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           kind="plugin"
           item={row.original}
           canBlock
+          controller={actionsController}
           actions={[
             {
               key: "upload",
@@ -907,7 +1215,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(p) => p.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1015,12 +1323,16 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
 
 export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
+  const canManageProject = useCan("project.manage", { projectId });
+  const canManage = projectId ? admin || canManageProject : admin;
   const query = useQuery(instructionsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Instruction | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
@@ -1030,6 +1342,15 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
     projectId ? i.scope === "project" && i.project_id === projectId : i.scope === "tenant",
   );
   const rows = scopedRows?.filter((i) => matchesNeedle(needle, [i.name, i.description]));
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, "instruction", projectId);
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind: "instruction",
+    projectId,
+    items: scopedRows,
+    canBlock: false,
+    canManage,
+  });
   const columns: ColumnDef<Instruction>[] = [
     {
       id: "name",
@@ -1052,8 +1373,10 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={selectMode}
+          pending={isPendingFor(row.original.id)}
         />
       ),
     },
@@ -1072,6 +1395,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="instruction"
           item={row.original}
           canBlock={false}
+          controller={actionsController}
           actions={[
             {
               key: "edit",
@@ -1091,7 +1415,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(i) => i.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1136,12 +1460,16 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
 
 export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
+  const canManageProject = useCan("project.manage", { projectId });
+  const canManage = projectId ? admin || canManageProject : admin;
   const query = useQuery(subagentsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Subagent | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
@@ -1151,6 +1479,15 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
   const rows = scopedRows?.filter((s) => matchesNeedle(needle, [s.name, s.description]));
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, "subagent", projectId);
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind: "subagent",
+    projectId,
+    items: scopedRows,
+    canBlock: false,
+    canManage,
+  });
   const columns: ColumnDef<Subagent>[] = [
     {
       id: "name",
@@ -1192,8 +1529,10 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={selectMode}
+          pending={isPendingFor(row.original.id)}
         />
       ),
     },
@@ -1212,6 +1551,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="subagent"
           item={row.original}
           canBlock={false}
+          controller={actionsController}
           actions={[
             {
               key: "edit",
@@ -1231,7 +1571,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1276,6 +1616,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }

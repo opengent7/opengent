@@ -1724,4 +1724,352 @@ describe("DataTable virtualization and memoization boundaries", () => {
       vi.stubGlobal("ResizeObserver", origRO);
     }
   });
+
+  it("memoizes unchanged visible rows on 1-row virtual scroll shifts so only the entering row renders", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const cellRenderSpy = vi.fn();
+      const cols: ColumnDef<Item>[] = [
+        {
+          id: "name",
+          header: "Name",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id, "name");
+            return <span>{row.original.name}</span>;
+          },
+        },
+        {
+          id: "role",
+          header: "Role",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id, "role");
+            return <span>{row.original.role}</span>;
+          },
+        },
+      ];
+      const rows = makeItems(200);
+      const getRowId = (r: Item) => r.id;
+      const { container } = renderWithQueryClient(
+        <DataTable
+          columns={cols}
+          data={rows}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+
+      act(() => {
+        scroller.scrollTop = 10 * 52;
+        fireEvent.scroll(scroller);
+      });
+      cellRenderSpy.mockClear();
+
+      for (let step = 11; step <= 20; step++) {
+        act(() => {
+          scroller.scrollTop = step * 52;
+          fireEvent.scroll(scroller);
+        });
+      }
+      expect(cellRenderSpy).toHaveBeenCalledTimes(20);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("supports grouped column headers, accessorFn, nested dot accessorKey, and row.getValue", async () => {
+    type NestedItem = {
+      id: string;
+      profile: { name: string };
+      score: number;
+    };
+    const user = userEvent.setup();
+    const cols: ColumnDef<NestedItem>[] = [
+      {
+        id: "identity",
+        header: "Identity",
+        columns: [
+          {
+            id: "profile_name",
+            header: "Full Name",
+            accessorKey: "profile.name",
+            meta: { label: "Full Name" },
+          },
+          {
+            id: "computed_score",
+            header: "Score",
+            accessorFn: (row) => `${row.score} pts`,
+            meta: { label: "Score" },
+          },
+        ],
+      },
+      {
+        id: "summary",
+        header: "Summary",
+        cell: ({ row }) => (
+          <span>{`${String(row.getValue("profile_name"))}:${String(row.getValue("computed_score"))}`}</span>
+        ),
+      },
+    ];
+    const items: NestedItem[] = [{ id: "n1", profile: { name: "Ada" }, score: 99 }];
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={items}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const identityHeader = screen.getByRole("columnheader", { name: "Identity" });
+    expect(identityHeader).toHaveAttribute("colspan", "2");
+    expect(screen.getByText("Ada")).toBeVisible();
+    expect(screen.getByText("99 pts")).toBeVisible();
+    expect(screen.getByText("Ada:99 pts")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "列" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Score" }));
+    expect(screen.queryByRole("columnheader", { name: "Score" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Identity" })).not.toHaveAttribute("colspan");
+  });
+
+  it("skips row cell re-renders when overflow changes on a table without an actions column", () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    const flushAll = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+
+    try {
+      const cellRenderSpy = vi.fn();
+      const cols: ColumnDef<Item>[] = [
+        {
+          id: "name",
+          header: "Name",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id);
+            return <span>{row.original.name}</span>;
+          },
+        },
+      ];
+      const { container } = renderWithQueryClient(
+        <DataTable
+          columns={cols}
+          data={ROWS}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      let scrollWidthVal = 1200;
+      Object.defineProperty(scroller, "scrollWidth", {
+        configurable: true,
+        get: () => scrollWidthVal,
+      });
+      Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 600 });
+
+      cellRenderSpy.mockClear();
+      act(() => flushAll());
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+
+      scrollWidthVal = 400;
+      fireEvent.scroll(scroller);
+      act(() => flushAll());
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("exposes functional typed header, column, row, cell, and table context methods including toggleVisibility and renderValue", async () => {
+    const user = userEvent.setup();
+    type MetricRow = { id: string; name: string; optionalNote?: string };
+    const cols: ColumnDef<MetricRow>[] = [
+      {
+        id: "name",
+        accessorKey: "name",
+        meta: { label: "Name" },
+        header: ({ column, header, table }) => (
+          <button
+            type="button"
+            onClick={() => table.getColumn("optionalNote")?.toggleVisibility(false)}
+          >
+            {`${column.id}:${String(column.getIsVisible())}:${String(column.getCanHide())}:${header.colSpan}:${table.getVisibleLeafColumns().length}/${table.getAllLeafColumns().length}:${table.getHeaderGroups().length}:${String(table.getState().columnVisibility.optionalNote !== false)}`}
+          </button>
+        ),
+        cell: ({ row, column, cell, getValue, renderValue, table }) => (
+          <span>
+            {`${row.id}|${row.index}|${String(getValue())}|${String(renderValue())}|${String(row.renderValue("optionalNote"))}|${String(cell.renderValue())}|${String(column.getIsVisible())}|${row.getVisibleCells().length}/${row.getAllCells().length}|${table.getAllColumns().length}`}
+          </span>
+        ),
+      },
+      {
+        id: "optionalNote",
+        accessorKey: "optionalNote",
+        header: "Note",
+        meta: { label: "Note" },
+      },
+    ];
+
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={[{ id: "m1", name: "Alpha", optionalNote: undefined }]}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const headerBtn = screen.getByRole("button", { name: "name:true:true:1:2/2:1:true" });
+    expect(headerBtn).toBeVisible();
+    expect(screen.getByText("m1|0|Alpha|Alpha|null|Alpha|true|2/2|2")).toBeVisible();
+
+    await user.click(headerBtn);
+    expect(screen.queryByRole("columnheader", { name: "Note" })).toBeNull();
+    expect(screen.getByRole("button", { name: "name:true:true:1:1/2:1:false" })).toBeVisible();
+    expect(screen.getByText("m1|0|Alpha|Alpha|null|Alpha|true|1/2|2")).toBeVisible();
+  });
+
+  it("matches TanStack Table 8.21.3 default accessor formatting, dotted-key precedence, and default header generation", () => {
+    type ParityRow = {
+      id: string;
+      flagTrue: boolean;
+      flagFalse: boolean;
+      zero: number;
+      nil: null;
+      undef?: string;
+      obj: { nested: number };
+      nullProto: Record<string, unknown>;
+      "profile.name"?: string;
+      profile?: { name: string };
+      computedBase: number;
+    };
+    const nullProtoObj = Object.create(null) as Record<string, unknown>;
+    nullProtoObj.k = 1;
+
+    const cols: ColumnDef<ParityRow>[] = [
+      { accessorKey: "flagTrue" },
+      { accessorKey: "flagFalse" },
+      { accessorKey: "zero" },
+      { accessorKey: "nil" },
+      { accessorKey: "undef" },
+      { accessorKey: "obj" },
+      { accessorKey: "nullProto" },
+      { id: "dotted", accessorKey: "profile.name" },
+      { id: "computed", accessorFn: (r) => r.computedBase * 2 },
+      { id: "blankHeader", header: "", accessorKey: "id" },
+    ];
+
+    const data: ParityRow[] = [
+      {
+        id: "r1",
+        flagTrue: true,
+        flagFalse: false,
+        zero: 0,
+        nil: null,
+        undef: undefined,
+        obj: { nested: 1 },
+        nullProto: nullProtoObj,
+        "profile.name": "flat-shadowed",
+        profile: { name: "nested-winner" },
+        computedBase: 21,
+      },
+      {
+        id: "r2",
+        flagTrue: false,
+        flagFalse: true,
+        zero: 7,
+        nil: null,
+        undef: "present",
+        obj: { nested: 2 },
+        nullProto: nullProtoObj,
+        "profile.name": "flat-fallback",
+        computedBase: 5,
+      },
+    ];
+
+    const { container } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers).toEqual([
+      "flagTrue",
+      "flagFalse",
+      "zero",
+      "nil",
+      "undef",
+      "obj",
+      "nullProto",
+      "profile.name",
+      "computed",
+      "",
+    ]);
+
+    const bodyRows = [...container.querySelectorAll("tbody tr")];
+    const row1Cells = [...bodyRows[0]!.querySelectorAll("td")].map((td) => td.textContent);
+    expect(row1Cells).toEqual([
+      "true",
+      "false",
+      "0",
+      "",
+      "",
+      "[object Object]",
+      "",
+      "nested-winner",
+      "42",
+      "r1",
+    ]);
+
+    const row2Cells = [...bodyRows[1]!.querySelectorAll("td")].map((td) => td.textContent);
+    expect(row2Cells).toEqual([
+      "false",
+      "true",
+      "7",
+      "",
+      "present",
+      "[object Object]",
+      "",
+      "flat-fallback",
+      "10",
+      "r2",
+    ]);
+  });
 });

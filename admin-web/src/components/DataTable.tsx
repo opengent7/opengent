@@ -1,12 +1,4 @@
-import {
-  type ColumnDef,
-  type ColumnDefTemplate,
-  getCoreRowModel,
-  type OnChangeFn,
-  type RowData,
-  useReactTable,
-  type VisibilityState,
-} from "@tanstack/react-table";
+import type { ColumnMeta, RowData, VisibilityState } from "@tanstack/react-table";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -60,13 +52,94 @@ declare module "@tanstack/react-table" {
   }
 }
 
+type BivariantRender<TContext> = {
+  render(context: TContext): ReactNode;
+}["render"];
+
+export type DataTableTemplate<TContext> = string | BivariantRender<TContext>;
+
+export type DataTableColumn<T> = {
+  id: string;
+  columnDef: DataTableColumnDef<T>;
+  getIsVisible: () => boolean;
+  getCanHide: () => boolean;
+  toggleVisibility: (value?: boolean) => void;
+  getLeafColumns: () => DataTableColumn<T>[];
+};
+
+export type DataTableHeader<T> = {
+  id: string;
+  index: number;
+  depth: number;
+  colSpan: number;
+  rowSpan: number;
+  isPlaceholder: boolean;
+  column: DataTableColumn<T>;
+  getContext: () => DataTableHeaderContext<T>;
+};
+
+export type DataTableHeaderGroup<T> = {
+  id: string;
+  depth: number;
+  headers: DataTableHeader<T>[];
+};
+
+export type DataTableCell<T, TValue = unknown> = {
+  id: string;
+  row: DataTableRowModel<T>;
+  column: DataTableColumn<T>;
+  getValue: () => TValue;
+  renderValue: () => TValue | null;
+  getContext: () => DataTableCellContext<T, TValue>;
+};
+
+export type DataTableRowModel<T> = {
+  id: string;
+  index: number;
+  original: T;
+  getValue: <TValue = unknown>(columnId: string) => TValue;
+  renderValue: <TValue = unknown>(columnId: string) => TValue | null;
+  getVisibleCells: () => DataTableCell<T>[];
+  getAllCells: () => DataTableCell<T>[];
+};
+
+export type DataTableInstance<T> = {
+  getState: () => { columnVisibility: VisibilityState };
+  getAllColumns: () => DataTableColumn<T>[];
+  getAllLeafColumns: () => DataTableColumn<T>[];
+  getVisibleLeafColumns: () => DataTableColumn<T>[];
+  getHeaderGroups: () => DataTableHeaderGroup<T>[];
+  getColumn: (columnId: string) => DataTableColumn<T> | undefined;
+};
+
+export type DataTableHeaderContext<T> = {
+  column: DataTableColumn<T>;
+  header: DataTableHeader<T>;
+  table: DataTableInstance<T>;
+};
+
+export type DataTableCellContext<T, TValue = unknown> = {
+  row: DataTableRowModel<T>;
+  column: DataTableColumn<T>;
+  cell: DataTableCell<T, TValue>;
+  getValue: () => TValue;
+  renderValue: () => TValue | null;
+  table: DataTableInstance<T>;
+};
+
+export type DataTableColumnDef<T, TValue = unknown> = {
+  id?: string;
+  accessorKey?: string;
+  accessorFn?: (originalRow: T, index: number) => TValue;
+  header?: DataTableTemplate<DataTableHeaderContext<T>>;
+  cell?: DataTableTemplate<DataTableCellContext<T, TValue>>;
+  columns?: DataTableColumnDef<T, unknown>[];
+  enableHiding?: boolean;
+  meta?: ColumnMeta<T, unknown>;
+};
+
 const NONE: string[] = [];
 const EMPTY_DATA: never[] = [];
-const CORE_ROW_MODEL = getCoreRowModel();
-
-function getCachedCoreRowModel<T>() {
-  return CORE_ROW_MODEL as unknown as ReturnType<typeof getCoreRowModel<T>>;
-}
 
 type LeafColumnInfo = {
   id: string;
@@ -74,12 +147,37 @@ type LeafColumnInfo = {
   canHide: boolean;
 };
 
-function getColumnId<T>(col: ColumnDef<T>): string | undefined {
+type ResolvedLeafColumn<T> = {
+  id: string;
+  columnDef: DataTableColumnDef<T>;
+  column: DataTableColumn<T>;
+  label: string | undefined;
+  canHide: boolean;
+  visible: boolean;
+};
+
+type ColumnTreeNode<T> =
+  | {
+      kind: "leaf";
+      leaf: ResolvedLeafColumn<T>;
+      depth: number;
+    }
+  | {
+      kind: "group";
+      id: string;
+      columnDef: DataTableColumnDef<T>;
+      column: DataTableColumn<T>;
+      children: ColumnTreeNode<T>[];
+      visibleSpan: number;
+      depth: number;
+    };
+
+function getColumnId<T>(col: DataTableColumnDef<T>): string | undefined {
   if (col.id != null) {
     const id = String(col.id);
     if (id) return id;
   }
-  if ("accessorKey" in col && typeof col.accessorKey === "string" && col.accessorKey) {
+  if (typeof col.accessorKey === "string" && col.accessorKey) {
     return col.accessorKey.replaceAll(".", "_");
   }
   if (typeof col.header === "string" && col.header) {
@@ -88,11 +186,11 @@ function getColumnId<T>(col: ColumnDef<T>): string | undefined {
   return undefined;
 }
 
-function collectLeafColumns<T>(columns: readonly ColumnDef<T>[]): LeafColumnInfo[] {
+function collectLeafColumns<T>(columns: readonly DataTableColumnDef<T>[]): LeafColumnInfo[] {
   const out: LeafColumnInfo[] = [];
   for (const col of columns) {
-    if ("columns" in col && Array.isArray(col.columns) && col.columns.length > 0) {
-      out.push(...collectLeafColumns(col.columns as readonly ColumnDef<T>[]));
+    if (Array.isArray(col.columns) && col.columns.length > 0) {
+      out.push(...collectLeafColumns(col.columns));
     } else {
       const id = getColumnId(col);
       if (id !== undefined) {
@@ -105,6 +203,292 @@ function collectLeafColumns<T>(columns: readonly ColumnDef<T>[]): LeafColumnInfo
     }
   }
   return out;
+}
+
+function resolveColumns<T>(
+  columns: readonly DataTableColumnDef<T>[],
+  visibility: VisibilityState,
+  onSetVisibility: (updater: (prev: VisibilityState) => VisibilityState) => void,
+): {
+  headerGroups: DataTableHeaderGroup<T>[];
+  allLeafColumns: ResolvedLeafColumn<T>[];
+  visibleColumns: ResolvedLeafColumn<T>[];
+  allLeafColumnsById: Map<string, ResolvedLeafColumn<T>>;
+  table: DataTableInstance<T>;
+} {
+  const allLeafColumns: ResolvedLeafColumn<T>[] = [];
+  const visibleColumns: ResolvedLeafColumn<T>[] = [];
+  const allLeafColumnsById = new Map<string, ResolvedLeafColumn<T>>();
+  const allColumnsById = new Map<string, DataTableColumn<T>>();
+  const topLevelColumns: DataTableColumn<T>[] = [];
+  let fallbackIndex = 0;
+
+  const collectNodeLeaves = (node: ColumnTreeNode<T>): DataTableColumn<T>[] => {
+    if (node.kind === "leaf") return [node.leaf.column];
+    const leaves: DataTableColumn<T>[] = [];
+    for (const child of node.children) {
+      leaves.push(...collectNodeLeaves(child));
+    }
+    return leaves;
+  };
+
+  const toggleColumnVisibility = (columnId: string, value?: boolean) => {
+    onSetVisibility((prev) => {
+      const next = value ?? prev[columnId] === false;
+      if ((prev[columnId] !== false) === next) return prev;
+      return { ...prev, [columnId]: next };
+    });
+  };
+
+  const buildTree = (defs: readonly DataTableColumnDef<T>[]): ColumnTreeNode<T>[] => {
+    const nodes: ColumnTreeNode<T>[] = [];
+    for (const col of defs) {
+      if (Array.isArray(col.columns) && col.columns.length > 0) {
+        const children = buildTree(col.columns);
+        const visibleSpan = children.reduce(
+          (sum, child) =>
+            sum + (child.kind === "leaf" ? (child.leaf.visible ? 1 : 0) : child.visibleSpan),
+          0,
+        );
+        const childDepth = children.reduce((max, child) => Math.max(max, child.depth), 0);
+        const id = getColumnId(col) ?? `group_${fallbackIndex++}`;
+        const canHide = col.enableHiding ?? true;
+        const leafList: DataTableColumn<T>[] = [];
+        for (const child of children) {
+          leafList.push(...collectNodeLeaves(child));
+        }
+        const groupColumn: DataTableColumn<T> = {
+          id,
+          columnDef: col,
+          getIsVisible: () => visibleSpan > 0,
+          getCanHide: () => canHide,
+          toggleVisibility: (value) => {
+            if (!canHide) return;
+            for (const leaf of leafList) {
+              if (leaf.getCanHide()) {
+                toggleColumnVisibility(leaf.id, value);
+              }
+            }
+          },
+          getLeafColumns: () => leafList,
+        };
+        allColumnsById.set(id, groupColumn);
+        nodes.push({
+          kind: "group",
+          id,
+          columnDef: col,
+          column: groupColumn,
+          children,
+          visibleSpan,
+          depth: childDepth + 1,
+        });
+      } else {
+        const id = getColumnId(col) ?? `col_${fallbackIndex++}`;
+        const visible = visibility[id] !== false;
+        const canHide = col.enableHiding ?? true;
+        const leafColumn: DataTableColumn<T> = {
+          id,
+          columnDef: col,
+          getIsVisible: () => visible,
+          getCanHide: () => canHide,
+          toggleVisibility: (value) => {
+            if (!canHide) return;
+            toggleColumnVisibility(id, value);
+          },
+          getLeafColumns: () => [leafColumn],
+        };
+        const leaf: ResolvedLeafColumn<T> = {
+          id,
+          columnDef: col,
+          column: leafColumn,
+          label: col.meta?.label,
+          canHide,
+          visible,
+        };
+        allLeafColumns.push(leaf);
+        allLeafColumnsById.set(id, leaf);
+        allColumnsById.set(id, leafColumn);
+        if (visible) {
+          visibleColumns.push(leaf);
+        }
+        nodes.push({
+          kind: "leaf",
+          leaf,
+          depth: 1,
+        });
+      }
+    }
+    return nodes;
+  };
+
+  const roots = buildTree(columns);
+  for (const root of roots) {
+    topLevelColumns.push(root.kind === "leaf" ? root.leaf.column : root.column);
+  }
+  const maxDepth = roots.reduce((max, node) => Math.max(max, node.depth), 1);
+
+  const headerGroups: DataTableHeaderGroup<T>[] = [];
+  const table: DataTableInstance<T> = {
+    getState: () => ({ columnVisibility: visibility }),
+    getAllColumns: () => topLevelColumns,
+    getAllLeafColumns: () => allLeafColumns.map((l) => l.column),
+    getVisibleLeafColumns: () => visibleColumns.map((l) => l.column),
+    getHeaderGroups: () => headerGroups,
+    getColumn: (columnId) => allColumnsById.get(columnId),
+  };
+
+  const makeHeader = (
+    id: string,
+    index: number,
+    depth: number,
+    colSpan: number,
+    isPlaceholder: boolean,
+    column: DataTableColumn<T>,
+  ): DataTableHeader<T> => {
+    const header: DataTableHeader<T> = {
+      id,
+      index,
+      depth,
+      colSpan,
+      rowSpan: 1,
+      isPlaceholder,
+      column,
+      getContext: () => ({ column, header, table }),
+    };
+    return header;
+  };
+
+  if (maxDepth === 1) {
+    headerGroups.push({
+      id: "0",
+      depth: 0,
+      headers: visibleColumns.map((leaf, index) =>
+        makeHeader(leaf.id, index, 0, 1, false, leaf.column),
+      ),
+    });
+  } else {
+    const levels: DataTableHeader<T>[][] = Array.from({ length: maxDepth }, () => []);
+    const collectLevelHeaders = (nodes: readonly ColumnTreeNode<T>[], depth: number) => {
+      for (const node of nodes) {
+        if (node.kind === "leaf") {
+          if (!node.leaf.visible) continue;
+          for (let d = depth; d < maxDepth - 1; d++) {
+            levels[d]!.push(
+              makeHeader(
+                `${d}_${node.leaf.id}_placeholder`,
+                levels[d]!.length,
+                d,
+                1,
+                true,
+                node.leaf.column,
+              ),
+            );
+          }
+          const leafLevel = levels[maxDepth - 1]!;
+          leafLevel.push(
+            makeHeader(
+              `${maxDepth - 1}_${node.leaf.id}`,
+              leafLevel.length,
+              maxDepth - 1,
+              1,
+              false,
+              node.leaf.column,
+            ),
+          );
+        } else {
+          if (node.visibleSpan === 0) continue;
+          const level = levels[depth]!;
+          level.push(
+            makeHeader(
+              `${depth}_${node.id}`,
+              level.length,
+              depth,
+              node.visibleSpan,
+              false,
+              node.column,
+            ),
+          );
+          collectLevelHeaders(node.children, depth + 1);
+        }
+      }
+    };
+    collectLevelHeaders(roots, 0);
+    for (let depth = 0; depth < levels.length; depth++) {
+      headerGroups.push({ id: String(depth), depth, headers: levels[depth]! });
+    }
+  }
+
+  return {
+    headerGroups,
+    allLeafColumns,
+    visibleColumns,
+    allLeafColumnsById,
+    table,
+  };
+}
+
+function getAccessorValue<T>(col: DataTableColumnDef<T>, original: T, rowIndex: number): unknown {
+  if (typeof col.accessorFn === "function") {
+    return col.accessorFn(original, rowIndex);
+  }
+  if (typeof col.accessorKey === "string" && col.accessorKey) {
+    const key = col.accessorKey;
+    if (!key.includes(".")) {
+      if (original === null || original === undefined || typeof original !== "object") {
+        return undefined;
+      }
+      return (original as Record<string, unknown>)[key];
+    }
+    let cur: unknown = original;
+    let traversed = true;
+    for (const seg of key.split(".")) {
+      if (cur === null || cur === undefined || typeof cur !== "object") {
+        traversed = false;
+        cur = undefined;
+        break;
+      }
+      cur = (cur as Record<string, unknown>)[seg];
+    }
+    if (traversed) return cur;
+    if (
+      original !== null &&
+      original !== undefined &&
+      typeof original === "object" &&
+      Object.prototype.hasOwnProperty.call(original, key)
+    ) {
+      return (original as Record<string, unknown>)[key];
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+function formatDefaultCellValue(value: unknown): ReactNode {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  if (typeof value === "symbol") {
+    return value.toString();
+  }
+  if (typeof value === "object") {
+    const maybeStringable = value as { toString?: unknown };
+    if (typeof maybeStringable.toString === "function") {
+      return maybeStringable.toString();
+    }
+  }
+  return null;
+}
+
+function renderDefaultHeader<T>(col: DataTableColumn<T>): ReactNode {
+  if (typeof col.columnDef.accessorKey === "string" && col.columnDef.accessorKey) {
+    return col.columnDef.accessorKey;
+  }
+  if (typeof col.columnDef.accessorFn === "function") {
+    return col.id;
+  }
+  return null;
 }
 
 function getResizeEntrySize(entry: ResizeObserverEntry) {
@@ -125,13 +509,13 @@ function isInteractiveRowTarget(target: EventTarget | null, rowEl: HTMLElement):
   return Boolean(interactive && rowEl.contains(interactive));
 }
 
-// external: TanStack Table's flexRender uses createElement, which unmounts/remounts cell DOM when inline ColumnDef arrows are recreated.
-function renderTemplate<TProps extends object>(
-  template: ColumnDefTemplate<TProps> | undefined,
-  props: TProps,
+// external: Invoking template functions directly avoids React unmount/remount churn when callers pass inline ColumnDef render arrows.
+function renderTemplate<TContext>(
+  template: DataTableTemplate<TContext> | undefined,
+  context: TContext,
 ): ReactNode {
-  if (!template) return null;
-  return typeof template === "function" ? template(props) : template;
+  if (template === undefined) return null;
+  return typeof template === "function" ? template(context) : template;
 }
 
 export type CursorPagination = {
@@ -142,7 +526,7 @@ export type CursorPagination = {
 };
 
 type DataTableProps<T> = {
-  columns: ColumnDef<T>[];
+  columns: readonly DataTableColumnDef<T>[];
   data: T[] | undefined;
   isPending: boolean;
   isRefreshing?: boolean;
@@ -161,11 +545,214 @@ type DataTableProps<T> = {
   estimatedRowHeight?: number;
 };
 
-type DataTableSurfaceProps<T> = {
-  columns: ColumnDef<T>[];
+type DataTableHeaderProps<T> = {
+  headerGroups: readonly DataTableHeaderGroup<T>[];
+  stickyActions: boolean;
+  isVirtualized: boolean;
+  hasRowClick: boolean;
+};
+
+function DataTableHeaderImpl<T>({
+  headerGroups,
+  stickyActions,
+  isVirtualized,
+  hasRowClick,
+}: DataTableHeaderProps<T>) {
+  return (
+    <TableHeader
+      className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+    >
+      {headerGroups.map((hg) => (
+        <TableRow key={hg.id} aria-rowindex={isVirtualized ? 1 : undefined}>
+          {hg.headers.map((h) => (
+            <TableHead
+              key={h.id}
+              colSpan={h.colSpan > 1 ? h.colSpan : undefined}
+              className={cn(
+                h.column.columnDef.meta?.className,
+                h.column.id === "actions" &&
+                  stickyActions &&
+                  cn(
+                    "sticky right-0 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
+                    isVirtualized ? "z-20" : "z-10",
+                  ),
+              )}
+            >
+              {h.isPlaceholder
+                ? null
+                : h.column.columnDef.header !== undefined
+                  ? renderTemplate(h.column.columnDef.header, h.getContext())
+                  : renderDefaultHeader(h.column)}
+            </TableHead>
+          ))}
+          {hasRowClick ? <TableHead aria-hidden="true" className="w-8 px-2" /> : null}
+        </TableRow>
+      ))}
+    </TableHeader>
+  );
+}
+
+const DataTableHeader = memo(DataTableHeaderImpl) as typeof DataTableHeaderImpl;
+
+type DataTableRowProps<T> = {
+  rowId: string;
+  rowData: T;
+  rowIndex: number;
+  ariaRowIndex: number | undefined;
+  allLeafColumns: readonly ResolvedLeafColumn<T>[];
+  visibleColumns: readonly ResolvedLeafColumn<T>[];
+  allLeafColumnsById: ReadonlyMap<string, ResolvedLeafColumn<T>>;
+  table: DataTableInstance<T>;
+  stickyActions: boolean;
+  onRowClick: ((row: T) => void) | undefined;
+  isRowClickable: ((row: T) => boolean) | undefined;
+};
+
+function createRowModel<T>(
+  rowId: string,
+  rowData: T,
+  rowIndex: number,
+  allLeafColumns: readonly ResolvedLeafColumn<T>[],
+  visibleColumns: readonly ResolvedLeafColumn<T>[],
+  allLeafColumnsById: ReadonlyMap<string, ResolvedLeafColumn<T>>,
+  table: DataTableInstance<T>,
+): { row: DataTableRowModel<T>; createCell: (col: ResolvedLeafColumn<T>) => DataTableCell<T> } {
+  const getRowValue = <TValue = unknown,>(columnId: string): TValue => {
+    const target = allLeafColumnsById.get(columnId);
+    return (target ? getAccessorValue(target.columnDef, rowData, rowIndex) : undefined) as TValue;
+  };
+
+  const renderRowValue = <TValue = unknown,>(columnId: string): TValue | null => {
+    const value = getRowValue<TValue | undefined>(columnId);
+    return value === undefined ? null : value;
+  };
+
+  let rowRef!: DataTableRowModel<T>;
+
+  const createCell = (col: ResolvedLeafColumn<T>): DataTableCell<T> => {
+    const getValue = () => getAccessorValue(col.columnDef, rowData, rowIndex);
+    const renderValue = () => {
+      const val = getValue();
+      return val === undefined ? null : val;
+    };
+    const cell: DataTableCell<T> = {
+      id: `${rowId}_${col.id}`,
+      row: rowRef,
+      column: col.column,
+      getValue,
+      renderValue,
+      getContext: () => ({
+        row: rowRef,
+        column: col.column,
+        cell,
+        getValue,
+        renderValue,
+        table,
+      }),
+    };
+    return cell;
+  };
+
+  rowRef = {
+    id: rowId,
+    index: rowIndex,
+    original: rowData,
+    getValue: getRowValue,
+    renderValue: renderRowValue,
+    getVisibleCells: () => visibleColumns.map(createCell),
+    getAllCells: () => allLeafColumns.map(createCell),
+  };
+
+  return { row: rowRef, createCell };
+}
+
+function DataTableRowImpl<T>({
+  rowId,
+  rowData,
+  rowIndex,
+  ariaRowIndex,
+  allLeafColumns,
+  visibleColumns,
+  allLeafColumnsById,
+  table,
+  stickyActions,
+  onRowClick,
+  isRowClickable,
+}: DataTableRowProps<T>) {
+  const rowClickable = Boolean(onRowClick) && (isRowClickable ? isRowClickable(rowData) : true);
+  const { createCell } = createRowModel(
+    rowId,
+    rowData,
+    rowIndex,
+    allLeafColumns,
+    visibleColumns,
+    allLeafColumnsById,
+    table,
+  );
+
+  return (
+    <TableRow
+      aria-rowindex={ariaRowIndex}
+      className={cn(rowClickable && "group/row cursor-pointer")}
+      onClick={
+        rowClickable && onRowClick
+          ? (e) => {
+              if (e.defaultPrevented) return;
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              if (isInteractiveRowTarget(e.target, e.currentTarget)) return;
+              if (typeof window !== "undefined" && window.getSelection()?.toString()) {
+                return;
+              }
+              onRowClick(rowData);
+            }
+          : undefined
+      }
+    >
+      {visibleColumns.map((col) => {
+        const cellTemplate = col.columnDef.cell;
+        let content: ReactNode;
+        if (cellTemplate !== undefined) {
+          content = renderTemplate(cellTemplate, createCell(col).getContext());
+        } else {
+          content = formatDefaultCellValue(getAccessorValue(col.columnDef, rowData, rowIndex));
+        }
+        return (
+          <TableCell
+            key={`${rowId}_${col.id}`}
+            className={cn(
+              col.columnDef.meta?.className,
+              col.id === "actions" &&
+                stickyActions &&
+                "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
+            )}
+          >
+            {content}
+          </TableCell>
+        );
+      })}
+      {onRowClick ? (
+        <TableCell aria-hidden="true" className="w-8 px-2 text-right">
+          {rowClickable ? (
+            <ChevronRightIcon
+              data-slot="row-click-cue"
+              className="inline-block size-4 text-muted-foreground/70 transition-colors group-hover/row:text-foreground"
+            />
+          ) : null}
+        </TableCell>
+      ) : null}
+    </TableRow>
+  );
+}
+
+const DataTableRow = memo(DataTableRowImpl) as typeof DataTableRowImpl;
+
+type DataTableViewportProps<T> = {
+  headerGroups: readonly DataTableHeaderGroup<T>[];
+  allLeafColumns: readonly ResolvedLeafColumn<T>[];
+  visibleColumns: readonly ResolvedLeafColumn<T>[];
+  allLeafColumnsById: ReadonlyMap<string, ResolvedLeafColumn<T>>;
+  table: DataTableInstance<T>;
   rows: T[];
-  visibility: VisibilityState;
-  onVisibilityChange: OnChangeFn<VisibilityState>;
   getRowId?: (row: T) => string;
   onRowClick?: (row: T) => void;
   isRowClickable?: (row: T) => boolean;
@@ -173,17 +760,19 @@ type DataTableSurfaceProps<T> = {
   estimatedRowHeight: number;
 };
 
-function DataTableSurfaceImpl<T>({
-  columns,
+function DataTableViewport<T>({
+  headerGroups,
+  allLeafColumns,
+  visibleColumns,
+  allLeafColumnsById,
+  table,
   rows,
-  visibility,
-  onVisibilityChange,
   getRowId,
   onRowClick,
   isRowClickable,
   virtualizeThreshold,
   estimatedRowHeight,
-}: DataTableSurfaceProps<T>) {
+}: DataTableViewportProps<T>) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [hasRightOverflow, setHasRightOverflow] = useState(false);
   const lastOverflowRef = useRef(false);
@@ -199,6 +788,11 @@ function DataTableSurfaceImpl<T>({
   const prevRowCountRef = useRef(0);
   const hasResizeObserverRef = useRef(false);
   const scheduleOverflowCheckRef = useRef<(() => void) | null>(null);
+  const lastOverflowLayoutRef = useRef<{
+    rows: T[];
+    cols: readonly ResolvedLeafColumn<T>[];
+  } | null>(null);
+  const lastOverflowWindowRef = useRef({ start: -1, end: -1 });
 
   const rowCount = rows.length;
   const isVirtualized = rowCount > virtualizeThreshold;
@@ -216,23 +810,9 @@ function DataTableSurfaceImpl<T>({
   const visibleData = virtualWindow
     ? rows.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : rows;
-  const resolvedGetRowId =
-    getRowId ??
-    (isVirtualized ? (_row: T, index: number) => String(startOffset + index) : undefined);
-
-  // oxlint-disable-next-line react/incompatible-library -- TanStack Table 返回不可记忆的函数，React Compiler 跳过本组件的记忆化是预期行为。
-  const table = useReactTable({
-    data: visibleData,
-    columns,
-    getRowId: resolvedGetRowId,
-    getCoreRowModel: getCachedCoreRowModel<T>(),
-    manualPagination: true,
-    state: { columnVisibility: visibility },
-    onColumnVisibilityChange: onVisibilityChange,
-  });
-  const renderedRows = table.getRowModel().rows;
-  const visibleLeafCols = table.getVisibleLeafColumns();
-  const colSpan = Math.max(visibleLeafCols.length + (onRowClick ? 1 : 0), 1);
+  const hasActionsColumn = visibleColumns.some((col) => col.id === "actions");
+  const stickyActions = hasRightOverflow && hasActionsColumn;
+  const colSpan = Math.max(visibleColumns.length + (onRowClick ? 1 : 0), 1);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -423,10 +1003,16 @@ function DataTableSurfaceImpl<T>({
   }, [rowCount, isVirtualized, estimatedRowHeight]);
 
   useEffect(() => {
+    const prev = lastOverflowLayoutRef.current;
+    if (prev && prev.rows === rows && prev.cols === visibleColumns) return;
+    lastOverflowLayoutRef.current = { rows, cols: visibleColumns };
     scheduleOverflowCheckRef.current?.();
-  }, [rows, columns, visibility]);
+  }, [rows, visibleColumns]);
 
   useEffect(() => {
+    const prev = lastOverflowWindowRef.current;
+    if (prev.start === virtualStart && prev.end === virtualEnd) return;
+    lastOverflowWindowRef.current = { start: virtualStart, end: virtualEnd };
     if (!hasResizeObserverRef.current && virtualStart >= 0) {
       scheduleOverflowCheckRef.current?.();
     }
@@ -438,31 +1024,12 @@ function DataTableSurfaceImpl<T>({
       containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
       aria-rowcount={isVirtualized ? rowCount + 1 : undefined}
     >
-      <TableHeader
-        className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
-      >
-        {table.getHeaderGroups().map((hg) => (
-          <TableRow key={hg.id} aria-rowindex={isVirtualized ? 1 : undefined}>
-            {hg.headers.map((h) => (
-              <TableHead
-                key={h.id}
-                className={cn(
-                  h.column.columnDef.meta?.className,
-                  h.column.id === "actions" &&
-                    hasRightOverflow &&
-                    cn(
-                      "sticky right-0 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
-                      isVirtualized ? "z-20" : "z-10",
-                    ),
-                )}
-              >
-                {h.isPlaceholder ? null : renderTemplate(h.column.columnDef.header, h.getContext())}
-              </TableHead>
-            ))}
-            {onRowClick ? <TableHead aria-hidden="true" className="w-8 px-2" /> : null}
-          </TableRow>
-        ))}
-      </TableHeader>
+      <DataTableHeader
+        headerGroups={headerGroups}
+        stickyActions={stickyActions}
+        isVirtualized={isVirtualized}
+        hasRowClick={Boolean(onRowClick)}
+      />
       <TableBody>
         {virtualWindow && virtualWindow.topSpacer > 0 ? (
           <tr aria-hidden="true" data-slot="table-spacer">
@@ -472,52 +1039,24 @@ function DataTableSurfaceImpl<T>({
             />
           </tr>
         ) : null}
-        {renderedRows.map((row) => {
-          const rowClickable =
-            Boolean(onRowClick) && (isRowClickable ? isRowClickable(row.original) : true);
+        {visibleData.map((rowData, i) => {
+          const absIndex = startOffset + i;
+          const rowId = getRowId ? getRowId(rowData) : String(absIndex);
           return (
-            <TableRow
-              key={row.id}
-              aria-rowindex={isVirtualized ? startOffset + row.index + 2 : undefined}
-              className={cn(rowClickable && "group/row cursor-pointer")}
-              onClick={
-                rowClickable && onRowClick
-                  ? (e) => {
-                      if (e.defaultPrevented) return;
-                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                      if (isInteractiveRowTarget(e.target, e.currentTarget)) return;
-                      if (typeof window !== "undefined" && window.getSelection()?.toString()) {
-                        return;
-                      }
-                      onRowClick(row.original);
-                    }
-                  : undefined
-              }
-            >
-              {row.getVisibleCells().map((cell) => (
-                <TableCell
-                  key={cell.id}
-                  className={cn(
-                    cell.column.columnDef.meta?.className,
-                    cell.column.id === "actions" &&
-                      hasRightOverflow &&
-                      "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
-                  )}
-                >
-                  {renderTemplate(cell.column.columnDef.cell, cell.getContext())}
-                </TableCell>
-              ))}
-              {onRowClick ? (
-                <TableCell aria-hidden="true" className="w-8 px-2 text-right">
-                  {rowClickable ? (
-                    <ChevronRightIcon
-                      data-slot="row-click-cue"
-                      className="inline-block size-4 text-muted-foreground/70 transition-colors group-hover/row:text-foreground"
-                    />
-                  ) : null}
-                </TableCell>
-              ) : null}
-            </TableRow>
+            <DataTableRow
+              key={rowId}
+              rowId={rowId}
+              rowData={rowData}
+              rowIndex={absIndex}
+              ariaRowIndex={isVirtualized ? absIndex + 2 : undefined}
+              allLeafColumns={allLeafColumns}
+              visibleColumns={visibleColumns}
+              allLeafColumnsById={allLeafColumnsById}
+              table={table}
+              stickyActions={stickyActions}
+              onRowClick={onRowClick}
+              isRowClickable={isRowClickable}
+            />
           );
         })}
         {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
@@ -530,6 +1069,48 @@ function DataTableSurfaceImpl<T>({
         ) : null}
       </TableBody>
     </Table>
+  );
+}
+
+type DataTableSurfaceProps<T> = {
+  columns: readonly DataTableColumnDef<T>[];
+  rows: T[];
+  visibility: VisibilityState;
+  onSetVisibility: (updater: (prev: VisibilityState) => VisibilityState) => void;
+  getRowId?: (row: T) => string;
+  onRowClick?: (row: T) => void;
+  isRowClickable?: (row: T) => boolean;
+  virtualizeThreshold: number;
+  estimatedRowHeight: number;
+};
+
+function DataTableSurfaceImpl<T>({
+  columns,
+  rows,
+  visibility,
+  onSetVisibility,
+  getRowId,
+  onRowClick,
+  isRowClickable,
+  virtualizeThreshold,
+  estimatedRowHeight,
+}: DataTableSurfaceProps<T>) {
+  const { headerGroups, allLeafColumns, visibleColumns, allLeafColumnsById, table } =
+    resolveColumns(columns, visibility, onSetVisibility);
+  return (
+    <DataTableViewport
+      headerGroups={headerGroups}
+      allLeafColumns={allLeafColumns}
+      visibleColumns={visibleColumns}
+      allLeafColumnsById={allLeafColumnsById}
+      table={table}
+      rows={rows}
+      getRowId={getRowId}
+      onRowClick={onRowClick}
+      isRowClickable={isRowClickable}
+      virtualizeThreshold={virtualizeThreshold}
+      estimatedRowHeight={estimatedRowHeight}
+    />
   );
 }
 
@@ -653,7 +1234,7 @@ export function DataTable<T>({
           columns={columns}
           rows={rows}
           visibility={visibility}
-          onVisibilityChange={setVisibility}
+          onSetVisibility={setVisibility}
           getRowId={getRowId}
           onRowClick={onRowClick}
           isRowClickable={isRowClickable}

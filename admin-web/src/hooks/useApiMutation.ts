@@ -2,6 +2,7 @@ import {
   type InvalidateQueryFilters,
   type QueryKey,
   useMutation,
+  type UseMutationResult,
   useQueryClient,
 } from "@tanstack/react-query";
 
@@ -15,14 +16,34 @@ type Options<TVars, TResult> = {
   success?: string | ((result: TResult, vars: TVars) => string | undefined);
   invalidate?: QueryKey[];
   invalidateFilters?: (vars: TVars, result: TResult) => InvalidateQueryFilters[];
+  awaitInvalidation?: boolean;
   onSuccess?: (result: TResult, vars: TVars) => unknown;
   error?: (err: unknown) => string;
   toastError?: boolean;
 };
 
-export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TVars, TResult>) {
+export function useApiMutation<TVars = void, TResult = unknown>(
+  opts: Options<TVars, TResult>,
+): UseMutationResult<TResult, Error, TVars, number> {
   const queryClient = useQueryClient();
-  return useMutation({
+  const {
+    context,
+    data,
+    error,
+    failureCount,
+    failureReason,
+    isError,
+    isIdle,
+    isPaused,
+    isPending,
+    isSuccess,
+    mutate,
+    mutateAsync,
+    reset,
+    status,
+    submittedAt,
+    variables,
+  } = useMutation({
     networkMode: "always",
     mutationFn: opts.mutationFn,
     onMutate: () => getSessionEpoch(),
@@ -32,8 +53,17 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
         ...(opts.invalidate ?? []).map((queryKey) => ({ queryKey })),
         ...(opts.invalidateFilters?.(vars, result) ?? []),
       ];
-      await Promise.all(filters.map((filter) => queryClient.invalidateQueries(filter)));
-      if (getSessionEpoch() !== epoch) return;
+      if (filters.length > 0) {
+        const invalidations = Promise.all(
+          filters.map((filter) => queryClient.invalidateQueries(filter)),
+        );
+        if (opts.awaitInvalidation === false) {
+          void invalidations.catch(() => undefined);
+        } else {
+          await invalidations;
+          if (getSessionEpoch() !== epoch) return;
+        }
+      }
       const success =
         typeof opts.success === "function" ? opts.success(result, vars) : opts.success;
       if (success) {
@@ -55,4 +85,23 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
       });
     },
   });
+
+  return {
+    context,
+    data,
+    error,
+    failureCount,
+    failureReason,
+    isError,
+    isIdle,
+    isPaused,
+    isPending,
+    isSuccess,
+    mutate,
+    mutateAsync,
+    reset,
+    status,
+    submittedAt,
+    variables,
+  } as UseMutationResult<TResult, Error, TVars, number>;
 }
