@@ -569,9 +569,6 @@ page_retried AS (
     JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
     WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = true
       AND r.tenant_id = sqlc.arg('tenant_id') AND r.attempt_no = 2
-      AND r.started_at >= sqlc.arg('since')::timestamptz - interval '6 hours'
-      AND r.started_at < sqlc.arg('until')::timestamptz
-      AND r.started_at <= COALESCE(sqlc.narg('before_occurred_at')::timestamptz, 'infinity'::timestamptz)
       AND e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
       AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
       AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))

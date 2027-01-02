@@ -1538,9 +1538,6 @@ page_retried AS (
     JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
     WHERE coalesce($1::boolean, false) = true
       AND r.tenant_id = $2 AND r.attempt_no = 2
-      AND r.started_at >= $3::timestamptz - interval '6 hours'
-      AND r.started_at < $4::timestamptz
-      AND r.started_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
       AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
       AND ($5::text IS NULL OR e.project_id = $5)
       AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))

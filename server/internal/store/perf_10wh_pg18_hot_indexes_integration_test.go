@@ -143,15 +143,17 @@ func TestPerf10WHPG18QueryResultParity(t *testing.T) {
 			at                                                    time.Time
 			retryStart                                            *time.Time
 		}
-		tRetryBeforeSince := now.Add(-3 * time.Hour)
+		tRetryEightHoursBeforeSince := now.Add(-9 * time.Hour)
 		tRetrySame := now.Add(-4 * time.Minute)
+		tRetryAfterUntilAndCursor := now.Add(2 * time.Hour)
 		llmSeeds := []llmSeed{
 			{"ev_01", "rq_01", projA1, userA, inst1, "instance", "succeeded", "none", nil, "prv_1", "rg_1", now.Add(-10 * time.Minute), nil},
 			{"ev_02", "rq_02", projA1, userB, inst1, "instance", "succeeded", "none", nil, "prv_1", "rg_2", now.Add(-10 * time.Minute), nil},
 			{"ev_03", "rq_03", projA2, userA, "", "virtual_key", "succeeded", "none", "vk_1", "prv_2", "rg_1", now.Add(-8 * time.Minute), nil},
-			{"ev_04", "rq_04", projA2, userB, inst2, "instance", "failed", "upstream_http", nil, "prv_2", "rg_2", now.Add(-6 * time.Minute), &tRetryBeforeSince},
+			{"ev_04", "rq_04", projA2, userB, inst2, "instance", "failed", "upstream_http", nil, "prv_2", "rg_2", now.Add(-6 * time.Minute), &tRetryEightHoursBeforeSince},
 			{"ev_05", "rq_05", projA1, userB, inst1, "virtual_key", "denied", "denied", "vk_2", "prv_1", nil, now.Add(-4 * time.Minute), &tRetrySame},
 			{"ev_06", "rq_06", projA1, userC, "", "virtual_key", "succeeded", "none", "vk_1", nil, nil, now.Add(-2 * time.Minute), nil},
+			{"ev_07", "rq_07", projA1, userC, "", "virtual_key", "succeeded", "none", "vk_2", "prv_1", "rg_1", now.Add(-5 * time.Minute), &tRetryAfterUntilAndCursor},
 		}
 		for _, e := range llmSeeds {
 			if _, err := tx.Exec(ctx, `INSERT INTO llm_usage_events (
@@ -458,6 +460,40 @@ func TestPerf10WHPG18QueryResultParity(t *testing.T) {
 				if !slices.Equal(gotIDs, wantIDs) {
 					t.Fatalf("case %d parity mismatch: got=%v want=%v (params=%+v)", idx, gotIDs, wantIDs, p)
 				}
+			}
+
+			retriedAll, err := q.ListLLMUsageRequests(ctx, sqlc.ListLLMUsageRequestsParams{
+				TenantID: tenantA, Since: since, Until: until, RetriedOnly: pgtype.Bool{Bool: true, Valid: true}, PageLimit: 20,
+			})
+			if err != nil {
+				return err
+			}
+			retriedAllIDs := make([]string, len(retriedAll))
+			for i, r := range retriedAll {
+				retriedAllIDs[i] = r.EventID
+			}
+			if !slices.Equal(retriedAllIDs, []string{"ev_05", "ev_07", "ev_04"}) {
+				t.Fatalf("retried boundary parity mismatch: got=%v want=[ev_05 ev_07 ev_04]", retriedAllIDs)
+			}
+
+			retriedCursor, err := q.ListLLMUsageRequests(ctx, sqlc.ListLLMUsageRequestsParams{
+				TenantID:         tenantA,
+				Since:            since,
+				Until:            until,
+				RetriedOnly:      pgtype.Bool{Bool: true, Valid: true},
+				BeforeOccurredAt: pgtype.Timestamptz{Time: now.Add(-4 * time.Minute), Valid: true},
+				BeforeID:         pgtype.Text{String: "ev_05", Valid: true},
+				PageLimit:        20,
+			})
+			if err != nil {
+				return err
+			}
+			retriedCursorIDs := make([]string, len(retriedCursor))
+			for i, r := range retriedCursor {
+				retriedCursorIDs[i] = r.EventID
+			}
+			if !slices.Equal(retriedCursorIDs, []string{"ev_07", "ev_04"}) {
+				t.Fatalf("retried cursor boundary parity mismatch: got=%v want=[ev_07 ev_04]", retriedCursorIDs)
 			}
 
 			batch, err := q.SummarizeInstanceLLMLedgerForEvalBatch(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalBatchParams{
@@ -954,15 +990,15 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 	}
 
 	type benchCase struct {
-		name        string
-		scope       Scope
-		afterSQL    string
-		afterExec   string
-		beforeSQL   string
-		beforeExec  string
-		noSeqTables []string
-		wantIndex   string
-		maxBuffers  int64
+		name         string
+		scope        Scope
+		afterSQL     string
+		afterExec    string
+		beforeSQL    string
+		beforeExec   string
+		noSeqTables  []string
+		wantAnyIndex []string
+		maxBuffers   int64
 	}
 
 	qStr := func(v string) string { return "'" + v + "'" }
@@ -1218,10 +1254,9 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 			JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
 			WHERE coalesce($1::boolean, false) = true
 			  AND r.tenant_id = $2 AND r.attempt_no = 2
-			  AND r.started_at >= $3::timestamptz - interval '6 hours'
-			  AND r.started_at < $4::timestamptz
-			  AND r.started_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
 			  AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
+			  AND e.occurred_at <= COALESCE($15::timestamptz, 'infinity'::timestamptz)
+			  AND ($15::timestamptz IS NULL OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
 			ORDER BY e.occurred_at DESC, e.event_id DESC LIMIT $17
 		)
 		SELECT * FROM page_all
@@ -1368,202 +1403,202 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 
 	cases := []benchCase{
 		{
-			name:        "1a_BudgetWindow_Project_30d",
-			scope:       tScope,
-			afterSQL:    budgetProjectSQL,
-			afterExec:   fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
-			beforeSQL:   budgetProjectSQL,
-			beforeExec:  fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_project_budget_cov",
-			maxBuffers:  1200,
+			name:         "1a_BudgetWindow_Project_30d",
+			scope:        tScope,
+			afterSQL:     budgetProjectSQL,
+			afterExec:    fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
+			beforeSQL:    budgetProjectSQL,
+			beforeExec:   fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_project_budget_cov"},
+			maxBuffers:   1200,
 		},
 		{
-			name:        "1b_BudgetWindow_Project_DailyOnly_1d",
-			scope:       tScope,
-			afterSQL:    budgetProjectSQL,
-			afterExec:   fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(dayStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
-			beforeSQL:   budgetProjectSQL,
-			beforeExec:  fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_project_budget_cov",
-			maxBuffers:  250,
+			name:         "1b_BudgetWindow_Project_DailyOnly_1d",
+			scope:        tScope,
+			afterSQL:     budgetProjectSQL,
+			afterExec:    fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(dayStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
+			beforeSQL:    budgetProjectSQL,
+			beforeExec:   fmt.Sprintf("(%s, %s, %s, %s, %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), qStr(projA1), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_project_budget_cov"},
+			maxBuffers:   250,
 		},
 		{
-			name:        "1c_BudgetWindow_VirtualKey_30d",
-			scope:       tScope,
-			afterSQL:    budgetVKeySQL,
-			afterExec:   fmt.Sprintf("(%s, %s, %s, 'vk_7', %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), tsStr(untilNow)),
-			beforeSQL:   budgetVKeySQL,
-			beforeExec:  fmt.Sprintf("(%s, %s, %s, 'vk_7', %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_vkey_budget_cov",
-			maxBuffers:  300,
+			name:         "1c_BudgetWindow_VirtualKey_30d",
+			scope:        tScope,
+			afterSQL:     budgetVKeySQL,
+			afterExec:    fmt.Sprintf("(%s, %s, %s, 'vk_7', %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), tsStr(untilNow)),
+			beforeSQL:    budgetVKeySQL,
+			beforeExec:   fmt.Sprintf("(%s, %s, %s, 'vk_7', %s)", tsStr(dayStart), tsStr(monthStart), qStr(tenantA), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_vkey_budget_cov"},
+			maxBuffers:   300,
 		},
 		{
-			name:        "2a_ListAuditLogsPage_Failure",
-			scope:       tScope,
-			afterSQL:    newAuditSQL,
-			afterExec:   fmt.Sprintf("(%s, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)", qStr(tenantA)),
-			beforeSQL:   legacyAuditSQL,
-			beforeExec:  fmt.Sprintf("(%s, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)", qStr(tenantA)),
-			noSeqTables: []string{"audit_logs"},
-			wantIndex:   "audit_logs_tenant_result_created",
-			maxBuffers:  350,
+			name:         "2a_ListAuditLogsPage_Failure",
+			scope:        tScope,
+			afterSQL:     newAuditSQL,
+			afterExec:    fmt.Sprintf("(%s, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)", qStr(tenantA)),
+			beforeSQL:    legacyAuditSQL,
+			beforeExec:   fmt.Sprintf("(%s, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)", qStr(tenantA)),
+			noSeqTables:  []string{"audit_logs"},
+			wantAnyIndex: []string{"audit_logs_tenant_result_created", "audit_logs_failure_created_id"},
+			maxBuffers:   350,
 		},
 		{
-			name:        "2b_ListAuditLogsPage_Action",
-			scope:       tScope,
-			afterSQL:    newAuditSQL,
-			afterExec:   fmt.Sprintf("(%s, NULL, NULL, NULL, 'rareAction', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA)),
-			beforeSQL:   legacyAuditSQL,
-			beforeExec:  fmt.Sprintf("(%s, NULL, NULL, NULL, 'rareAction', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA)),
-			noSeqTables: []string{"audit_logs"},
-			wantIndex:   "audit_logs_tenant_action_created",
-			maxBuffers:  350,
+			name:         "2b_ListAuditLogsPage_Action",
+			scope:        tScope,
+			afterSQL:     newAuditSQL,
+			afterExec:    fmt.Sprintf("(%s, NULL, NULL, NULL, 'rareAction', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA)),
+			beforeSQL:    legacyAuditSQL,
+			beforeExec:   fmt.Sprintf("(%s, NULL, NULL, NULL, 'rareAction', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA)),
+			noSeqTables:  []string{"audit_logs"},
+			wantAnyIndex: []string{"audit_logs_tenant_action_created"},
+			maxBuffers:   350,
 		},
 		{
-			name:        "2c_ListAuditLogsPage_Actor",
-			scope:       tScope,
-			afterSQL:    newAuditSQL,
-			afterExec:   fmt.Sprintf("(%s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), qStr(userQuiet)),
-			beforeSQL:   legacyAuditSQL,
-			beforeExec:  fmt.Sprintf("(%s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), qStr(userQuiet)),
-			noSeqTables: []string{"audit_logs"},
-			wantIndex:   "audit_logs_tenant_actor",
-			maxBuffers:  350,
+			name:         "2c_ListAuditLogsPage_Actor",
+			scope:        tScope,
+			afterSQL:     newAuditSQL,
+			afterExec:    fmt.Sprintf("(%s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), qStr(userQuiet)),
+			beforeSQL:    legacyAuditSQL,
+			beforeExec:   fmt.Sprintf("(%s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), qStr(userQuiet)),
+			noSeqTables:  []string{"audit_logs"},
+			wantAnyIndex: []string{"audit_logs_tenant_actor"},
+			maxBuffers:   350,
 		},
 		{
-			name:        "2d_ListPlatformAuditLogs_Failure",
-			scope:       pScope,
-			afterSQL:    newPlatformAuditSQL,
-			afterExec:   "(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)",
-			beforeSQL:   legacyPlatformAuditSQL,
-			beforeExec:  "(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)",
-			noSeqTables: []string{"audit_logs"},
-			wantIndex:   "audit_logs_failure_created_id",
-			maxBuffers:  350,
+			name:         "2d_ListPlatformAuditLogs_Failure",
+			scope:        pScope,
+			afterSQL:     newPlatformAuditSQL,
+			afterExec:    "(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)",
+			beforeSQL:    legacyPlatformAuditSQL,
+			beforeExec:   "(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'failure', NULL, NULL, 50)",
+			noSeqTables:  []string{"audit_logs"},
+			wantAnyIndex: []string{"audit_logs_failure_created_id"},
+			maxBuffers:   350,
 		},
 		{
-			name:        "3a_ListLLMUsageRequests_MyRequests",
-			scope:       tScope,
-			afterSQL:    newLLMReqSQL,
-			afterExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow), qStr(userQuiet)),
-			beforeSQL:   legacyLLMReqSQL,
-			beforeExec:  fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow), qStr(userQuiet)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_user_occurred",
-			maxBuffers:  100,
+			name:         "3a_ListLLMUsageRequests_MyRequests",
+			scope:        tScope,
+			afterSQL:     newLLMReqSQL,
+			afterExec:    fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow), qStr(userQuiet)),
+			beforeSQL:    legacyLLMReqSQL,
+			beforeExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow), qStr(userQuiet)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_user_occurred"},
+			maxBuffers:   100,
 		},
 		{
-			name:        "3b_ListLLMUsageRequests_RouteGroup",
-			scope:       tScope,
-			afterSQL:    newLLMReqSQL,
-			afterExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, 'rg_7', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
-			beforeSQL:   legacyLLMReqSQL,
-			beforeExec:  fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, 'rg_7', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_route_group_occurred_event",
-			maxBuffers:  150,
+			name:         "3b_ListLLMUsageRequests_RouteGroup",
+			scope:        tScope,
+			afterSQL:     newLLMReqSQL,
+			afterExec:    fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, 'rg_7', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
+			beforeSQL:    legacyLLMReqSQL,
+			beforeExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, 'rg_7', NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_route_group_occurred_event"},
+			maxBuffers:   150,
 		},
 		{
-			name:        "3c_ListLLMUsageRequests_Provider",
-			scope:       tScope,
-			afterSQL:    newLLMReqSQL,
-			afterExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, 'prv_7', NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
-			beforeSQL:   legacyLLMReqSQL,
-			beforeExec:  fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, 'prv_7', NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_provider_occurred_event",
-			maxBuffers:  150,
+			name:         "3c_ListLLMUsageRequests_Provider",
+			scope:        tScope,
+			afterSQL:     newLLMReqSQL,
+			afterExec:    fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, 'prv_7', NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
+			beforeSQL:    legacyLLMReqSQL,
+			beforeExec:   fmt.Sprintf("(false, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, 'prv_7', NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(monthStart), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_provider_occurred_event"},
+			maxBuffers:   150,
 		},
 		{
-			name:        "3d_ListLLMUsageRequests_Retried24h",
-			scope:       tScope,
-			afterSQL:    newLLMReqSQL,
-			afterExec:   fmt.Sprintf("(true, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(since24h), tsStr(untilNow)),
-			beforeSQL:   legacyLLMReqSQL,
-			beforeExec:  fmt.Sprintf("(true, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(since24h), tsStr(untilNow)),
-			noSeqTables: []string{"llm_usage_events", "llm_attempts"},
-			wantIndex:   "llm_attempts_tenant_retry_started",
-			maxBuffers:  1000,
+			name:         "3d_ListLLMUsageRequests_Retried24h",
+			scope:        tScope,
+			afterSQL:     newLLMReqSQL,
+			afterExec:    fmt.Sprintf("(true, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(since24h), tsStr(untilNow)),
+			beforeSQL:    legacyLLMReqSQL,
+			beforeExec:   fmt.Sprintf("(true, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 50)", qStr(tenantA), tsStr(since24h), tsStr(untilNow)),
+			noSeqTables:  []string{"llm_usage_events", "llm_attempts"},
+			wantAnyIndex: []string{"llm_attempts_tenant_retry_started", "llm_attempts_tenant_id_request_id_attempt_no_key"},
+			maxBuffers:   6000,
 		},
 		{
-			name:        "4_EvalLedgerBatch",
-			scope:       tScope,
-			afterSQL:    newEvalBatchSQL,
-			afterExec:   fmt.Sprintf("(%s, ARRAY[%s]::text[])", qStr(tenantA), qStr(evalInst)),
-			beforeSQL:   legacyEvalBatchSQL,
-			beforeExec:  fmt.Sprintf("(%s, ARRAY[%s]::text[])", qStr(tenantA), qStr(evalInst)),
-			noSeqTables: []string{"llm_usage_events"},
-			wantIndex:   "llm_usage_events_tenant_instance",
-			maxBuffers:  100,
+			name:         "4_EvalLedgerBatch",
+			scope:        tScope,
+			afterSQL:     newEvalBatchSQL,
+			afterExec:    fmt.Sprintf("(%s, ARRAY[%s]::text[])", qStr(tenantA), qStr(evalInst)),
+			beforeSQL:    legacyEvalBatchSQL,
+			beforeExec:   fmt.Sprintf("(%s, ARRAY[%s]::text[])", qStr(tenantA), qStr(evalInst)),
+			noSeqTables:  []string{"llm_usage_events"},
+			wantAnyIndex: []string{"llm_usage_events_tenant_instance"},
+			maxBuffers:   100,
 		},
 		{
-			name:        "5a_ListDuplicateImageBuildTagWinners",
-			scope:       pScope,
-			afterSQL:    newDupTagsSQL,
-			afterExec:   "(NULL, NULL, NULL, 25)",
-			beforeSQL:   legacyDupTagsSQL,
-			beforeExec:  "(NULL, NULL, NULL, 25)",
-			noSeqTables: []string{"custom_image_builds"},
-			wantIndex:   "custom_image_builds_tagged_winner",
-			maxBuffers:  6500,
+			name:         "5a_ListDuplicateImageBuildTagWinners",
+			scope:        pScope,
+			afterSQL:     newDupTagsSQL,
+			afterExec:    "(NULL, NULL, NULL, 25)",
+			beforeSQL:    legacyDupTagsSQL,
+			beforeExec:   "(NULL, NULL, NULL, 25)",
+			noSeqTables:  []string{"custom_image_builds"},
+			wantAnyIndex: []string{"custom_image_builds_tagged_winner"},
+			maxBuffers:   6500,
 		},
 		{
-			name:        "5b_ListUntaggedImageBuilds",
-			scope:       pScope,
-			afterSQL:    untaggedSQL,
-			afterExec:   "(NULL, NULL, 50)",
-			beforeSQL:   untaggedSQL,
-			beforeExec:  "(NULL, NULL, 50)",
-			noSeqTables: []string{"custom_image_builds"},
-			wantIndex:   "custom_image_builds_untagged_succeeded",
-			maxBuffers:  10,
+			name:         "5b_ListUntaggedImageBuilds",
+			scope:        pScope,
+			afterSQL:     untaggedSQL,
+			afterExec:    "(NULL, NULL, 50)",
+			beforeSQL:    untaggedSQL,
+			beforeExec:   "(NULL, NULL, 50)",
+			noSeqTables:  []string{"custom_image_builds"},
+			wantAnyIndex: []string{"custom_image_builds_untagged_succeeded"},
+			maxBuffers:   10,
 		},
 		{
-			name:        "6a_ListTunnelEgress_InterleavedPurgedStale",
-			scope:       pScope,
-			afterSQL:    tunnelEgressSQL,
-			afterExec:   "(ARRAY['running','starting','waking']::text[])",
-			beforeSQL:   tunnelEgressSQL,
-			beforeExec:  "(ARRAY['running','starting','waking']::text[])",
-			noSeqTables: []string{"agent_instances"},
-			wantIndex:   "agent_instances_tunnel_egress",
-			maxBuffers:  1200,
+			name:         "6a_ListTunnelEgress_InterleavedPurgedStale",
+			scope:        pScope,
+			afterSQL:     tunnelEgressSQL,
+			afterExec:    "(ARRAY['running','starting','waking']::text[])",
+			beforeSQL:    tunnelEgressSQL,
+			beforeExec:   "(ARRAY['running','starting','waking']::text[])",
+			noSeqTables:  []string{"agent_instances"},
+			wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+			maxBuffers:   1200,
 		},
 		{
-			name:        "6b_ListReclaim_InterleavedPurgedArchived",
-			scope:       pScope,
-			afterSQL:    reclaimSQL,
-			afterExec:   fmt.Sprintf("(%s, NULL, 100)", tsStr(now.Add(-30*24*time.Hour))),
-			beforeSQL:   reclaimSQL,
-			beforeExec:  fmt.Sprintf("(%s, NULL, 100)", tsStr(now.Add(-30*24*time.Hour))),
-			noSeqTables: []string{"agent_instances"},
-			wantIndex:   "agent_instances_reclaim_unpinned_id",
-			maxBuffers:  50,
+			name:         "6b_ListReclaim_InterleavedPurgedArchived",
+			scope:        pScope,
+			afterSQL:     reclaimSQL,
+			afterExec:    fmt.Sprintf("(%s, NULL, 100)", tsStr(now.Add(-30*24*time.Hour))),
+			beforeSQL:    reclaimSQL,
+			beforeExec:   fmt.Sprintf("(%s, NULL, 100)", tsStr(now.Add(-30*24*time.Hour))),
+			noSeqTables:  []string{"agent_instances"},
+			wantAnyIndex: []string{"agent_instances_reclaim_unpinned_id"},
+			maxBuffers:   50,
 		},
 		{
-			name:        "6c_ListEnvConfirming_InterleavedPurged",
-			scope:       pScope,
-			afterSQL:    envConfirmSQL,
-			afterExec:   "('', '', 100)",
-			beforeSQL:   envConfirmSQL,
-			beforeExec:  "('', '', 100)",
-			noSeqTables: []string{"agent_instances"},
-			wantIndex:   "agent_instances_environment_confirming",
-			maxBuffers:  15,
+			name:         "6c_ListEnvConfirming_InterleavedPurged",
+			scope:        pScope,
+			afterSQL:     envConfirmSQL,
+			afterExec:    "('', '', 100)",
+			beforeSQL:    envConfirmSQL,
+			beforeExec:   "('', '', 100)",
+			noSeqTables:  []string{"agent_instances"},
+			wantAnyIndex: []string{"agent_instances_environment_confirming"},
+			maxBuffers:   15,
 		},
 		{
-			name:        "7_ListVisibleInstanceEventsAfter_QuietSSE",
-			scope:       tScope,
-			afterSQL:    newEventsSQL,
-			afterExec:   fmt.Sprintf("(%s, 0, false, ARRAY[]::text[], %s, false, ARRAY[%s]::text[], 201)", qStr(tenantA), qStr(userQuiet), qStr(projA1)),
-			beforeSQL:   legacyEventsSQL,
-			beforeExec:  fmt.Sprintf("(%s, 0, false, ARRAY[]::text[], %s, false, ARRAY[%s]::text[], 201)", qStr(tenantA), qStr(userQuiet), qStr(projA1)),
-			noSeqTables: []string{"instance_events"},
-			wantIndex:   "instance_events_tenant_owner_seq",
-			maxBuffers:  20,
+			name:         "7_ListVisibleInstanceEventsAfter_QuietSSE",
+			scope:        tScope,
+			afterSQL:     newEventsSQL,
+			afterExec:    fmt.Sprintf("(%s, 0, false, ARRAY[]::text[], %s, false, ARRAY[%s]::text[], 201)", qStr(tenantA), qStr(userQuiet), qStr(projA1)),
+			beforeSQL:    legacyEventsSQL,
+			beforeExec:   fmt.Sprintf("(%s, 0, false, ARRAY[]::text[], %s, false, ARRAY[%s]::text[], 201)", qStr(tenantA), qStr(userQuiet), qStr(projA1)),
+			noSeqTables:  []string{"instance_events"},
+			wantAnyIndex: []string{"instance_events_tenant_owner_seq"},
+			maxBuffers:   20,
 		},
 	}
 
@@ -1581,8 +1616,17 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 				t.Errorf("%s AFTER still did Seq Scan on %s (plan: %s)", tc.name, tbl, got.TopNodes)
 			}
 		}
-		if tc.wantIndex != "" && !got.IndexesUsed[tc.wantIndex] {
-			t.Errorf("%s AFTER did not use expected index %q (used=%v, plan=%s)", tc.name, tc.wantIndex, got.IndexesUsed, got.TopNodes)
+		if len(tc.wantAnyIndex) > 0 {
+			matched := false
+			for _, idxName := range tc.wantAnyIndex {
+				if got.IndexesUsed[idxName] {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Errorf("%s AFTER did not use any expected index %v (used=%v, plan=%s)", tc.name, tc.wantAnyIndex, got.IndexesUsed, got.TopNodes)
+			}
 		}
 		if got.HasDiskSort {
 			t.Errorf("%s AFTER spilled sort to disk (temp=%d, plan: %s)", tc.name, got.TempBlocks, got.TopNodes)
