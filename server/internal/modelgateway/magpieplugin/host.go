@@ -2,6 +2,7 @@ package magpieplugin
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,21 +27,26 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 //go:embed host.mjs
 var hostScript []byte
 
 const (
-	maxRPCFrameBytes      = 4 << 20
-	maxFetchResponseBytes = 64 << 20
-	fetchChunkBuffer      = 64
-	oauthSessionRefTTL    = 15 * time.Minute
-	defaultProcIdleTTL    = 15 * time.Minute
-	defaultMaxProcs       = 64
-	maxProcReapInterval   = time.Minute
-	minProcReapInterval   = 100 * time.Millisecond
+	maxRPCFrameBytes       = 4 << 20
+	maxRetainedLineScratch = 256 << 10
+	maxFetchFramePrealloc  = 128 << 20
+	maxFetchResponseBytes  = 64 << 20
+	fetchChunkBuffer       = 64
+	oauthSessionRefTTL     = 15 * time.Minute
+	defaultProcIdleTTL     = 15 * time.Minute
+	defaultMaxProcs        = 64
+	maxProcReapInterval    = time.Minute
+	minProcReapInterval    = 100 * time.Millisecond
 )
+
+var chunkEventJSONBytes = []byte(`"chunk"`)
 
 type Options struct {
 	RuntimePath   string
@@ -922,18 +929,141 @@ func (p *pluginProc) stop() {
 	}
 }
 
-func readBoundedLine(br *bufio.Reader, maxLen int) ([]byte, error) {
-	var buf []byte
+func addBoundedCap(base, delta, limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	if base < 0 {
+		base = 0
+	}
+	if base >= limit {
+		return limit
+	}
+	if delta <= 0 {
+		return base
+	}
+	if delta > limit-base {
+		return limit
+	}
+	return base + delta
+}
+
+func appendBoundedScratch(buf, frag []byte, maxLen int) []byte {
+	if len(frag) <= cap(buf)-len(buf) {
+		return append(buf, frag...)
+	}
+	newCap := addBoundedCap(cap(buf), cap(buf), maxLen)
+	minCap := addBoundedCap(len(buf), len(frag), maxLen)
+	if newCap < minCap {
+		newCap = minCap
+	}
+	grown := make([]byte, len(buf), newCap)
+	copy(grown, buf)
+	clear(buf[:cap(buf)])
+	return append(grown, frag...)
+}
+
+func readBoundedLine(br *bufio.Reader, scratch []byte, maxLen int) ([]byte, []byte, error) {
+	frag, err := br.ReadSlice('\n')
+	if len(frag) > maxLen {
+		return nil, scratch, errors.New("plugin RPC frame exceeds size limit")
+	}
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return frag, scratch, err
+	}
+	buf := scratch[:0]
+	if cap(buf) < len(frag) {
+		clear(scratch[:cap(scratch)])
+		initCap := addBoundedCap(len(frag), len(frag), maxLen)
+		buf = make([]byte, 0, initCap)
+	}
+	buf = append(buf, frag...)
 	for {
-		frag, err := br.ReadSlice('\n')
-		if len(buf)+len(frag) > maxLen {
-			return nil, errors.New("plugin RPC frame exceeds size limit")
+		frag, err = br.ReadSlice('\n')
+		if len(frag) > maxLen-len(buf) {
+			return nil, buf, errors.New("plugin RPC frame exceeds size limit")
 		}
-		buf = append(buf, frag...)
+		buf = appendBoundedScratch(buf, frag, maxLen)
 		if !errors.Is(err, bufio.ErrBufferFull) {
-			return buf, err
+			return buf, buf, err
 		}
 	}
+}
+
+func isPureASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func tryParseFastChunkFrame(line []byte) (idBytes []byte, dataBytes []byte, ok bool) {
+	var fields [4]wire.TopLevelField
+	count, overflow, valid := wire.ScanTopLevelFields(line, fields[:])
+	if !valid || overflow || count < 2 || count > 3 {
+		return nil, nil, false
+	}
+	var (
+		hasID    bool
+		hasEvent bool
+		hasData  bool
+	)
+	for i := range count {
+		f := fields[i]
+		if f.HasEscape || f.HasNonASCII {
+			return nil, nil, false
+		}
+		key := line[f.KeyStart+1 : f.KeyEnd-1]
+		val := line[f.ValStart:f.ValEnd]
+		switch string(key) {
+		case "id":
+			if hasID || len(val) < 3 || val[0] != '"' || val[len(val)-1] != '"' {
+				return nil, nil, false
+			}
+			inner := val[1 : len(val)-1]
+			if bytes.IndexByte(inner, '\\') >= 0 || !isPureASCII(inner) {
+				return nil, nil, false
+			}
+			idBytes = inner
+			hasID = true
+		case "event":
+			if hasEvent || !bytes.Equal(val, chunkEventJSONBytes) {
+				return nil, nil, false
+			}
+			hasEvent = true
+		case "data":
+			if hasData || len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' {
+				return nil, nil, false
+			}
+			inner := val[1 : len(val)-1]
+			if bytes.IndexByte(inner, '\\') >= 0 {
+				return nil, nil, false
+			}
+			dataBytes = inner
+			hasData = true
+		default:
+			return nil, nil, false
+		}
+	}
+	if !hasID || !hasEvent {
+		return nil, nil, false
+	}
+	return idBytes, dataBytes, true
+}
+
+func decodeBase64Bytes(src []byte) ([]byte, error) {
+	if len(src) == 0 {
+		return []byte{}, nil
+	}
+	dst := make([]byte, base64.StdEncoding.DecodedLen(len(src)))
+	n, err := base64.StdEncoding.Decode(dst, src)
+	if err != nil {
+		clear(dst)
+		return nil, err
+	}
+	return dst[:n], nil
 }
 
 func (p *pluginProc) failDeadAndTerminate() {
@@ -1029,7 +1159,9 @@ func (p *pluginProc) cancelFetch(id string, f *pendingFetch, err error) {
 }
 
 func (p *pluginProc) readLoop(r io.ReadCloser) {
+	var scratch []byte
 	defer func() {
+		clear(scratch[:cap(scratch)])
 		_ = r.Close()
 		p.failDeadAndTerminate()
 		if p.cmd != nil {
@@ -1040,11 +1172,31 @@ func (p *pluginProc) readLoop(r io.ReadCloser) {
 
 	br := bufio.NewReaderSize(r, 128<<10)
 	for {
-		line, err := readBoundedLine(br, maxRPCFrameBytes)
+		var line []byte
+		var err error
+		line, scratch, err = readBoundedLine(br, scratch, maxRPCFrameBytes)
 		if len(line) > 0 {
-			var frame rpcFrame
-			if json.Unmarshal(line, &frame) == nil && frame.ID != "" {
-				p.dispatch(frame)
+			if idBytes, dataBytes, ok := tryParseFastChunkFrame(line); ok {
+				decoded, decodeErr := decodeBase64Bytes(dataBytes)
+				if !p.dispatchFastChunk(idBytes, decoded, decodeErr) {
+					var frame rpcFrame
+					if json.Unmarshal(line, &frame) == nil && frame.ID != "" {
+						p.dispatch(frame)
+					}
+				}
+			} else {
+				var frame rpcFrame
+				if json.Unmarshal(line, &frame) == nil && frame.ID != "" {
+					p.dispatch(frame)
+				}
+			}
+		}
+		if len(scratch) > 0 && br.Buffered() == 0 {
+			clear(scratch[:cap(scratch)])
+			if cap(scratch) > maxRetainedLineScratch {
+				scratch = nil
+			} else {
+				scratch = scratch[:0]
 			}
 		}
 		if err != nil {
@@ -1076,7 +1228,84 @@ func (p *pluginProc) failFetchLocked(id string, f *pendingFetch, err error, abor
 	}
 }
 
+func (p *pluginProc) dispatchChunkLocked(id string, f *pendingFetch, decoded []byte, decodeErr error) {
+	if decodeErr != nil {
+		clear(decoded)
+		p.failFetchLocked(id, f, decodeErr, false)
+		return
+	}
+	f.bytesRead += int64(len(decoded))
+	if f.bytesRead > maxFetchResponseBytes {
+		clear(decoded)
+		p.failFetchLocked(id, f, errors.New("plugin response body exceeded size limit"), true)
+		return
+	}
+	select {
+	case f.chunks <- decoded:
+		p.mu.Unlock()
+	default:
+		clear(decoded)
+		p.failFetchLocked(id, f, errors.New("plugin response stream consumer too slow"), true)
+	}
+}
+
+func (p *pluginProc) dispatchFastChunk(idBytes, decoded []byte, decodeErr error) bool {
+	p.mu.Lock()
+	if _, isCall := p.calls[string(idBytes)]; isCall {
+		p.mu.Unlock()
+		clear(decoded)
+		return false
+	}
+	f, ok := p.fetches[string(idBytes)]
+	if !ok || f.closed {
+		p.mu.Unlock()
+		clear(decoded)
+		return true
+	}
+	if decodeErr != nil {
+		id := string(idBytes)
+		clear(decoded)
+		p.failFetchLocked(id, f, decodeErr, false)
+		return true
+	}
+	f.bytesRead += int64(len(decoded))
+	if f.bytesRead > maxFetchResponseBytes {
+		id := string(idBytes)
+		clear(decoded)
+		p.failFetchLocked(id, f, errors.New("plugin response body exceeded size limit"), true)
+		return true
+	}
+	select {
+	case f.chunks <- decoded:
+		p.mu.Unlock()
+	default:
+		id := string(idBytes)
+		clear(decoded)
+		p.failFetchLocked(id, f, errors.New("plugin response stream consumer too slow"), true)
+	}
+	return true
+}
+
 func (p *pluginProc) dispatch(frame rpcFrame) {
+	if frame.Event == "chunk" {
+		decoded, decodeErr := base64.StdEncoding.DecodeString(frame.Data)
+		p.mu.Lock()
+		if c, ok := p.calls[frame.ID]; ok {
+			delete(p.calls, frame.ID)
+			p.mu.Unlock()
+			clear(decoded)
+			c.ch <- frame
+			return
+		}
+		f, ok := p.fetches[frame.ID]
+		if !ok || f.closed {
+			p.mu.Unlock()
+			clear(decoded)
+			return
+		}
+		p.dispatchChunkLocked(frame.ID, f, decoded, decodeErr)
+		return
+	}
 	p.mu.Lock()
 	if c, ok := p.calls[frame.ID]; ok {
 		delete(p.calls, frame.ID)
@@ -1098,29 +1327,6 @@ func (p *pluginProc) dispatch(frame rpcFrame) {
 		f.triggerAuthSavedLocked(frame.AuthUpdated)
 		p.mu.Unlock()
 		f.headCh <- frame
-		return
-	}
-	if frame.Event == "chunk" {
-		if f.closed {
-			p.mu.Unlock()
-			return
-		}
-		decoded, err := base64.StdEncoding.DecodeString(frame.Data)
-		if err != nil {
-			p.failFetchLocked(frame.ID, f, err, false)
-			return
-		}
-		f.bytesRead += int64(len(decoded))
-		if f.bytesRead > maxFetchResponseBytes {
-			p.failFetchLocked(frame.ID, f, errors.New("plugin response body exceeded size limit"), true)
-			return
-		}
-		select {
-		case f.chunks <- decoded:
-			p.mu.Unlock()
-		default:
-			p.failFetchLocked(frame.ID, f, errors.New("plugin response stream consumer too slow"), true)
-		}
 		return
 	}
 	delete(p.fetches, frame.ID)
@@ -1159,10 +1365,193 @@ func (p *pluginProc) writeJSON(v any) error {
 	if err != nil {
 		return err
 	}
+	orig := raw
 	raw = append(raw, '\n')
+	defer func() {
+		clear(orig[:cap(orig)])
+		clear(raw[:cap(raw)])
+	}()
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	_, err = p.stdin.Write(raw)
+	return err
+}
+
+func encodeFetchFrame(id string, req FetchRequest) ([]byte, error) {
+	if len(req.Body) > (math.MaxInt-2)/4*3 {
+		return nil, errors.New("encode fetch body: size overflow")
+	}
+	var authCompact []byte
+	var authTmp []byte
+	if len(req.AuthJSON) > 0 {
+		trimmedAuth := bytes.TrimSpace(req.AuthJSON)
+		if !json.Valid(trimmedAuth) {
+			return nil, errors.New("encode fetch auth: invalid JSON")
+		}
+		if bytes.IndexByte(trimmedAuth, '\n') < 0 && bytes.IndexByte(trimmedAuth, '\r') < 0 {
+			authCompact = trimmedAuth
+		} else {
+			var compactBuf bytes.Buffer
+			compactBuf.Grow(len(trimmedAuth))
+			if err := json.Compact(&compactBuf, trimmedAuth); err != nil {
+				clear(compactBuf.Bytes())
+				return nil, fmt.Errorf("encode fetch auth: %w", err)
+			}
+			authTmp = compactBuf.Bytes()
+			authCompact = authTmp
+		}
+	}
+	defer func() {
+		clear(authTmp[:cap(authTmp)])
+	}()
+
+	encBodyLen := 0
+	b64Prealloc := 0
+	if len(req.Body) > 0 {
+		encBodyLen = base64.StdEncoding.EncodedLen(len(req.Body))
+		if encBodyLen > maxFetchFramePrealloc {
+			b64Prealloc = maxFetchFramePrealloc
+		} else {
+			b64Prealloc = encBodyLen
+		}
+	}
+
+	capEst := 256
+	capEst = addBoundedCap(capEst, len(id), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.ProviderID), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.AccountKey), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.Model), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.NPM), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.URL), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.Method), maxFetchFramePrealloc)
+	capEst = addBoundedCap(capEst, len(req.SessionID), maxFetchFramePrealloc)
+	for k, v := range req.Headers {
+		capEst = addBoundedCap(capEst, len(k), maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, len(v), maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, 8, maxFetchFramePrealloc)
+	}
+	for k := range req.Options {
+		capEst = addBoundedCap(capEst, len(k), maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, 10, maxFetchFramePrealloc)
+	}
+	if b64Prealloc > 0 {
+		capEst = addBoundedCap(capEst, b64Prealloc, maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, 20, maxFetchFramePrealloc)
+	}
+	if len(authCompact) > 0 {
+		capEst = addBoundedCap(capEst, len(authCompact), maxFetchFramePrealloc)
+		capEst = addBoundedCap(capEst, 12, maxFetchFramePrealloc)
+	}
+
+	buf := make([]byte, 0, capEst)
+	buf = append(buf, `{"id":`...)
+	buf = wire.AppendJSONString(buf, id)
+	buf = append(buf, `,"method":"fetch","params":{"provider_id":`...)
+	buf = wire.AppendJSONString(buf, req.ProviderID)
+	buf = append(buf, `,"account_key":`...)
+	buf = wire.AppendJSONString(buf, req.AccountKey)
+	buf = append(buf, `,"model":`...)
+	buf = wire.AppendJSONString(buf, req.Model)
+	buf = append(buf, `,"npm":`...)
+	buf = wire.AppendJSONString(buf, req.NPM)
+	buf = append(buf, `,"url":`...)
+	buf = wire.AppendJSONString(buf, req.URL)
+	buf = append(buf, `,"method":`...)
+	buf = wire.AppendJSONString(buf, req.Method)
+	buf = append(buf, `,"headers":`...)
+	if req.Headers == nil {
+		buf = append(buf, "null"...)
+	} else {
+		buf = append(buf, '{')
+		first := true
+		for k, v := range req.Headers {
+			if !first {
+				buf = append(buf, ',')
+			}
+			first = false
+			buf = wire.AppendJSONString(buf, k)
+			buf = append(buf, ':')
+			buf = wire.AppendJSONString(buf, v)
+		}
+		buf = append(buf, '}')
+	}
+	buf = append(buf, `,"options":`...)
+	if req.Options == nil {
+		buf = append(buf, "null"...)
+	} else {
+		buf = append(buf, '{')
+		first := true
+		for k, v := range req.Options {
+			if !first {
+				buf = append(buf, ',')
+			}
+			first = false
+			buf = wire.AppendJSONString(buf, k)
+			if v {
+				buf = append(buf, ":true"...)
+			} else {
+				buf = append(buf, ":false"...)
+			}
+		}
+		buf = append(buf, '}')
+	}
+	buf = append(buf, `,"session_id":`...)
+	buf = wire.AppendJSONString(buf, req.SessionID)
+
+	tailNeed := 3
+	if encBodyLen > 0 {
+		if encBodyLen > math.MaxInt-16-tailNeed {
+			clear(buf[:cap(buf)])
+			return nil, errors.New("encode fetch frame: size overflow")
+		}
+		tailNeed += 16 + encBodyLen
+	}
+	if len(authCompact) > 0 {
+		if len(authCompact) > math.MaxInt-8-tailNeed {
+			clear(buf[:cap(buf)])
+			return nil, errors.New("encode fetch frame: size overflow")
+		}
+		tailNeed += 8 + len(authCompact)
+	}
+	if tailNeed > math.MaxInt-len(buf) {
+		clear(buf[:cap(buf)])
+		return nil, errors.New("encode fetch frame: size overflow")
+	}
+	if cap(buf)-len(buf) < tailNeed {
+		newCap := addBoundedCap(len(buf), tailNeed, math.MaxInt)
+		grown := make([]byte, len(buf), newCap)
+		copy(grown, buf)
+		clear(buf[:cap(buf)])
+		buf = grown
+	}
+
+	if encBodyLen > 0 {
+		buf = append(buf, `,"body_base64":"`...)
+		start := len(buf)
+		buf = buf[:start+encBodyLen]
+		base64.StdEncoding.Encode(buf[start:], req.Body)
+		buf = append(buf, '"')
+	}
+	if len(authCompact) > 0 {
+		buf = append(buf, `,"auth":`...)
+		buf = append(buf, authCompact...)
+	}
+	buf = append(buf, "}}\n"...)
+	return buf, nil
+}
+
+func (p *pluginProc) writeFetchFrame(id string, req FetchRequest) error {
+	buf, err := encodeFetchFrame(id, req)
+	if err != nil {
+		clear(buf[:cap(buf)])
+		return err
+	}
+	defer func() {
+		clear(buf[:cap(buf)])
+	}()
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	_, err = p.stdin.Write(buf)
 	return err
 }
 
@@ -1226,24 +1615,7 @@ func (p *pluginProc) fetch(ctx context.Context, req FetchRequest) (*http.Respons
 
 	go pf.runWriter()
 
-	payload := map[string]any{
-		"provider_id": req.ProviderID,
-		"account_key": req.AccountKey,
-		"model":       req.Model,
-		"npm":         req.NPM,
-		"url":         req.URL,
-		"method":      req.Method,
-		"headers":     req.Headers,
-		"options":     req.Options,
-		"session_id":  req.SessionID,
-	}
-	if len(req.Body) > 0 {
-		payload["body_base64"] = base64.StdEncoding.EncodeToString(req.Body)
-	}
-	if len(req.AuthJSON) > 0 {
-		payload["auth"] = json.RawMessage(req.AuthJSON)
-	}
-	if err := p.writeJSON(map[string]any{"id": id, "method": "fetch", "params": payload}); err != nil {
+	if err := p.writeFetchFrame(id, req); err != nil {
 		p.mu.Lock()
 		delete(p.fetches, id)
 		pf.finish(err)
