@@ -44,33 +44,43 @@ func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested
 		return nil, err
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	stage1Scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
 	var (
 		inst     sqlc.AgentInstance
 		settings domain.InstanceLogSettings
 	)
-	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		if settings, err = instanceLogSettings(ctx, q); err != nil {
-			return err
-		}
-		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
-		if err != nil {
-			return notFoundOr(err, "instance")
-		}
-		admin, err := instanceAccess(ctx, q, inst, p)
-		if err != nil {
-			return err
-		}
-		if !admin {
-			return errs.New(errs.CodePermissionDenied, "only project and tenant administrators can read instance logs")
-		}
-		if inst.State != string(domain.StateRunning) {
-			return errs.New(errs.CodeInvalidState, "the instance is not running").
-				WithDetails(map[string]any{"reason": "not_running", "state": inst.State, "instance_id": inst.ID})
-		}
-		return nil
-	})
+	err = withScopeReadBatch(ctx, s.store, stage1Scope,
+		func(q *sqlc.Queries) error {
+			got, qerr := instanceLogSettings(ctx, q)
+			if qerr != nil {
+				return qerr
+			}
+			settings = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, qerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+			if qerr != nil {
+				return notFoundOr(qerr, "instance")
+			}
+			inst = got
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("read logs of %s: %w", instanceID, err)
+	}
+	admin, err := s.checkInstanceAccessRead(ctx, readScope, inst, p)
+	if err != nil {
+		return nil, fmt.Errorf("read logs of %s: %w", instanceID, err)
+	}
+	if !admin {
+		return nil, fmt.Errorf("read logs of %s: %w", instanceID, errs.New(errs.CodePermissionDenied, "only project and tenant administrators can read instance logs"))
+	}
+	if inst.State != string(domain.StateRunning) {
+		return nil, fmt.Errorf("read logs of %s: %w", instanceID, errs.New(errs.CodeInvalidState, "the instance is not running").
+			WithDetails(map[string]any{"reason": "not_running", "state": inst.State, "instance_id": inst.ID}))
 	}
 	if s.conn.Logs == nil {
 		return nil, errs.New(errs.CodeInstanceUnavailable, "instance access is not configured")

@@ -619,6 +619,15 @@ func (h *hookedHistoryStore) WithScope(ctx context.Context, sc store.Scope, fn f
 	})
 }
 
+func (h *hookedHistoryStore) WithScopeReadBatch(ctx context.Context, sc store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	if h.beforeEventsPage != nil && sc.RepeatableRead {
+		fn := h.beforeEventsPage
+		h.beforeEventsPage = nil
+		fn()
+	}
+	return h.Store.WithScopeReadBatch(ctx, sc, steps...)
+}
+
 type hookedOpenDBTX struct {
 	pgx.Tx
 	beforeMaxSeq func()

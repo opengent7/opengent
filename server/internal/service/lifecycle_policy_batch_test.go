@@ -1194,7 +1194,21 @@ func legacySequentialList(ctx context.Context, s *LifecyclePolicyService, level 
 func legacySequentialGet(ctx context.Context, s *LifecyclePolicyService, level domain.PolicyLevel, scopeID string) (*LifecyclePolicyView, error) {
 	var out *LifecyclePolicyView
 	err := s.scoped(ctx, func(q *sqlc.Queries, sc policyScope) error {
-		if _, err := s.access(ctx, q, sc, level, scopeID); err != nil {
+		if level == domain.PolicyInstance {
+			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: scopeID})
+			if err != nil {
+				return notFoundOr(err, "instance")
+			}
+			role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: sc.p.UserID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err := authz.CanInstance(sc.p, role, inst.OwnerID == sc.p.UserID); err != nil {
+				return err
+			}
+		} else if _, err := s.access(ctx, q, sc, level, scopeID); err != nil {
 			return err
 		}
 		r, err := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID})
