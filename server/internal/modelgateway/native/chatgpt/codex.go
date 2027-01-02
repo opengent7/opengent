@@ -349,7 +349,13 @@ var (
 const maxCodexPreallocBytes = 64 << 20
 
 func addBoundedCodexCap(acc, delta int) int {
+	if acc < 0 {
+		acc = 0
+	}
 	if delta <= 0 {
+		if acc > maxCodexPreallocBytes {
+			return maxCodexPreallocBytes
+		}
 		return acc
 	}
 	if acc >= maxCodexPreallocBytes || delta >= maxCodexPreallocBytes-acc {
@@ -359,11 +365,7 @@ func addBoundedCodexCap(acc, delta int) int {
 }
 
 func buildRawDeveloperMessage(text string) []byte {
-	capHint := len(text)
-	if capHint > maxCodexPreallocBytes {
-		capHint = maxCodexPreallocBytes
-	}
-	buf := make([]byte, 0, capHint+80)
+	buf := make([]byte, 0, addBoundedCodexCap(len(text), 80))
 	buf = append(buf, `{"type":"message","role":"developer","content":[{"type":"input_text","text":`...)
 	buf = wire.AppendJSONString(buf, text)
 	buf = append(buf, `}]}`...)
@@ -371,11 +373,7 @@ func buildRawDeveloperMessage(text string) []byte {
 }
 
 func buildRawUserMessageFromRawString(rawText []byte) []byte {
-	capHint := len(rawText)
-	if capHint > maxCodexPreallocBytes {
-		capHint = maxCodexPreallocBytes
-	}
-	buf := make([]byte, 0, capHint+72)
+	buf := make([]byte, 0, addBoundedCodexCap(len(rawText), 72))
 	buf = append(buf, `{"type":"message","role":"user","content":[{"type":"input_text","text":`...)
 	buf = append(buf, rawText...)
 	buf = append(buf, `}]}`...)
@@ -1551,12 +1549,8 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 }
 
 func appendRawJSONArrayElem(arrRaw []byte, elemRaw []byte) []byte {
-	elemCap := len(elemRaw)
-	if elemCap > maxCodexPreallocBytes {
-		elemCap = maxCodexPreallocBytes
-	}
 	if len(arrRaw) == 0 || arrRaw[0] != '[' || arrRaw[len(arrRaw)-1] != ']' {
-		out := make([]byte, 0, elemCap+2)
+		out := make([]byte, 0, addBoundedCodexCap(len(elemRaw), 2))
 		out = append(out, '[')
 		out = append(out, elemRaw...)
 		out = append(out, ']')
@@ -1564,17 +1558,14 @@ func appendRawJSONArrayElem(arrRaw []byte, elemRaw []byte) []byte {
 	}
 	inner := bytes.TrimSpace(arrRaw[1 : len(arrRaw)-1])
 	if len(inner) == 0 {
-		out := make([]byte, 0, elemCap+2)
+		out := make([]byte, 0, addBoundedCodexCap(len(elemRaw), 2))
 		out = append(out, '[')
 		out = append(out, elemRaw...)
 		out = append(out, ']')
 		return out
 	}
-	innerCap := len(inner)
-	if innerCap > maxCodexPreallocBytes {
-		innerCap = maxCodexPreallocBytes
-	}
-	out := make([]byte, 0, innerCap+elemCap+3)
+	outCap := addBoundedCodexCap(addBoundedCodexCap(len(inner), len(elemRaw)), 3)
+	out := make([]byte, 0, outCap)
 	out = append(out, '[')
 	out = append(out, inner...)
 	out = append(out, ',')

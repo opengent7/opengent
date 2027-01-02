@@ -1563,6 +1563,22 @@ func (c *rawMaskCtx) fallbackDecodeMaskEncodeCanonical(start, end int, fn func(v
 
 const maxMaskPreallocBytes = 64 << 20
 
+func addBoundedMaskCap(acc, delta int) int {
+	if acc < 0 {
+		acc = 0
+	}
+	if delta <= 0 {
+		if acc > maxMaskPreallocBytes {
+			return maxMaskPreallocBytes
+		}
+		return acc
+	}
+	if acc >= maxMaskPreallocBytes || delta >= maxMaskPreallocBytes-acc {
+		return maxMaskPreallocBytes
+	}
+	return acc + delta
+}
+
 func (c *rawMaskCtx) maskRawString(start, end int) {
 	raw := c.body[start:end]
 	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
@@ -1578,11 +1594,7 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 			if !changed {
 				return
 			}
-			capHint := len(masked)
-			if capHint > maxMaskPreallocBytes {
-				capHint = maxMaskPreallocBytes
-			}
-			repl := make([]byte, 0, capHint+16)
+			repl := make([]byte, 0, addBoundedMaskCap(len(masked), 16))
 			repl = appendJSONStringFast(repl, masked)
 			c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 			return
@@ -1595,11 +1607,7 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 		if !changed {
 			return
 		}
-		capHint := len(masked)
-		if capHint > maxMaskPreallocBytes {
-			capHint = maxMaskPreallocBytes
-		}
-		repl := make([]byte, 0, capHint+16)
+		repl := make([]byte, 0, addBoundedMaskCap(len(masked), 16))
 		repl = appendJSONStringFast(repl, masked)
 		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 		return
@@ -1615,11 +1623,7 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 	if !changed {
 		return
 	}
-	capHint := len(masked)
-	if capHint > maxMaskPreallocBytes {
-		capHint = maxMaskPreallocBytes
-	}
-	repl := make([]byte, 0, capHint+32)
+	repl := make([]byte, 0, addBoundedMaskCap(len(masked), 32))
 	repl = appendJSONStringFast(repl, masked)
 	c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 }
