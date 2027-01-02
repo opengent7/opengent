@@ -12,7 +12,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { myModelKeyModelsQuery } from "~/features/model-keys/api";
-import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
+import { projectListAndPagesFilters, upsertProjectInCache } from "~/features/projects/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -222,10 +222,10 @@ export function ProjectModelDefaultsCard({
         path: { project: project.id },
         body: { model_gateway_defaults: toProjectModelDefaultsPayload(value) },
       }),
-    invalidateFilters: () => [projectListExactStaleFilter(tenant)],
+    invalidateFilters: () => projectListAndPagesFilters(tenant),
     awaitInvalidation: false,
-    onSuccess: (updated) => {
-      upsertProjectInCache(queryClient, tenant, updated);
+    onSuccess: async (updated) => {
+      await upsertProjectInCache(queryClient, tenant, updated);
     },
     success: t("projects:updated"),
     toastError: false,

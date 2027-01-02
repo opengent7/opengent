@@ -251,7 +251,7 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     await waitFor(() => expect(marketSpy).toHaveBeenCalledTimes(1));
   });
 
-  it("narrows ProjectLifecycleTab save invalidation to the target project and its effective policy", async () => {
+  it("narrows ProjectLifecycleTab save invalidation to the target project, tenant list, and dependent effective policies while isolating sibling projects", async () => {
     const user = userEvent.setup();
     const getSpy = vi.spyOn(api.lifecyclePolicies, "get").mockResolvedValue({
       id: "lp_1",
@@ -277,10 +277,31 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    const listKey = [...configKeys.lifecycle("acme"), "list"];
+    const projectTargetEffectiveKey = configKeys.effective("acme", {
+      project_id: "prj_1",
+      target_id: "tgt_1",
+    });
+    const projectClassEffectiveKey = configKeys.effective("acme", {
+      project_id: "prj_1",
+      instance_class: "cls_1",
+    });
+    const instanceEffectiveKey = configKeys.effective("acme", { instance_id: "inst_1" });
     const otherProjectKey = [...configKeys.lifecycle("acme"), "project", "prj_other"];
     const otherEffectiveKey = configKeys.effective("acme", { project_id: "prj_other" });
+    const otherProjectTargetKey = configKeys.effective("acme", {
+      project_id: "prj_other",
+      target_id: "tgt_1",
+    });
+    const targetOnlyEffectiveKey = configKeys.effective("acme", { target_id: "tgt_1" });
+    client.setQueryData(listKey, { items: [] });
+    client.setQueryData(projectTargetEffectiveKey, { values: {}, sources: {} });
+    client.setQueryData(projectClassEffectiveKey, { values: {}, sources: {} });
+    client.setQueryData(instanceEffectiveKey, { values: {}, sources: {} });
     client.setQueryData(otherProjectKey, { id: "lp_other", settings: {} });
     client.setQueryData(otherEffectiveKey, { values: {}, sources: {} });
+    client.setQueryData(otherProjectTargetKey, { values: {}, sources: {} });
+    client.setQueryData(targetOnlyEffectiveKey, { values: {}, sources: {} });
 
     render(
       <QueryClientProvider client={client}>
@@ -297,7 +318,13 @@ describe("ProjectDetailPage unsaved changes guard", () => {
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(effectiveSpy).toHaveBeenCalledTimes(2));
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(projectTargetEffectiveKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(projectClassEffectiveKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(instanceEffectiveKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(otherProjectKey)?.isInvalidated).toBe(false);
     expect(client.getQueryState(otherEffectiveKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(otherProjectTargetKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(targetOnlyEffectiveKey)?.isInvalidated).toBe(false);
   });
 });

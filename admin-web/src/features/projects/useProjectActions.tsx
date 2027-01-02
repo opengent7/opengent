@@ -8,7 +8,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import {
   patchProjectInCache,
-  projectListExactStaleFilter,
+  projectListAndPagesFilters,
   removeProjectFromCache,
   upsertProjectInCache,
 } from "~/features/projects/api";
@@ -24,7 +24,7 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
   const navigate = useNavigate();
   const [pending, setPending] = useState<Pending>(null);
   const invalidateFilters = () => [
-    projectListExactStaleFilter(tenant),
+    ...projectListAndPagesFilters(tenant),
     { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
   ];
   const archive = useApiMutation({
@@ -33,9 +33,9 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
     invalidateFilters,
     awaitInvalidation: false,
     success: t("archive.done"),
-    onSuccess: (updated, id) => {
-      if (updated?.id) upsertProjectInCache(queryClient, tenant, updated);
-      else patchProjectInCache(queryClient, tenant, id, { status: "archived" });
+    onSuccess: async (updated, id) => {
+      if (updated?.id) await upsertProjectInCache(queryClient, tenant, updated);
+      else await patchProjectInCache(queryClient, tenant, id, { status: "archived" });
     },
   });
   const unarchive = useApiMutation({
@@ -44,9 +44,9 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
     invalidateFilters,
     awaitInvalidation: false,
     success: t("unarchive.done"),
-    onSuccess: (updated, id) => {
-      if (updated?.id) upsertProjectInCache(queryClient, tenant, updated);
-      else patchProjectInCache(queryClient, tenant, id, { status: "active" });
+    onSuccess: async (updated, id) => {
+      if (updated?.id) await upsertProjectInCache(queryClient, tenant, updated);
+      else await patchProjectInCache(queryClient, tenant, id, { status: "active" });
     },
   });
   const remove = useApiMutation({
@@ -55,8 +55,8 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
     invalidateFilters,
     awaitInvalidation: false,
     success: t("delete.done"),
-    onSuccess: (_, id) => {
-      removeProjectFromCache(queryClient, tenant, id);
+    onSuccess: async (_, id) => {
+      if (!(await removeProjectFromCache(queryClient, tenant, id))) return;
       return opts.afterDelete === "list"
         ? navigate({
             to: "/t/$tenantSlug/projects",

@@ -41,7 +41,8 @@ function sameSettings(a: LifecycleSettings, b: LifecycleSettings): boolean {
 export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectLifecycleTabProps) {
   const { t } = useTranslation(["config", "common"]);
   const admin = useCan("config.view");
-  const key = [...configKeys.lifecycle(tenant), "project", project.id];
+  const lifecyclePrefix = configKeys.lifecycle(tenant);
+  const key = [...lifecyclePrefix, "project", project.id];
   const saved = useQuery({
     queryKey: key,
     queryFn: ({ signal }) =>
@@ -66,8 +67,24 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
         body: s,
       }),
     invalidateFilters: () => [
-      { queryKey: key, exact: true },
-      { queryKey: configKeys.effective(tenant, { project_id: project.id }), exact: true },
+      {
+        queryKey: lifecyclePrefix,
+        predicate: (query) => {
+          const kind = query.queryKey[lifecyclePrefix.length];
+          if (kind === "list") return true;
+          if (kind === "project") return query.queryKey[lifecyclePrefix.length + 1] === project.id;
+          if (kind === "effective") {
+            const scope = query.queryKey[lifecyclePrefix.length + 1];
+            if (!scope || typeof scope !== "object") return false;
+            const s = scope as Record<string, unknown>;
+            if (typeof s.project_id === "string" && s.project_id.length > 0) {
+              return s.project_id === project.id;
+            }
+            return typeof s.instance_id === "string" && s.instance_id.length > 0;
+          }
+          return false;
+        },
+      },
     ],
     success: t("config:lifecycle.saved"),
     onSuccess: () => setDraft(null),

@@ -262,4 +262,67 @@ describe("ProjectMachinesTab AssignDialog", () => {
     fireEvent.scroll(second.scroller);
     expect(await screen.findByRole("checkbox", { name: "Worker 119" })).toBeVisible();
   });
+
+  it("clears reverted overrides and prunes unassignable targets on refresh so stale overrides never become dirty", async () => {
+    const targetA = makeTarget({ id: "tgt_a", name: "Target A", project_ids: [] });
+    const targetB = makeTarget({ id: "tgt_b", name: "Target B", project_ids: [] });
+    let currentTargets: Target[] = [targetA, targetB];
+
+    vi.spyOn(api.targets, "list").mockImplementation(async (args) => {
+      const pid = args?.query?.project_id;
+      return {
+        items: pid ? currentTargets.filter((t) => t.project_ids.includes(pid)) : currentTargets,
+      } as never;
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectMachinesTab tenant="acme" project={PROJECT} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("projects:machines.assign") }),
+    );
+    const checkboxA = await screen.findByRole("checkbox", { name: "Target A" });
+    const checkboxB = await screen.findByRole("checkbox", { name: "Target B" });
+    const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+
+    await user.click(checkboxA);
+    expect(saveBtn).toBeEnabled();
+    await user.click(checkboxA);
+    expect(saveBtn).toBeDisabled();
+
+    currentTargets = [
+      makeTarget({ id: "tgt_a", name: "Target A", project_ids: ["prj_1", "prj_2"] }),
+      targetB,
+    ];
+    await qc.invalidateQueries({ queryKey: machineKeys.targetList("acme") });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Target A" })).toBeChecked());
+    expect(saveBtn).toBeDisabled();
+
+    await user.click(checkboxB);
+    expect(saveBtn).toBeEnabled();
+
+    currentTargets = [
+      makeTarget({ id: "tgt_a", name: "Target A", project_ids: ["prj_1", "prj_2"] }),
+      makeTarget({ id: "tgt_b", name: "Target B", visibility: "tenant", project_ids: [] }),
+    ];
+    await qc.invalidateQueries({ queryKey: machineKeys.targetList("acme") });
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "Target B" })).not.toBeInTheDocument(),
+    );
+    expect(saveBtn).toBeDisabled();
+
+    currentTargets = [
+      makeTarget({ id: "tgt_a", name: "Target A", project_ids: ["prj_1", "prj_2"] }),
+      makeTarget({ id: "tgt_b", name: "Target B", visibility: "projects", project_ids: [] }),
+    ];
+    await qc.invalidateQueries({ queryKey: machineKeys.targetList("acme") });
+    const restoredB = await screen.findByRole("checkbox", { name: "Target B" });
+    expect(restoredB).not.toBeChecked();
+    expect(saveBtn).toBeDisabled();
+  });
 });

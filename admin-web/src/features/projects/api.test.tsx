@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { tenantAccess } from "~/features/access/permissions";
 import { advanceSessionEpoch } from "~/features/auth/session";
 import {
   clearMemberNameCache,
@@ -12,6 +13,7 @@ import {
   MEMBER_NAME_CACHE_TTL_MS,
   patchProjectInCache,
   projectKeys,
+  projectListAndPagesFilters,
   projectMemberNonVerifyFilter,
   removeProjectFromCache,
   seedMemberNameCache,
@@ -19,6 +21,7 @@ import {
   upsertProjectInCache,
   useMemberNames,
 } from "~/features/projects/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { membersPageQuery } from "~/features/users/api";
 
 function makeMember(id: string, name = `Name ${id}`): TenantMemberSummary {
@@ -320,7 +323,7 @@ describe("useMemberNames cache, microtask coalescing, and isolation", () => {
     expect(peakInFlight).toBeGreaterThan(1);
   });
 
-  it("patches project cache helpers and excludes byId queries in projectMemberNonVerifyFilter", async () => {
+  it("patches project cache helpers, preserves caller my_role for tenantAccess, cancels in-flight reads, and invalidates paginated project caches", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const p1 = {
       id: "prj_1",
@@ -328,30 +331,100 @@ describe("useMemberNames cache, microtask coalescing, and isolation", () => {
       name: "Alpha",
       description: "",
       status: "active" as const,
+      member_count: 3,
+      instance_count: 2,
+      my_role: "project_admin" as const,
+      default_custom_image_id: "img_old",
+      created_at: "2026-10-01T00:00:00Z",
+    };
+    const p2 = {
+      id: "prj_2",
+      slug: "beta",
+      name: "Beta",
+      description: "",
+      status: "active" as const,
       member_count: 1,
       instance_count: 0,
       created_at: "2026-10-01T00:00:00Z",
     };
-    const p2 = { ...p1, id: "prj_2", slug: "beta", name: "Beta" };
     client.setQueryData(projectKeys.list("acme"), [p1]);
+    client.setQueryData(projectKeys.detail("acme", "prj_1"), p1);
 
-    upsertProjectInCache(client, "acme", p2);
+    const mutationResponseWithoutRole = {
+      id: "prj_1",
+      slug: "alpha",
+      name: "Alpha Renamed",
+      description: "updated",
+      status: "active" as const,
+      member_count: 3,
+      instance_count: 2,
+      created_at: "2026-10-01T00:00:00Z",
+    };
+    expect(await upsertProjectInCache(client, "acme", mutationResponseWithoutRole)).toBe(true);
+    const updatedDetail = client.getQueryData<typeof p1>(projectKeys.detail("acme", "prj_1"));
+    const updatedList = client.getQueryData<(typeof p1)[]>(projectKeys.list("acme"))!;
+    expect(updatedDetail?.name).toBe("Alpha Renamed");
+    expect(updatedDetail?.my_role).toBe("project_admin");
+    expect(updatedDetail?.default_custom_image_id).toBeUndefined();
+    expect(updatedList[0]?.my_role).toBe("project_admin");
+    expect(client.getQueryState(projectKeys.list("acme"))?.isInvalidated).toBe(true);
+
+    const me = {
+      user: {
+        id: "usr_1",
+        email: "pa@acme.test",
+        name: "Project Admin",
+        is_super_admin: false,
+      },
+      tenants: [
+        {
+          id: "tnt_acme",
+          slug: "acme",
+          name: "Acme",
+          role: "member" as const,
+          status: "active" as const,
+          manages_projects: true,
+        },
+      ],
+    };
+    const access = tenantAccess(
+      me as never,
+      { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      updatedList,
+    );
+    expect(access?.managedProjectIds).toEqual(["prj_1"]);
+
+    expect(await upsertProjectInCache(client, "acme", p2)).toBe(true);
     expect(client.getQueryData(projectKeys.detail("acme", "prj_2"))).toEqual(p2);
     expect(
       (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).map((p) => p.id),
     ).toEqual(["prj_2", "prj_1"]);
 
-    patchProjectInCache(client, "acme", "prj_1", { status: "archived" });
+    expect(await patchProjectInCache(client, "acme", "prj_1", { status: "archived" })).toBe(true);
     expect(
       (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).find((p) => p.id === "prj_1")
         ?.status,
     ).toBe("archived");
 
-    removeProjectFromCache(client, "acme", "prj_2");
+    expect(await removeProjectFromCache(client, "acme", "prj_2")).toBe(true);
     expect(client.getQueryData(projectKeys.detail("acme", "prj_2"))).toBeUndefined();
     expect(
       (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).map((p) => p.id),
     ).toEqual(["prj_1"]);
+
+    const quotasPageKey = [...tenantKeys.projects("acme"), "page", 10, ""];
+    const siblingDetailKey = projectKeys.detail("acme", "prj_other");
+    const siblingMembersKey = [...projectKeys.members("acme", "prj_other"), "page", "", ""];
+    client.setQueryData(quotasPageKey, { items: [p1] });
+    client.setQueryData(siblingDetailKey, { ...p1, id: "prj_other" });
+    client.setQueryData(siblingMembersKey, { items: [] });
+    await Promise.all(
+      projectListAndPagesFilters("acme").map((filter) => client.invalidateQueries(filter)),
+    );
+    expect(client.getQueryState(quotasPageKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(projectKeys.list("acme"))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(siblingDetailKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(siblingMembersKey)?.isInvalidated).toBe(false);
 
     const pageKey = [...projectKeys.members("acme", "prj_1"), "page", "", ""];
     const verifyKey = [...projectKeys.members("acme", "prj_1"), "byId", ["usr_1"]];
@@ -360,5 +433,86 @@ describe("useMemberNames cache, microtask coalescing, and isolation", () => {
     await client.invalidateQueries(projectMemberNonVerifyFilter("acme", "prj_1"));
     expect(client.getQueryState(pageKey)?.isInvalidated).toBe(true);
     expect(client.getQueryState(verifyKey)?.isInvalidated).toBe(false);
+  });
+
+  it("cancels in-flight project reads before patching and aborts cache writes if session epoch changes", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const base = {
+      id: "prj_1",
+      slug: "alpha",
+      name: "Old Name",
+      description: "",
+      status: "active" as const,
+      member_count: 1,
+      instance_count: 0,
+      my_role: "project_admin" as const,
+      created_at: "2026-10-01T00:00:00Z",
+    };
+    client.setQueryData(projectKeys.list("acme"), [base]);
+    client.setQueryData(projectKeys.detail("acme", "prj_1"), base);
+
+    let resolveSlowList!: (v: (typeof base)[]) => void;
+    let resolveSlowDetail!: (v: typeof base) => void;
+    const slowListFetch = client
+      .fetchQuery({
+        queryKey: projectKeys.list("acme"),
+        queryFn: () =>
+          new Promise<(typeof base)[]>((resolve) => {
+            resolveSlowList = resolve;
+          }),
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+    const slowDetailFetch = client
+      .fetchQuery({
+        queryKey: projectKeys.detail("acme", "prj_1"),
+        queryFn: () =>
+          new Promise<typeof base>((resolve) => {
+            resolveSlowDetail = resolve;
+          }),
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+
+    const renamed = { ...base, name: "New Name", my_role: undefined };
+    expect(await upsertProjectInCache(client, "acme", renamed)).toBe(true);
+    resolveSlowList([base]);
+    resolveSlowDetail(base);
+    await Promise.all([slowListFetch, slowDetailFetch]);
+
+    expect(client.getQueryData<typeof base>(projectKeys.detail("acme", "prj_1"))?.name).toBe(
+      "New Name",
+    );
+    expect(client.getQueryData<typeof base>(projectKeys.detail("acme", "prj_1"))?.my_role).toBe(
+      "project_admin",
+    );
+    expect(client.getQueryData<(typeof base)[]>(projectKeys.list("acme"))?.[0]?.name).toBe(
+      "New Name",
+    );
+
+    let resolveDeleteRace!: (v: (typeof base)[]) => void;
+    const deleteRaceFetch = client
+      .fetchQuery({
+        queryKey: projectKeys.list("acme"),
+        queryFn: () =>
+          new Promise<(typeof base)[]>((resolve) => {
+            resolveDeleteRace = resolve;
+          }),
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+    expect(await removeProjectFromCache(client, "acme", "prj_1")).toBe(true);
+    resolveDeleteRace([base]);
+    await deleteRaceFetch;
+    expect(client.getQueryData(projectKeys.detail("acme", "prj_1"))).toBeUndefined();
+    expect(client.getQueryData<(typeof base)[]>(projectKeys.list("acme"))).toEqual([]);
+
+    const origCancel = client.cancelQueries.bind(client);
+    vi.spyOn(client, "cancelQueries").mockImplementationOnce(async (filters) => {
+      await origCancel(filters);
+      advanceSessionEpoch();
+    });
+    expect(await upsertProjectInCache(client, "acme", base)).toBe(false);
+    expect(client.getQueryData(projectKeys.detail("acme", "prj_1"))).toBeUndefined();
   });
 });

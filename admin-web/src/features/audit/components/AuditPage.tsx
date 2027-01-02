@@ -40,7 +40,12 @@ import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
-import { type AuditSearch, type AuditTab, auditQuery } from "~/features/audit/api";
+import {
+  type AuditSearch,
+  type AuditTab,
+  auditQuery,
+  getAuditPageSince,
+} from "~/features/audit/api";
 import {
   auditResourceLink,
   PLATFORM_POOL_TENANT_ID,
@@ -51,9 +56,11 @@ import {
   collectAuditLogsForExport,
   formatAuditCsvPartsAsync,
   formatAuditJsonPartsAsync,
+  type ReusableAuditPage,
 } from "~/features/audit/exportAudit";
 import { ALL_FILTER_VALUE, buildFilterOptions } from "~/features/audit/filterOptions";
 import { RANGES, type AuditRange } from "~/features/audit/range";
+import { getSessionEpoch, isSigningOut } from "~/features/auth/session";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useTenantNames } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
@@ -342,11 +349,12 @@ type InspectedAuditEntry = {
 type ExportRequest = {
   format: "csv" | "json";
   scopeKey: string;
+  startEpoch: number;
   tenant: string | undefined;
   platform: boolean;
   search: AuditSearch;
   controller: AbortController;
-  reusablePage: { items: Entry[]; next_page_token?: string } | undefined;
+  reusablePage: ReusableAuditPage | undefined;
 };
 
 type ExportRefs = {
@@ -359,7 +367,9 @@ async function runAuditExport(req: ExportRequest, refs: ExportRefs) {
   const isCancelled = () =>
     req.controller.signal.aborted ||
     !refs.mounted.current ||
-    refs.activeScope.current !== req.scopeKey;
+    refs.activeScope.current !== req.scopeKey ||
+    getSessionEpoch() !== req.startEpoch ||
+    isSigningOut();
   if (isCancelled()) {
     return { count: 0, truncated: false, aborted: true };
   }
@@ -369,6 +379,7 @@ async function runAuditExport(req: ExportRequest, refs: ExportRefs) {
       req.search,
       req.reusablePage,
       req.controller.signal,
+      isCancelled,
     );
     if (isCancelled()) {
       return { count: 0, truncated: false, aborted: true };
@@ -379,8 +390,9 @@ async function runAuditExport(req: ExportRequest, refs: ExportRefs) {
             items,
             { includeTenant: req.platform },
             req.controller.signal,
+            isCancelled,
           )
-        : await formatAuditJsonPartsAsync(items, req.controller.signal);
+        : await formatAuditJsonPartsAsync(items, req.controller.signal, isCancelled);
     if (isCancelled()) {
       return { count: 0, truncated: false, aborted: true };
     }
@@ -533,6 +545,7 @@ const AuditPageContent = memo(function AuditPageContent({
   });
   const startExport = (format: "csv" | "json") => {
     if (
+      isSigningOut() ||
       exportAudit.isPending ||
       query.isPending ||
       query.isPlaceholderData ||
@@ -543,10 +556,14 @@ const AuditPageContent = memo(function AuditPageContent({
     exportAbortRef.current?.abort();
     const controller = new AbortController();
     exportAbortRef.current = controller;
-    const reusablePage = !query.isPlaceholderData && !query.isFetching ? query.data : undefined;
+    const reusablePage =
+      !query.isPlaceholderData && !query.isFetching && query.data
+        ? { ...query.data, since: getAuditPageSince(query.data) }
+        : undefined;
     exportAudit.mutate({
       format,
       scopeKey: exportScopeKey,
+      startEpoch: getSessionEpoch(),
       tenant,
       platform,
       search,

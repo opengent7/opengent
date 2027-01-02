@@ -273,19 +273,57 @@ function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogPr
   const all = useQuery(targetsQuery(tenant));
   const index = getAssignableTargetIndex(all.data?.items, project.id);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [prevItems, setPrevItems] = useState(all.data?.items);
+  const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
+  if (prevItems !== all.data?.items) {
+    setPrevItems(all.data?.items);
+    if (all.data?.items !== undefined && Object.keys(overrides).length > 0) {
+      let pruned = false;
+      const next: Record<string, boolean> = {};
+      for (const [id, checked] of Object.entries(overrides)) {
+        const target = index.byId.get(id);
+        if (
+          !target ||
+          checked === index.initiallyAssigned.has(id) ||
+          (!checked && onlyProject(target))
+        ) {
+          pruned = true;
+          continue;
+        }
+        next[id] = checked;
+      }
+      if (pruned) setOverrides(next);
+    }
+  }
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const needle = deferredSearch.trim().toLowerCase();
   const visible = getVisibleAssignableTargets(index, needle);
-  const [handleToggle] = useState(
-    () => (id: string, checked: boolean) => setOverrides((prev) => ({ ...prev, [id]: checked })),
-  );
+  const handleToggle = (id: string, checked: boolean) => {
+    const baseAssigned = index.initiallyAssigned.has(id);
+    setOverrides((prev) => {
+      if (checked === baseAssigned) {
+        if (!(id in prev)) return prev;
+        const rest = { ...prev };
+        delete rest[id];
+        return rest;
+      }
+      if (prev[id] === checked) return prev;
+      return { ...prev, [id]: checked };
+    });
+  };
   const isChecked = (x: Target) => overrides[x.id] ?? index.initiallyAssigned.has(x.id);
   const changed: Target[] = [];
   for (const [id, checked] of Object.entries(overrides)) {
-    if (checked === index.initiallyAssigned.has(id)) continue;
     const target = index.byId.get(id);
-    if (target) changed.push(target);
+    if (
+      !target ||
+      checked === index.initiallyAssigned.has(id) ||
+      (!checked && onlyProject(target))
+    ) {
+      continue;
+    }
+    changed.push(target);
   }
   const save = useApiMutation({
     mutationFn: () =>
@@ -305,7 +343,6 @@ function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogPr
     blocked: save.isPending,
     onClose: () => onOpenChange(false),
   });
-  const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">

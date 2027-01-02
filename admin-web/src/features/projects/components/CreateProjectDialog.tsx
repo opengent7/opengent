@@ -20,7 +20,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
-import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
+import { projectListAndPagesFilters, upsertProjectInCache } from "~/features/projects/api";
 import { SLUG_PATTERN, suggestSlug } from "~/features/projects/slug";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -50,14 +50,14 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
     mutationFn: (v: Values) =>
       api.projects.create({ headers: { "X-OpenGent-Tenant": tenant }, body: v }),
     invalidateFilters: () => [
-      projectListExactStaleFilter(tenant),
+      ...projectListAndPagesFilters(tenant),
       { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
     ],
     awaitInvalidation: false,
     success: t("projects:created"),
     toastError: false,
-    onSuccess: (p) => {
-      upsertProjectInCache(queryClient, tenant, p);
+    onSuccess: async (p) => {
+      if (!(await upsertProjectInCache(queryClient, tenant, p))) return;
       close(false);
       return navigate({
         to: "/t/$tenantSlug/projects/$projectId",

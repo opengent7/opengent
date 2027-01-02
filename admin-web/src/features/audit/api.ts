@@ -94,22 +94,38 @@ export const dashboardAuditQuery = (tenant: string, limit = 6, range: AuditRange
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
+const auditPageSince = new WeakMap<object, string | undefined>();
+
+export function getAuditPageSince(page: object | undefined): string | undefined {
+  return page ? auditPageSince.get(page) : undefined;
+}
+
 export const auditQuery = (tenant: string | undefined, search: AuditSearch) =>
   queryOptions({
     queryKey: auditKeys.list(tenant, search),
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
+      const since = sinceOf(search.range);
       const filter = {
         page_size: 50,
         page_token: search.cursor,
-        since: sinceOf(search.range),
+        since,
         actor_id: search.actor,
         action: search.action || undefined,
         resource_type: search.resource_type || undefined,
         result: search.result,
       };
-      return tenant
-        ? api.auditLogs.list({ query: filter, headers: { "X-OpenGent-Tenant": tenant }, signal })
-        : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant }, signal });
+      const res = tenant
+        ? await api.auditLogs.list({
+            query: filter,
+            headers: { "X-OpenGent-Tenant": tenant },
+            signal,
+          })
+        : await api.auditLogs.listPlatform({
+            query: { ...filter, tenant_id: search.tenant },
+            signal,
+          });
+      auditPageSince.set(res, since);
+      return res;
     },
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: tenant

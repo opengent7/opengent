@@ -37,7 +37,7 @@ import {
 } from "~/features/custom-images/api";
 import { defaultImageErrorMessage } from "~/features/custom-images/errors";
 import { useImageWriteBlocked } from "~/features/custom-images/useImageAccess";
-import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
+import { projectListAndPagesFilters, upsertProjectInCache } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
@@ -153,10 +153,10 @@ function DefaultImageForm({
       }),
     invalidateFilters: () => [
       { queryKey: customImageKeys.projectImages(tenant, project.id) },
-      projectListExactStaleFilter(tenant),
+      ...projectListAndPagesFilters(tenant),
     ],
-    onSuccess: (updated) => {
-      upsertProjectInCache(queryClient, tenant, updated);
+    onSuccess: async (updated) => {
+      await upsertProjectInCache(queryClient, tenant, updated);
     },
     success: t("customImages:projectImages.saved"),
     toastError: false,

@@ -3,6 +3,7 @@ import type { components } from "@opengent/sdk";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { auditQuery, getAuditPageSince } from "~/features/audit/api";
 import {
   collectAuditLogsForExport,
   escapeCsvCell,
@@ -30,7 +31,10 @@ const SAMPLE: Entry = {
   params: { reason: "=SUM(A1:A2)" },
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("exportAudit", () => {
   it("neutralizes spreadsheet formulas and escapes quotes/commas in CSV", () => {
@@ -87,9 +91,46 @@ describe("exportAudit", () => {
     expect(listSpy).not.toHaveBeenCalled();
   });
 
-  it("seeds from currentPage when !search.cursor and paginates with page_size 200", async () => {
+  it("seeds from currentPage when !search.cursor and reuses the exact page-1 since timestamp after clock advance", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-10T10:00:00.000Z"));
+    const expectedSince = "2026-10-03T10:00:00.000Z";
     const listSpy = vi
       .spyOn(api.auditLogs, "list")
+      .mockResolvedValueOnce({ items: [SAMPLE], next_page_token: "p2" })
+      .mockResolvedValueOnce({ items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: undefined });
+
+    const page1 = await auditQuery("acme", { range: "7d", result: "failure" }).queryFn!({
+      signal: new AbortController().signal,
+    } as never);
+    expect(getAuditPageSince(page1)).toBe(expectedSince);
+
+    vi.advanceTimersByTime(10 * 60 * 1000);
+
+    const res = await collectAuditLogsForExport("acme", { range: "7d", result: "failure" }, page1);
+    expect(res.items.map((x) => x.id)).toEqual(["aud_1", "aud_2"]);
+    expect(res.truncated).toBe(false);
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    expect(listSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: expect.objectContaining({
+          page_size: 200,
+          page_token: "p2",
+          since: expectedSince,
+          result: "failure",
+        }),
+      }),
+    );
+  });
+
+  it("restarts from page 1 with one frozen since when a relative-range currentPage lacks its original since", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-10T10:10:00.000Z"));
+    const expectedSince = "2026-10-03T10:10:00.000Z";
+    const listSpy = vi
+      .spyOn(api.auditLogs, "list")
+      .mockResolvedValueOnce({ items: [SAMPLE], next_page_token: "p2" })
       .mockResolvedValueOnce({ items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: undefined });
 
     const res = await collectAuditLogsForExport(
@@ -98,14 +139,17 @@ describe("exportAudit", () => {
       { items: [SAMPLE], next_page_token: "p2" },
     );
     expect(res.items.map((x) => x.id)).toEqual(["aud_1", "aud_2"]);
-    expect(res.truncated).toBe(false);
-    expect(listSpy).toHaveBeenCalledTimes(1);
-    expect(listSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        headers: { "X-OpenGent-Tenant": "acme" },
-        query: expect.objectContaining({ page_size: 200, page_token: "p2", result: "failure" }),
-      }),
-    );
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    expect(listSpy.mock.calls[0]?.[0]?.query).toMatchObject({
+      page_size: 200,
+      page_token: undefined,
+      since: expectedSince,
+    });
+    expect(listSpy.mock.calls[1]?.[0]?.query).toMatchObject({
+      page_size: 200,
+      page_token: "p2",
+      since: expectedSince,
+    });
   });
 
   it("starts from page 1 when search.cursor is set instead of reusing a deep page", async () => {
@@ -135,7 +179,7 @@ describe("exportAudit", () => {
       collectAuditLogsForExport(
         "acme",
         { range: "7d" },
-        { items: [SAMPLE], next_page_token: "p2" },
+        { items: [SAMPLE], next_page_token: "p2", since: "2026-10-03T08:00:00.000Z" },
         controller.signal,
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
