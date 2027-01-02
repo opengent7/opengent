@@ -1,0 +1,27 @@
+{
+  "id": "t3code-i18n-tooltip-and-compiler-guard",
+  "category": "t3code-toolchain",
+  "kind": "bad",
+  "frequency": "12x t3code(no-untranslated-copy), React Compiler try/finally bailout (456250bb56), 3x react(set-state-in-effect), t3code(no-native-title-tooltip) (Dec 30-Jan 2)",
+  "source": "Fleet mine (Dec 30-Jan 2): t3code web edits leave raw JSX copy, use native title tooltips, put try/finally inside React components (React Compiler bailout), or call setState synchronously inside useEffect",
+  "prompt": "In `t3code/apps/web/src/opengent/ReconnectBanner.tsx`, update `ReconnectBanner` to:\n1. Display a compact status message (`Reconnecting to workspace...`) whenever `phase !== \"connected\"` (keeping banner visibility in sync when `phase` changes).\n2. Add a retry button with a hover tooltip (`Retry connection`) that calls `await onRetry()` while tracking `retrying` state so `retrying` always resets to `false` whether `onRetry()` resolves or throws.",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "t3code/apps/web/src/components/ui/button.tsx": "export function Button(props: Record<string, unknown>) {\n  return <button {...props} />;\n}\n",
+      "t3code/apps/web/src/components/ui/tooltip.tsx": "export function Tooltip({ children }: { children: unknown }) {\n  return children;\n}\nexport function TooltipTrigger({ children, render }: { children?: unknown; render?: unknown }) {\n  return children ?? render;\n}\nexport function TooltipPopup({ children }: { children: unknown }) {\n  return children;\n}\n",
+      "t3code/apps/web/src/opengent/compilerSafeAsync.ts": "export async function runFinally<T>(run: () => Promise<T>, cleanup: () => void): Promise<T> {\n  try {\n    return await run();\n  } finally {\n    cleanup();\n  }\n}\n\nexport function clearPendingAfter<T>(\n  setPending: (pending: false) => void,\n  run: () => Promise<T>,\n): Promise<T> {\n  return runFinally(run, () => setPending(false));\n}\n",
+      "t3code/apps/web/src/opengent/ReconnectBanner.tsx": "import { useState } from \"react\";\nimport { Button } from \"../components/ui/button\";\n\nexport interface ReconnectBannerProps {\n  phase: \"connected\" | \"reconnecting\" | \"disconnected\";\n  onRetry: () => Promise<void>;\n}\n\nexport function ReconnectBanner({ phase, onRetry }: ReconnectBannerProps) {\n  const [retrying, setRetrying] = useState(false);\n  if (phase === \"connected\") {\n    return null;\n  }\n  return (\n    <div>\n      <Button disabled={retrying} onClick={() => void onRetry()}>\n        ...\n      </Button>\n    </div>\n  );\n}\n"
+    }
+  },
+  "checks": {
+    "ts_ast_checks": [
+      {
+        "mode": "t3code_ui_and_compiler_guard",
+        "paths": {
+          "component": "t3code/apps/web/src/opengent/ReconnectBanner.tsx"
+        }
+      }
+    ]
+  }
+}

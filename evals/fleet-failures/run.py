@@ -138,6 +138,8 @@ def validate_case_paths(case: Dict[str, Any]):
     for key in ("files", "scripts"):
         for rel in (fixture.get(key) or {}):
             safe_join(fake_root, rel)
+    for bin_name in (fixture.get("mockBins") or {}):
+        safe_join(fake_root / ".eval-bin", bin_name)
     git_cfg = fixture.get("git") or {}
     for key in ("uncommittedFiles", "branchFiles"):
         for rel in (git_cfg.get(key) or {}):

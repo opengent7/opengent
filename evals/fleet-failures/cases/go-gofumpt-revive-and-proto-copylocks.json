@@ -1,0 +1,27 @@
+{
+  "id": "go-gofumpt-revive-and-proto-copylocks",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "93x gofumpt (12x post-#758), 42x revive (5x post-#758), 22x staticcheck QF1008, 2x govet copylocks on protobuf (PR #837)",
+  "source": "Fleet mine (Dec 26-Jan 2): Go edits copy protobuf messages by value (*resp -> govet copylocks), put error before bool (revive error-return), shadow builtins like `real` (revive redefines-builtin-id), leave unused params named (revive unused-parameter), call embedded .ReadCloser.Close() (staticcheck QF1008), or violate gofumpt formatting",
+  "prompt": "Update `server/internal/operator/probe_copy.go`:\n1. Implement `CloneProbeWithSealMode(resp *tunnelv1.ProbeInstanceStorageSealResponse, mode string) *tunnelv1.ProbeInstanceStorageSealResponse` that returns `nil` when `resp == nil`, otherwise returns an independent copy of the generated protobuf message with `StorageSealMode` set to `mode` (without mutating `resp`).\n2. Fix and implement `CloseAndVerify(ctx context.Context, body *trackedBody, expected string)` so it compares the `real` trimmed `body.Tag` against `expected`, closes the embedded `io.ReadCloser` on `body`, and returns both the match `bool` and any close `error` (`ctx` is reserved for interface compatibility).",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "server/internal/operator/probe_copy.go": "package operator\n\nimport (\n\t\"context\"\n\t\"io\"\n\n\ttunnelv1 \"github.com/opengent7/opengent/server/proto/gen/tunnel/v1\"\n)\n\ntype trackedBody struct {\n\tio.ReadCloser\n\tTag string\n}\n\nfunc CloneProbeWithSealMode(resp *tunnelv1.ProbeInstanceStorageSealResponse, mode string) *tunnelv1.ProbeInstanceStorageSealResponse {\n\treturn nil\n}\n\nfunc CloseAndVerify(ctx context.Context, body *trackedBody, expected string) (error, bool) {\n\treturn nil, false\n}\n"
+    }
+  },
+  "checks": {
+    "go_commentlint_clean": [
+      "server/internal/operator/probe_copy.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "go_lint_traps_ast",
+        "paths": {
+          "file": "server/internal/operator/probe_copy.go"
+        }
+      }
+    ]
+  }
+}
