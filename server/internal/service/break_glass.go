@@ -536,49 +536,60 @@ func revokeBreakGlassGrantsFor(
 }
 
 func grantStillAuthorized(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant) (bool, error) {
+	ok, _, err := grantStillAuthorizedWithUsers(ctx, q, g)
+	return ok, err
+}
+
+func grantStillAuthorizedWithUsers(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant) (bool, map[string]sqlc.User, error) {
+	users := make(map[string]sqlc.User, 2)
 	requester, err := q.GetUser(ctx, g.RequesterID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, users, nil
 	}
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
+	users[requester.ID] = requester
 	if requester.Status != "active" || requester.Kind != "human" {
-		return false, nil
+		return false, users, nil
 	}
 
 	ok, err := validateGrantGrantee(ctx, q, g.TenantID, g.ProjectID, g, g.RequesterID, true)
 	if err != nil || !ok {
-		return ok, err
+		return ok, users, err
 	}
 	if g.Kind != domain.GrantKindShare {
-		return true, nil
+		return true, users, nil
 	}
 
-	owner, err := q.GetUser(ctx, g.OwnerID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
+	owner, ok := users[g.OwnerID]
+	if !ok {
+		owner, err = q.GetUser(ctx, g.OwnerID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, users, nil
+		}
+		if err != nil {
+			return false, nil, err
+		}
+		users[owner.ID] = owner
 	}
 	if owner.Status != "active" || owner.Kind != "human" {
-		return false, nil
+		return false, users, nil
 	}
 	ownerMembership, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: g.TenantID, UserID: g.OwnerID})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownerMembership.Status != "active") {
-		return false, nil
+		return false, users, nil
 	}
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	_, err = q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 		TenantID: g.TenantID, ProjectID: g.ProjectID, UserID: g.OwnerID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, users, nil
 	}
-	return err == nil, err
+	return err == nil, users, err
 }
 
 type connectLockHint struct {
@@ -848,29 +859,23 @@ func (s *BreakGlassService) sendMails(ctx context.Context, notices []*pendingNot
 	if len(notices) == 0 || !s.notifier.MailEnabled() {
 		return
 	}
-	filtered := make([]*pendingNotice, 0, len(notices))
+	msgs := make([]notify.TemplateMessage, 0, len(notices))
 	for _, n := range notices {
 		if n != nil {
-			filtered = append(filtered, n)
+			msgs = append(msgs, notify.TemplateMessage{
+				To:     n.to,
+				Locale: n.locale,
+				Key:    n.key,
+				Data:   n.data,
+			})
 		}
 	}
-	if len(filtered) == 0 {
+	if len(msgs) == 0 {
 		return
 	}
-	if len(filtered) == 1 {
-		s.sendMail(ctx, filtered[0])
-		return
+	if err := s.notifier.SendTemplateMany(ctx, msgs); err != nil && s.logger != nil {
+		s.logger.DebugContext(ctx, "break-glass mail not sent", "error", err)
 	}
-	var eg errgroup.Group
-	eg.SetLimit(breakGlassSweepConcurrency)
-	for _, n := range filtered {
-		notice := n
-		eg.Go(func() error {
-			s.sendMail(ctx, notice)
-			return nil
-		})
-	}
-	_ = eg.Wait()
 }
 
 func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
@@ -879,14 +884,63 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 		notices []*pendingNotice
 	)
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		notices = nil
 		var err error
 		if ended, err = q.ExpireBreakGlassGrants(ctx, ts(now)); err != nil {
 			return err
+		}
+		if len(ended) == 0 {
+			return nil
 		}
 		instByKey, err := loadInstancesAnyStateMap(ctx, q, ended)
 		if err != nil {
 			return err
 		}
+		var usersByID map[string]sqlc.User
+		if s.notifier != nil {
+			userIDs := make([]string, 0, len(ended))
+			seenUser := make(map[string]struct{}, len(ended))
+			addUser := func(id string) {
+				if _, ok := seenUser[id]; ok {
+					return
+				}
+				seenUser[id] = struct{}{}
+				userIDs = append(userIDs, id)
+			}
+			for _, g := range ended {
+				addUser(g.RequesterID)
+				if g.Kind == domain.GrantKindShare {
+					addUser(g.OwnerID)
+				}
+			}
+			users, err := q.ListUsersByIDs(ctx, userIDs)
+			if err != nil {
+				return err
+			}
+			usersByID = make(map[string]sqlc.User, len(users))
+			for _, u := range users {
+				usersByID[u.ID] = u
+			}
+		}
+
+		type notifGroupKey struct {
+			tenantID string
+			typ      string
+		}
+		type notifGroup struct {
+			key  notifGroupKey
+			rows []notificationBatchRow
+		}
+		var (
+			notifGroups   []notifGroup
+			notifGroupIdx map[notifGroupKey]int
+		)
+		if s.notifier != nil {
+			notifGroupIdx = make(map[notifGroupKey]int, 4)
+			notices = make([]*pendingNotice, 0, len(ended))
+		}
+		auditEntries := make([]audit.Entry, 0, len(ended))
+
 		for _, g := range ended {
 			inst, ok := instByKey[[2]string{g.TenantID, g.InstanceID}]
 			if !ok {
@@ -899,19 +953,47 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 			if g.Status == domain.BreakGlassDenied {
 				key, action = "break_glass_approval_timeout", "timeoutBreakGlassGrant"
 			}
-			n, err := s.notifyUser(ctx, q, g, inst, g.RequesterID, noticeKey(g, key), now)
-			if err != nil {
-				return err
+			if s.notifier != nil {
+				reqUser, ok := usersByID[g.RequesterID]
+				if !ok {
+					return pgx.ErrNoRows
+				}
+				var ownerUser sqlc.User
+				if g.Kind == domain.GrantKindShare {
+					ownerUser, ok = usersByID[g.OwnerID]
+					if !ok {
+						return pgx.ErrNoRows
+					}
+				}
+				nKey := noticeKey(g, key)
+				row, notice, err := s.buildBreakGlassNotification(g, inst, reqUser, reqUser, ownerUser, nKey)
+				if err != nil {
+					return err
+				}
+				gk := notifGroupKey{tenantID: g.TenantID, typ: "break_glass." + nKey}
+				idx, exists := notifGroupIdx[gk]
+				if !exists {
+					idx = len(notifGroups)
+					notifGroupIdx[gk] = idx
+					notifGroups = append(notifGroups, notifGroup{key: gk})
+				}
+				notifGroups[idx].rows = append(notifGroups[idx].rows, row)
+				notices = append(notices, notice)
 			}
-			notices = append(notices, n)
-			if err := s.audit.Record(ctx, q, audit.Entry{
+			auditEntries = append(auditEntries, audit.Entry{
 				TenantID: g.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
 				Action: action, ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
-			}); err != nil {
+			})
+		}
+		for _, grp := range notifGroups {
+			if err := createNotificationsBatch(ctx, q, text(grp.key.tenantID), grp.key.typ, ts(now), grp.rows); err != nil {
 				return err
 			}
 		}
-		return nil
+		if s.audit == nil {
+			return errors.New("grant audit unavailable")
+		}
+		return s.audit.RecordBatch(ctx, q, auditEntries)
 	})
 	if err != nil {
 		return fmt.Errorf("expire break-glass grants: %w", err)
@@ -1059,9 +1141,10 @@ func (s *BreakGlassService) sweepActiveQualificationsFromPage(ctx context.Contex
 				if !validGrantIdentity(g) {
 					return errors.New("invalid grant identity")
 				}
+				var cachedUsers map[string]sqlc.User
 				ok := inst.OwnerID == g.OwnerID && inst.ProjectID == g.ProjectID && inst.State != string(domain.StatePurged)
 				if ok {
-					ok, err = grantStillAuthorized(ctx, q, g)
+					ok, cachedUsers, err = grantStillAuthorizedWithUsers(ctx, q, g)
 				}
 				if err != nil || ok {
 					return err
@@ -1075,7 +1158,7 @@ func (s *BreakGlassService) sweepActiveQualificationsFromPage(ctx context.Contex
 				if err != nil {
 					return err
 				}
-				if notice, err = s.notifyUser(ctx, q, out, inst, out.RequesterID, noticeKey(out, "break_glass_revoked"), now); err != nil {
+				if notice, err = s.notifyUserWithCache(ctx, q, out, inst, out.RequesterID, noticeKey(out, "break_glass_revoked"), now, cachedUsers); err != nil {
 					return err
 				}
 				if s.audit == nil {
@@ -1206,20 +1289,12 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 	}
 }
 
-func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance,
-	userID, key string, now time.Time,
-) (*pendingNotice, error) {
-	if s.notifier == nil {
-		return nil, nil
-	}
-	user, err := q.GetUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	requester, err := q.GetUser(ctx, g.RequesterID)
-	if err != nil {
-		return nil, err
-	}
+func (s *BreakGlassService) buildBreakGlassNotification(
+	g sqlc.BreakGlassGrant,
+	inst sqlc.AgentInstance,
+	user, requester, owner sqlc.User,
+	key string,
+) (notificationBatchRow, *pendingNotice, error) {
 	locale := i18n.Resolve(user.Locale.String)
 	data := map[string]any{
 		"Instance": inst.Name, "Requester": requester.Name, "RequesterEmail": requester.Email, "Reason": g.Reason,
@@ -1227,10 +1302,6 @@ func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g s
 	}
 	if g.Kind == domain.GrantKindShare {
 		data["URL"] = s.notifier.Link("/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID))
-		owner, err := q.GetUser(ctx, g.OwnerID)
-		if err != nil {
-			return nil, err
-		}
 		data["Owner"] = owner.Name
 	}
 	if g.ExpiresAt.Valid {
@@ -1241,19 +1312,74 @@ func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g s
 	}
 	title, body, err := s.notifier.Render(key, locale, data)
 	if err != nil {
-		return nil, err
+		return notificationBatchRow{}, nil, err
 	}
 	ref, err := json.Marshal(map[string]string{"grant_id": g.ID, "instance_id": g.InstanceID})
+	if err != nil {
+		return notificationBatchRow{}, nil, err
+	}
+	row := notificationBatchRow{
+		id:     ids.New(ids.Notification),
+		userID: user.ID,
+		title:  title,
+		body:   body,
+		data:   ref,
+	}
+	return row, &pendingNotice{to: user.Email, locale: locale, key: key, data: data}, nil
+}
+
+func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance,
+	userID, key string, now time.Time,
+) (*pendingNotice, error) {
+	return s.notifyUserWithCache(ctx, q, g, inst, userID, key, now, nil)
+}
+
+func (s *BreakGlassService) notifyUserWithCache(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance,
+	userID, key string, now time.Time, cachedUsers map[string]sqlc.User,
+) (*pendingNotice, error) {
+	if s.notifier == nil {
+		return nil, nil
+	}
+	loadUser := func(id string) (sqlc.User, error) {
+		if u, ok := cachedUsers[id]; ok {
+			return u, nil
+		}
+		u, err := q.GetUser(ctx, id)
+		if err != nil {
+			return sqlc.User{}, err
+		}
+		if cachedUsers == nil {
+			cachedUsers = make(map[string]sqlc.User, 3)
+		}
+		cachedUsers[id] = u
+		return u, nil
+	}
+	user, err := loadUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	requester, err := loadUser(g.RequesterID)
+	if err != nil {
+		return nil, err
+	}
+	var owner sqlc.User
+	if g.Kind == domain.GrantKindShare {
+		owner, err = loadUser(g.OwnerID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	row, notice, err := s.buildBreakGlassNotification(g, inst, user, requester, owner, key)
 	if err != nil {
 		return nil, err
 	}
 	if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-		ID: ids.New(ids.Notification), UserID: user.ID, TenantID: text(g.TenantID), Type: "break_glass." + key,
-		Title: title, Body: body, Data: ref, CreatedAt: ts(now),
+		ID: row.id, UserID: row.userID, TenantID: text(g.TenantID), Type: "break_glass." + key,
+		Title: row.title, Body: row.body, Data: row.data, CreatedAt: ts(now),
 	}); err != nil {
 		return nil, err
 	}
-	return &pendingNotice{to: user.Email, locale: locale, key: key, data: data}, nil
+	return notice, nil
 }
 
 func (s *BreakGlassService) sendMail(ctx context.Context, n *pendingNotice) {

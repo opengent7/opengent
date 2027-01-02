@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -374,6 +375,595 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 		Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
 		Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason},
 	})
+}
+
+const snapshotRemoveBatchConcurrency = 8
+
+func (s *SnapshotService) RemoveSystemBatch(ctx context.Context, tenantID string, snapIDs []string, reason string) error {
+	_, err := s.removeSystemBatch(ctx, tenantID, snapIDs, reason)
+	return err
+}
+
+func (s *SnapshotService) removeSystemBatch(ctx context.Context, tenantID string, snapIDs []string, reason string) (map[string]struct{}, error) {
+	if len(snapIDs) == 0 {
+		return nil, nil
+	}
+	uniqueIDs := dedupObjectKeys(snapIDs)
+	if len(uniqueIDs) == 0 {
+		return nil, nil
+	}
+	scope := store.Scope{TenantID: tenantID}
+	readScope := store.Scope{TenantID: tenantID, ReadOnly: true}
+	var byInstance map[string][]string
+	if err := s.store.WithScopeTx(ctx, readScope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		byInstance = make(map[string][]string)
+		if tx != nil {
+			rows, err := tx.Query(ctx,
+				`SELECT id, instance_id FROM snapshots WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY instance_id ASC, id ASC`,
+				tenantID, uniqueIDs,
+			)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, instID string
+				if err := rows.Scan(&id, &instID); err != nil {
+					return err
+				}
+				byInstance[instID] = append(byInstance[instID], id)
+			}
+			return rows.Err()
+		}
+		for _, id := range uniqueIDs {
+			snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: tenantID, ID: id})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			byInstance[snap.InstanceID] = append(byInstance[snap.InstanceID], snap.ID)
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("load snapshots for batch delete: %w", err)
+	}
+	if len(byInstance) == 0 {
+		return nil, nil
+	}
+	instanceIDs := make([]string, 0, len(byInstance))
+	for instID, ids := range byInstance {
+		slices.Sort(ids)
+		byInstance[instID] = ids
+		instanceIDs = append(instanceIDs, instID)
+	}
+	slices.Sort(instanceIDs)
+
+	if len(instanceIDs) == 1 {
+		instID := instanceIDs[0]
+		didCollect, err := s.removeSystemInstanceBatch(ctx, scope, instID, byInstance[instID], reason)
+		if err != nil {
+			return nil, err
+		}
+		if didCollect {
+			return map[string]struct{}{instID: {}}, nil
+		}
+		return nil, nil
+	}
+
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.SetLimit(snapshotRemoveBatchConcurrency)
+	var (
+		mu        sync.Mutex
+		collected = make(map[string]struct{}, len(instanceIDs))
+	)
+	for _, instID := range instanceIDs {
+		id := instID
+		snaps := byInstance[id]
+		eg.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			didCollect, err := s.removeSystemInstanceBatch(gctx, scope, id, snaps, reason)
+			if err != nil {
+				return err
+			}
+			if didCollect {
+				mu.Lock()
+				collected[id] = struct{}{}
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	if err := eg.Wait(); err != nil {
+		return nil, err
+	}
+	return collected, nil
+}
+
+func (s *SnapshotService) removeSystemInstanceBatch(ctx context.Context, scope store.Scope, instanceID string, snapIDs []string, reason string) (bool, error) {
+	var toRemove []sqlc.Snapshot
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		toRemove = nil
+		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: scope.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var locked []sqlc.Snapshot
+		if tx != nil {
+			rows, qerr := tx.Query(ctx, `
+SELECT id, tenant_id, instance_id, type, status, object_key, size_bytes, error,
+       format_version, presign_state, max_upload_url_expires_at, object_cleanup_pending
+FROM snapshots
+WHERE tenant_id = $1 AND instance_id = $2 AND id = ANY($3::text[])
+ORDER BY id ASC
+FOR UPDATE`, scope.TenantID, instanceID, snapIDs)
+			if qerr != nil {
+				return qerr
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var snap sqlc.Snapshot
+				if serr := rows.Scan(
+					&snap.ID, &snap.TenantID, &snap.InstanceID, &snap.Type, &snap.Status, &snap.ObjectKey,
+					&snap.SizeBytes, &snap.Error, &snap.FormatVersion, &snap.PresignState,
+					&snap.MaxUploadUrlExpiresAt, &snap.ObjectCleanupPending,
+				); serr != nil {
+					return serr
+				}
+				locked = append(locked, snap)
+			}
+			if rerr := rows.Err(); rerr != nil {
+				return rerr
+			}
+		} else {
+			for _, id := range snapIDs {
+				snap, lerr := q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: scope.TenantID, InstanceID: instanceID, ID: id})
+				if errors.Is(lerr, pgx.ErrNoRows) {
+					continue
+				}
+				if lerr != nil {
+					return lerr
+				}
+				locked = append(locked, snap)
+			}
+		}
+		if len(locked) == 0 {
+			return nil
+		}
+
+		lockedIDs := make([]string, len(locked))
+		for i, snap := range locked {
+			lockedIDs[i] = snap.ID
+		}
+		if err := requireSnapshotBatchDeletionIdle(ctx, q, tx, inst, locked, lockedIDs); err != nil {
+			return err
+		}
+		pinnedCopyProof, err := q.ListTenantActiveCopyProofPinnedSnapshotIDs(ctx, sqlc.ListTenantActiveCopyProofPinnedSnapshotIDsParams{
+			TenantID:    scope.TenantID,
+			SnapshotIds: lockedIDs,
+		})
+		if err != nil {
+			return err
+		}
+		if len(pinnedCopyProof) > 0 {
+			slices.Sort(pinnedCopyProof)
+			return fmt.Errorf("delete snapshot %s: %w", pinnedCopyProof[0],
+				errs.New(errs.CodeInvalidState, "SNAPSHOT_PINNED_BY_RECOVERY_OR_MIGRATION"))
+		}
+
+		var (
+			toQuiesceIDs   []string
+			toDeferIDs     []string
+			deferredAudits []audit.Entry
+			toMarkDeleting []sqlc.Snapshot
+			markDeleteIDs  []string
+		)
+		toRemove = make([]sqlc.Snapshot, 0, len(locked))
+		for _, snap := range locked {
+			if snap.Status == SnapshotDeleting {
+				toRemove = append(toRemove, snap)
+				continue
+			}
+			if snap.Status == SnapshotFailed && snap.ObjectCleanupPending {
+				if snap.ObjectKey == "" && snap.PresignState != "presigned" && !snap.MaxUploadUrlExpiresAt.Valid {
+					toQuiesceIDs = append(toQuiesceIDs, snap.ID)
+					snap.ObjectCleanupPending = false
+				} else {
+					toDeferIDs = append(toDeferIDs, snap.ID)
+					deferredAudits = append(deferredAudits, audit.Entry{
+						TenantID: scope.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
+						Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+						Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason, "deferred": true},
+					})
+					continue
+				}
+			}
+			toMarkDeleting = append(toMarkDeleting, snap)
+			markDeleteIDs = append(markDeleteIDs, snap.ID)
+		}
+
+		if len(toQuiesceIDs) > 0 {
+			if _, err := q.MarkSnapshotObjectCleanupQuiescedBatch(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedBatchParams{
+				TenantID: scope.TenantID,
+				Ids:      toQuiesceIDs,
+			}); err != nil {
+				return err
+			}
+		}
+		if len(toDeferIDs) > 0 {
+			if tx == nil {
+				return errors.New("deferred snapshot cleanup requires transaction")
+			}
+			if _, err := tx.Exec(ctx,
+				`UPDATE snapshots SET delete_after_cleanup = true, updated_at = now() WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+				scope.TenantID, toDeferIDs,
+			); err != nil {
+				return err
+			}
+			if s.audit != nil {
+				if err := s.audit.RecordBatch(ctx, q, deferredAudits); err != nil {
+					return err
+				}
+			}
+		}
+		if len(markDeleteIDs) > 0 {
+			if tx != nil {
+				if _, err := tx.Exec(ctx,
+					`UPDATE snapshots SET status = $2, updated_at = now() WHERE tenant_id = $1 AND id = ANY($3::text[])`,
+					scope.TenantID, SnapshotDeleting, markDeleteIDs,
+				); err != nil {
+					return err
+				}
+				for _, snap := range toMarkDeleting {
+					snap.Status = SnapshotDeleting
+					toRemove = append(toRemove, snap)
+				}
+			} else {
+				for _, snap := range toMarkDeleting {
+					updated, err := q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{
+						TenantID: scope.TenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error,
+					})
+					if err != nil {
+						return err
+					}
+					toRemove = append(toRemove, updated)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(toRemove) == 0 {
+		return false, nil
+	}
+
+	var (
+		withObjKey   []sqlc.Snapshot
+		v2WithObjKey []sqlc.Snapshot
+		v2IDs        []string
+	)
+	for _, snap := range toRemove {
+		if snap.ObjectKey != "" {
+			withObjKey = append(withObjKey, snap)
+			if snap.FormatVersion == snapshot.FormatV2 {
+				v2WithObjKey = append(v2WithObjKey, snap)
+			}
+		}
+		if snap.FormatVersion == snapshot.FormatV2 {
+			v2IDs = append(v2IDs, snap.ID)
+		}
+	}
+
+	if len(withObjKey) > 0 {
+		if s.objects == nil {
+			return false, errs.New(errs.CodeUnavailable, "object storage is not configured")
+		}
+		osScope, err := objectstore.TenantScope(scope.TenantID)
+		if err != nil {
+			return false, err
+		}
+		keysToDelete, err := s.collectSnapshotObjectKeysToDelete(ctx, osScope, instanceID, withObjKey)
+		if err != nil {
+			return false, errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+		}
+		if len(v2WithObjKey) > 0 {
+			unregKeys, err := s.collectUnregisteredPackKeysBatch(ctx, osScope, scope, instanceID, v2WithObjKey)
+			if err != nil {
+				return false, errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+			}
+			keysToDelete = append(keysToDelete, unregKeys...)
+		}
+		if err := deleteObjectsBatch(ctx, s.objects, osScope, keysToDelete); err != nil {
+			return false, errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+		}
+	}
+
+	collected := false
+	if len(v2IDs) > 0 {
+		if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if tx != nil {
+				_, err := tx.Exec(ctx,
+					`DELETE FROM snapshot_pack_refs WHERE tenant_id = $1 AND snapshot_id = ANY($2::text[])`,
+					scope.TenantID, v2IDs,
+				)
+				return err
+			}
+			for _, id := range v2IDs {
+				if err := q.DeleteSnapshotPackRefs(ctx, sqlc.DeleteSnapshotPackRefsParams{
+					TenantID: scope.TenantID, SnapshotID: id,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return false, fmt.Errorf("release snapshot pack references: %w", err)
+		}
+		if err := s.collectPacks(ctx, scope, instanceID); err != nil {
+			return false, errs.Wrap(errs.CodeUnavailable, "could not collect snapshot packs; try again", err)
+		}
+		collected = true
+	}
+
+	removeIDs := make([]string, len(toRemove))
+	auditEntries := make([]audit.Entry, len(toRemove))
+	for i, snap := range toRemove {
+		removeIDs[i] = snap.ID
+		auditEntries[i] = audit.Entry{
+			TenantID: scope.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
+			Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+			Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason},
+		}
+	}
+	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if tx != nil && len(removeIDs) > 1 {
+			if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: scope.TenantID, ID: instanceID}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			if _, err := q.LockOperationsReferencingSnapshots(ctx, sqlc.LockOperationsReferencingSnapshotsParams{
+				TenantID: scope.TenantID, SnapshotIds: removeIDs,
+			}); err != nil {
+				return err
+			}
+		}
+		if len(removeIDs) == 1 {
+			if _, err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: scope.TenantID, ID: removeIDs[0]}); err != nil {
+				return err
+			}
+		} else {
+			if _, err := q.DeleteSnapshotsBatch(ctx, sqlc.DeleteSnapshotsBatchParams{TenantID: scope.TenantID, Ids: removeIDs}); err != nil {
+				return err
+			}
+		}
+		if s.audit != nil {
+			return s.audit.RecordBatch(ctx, q, auditEntries)
+		}
+		return nil
+	}); err != nil {
+		return collected, fmt.Errorf("delete snapshots of %s: %w", instanceID, err)
+	}
+	return collected, nil
+}
+
+func requireSnapshotBatchDeletionIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, locked []sqlc.Snapshot, lockedIDs []string) error {
+	if inst.State == string(domain.StateArchived) && inst.ArchiveSnapshotID.Valid {
+		for _, snap := range locked {
+			if inst.ArchiveSnapshotID.String == snap.ID {
+				return fmt.Errorf("delete snapshot %s: %w", snap.ID,
+					errs.New(errs.CodeInvalidState, "the snapshot is required to restore the archived instance").
+						WithDetails(map[string]any{"snapshot_id": snap.ID}))
+			}
+		}
+	}
+	rec, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err == nil {
+		for _, snap := range locked {
+			if !rec.SnapshotID.Valid || rec.SnapshotID.String == snap.ID || (rec.BackupSnapshotID.Valid && rec.BackupSnapshotID.String == snap.ID) {
+				return fmt.Errorf("delete snapshot %s: %w", snap.ID,
+					errs.New(errs.CodeInvalidState, "the snapshot is required by an unfinished recovery").
+						WithDetails(map[string]any{"snapshot_id": snap.ID}))
+			}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if tx != nil {
+		var pinnedSnapID string
+		err := tx.QueryRow(ctx, `
+SELECT source_snapshot_id
+FROM snapshot_restore_grants
+WHERE tenant_id = $1 AND source_snapshot_id = ANY($2::text[])
+  AND consumed_at IS NULL AND cancelled_at IS NULL
+ORDER BY source_snapshot_id ASC
+LIMIT 1`, inst.TenantID, lockedIDs).Scan(&pinnedSnapID)
+		if err == nil {
+			return fmt.Errorf("delete snapshot %s: %w", pinnedSnapID,
+				errs.New(errs.CodeInvalidState, "the snapshot is pinned by an active cross-instance restore grant").
+					WithDetails(map[string]any{"snapshot_id": pinnedSnapID}))
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	} else {
+		for _, snap := range locked {
+			grantPinned, gerr := q.SnapshotRestoreGrantReferenced(ctx, sqlc.SnapshotRestoreGrantReferencedParams{
+				TenantID: snap.TenantID, SourceSnapshotID: snap.ID,
+			})
+			if gerr != nil {
+				return gerr
+			}
+			if grantPinned {
+				return fmt.Errorf("delete snapshot %s: %w", snap.ID,
+					errs.New(errs.CodeInvalidState, "the snapshot is pinned by an active cross-instance restore grant").
+						WithDetails(map[string]any{"snapshot_id": snap.ID}))
+			}
+		}
+	}
+	busy, err := q.SnapshotOperationInProgress(ctx, sqlc.SnapshotOperationInProgressParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		return err
+	}
+	if busy {
+		return fmt.Errorf("delete snapshot %s: %w", locked[0].ID,
+			errs.New(errs.CodeInvalidState, "snapshots cannot be deleted while a snapshot or restore operation is in progress").
+				WithDetails(map[string]any{"snapshot_id": locked[0].ID}))
+	}
+	return nil
+}
+
+func (s *SnapshotService) collectSnapshotObjectKeysToDelete(ctx context.Context, osScope objectstore.Scope, instanceID string, snaps []sqlc.Snapshot) ([]string, error) {
+	var (
+		canonical     []sqlc.Snapshot
+		canonicalSegs map[string]struct{}
+		other         []sqlc.Snapshot
+	)
+	snapshotsDir, dirErr := osScope.Key("instances", instanceID, "snapshots")
+	if dirErr == nil {
+		dirPrefix := snapshotsDir + "/"
+		canonicalSegs = make(map[string]struct{}, len(snaps))
+		for _, snap := range snaps {
+			if rest, ok := strings.CutPrefix(snap.ObjectKey, dirPrefix); ok && rest != "" && !strings.Contains(rest, "/") {
+				canonical = append(canonical, snap)
+				canonicalSegs[rest] = struct{}{}
+				continue
+			}
+			other = append(other, snap)
+		}
+	} else {
+		other = snaps
+	}
+
+	var keys []string
+	if len(canonical) > 1 {
+		objs, err := s.objects.List(ctx, osScope, snapshotsDir)
+		if err != nil {
+			return nil, err
+		}
+		dirPrefix := snapshotsDir + "/"
+		for _, o := range objs {
+			rest, ok := strings.CutPrefix(o.Key, dirPrefix)
+			if !ok {
+				continue
+			}
+			seg, _, _ := strings.Cut(rest, "/")
+			if _, match := canonicalSegs[seg]; match {
+				keys = append(keys, o.Key)
+			}
+		}
+	} else if len(canonical) == 1 {
+		other = append(other, canonical[0])
+	}
+
+	for _, snap := range other {
+		objs, err := s.objects.List(ctx, osScope, snap.ObjectKey)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range objs {
+			keys = append(keys, o.Key)
+		}
+	}
+	return keys, nil
+}
+
+func (s *SnapshotService) collectUnregisteredPackKeysBatch(ctx context.Context, osScope objectstore.Scope, scope store.Scope, instanceID string, v2Snaps []sqlc.Snapshot) ([]string, error) {
+	packsDir, err := osScope.Key("instances", instanceID, "packs")
+	if err != nil {
+		return nil, err
+	}
+	dirPrefix := packsDir + "/"
+	var objs []objectstore.ObjectInfo
+	if len(v2Snaps) == 1 {
+		if lister, ok := s.objects.(keyPrefixLister); ok {
+			packPrefix, err := osScope.Key("instances", instanceID, "packs", v2Snaps[0].ID+"-")
+			if err != nil {
+				return nil, err
+			}
+			objs, err = lister.ListKeyPrefix(ctx, osScope, packPrefix)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			objs, err = s.objects.List(ctx, osScope, packsDir)
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		objs, err = s.objects.List(ctx, osScope, packsDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	hasHyphenID := false
+	idSet := make(map[string]struct{}, len(v2Snaps))
+	for _, snap := range v2Snaps {
+		idSet[snap.ID] = struct{}{}
+		if strings.Contains(snap.ID, "-") {
+			hasHyphenID = true
+		}
+	}
+
+	var matched []objectstore.ObjectInfo
+	for _, o := range objs {
+		name, ok := strings.CutPrefix(o.Key, dirPrefix)
+		if !ok {
+			continue
+		}
+		if !hasHyphenID {
+			prefix, _, hasDash := strings.Cut(name, "-")
+			if hasDash {
+				if _, match := idSet[prefix]; match {
+					matched = append(matched, o)
+				}
+			}
+			continue
+		}
+		for _, snap := range v2Snaps {
+			if strings.HasPrefix(name, snap.ID+"-") {
+				matched = append(matched, o)
+				break
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return nil, nil
+	}
+
+	registered := make(map[string]bool)
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{
+			TenantID: scope.TenantID, InstanceID: instanceID,
+		})
+		for _, p := range packs {
+			registered[p.ID] = true
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	var keys []string
+	for _, o := range matched {
+		name := strings.TrimPrefix(o.Key, dirPrefix)
+		packID := strings.TrimSuffix(name, ".pack")
+		if !registered[name] && !registered[packID] {
+			keys = append(keys, o.Key)
+		}
+	}
+	return keys, nil
 }
 
 func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sqlc.Snapshot, entry audit.Entry) error {

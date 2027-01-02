@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
@@ -115,8 +116,137 @@ func (n *Notifier) Render(key, locale string, data map[string]any) (title, body 
 	return title, body, nil
 }
 
+type TemplateMessage struct {
+	To     string
+	Locale string
+	Key    string
+	Data   map[string]any
+}
+
+type templateRenderKey struct {
+	key     string
+	locale  string
+	dataPtr uintptr
+}
+
+type templateRenderResult struct {
+	subject string
+	body    string
+	err     error
+}
+
+type renderedMailKey struct {
+	key     string
+	subject string
+	body    string
+}
+
+type renderedMailGroup struct {
+	key        string
+	subject    string
+	body       string
+	recipients []string
+}
+
+func mapDataPointer(data map[string]any) uintptr {
+	if len(data) == 0 {
+		return 0
+	}
+	return reflect.ValueOf(data).Pointer()
+}
+
 func (n *Notifier) SendTemplate(ctx context.Context, to, locale, key string, data map[string]any) error {
 	return n.send(ctx, to, locale, "mail."+key, data)
+}
+
+func (n *Notifier) SendTemplateMany(ctx context.Context, msgs []TemplateMessage) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	if n == nil || n.mailer == nil {
+		return ErrMailDisabled
+	}
+
+	capHint := min(len(msgs), 8)
+	renderCache := make(map[templateRenderKey]templateRenderResult, capHint)
+	groupIdx := make(map[renderedMailKey]int, capHint)
+	groups := make([]renderedMailGroup, 0, capHint)
+	var errs []error
+
+	for _, m := range msgs {
+		fullKey := "mail." + m.Key
+		rk := templateRenderKey{
+			key:     fullKey,
+			locale:  m.Locale,
+			dataPtr: mapDataPointer(m.Data),
+		}
+		res, cached := renderCache[rk]
+		if !cached {
+			subject, ok := n.tr.T(fullKey+".subject", m.Data, m.Locale)
+			if !ok {
+				res.err = fmt.Errorf("render %s.subject", fullKey)
+			} else {
+				body, ok := n.tr.T(fullKey+".body", m.Data, m.Locale)
+				if !ok {
+					res.err = fmt.Errorf("render %s.body", fullKey)
+				} else {
+					res.subject = subject
+					res.body = body
+				}
+			}
+			renderCache[rk] = res
+			if res.err != nil {
+				errs = append(errs, res.err)
+				continue
+			}
+		} else if res.err != nil {
+			continue
+		}
+
+		mk := renderedMailKey{key: fullKey, subject: res.subject, body: res.body}
+		idx, ok := groupIdx[mk]
+		if !ok {
+			idx = len(groups)
+			groupIdx[mk] = idx
+			groups = append(groups, renderedMailGroup{
+				key:        fullKey,
+				subject:    res.subject,
+				body:       res.body,
+				recipients: make([]string, 0, 1),
+			})
+		}
+		groups[idx].recipients = append(groups[idx].recipients, m.To)
+	}
+
+	if bm, ok := n.mailer.(BatchMailer); ok {
+		for _, grp := range groups {
+			if cerr := ctx.Err(); cerr != nil {
+				errs = append(errs, cerr)
+				break
+			}
+			if _, _, err := bm.SendMany(ctx, grp.recipients, grp.subject, grp.body); err != nil {
+				errs = append(errs, fmt.Errorf("send %s: %w", grp.key, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+
+	for _, grp := range groups {
+		if cerr := ctx.Err(); cerr != nil {
+			errs = append(errs, cerr)
+			break
+		}
+		for _, to := range grp.recipients {
+			if cerr := ctx.Err(); cerr != nil {
+				errs = append(errs, cerr)
+				return errors.Join(errs...)
+			}
+			if err := n.mailer.Send(ctx, Message{To: to, Subject: grp.subject, Body: grp.body}); err != nil {
+				errs = append(errs, fmt.Errorf("send %s: %w", grp.key, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (n *Notifier) Link(path string) string { return n.publicURL + path }
