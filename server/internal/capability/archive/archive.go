@@ -13,8 +13,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
 
 const (
 	MaxPackageBytes      = 10 << 20
@@ -185,13 +193,18 @@ func (fs Files) Extract(dir string) error {
 		return fmt.Errorf("open package destination: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	createdDirs := map[string]struct{}{".": {}}
 	for p, f := range fs {
 		if _, err := CleanPath(p); err != nil {
 			return err
 		}
 		dst := filepath.FromSlash(p)
-		if err := root.MkdirAll(filepath.Dir(dst), 0o755); err != nil { //nolint:gosec // 同上
-			return err
+		parent := filepath.Dir(dst)
+		if _, ok := createdDirs[parent]; !ok {
+			if err := root.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // 同上
+				return err
+			}
+			createdDirs[parent] = struct{}{}
 		}
 		mode := os.FileMode(0o444)
 		if f.Exec {
@@ -202,6 +215,119 @@ func (fs Files) Extract(dir string) error {
 		}
 	}
 	return nil
+}
+
+type zipExtractEntry struct {
+	file *zip.File
+	name string
+}
+
+func ExtractZip(b []byte, dir string) error {
+	if len(b) > MaxPackageBytes {
+		return Invalid("package is larger than %d bytes", MaxPackageBytes)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return Invalid("not a zip file")
+	}
+	entries := make([]zipExtractEntry, 0, len(zr.File))
+	seen := make(map[string]struct{}, len(zr.File))
+	for _, f := range zr.File {
+		if m := f.Mode(); !m.IsRegular() && !m.IsDir() {
+			return Invalid("%q is not a regular file (symbolic links and devices are not allowed)", f.Name)
+		}
+		if strings.HasSuffix(f.Name, "/") || f.Mode().IsDir() {
+			continue
+		}
+		name, err := CleanPath(f.Name)
+		if err != nil {
+			return err
+		}
+		if len(entries) >= MaxFiles {
+			return Invalid("more than %d files", MaxFiles)
+		}
+		if _, dup := seen[name]; dup {
+			return Invalid("duplicate file %q", name)
+		}
+		seen[name] = struct{}{}
+		entries = append(entries, zipExtractEntry{file: f, name: name})
+	}
+	if len(entries) == 0 {
+		return Invalid("package is empty")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 托管目录需要 Agent 读取
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open package destination: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	createdDirs := map[string]struct{}{".": {}}
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+	buf := *bufPtr
+	var total int64
+	for _, entry := range entries {
+		dst := filepath.FromSlash(entry.name)
+		parent := filepath.Dir(dst)
+		if _, ok := createdDirs[parent]; !ok {
+			if err := root.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // 同上
+				return err
+			}
+			createdDirs[parent] = struct{}{}
+		}
+		mode := os.FileMode(0o444)
+		if entry.file.Mode()&0o111 != 0 {
+			mode = 0o555
+		}
+		if err := extractZipEntry(root, dst, entry.file, mode, buf, &total); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractZipEntry(root *os.Root, dst string, f *zip.File, mode os.FileMode, buf []byte, total *int64) error {
+	rc, err := f.Open()
+	if err != nil {
+		return Invalid("cannot read %q", f.Name)
+	}
+	out, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		_ = rc.Close()
+		return err
+	}
+	for {
+		n, rerr := rc.Read(buf)
+		if n > 0 {
+			*total += int64(n)
+			if *total > MaxUncompressedBytes {
+				_ = rc.Close()
+				_ = out.Close()
+				return Invalid("package is larger than %d bytes uncompressed", MaxUncompressedBytes)
+			}
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				_ = rc.Close()
+				_ = out.Close()
+				return werr
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			_ = rc.Close()
+			_ = out.Close()
+			return Invalid("cannot read %q", f.Name)
+		}
+	}
+	rcErr := rc.Close()
+	outErr := out.Close()
+	if rcErr != nil {
+		return Invalid("cannot read %q", f.Name)
+	}
+	return outErr
 }
 
 func RemoveAll(dir string) error {

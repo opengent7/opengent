@@ -224,6 +224,9 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 
 	close(ag.release)
 	srv.waitDiskUsage()
+	srv.diskMu.Lock()
+	srv.diskLastElapsed = 0
+	srv.diskMu.Unlock()
 	res := srv.Handle(context.Background(), Request{Op: OpStatus})
 	require.True(t, res.OK)
 	require.Equal(t, int64(5), res.Status.WorkspaceDiskBytes)
@@ -237,6 +240,9 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 	require.Equal(t, int64(5), staleRes.Status.WorkspaceDiskBytes, "TTL miss must immediately return last-known bytes")
 	close(ag.release)
 	srv.waitDiskUsage()
+	srv.diskMu.Lock()
+	srv.diskLastElapsed = 0
+	srv.diskMu.Unlock()
 	freshRes := srv.Handle(context.Background(), Request{Op: OpStatus})
 	require.Equal(t, int64(11), freshRes.Status.WorkspaceDiskBytes)
 
@@ -838,15 +844,23 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	assertMigrationCacheHit(t, srv, ag, "steady running state must hit migration cache")
 	calls = ag.migCalls.Load()
 
+	require.NoError(t, os.WriteFile(walPath, []byte("wal-frame-2-longer"), 0o600))
+	stWalRunning := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stWalRunning.OK)
+	require.Equal(t, domain.T3MigrationStatePostReady, stWalRunning.Status.VerifiedMigrationState)
+	require.Equal(t, calls, ag.migCalls.Load(), "active WAL churn during PostReady must keep hitting migration cache")
+
 	ag.migMu.Lock()
 	ag.migErr = errors.New("sqlite locked")
 	ag.migMu.Unlock()
-	require.NoError(t, os.WriteFile(walPath, []byte("wal-frame-2-longer"), 0o600))
+	dbReplacement := filepath.Join(dbDir, "statev2.sqlite.replace")
+	require.NoError(t, os.WriteFile(dbReplacement, []byte("sqlite-v3"), 0o600))
+	require.NoError(t, os.Rename(dbReplacement, dbPath))
 	stErr := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, stErr.OK)
 	require.Equal(t, domain.T3MigrationStatePending, stErr.Status.VerifiedMigrationState)
 	calls++
-	require.Equal(t, calls, ag.migCalls.Load())
+	require.Equal(t, calls, ag.migCalls.Load(), "DB inode replacement during PostReady must invalidate cache")
 
 	ag.migMu.Lock()
 	ag.migErr = nil

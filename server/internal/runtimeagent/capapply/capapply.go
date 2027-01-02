@@ -39,10 +39,14 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 	if runner == nil {
 		runner = capsync.ExecRunner{Dir: home}
 	}
-	e := capsync.Env{Home: home, Runner: runner, Report: &rep}
+	e := capsync.Env{Home: home, Runner: runner, Report: &rep, PreVerifiedSkills: plan.PreVerifiedSkills}
 	if ctx.Err() == nil {
-		if verified, err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills); err == nil {
+		verified, err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills)
+		if verified != nil {
 			e.PreSyncedSkills = verified
+			if err != nil {
+				rep.Fail("skills: %v", err)
+			}
 		}
 	}
 	for _, apply := range adapters {
@@ -65,5 +69,7 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 	}
 	slices.Sort(rep.Removed)
 	rep.Removed = slices.Compact(rep.Removed)
+	slices.Sort(rep.PreVerifiedSkillMisses)
+	rep.PreVerifiedSkillMisses = slices.Compact(rep.PreVerifiedSkillMisses)
 	return rep
 }
