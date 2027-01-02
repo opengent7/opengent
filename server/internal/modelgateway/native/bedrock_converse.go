@@ -365,6 +365,12 @@ func (p *Plugin) sendBedrockConverse(ctx context.Context, up modelgateway.Upstre
 	return res, nil
 }
 
+var (
+	emptyJSONObjectRaw   = json.RawMessage(`{}`)
+	defaultToolSchemaRaw = json.RawMessage(`{"properties":{},"type":"object"}`)
+	jsonNullBytes        = []byte("null")
+)
+
 type converseRequest struct {
 	Messages        []converseMessage `json:"messages"`
 	System          []map[string]any  `json:"system,omitempty"`
@@ -444,13 +450,11 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 		case "assistant":
 			blocks := chatContentToConverseBlocks(m.Content)
 			for _, tc := range m.ToolCalls {
-				var input any = map[string]any{}
-				if strings.TrimSpace(tc.Function.Arguments) != "" {
-					var parsed any
-					if json.Unmarshal([]byte(tc.Function.Arguments), &parsed) == nil {
-						if obj, ok := parsed.(map[string]any); ok {
-							input = obj
-						}
+				input := emptyJSONObjectRaw
+				if trimmed := strings.TrimSpace(tc.Function.Arguments); len(trimmed) > 0 && trimmed[0] == '{' {
+					raw := []byte(trimmed)
+					if json.Valid(raw) {
+						input = json.RawMessage(raw)
 					}
 				}
 				blocks = append(blocks, map[string]any{
@@ -483,13 +487,18 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 	if in.TopP != nil {
 		inf["topP"] = *in.TopP
 	}
-	if len(in.Stop) > 0 && !bytes.Equal(bytes.TrimSpace(in.Stop), []byte("null")) {
-		var single string
-		var list []string
-		if json.Unmarshal(in.Stop, &single) == nil && single != "" {
-			inf["stopSequences"] = []string{single}
-		} else if json.Unmarshal(in.Stop, &list) == nil && len(list) > 0 {
-			inf["stopSequences"] = list
+	if stopRaw := bytes.TrimSpace(in.Stop); len(stopRaw) > 0 && !bytes.Equal(stopRaw, jsonNullBytes) {
+		switch stopRaw[0] {
+		case '"':
+			var single string
+			if json.Unmarshal(stopRaw, &single) == nil && single != "" {
+				inf["stopSequences"] = []string{single}
+			}
+		case '[':
+			var list []string
+			if json.Unmarshal(stopRaw, &list) == nil && len(list) > 0 {
+				inf["stopSequences"] = list
+			}
 		}
 	}
 	if len(inf) > 0 {
@@ -497,17 +506,14 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 	}
 
 	if len(in.Tools) > 0 {
-		var tools []map[string]any
+		tools := make([]map[string]any, 0, len(in.Tools))
 		for _, t := range in.Tools {
 			if t.Function.Name == "" {
 				continue
 			}
-			var schema any = map[string]any{"type": "object", "properties": map[string]any{}}
-			if len(t.Function.Parameters) > 0 {
-				var parsed any
-				if json.Unmarshal(t.Function.Parameters, &parsed) == nil && parsed != nil {
-					schema = parsed
-				}
+			schema := defaultToolSchemaRaw
+			if raw := bytes.TrimSpace(t.Function.Parameters); len(raw) > 0 && !bytes.Equal(raw, jsonNullBytes) && json.Valid(raw) {
+				schema = json.RawMessage(raw)
 			}
 			spec := map[string]any{
 				"name":        t.Function.Name,
@@ -532,12 +538,18 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 
 func extractChatTextContent(raw json.RawMessage) string {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return ""
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		return s
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			return s
+		}
+		return ""
+	}
+	if b[0] != '[' {
+		return ""
 	}
 	var parts []struct {
 		Type string `json:"type"`
@@ -557,15 +569,21 @@ func extractChatTextContent(raw json.RawMessage) string {
 
 func chatContentToConverseBlocks(raw json.RawMessage) []map[string]any {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return nil
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		if s == "" {
-			return nil
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			if s == "" {
+				return nil
+			}
+			return []map[string]any{{"text": s}}
 		}
-		return []map[string]any{{"text": s}}
+		return nil
+	}
+	if b[0] != '[' {
+		return nil
 	}
 	var parts []struct {
 		Type     string `json:"type"`
@@ -626,26 +644,30 @@ func parseDataURIImage(uri string) (format, b64 string, ok bool) {
 
 func mapConverseToolChoice(raw json.RawMessage) map[string]any {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return nil
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		switch s {
-		case "auto":
-			return map[string]any{"auto": map[string]any{}}
-		case "required":
-			return map[string]any{"any": map[string]any{}}
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			switch s {
+			case "auto":
+				return map[string]any{"auto": map[string]any{}}
+			case "required":
+				return map[string]any{"any": map[string]any{}}
+			}
 		}
 		return nil
 	}
-	var obj struct {
-		Function struct {
-			Name string `json:"name"`
-		} `json:"function"`
-	}
-	if json.Unmarshal(b, &obj) == nil && obj.Function.Name != "" {
-		return map[string]any{"tool": map[string]any{"name": obj.Function.Name}}
+	if b[0] == '{' {
+		var obj struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		}
+		if json.Unmarshal(b, &obj) == nil && obj.Function.Name != "" {
+			return map[string]any{"tool": map[string]any{"name": obj.Function.Name}}
+		}
 	}
 	return nil
 }

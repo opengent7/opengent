@@ -58,14 +58,17 @@ func (l Limits) withDefaults() Limits {
 
 type idleBody struct {
 	io.ReadCloser
-	controller    *http.ResponseController
-	idle          time.Duration
-	totalDeadline time.Time
-	useTimer      bool
-	timedOut      *atomic.Bool
-	timerMu       sync.Mutex
-	timer         *time.Timer
-	stopped       bool
+	controller      *http.ResponseController
+	idle            time.Duration
+	refreshInterval time.Duration
+	lastExtend      time.Time
+	totalDeadline   time.Time
+	useTimer        bool
+	timedOut        *atomic.Bool
+	timerMu         sync.Mutex
+	timer           *time.Timer
+	stopped         bool
+	extendCount     int
 }
 
 func (b *idleBody) nextDeadline(now time.Time) time.Time {
@@ -80,7 +83,7 @@ func (b *idleBody) armTimer(now time.Time) {
 	if !b.useTimer {
 		return
 	}
-	wait := time.Until(b.nextDeadline(now))
+	wait := b.nextDeadline(now).Sub(now)
 	if wait <= 0 {
 		b.timedOut.Store(true)
 		_ = b.Close()
@@ -131,10 +134,14 @@ func (b *idleBody) Read(p []byte) (int, error) {
 			}
 			return n, ErrBodyTimeout
 		}
-		if b.useTimer {
-			b.armTimer(now)
-		} else if e := b.controller.SetReadDeadline(b.nextDeadline(now)); e != nil && !errors.Is(e, http.ErrNotSupported) {
-			return n, e
+		if b.refreshInterval <= 0 || now.Sub(b.lastExtend) >= b.refreshInterval {
+			b.lastExtend = now
+			b.extendCount++
+			if b.useTimer {
+				b.armTimer(now)
+			} else if e := b.controller.SetReadDeadline(b.nextDeadline(now)); e != nil && !errors.Is(e, http.ErrNotSupported) {
+				return n, e
+			}
 		}
 	}
 	return n, err
@@ -353,13 +360,16 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 		return reject(http.StatusBadRequest, ErrBodyRead)
 	}
 	original := r.Body
+	refreshInterval := min(limits.ReadTimeout/16, 250*time.Millisecond)
 	ib := &idleBody{
-		ReadCloser:    original,
-		controller:    controller,
-		idle:          limits.ReadTimeout,
-		totalDeadline: totalDeadline,
-		useTimer:      useTimer,
-		timedOut:      &timedOut,
+		ReadCloser:      original,
+		controller:      controller,
+		idle:            limits.ReadTimeout,
+		refreshInterval: refreshInterval,
+		lastExtend:      start,
+		totalDeadline:   totalDeadline,
+		useTimer:        useTimer,
+		timedOut:        &timedOut,
 	}
 	ib.armTimer(start)
 	defer ib.stopTimer()

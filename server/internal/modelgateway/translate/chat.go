@@ -79,10 +79,13 @@ func parseChat(body []byte) (*Request, error) {
 		r.Thinking = true
 	}
 	r.ThinkOff = strings.EqualFold(strings.TrimSpace(c.ReasoningEffort), "none")
-	var stop string
-	if json.Unmarshal(c.Stop, &stop) == nil && stop != "" {
-		r.Stop = []string{stop}
-	} else {
+	switch firstJSONByte(c.Stop) {
+	case '"':
+		var stop string
+		if json.Unmarshal(c.Stop, &stop) == nil && stop != "" {
+			r.Stop = []string{stop}
+		}
+	case '[':
 		_ = json.Unmarshal(c.Stop, &r.Stop)
 	}
 	var sys []string
@@ -127,10 +130,13 @@ func parseChat(body []byte) (*Request, error) {
 		}
 		r.Tools = append(r.Tools, Tool{Name: t.Function.Name, Description: t.Function.Description, Schema: t.Function.Parameters, Strict: t.Function.Strict != nil && *t.Function.Strict})
 	}
-	var tc string
-	if json.Unmarshal(c.ToolChoice, &tc) == nil {
-		r.ToolChoice = tc
-	} else {
+	switch firstJSONByte(c.ToolChoice) {
+	case '"':
+		var tc string
+		if json.Unmarshal(c.ToolChoice, &tc) == nil {
+			r.ToolChoice = tc
+		}
+	case '{':
 		var o struct {
 			Type     string `json:"type"`
 			Function struct {
@@ -145,12 +151,19 @@ func parseChat(body []byte) (*Request, error) {
 }
 
 func chatParts(raw json.RawMessage) []Part {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		if s == "" {
-			return nil
+	first := firstJSONByte(raw)
+	if first == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			if s == "" {
+				return nil
+			}
+			return []Part{{Kind: Text, Text: s}}
 		}
-		return []Part{{Kind: Text, Text: s}}
+		return nil
+	}
+	if first != '[' {
+		return nil
 	}
 	var items []struct {
 		Type     string `json:"type"`

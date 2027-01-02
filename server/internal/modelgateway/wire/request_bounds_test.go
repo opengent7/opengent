@@ -98,7 +98,7 @@ func TestRequestBodyDeadlineCleared(t *testing.T) {
 	gw := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		deadlines := []time.Time{}
 		_, _, err := ReadRequestBody(deadlineRecorder{w, &deadlines}, r, Limits{ReadTimeout: 30 * time.Millisecond})
-		if len(deadlines) < 3 || !deadlines[len(deadlines)-1].IsZero() {
+		if len(deadlines) < 2 || deadlines[0].IsZero() || !deadlines[len(deadlines)-1].IsZero() {
 			t.Errorf("body deadline was not cleared: %v", deadlines)
 		}
 		if err != nil {
@@ -342,4 +342,134 @@ func TestRequestBodyUnsupportedDeadlineEnforcesIdleTimeout(t *testing.T) {
 	if status != http.StatusRequestTimeout || !errors.Is(err, ErrBodyTimeout) {
 		t.Fatalf("expected 408 ErrBodyTimeout on stalled reader without SetReadDeadline, got status=%d err=%v", status, err)
 	}
+}
+
+type pacedChunkBody struct {
+	chunks int
+	delay  time.Duration
+	sent   int
+}
+
+func (b *pacedChunkBody) Read(p []byte) (int, error) {
+	if b.sent >= b.chunks {
+		return 0, io.EOF
+	}
+	if b.delay > 0 {
+		time.Sleep(b.delay)
+	}
+	b.sent++
+	p[0] = 'x'
+	return 1, nil
+}
+
+func (b *pacedChunkBody) Close() error { return nil }
+
+func TestIdleBodyThrottlesFastReadsAndExtendsSlowReads(t *testing.T) {
+	t.Run("netconn_fast_2mb_throttled", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 2<<20)
+		var calls atomic.Int64
+		w := &countingDeadlineResponseWriter{hdr: make(http.Header, 2), calls: &calls}
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", &fixedChunkBody{data: payload, chunk: 1024})
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.ContentLength = int64(len(payload))
+		got, status, err := ReadRequestBody(w, req, Limits{
+			Body:            4 << 20,
+			ReadTimeout:     60 * time.Second,
+			MaxReadDuration: 240 * time.Second,
+		})
+		if err != nil || status != 0 || len(got) != len(payload) {
+			t.Fatalf("ReadRequestBody failed: status=%d len=%d err=%v", status, len(got), err)
+		}
+		if n := calls.Load(); n > 4 {
+			t.Fatalf("SetReadDeadline called %d times for fast 2MB read, expected <= 4", n)
+		}
+	})
+
+	t.Run("http2_timer_fast_2mb_throttled", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 2<<20)
+		start := time.Now()
+		var timedOut atomic.Bool
+		ib := &idleBody{
+			ReadCloser:      &fixedChunkBody{data: payload, chunk: 1024},
+			idle:            60 * time.Second,
+			refreshInterval: min(60*time.Second/16, 250*time.Millisecond),
+			lastExtend:      start,
+			totalDeadline:   start.Add(240 * time.Second),
+			useTimer:        true,
+			timedOut:        &timedOut,
+		}
+		ib.armTimer(start)
+		defer ib.stopTimer()
+		buf := make([]byte, 1024)
+		total := 0
+		for {
+			n, err := ib.Read(buf)
+			total += n
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("Read failed: %v", err)
+			}
+		}
+		if total != len(payload) {
+			t.Fatalf("total = %d, want %d", total, len(payload))
+		}
+		if ib.extendCount > 2 {
+			t.Fatalf("extendCount = %d for fast 2MB timer read, expected <= 2", ib.extendCount)
+		}
+	})
+
+	t.Run("slow_legitimate_chunks_extend_deadline_past_single_idle_window", func(t *testing.T) {
+		for _, useTimer := range []bool{false, true} {
+			name := "netconn"
+			if useTimer {
+				name = "timer"
+			}
+			t.Run(name, func(t *testing.T) {
+				body := &pacedChunkBody{chunks: 5, delay: 12 * time.Millisecond}
+				req := httptest.NewRequest(http.MethodPost, "/v1/messages", body)
+				var calls atomic.Int64
+				var w http.ResponseWriter
+				if useTimer {
+					w = httptest.NewRecorder()
+				} else {
+					w = &countingDeadlineResponseWriter{hdr: make(http.Header, 2), calls: &calls}
+				}
+				got, status, err := ReadRequestBody(w, req, Limits{
+					Body:            1024,
+					ReadTimeout:     40 * time.Millisecond,
+					MaxReadDuration: 300 * time.Millisecond,
+				})
+				if err != nil || status != 0 || len(got) != 5 {
+					t.Fatalf("slow valid stream failed: status=%d len=%d err=%v", status, len(got), err)
+				}
+				if !useTimer && calls.Load() < 3 {
+					t.Fatalf("expected deadline extensions during slow stream, got %d calls", calls.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("short_20ms_idle_timeout_enforced_after_initial_chunk", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+		go func() {
+			_, _ = pw.Write([]byte("a"))
+		}()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", pr)
+		start := time.Now()
+		_, status, err := ReadRequestBody(httptest.NewRecorder(), req, Limits{
+			Body:            1024,
+			ReadTimeout:     25 * time.Millisecond,
+			MaxReadDuration: 200 * time.Millisecond,
+		})
+		elapsed := time.Since(start)
+		if status != http.StatusRequestTimeout || !errors.Is(err, ErrBodyTimeout) {
+			t.Fatalf("expected 408 ErrBodyTimeout, got status=%d err=%v", status, err)
+		}
+		if elapsed > 150*time.Millisecond {
+			t.Fatalf("idle timeout took %v, expected close to 25ms", elapsed)
+		}
+	})
 }

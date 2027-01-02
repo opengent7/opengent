@@ -12,6 +12,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 func newID() string {
@@ -61,9 +63,28 @@ func (st *schemaFlattenState) spend(cost int) bool {
 	return true
 }
 
+func objectSchemaIsAlreadyObjectRoot(schema []byte) bool {
+	hasTypeObject := false
+	hasUnion := false
+	ok := wire.VisitObjectFields(schema, func(f wire.TopLevelField) bool {
+		switch {
+		case f.KeyEquals(schema, "anyOf"), f.KeyEquals(schema, "oneOf"), f.KeyEquals(schema, "allOf"):
+			hasUnion = true
+			return false
+		case f.KeyEquals(schema, "type"):
+			hasTypeObject = wire.JSONStringEquals(f.ValRaw(schema), "object")
+		}
+		return true
+	})
+	if !ok || hasUnion {
+		return false
+	}
+	return hasTypeObject || !bytes.Contains(schema, []byte(`Of"`))
+}
+
 // external: Anthropic rejects tool input_schema roots containing top-level anyOf/oneOf/allOf unions.
 func objectSchema(schema json.RawMessage) json.RawMessage {
-	if !bytes.Contains(schema, []byte(`Of"`)) {
+	if objectSchemaIsAlreadyObjectRoot(schema) {
 		return schema
 	}
 	var m map[string]any

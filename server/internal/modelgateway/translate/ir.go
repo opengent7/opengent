@@ -475,13 +475,26 @@ func text(parts []Part) string {
 	return b.String()
 }
 
+func firstJSONByte(raw []byte) byte {
+	for _, c := range raw {
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			return c
+		}
+	}
+	return 0
+}
+
 func stringOrText(raw json.RawMessage) string {
-	if len(raw) == 0 {
+	first := firstJSONByte(raw)
+	if first == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return s
+		}
 		return ""
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	if first != '[' {
+		return ""
 	}
 	var blocks []struct {
 		Type     string `json:"type"`
@@ -507,22 +520,42 @@ func stringOrText(raw json.RawMessage) string {
 }
 
 func toolOutput(raw json.RawMessage) (string, []Part) {
-	text := stringOrText(raw)
+	first := firstJSONByte(raw)
+	if first == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return s, nil
+		}
+		return "", nil
+	}
+	if first != '[' {
+		return "", nil
+	}
 	var blocks []struct {
-		Type   string `json:"type"`
-		Source *struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ToolName string `json:"tool_name"`
+		Source   *struct {
 			MediaType string `json:"media_type"`
 			Data      string `json:"data"`
 			URL       string `json:"url"`
 		} `json:"source"`
 		ImageURL json.RawMessage `json:"image_url"`
 	}
-	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &blocks) != nil {
-		return text, nil
+	if json.Unmarshal(raw, &blocks) != nil {
+		return stringOrText(raw), nil
 	}
+	var sb strings.Builder
 	var images []Part
 	for _, b := range blocks {
 		switch b.Type {
+		case "text", "input_text", "output_text":
+			sb.WriteString(b.Text)
+		case "tool_reference":
+			if sb.Len() > 0 {
+				sb.WriteString("\n")
+			}
+			sb.WriteString("Tool " + b.ToolName + " is loaded and can be called now.")
 		case "image":
 			if s := b.Source; s != nil && s.Data != "" {
 				images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
@@ -531,7 +564,10 @@ func toolOutput(raw json.RawMessage) (string, []Part) {
 			}
 		case "input_image", "image_url":
 			var u string
-			if json.Unmarshal(b.ImageURL, &u) != nil {
+			switch firstJSONByte(b.ImageURL) {
+			case '"':
+				_ = json.Unmarshal(b.ImageURL, &u)
+			case '{':
 				var o struct {
 					URL string `json:"url"`
 				}
@@ -543,7 +579,7 @@ func toolOutput(raw json.RawMessage) (string, []Part) {
 			}
 		}
 	}
-	return text, images
+	return sb.String(), images
 }
 
 func effortOf(s string) string {
