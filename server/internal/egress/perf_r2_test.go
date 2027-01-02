@@ -485,10 +485,8 @@ func TestActiveFlows1000SimultaneousRevocationNoLeaks(t *testing.T) {
 				}
 			}
 
-			te.proxy.sweeper.mu.Lock()
-			tracked := te.proxy.sweeper.total
-			running := te.proxy.sweeper.running
-			te.proxy.sweeper.mu.Unlock()
+			tracked := te.proxy.sweeper.trackedCount()
+			running, _ := te.proxy.sweeper.loopState()
 			if tracked != nFlows || !running {
 				t.Fatalf("sweeper state: tracked=%d running=%v, want %d/true", tracked, running, nFlows)
 			}
@@ -523,10 +521,8 @@ func TestActiveFlows1000SimultaneousRevocationNoLeaks(t *testing.T) {
 				_ = c.Close()
 			}
 
-			te.proxy.sweeper.mu.Lock()
-			afterTracked := te.proxy.sweeper.total
-			afterRunning := te.proxy.sweeper.running
-			te.proxy.sweeper.mu.Unlock()
+			afterTracked := te.proxy.sweeper.trackedCount()
+			afterRunning, _ := te.proxy.sweeper.loopState()
 			if afterTracked != 0 || afterRunning {
 				t.Fatalf("sweeper leaked after all flows closed: tracked=%d running=%v", afterTracked, afterRunning)
 			}
@@ -1400,10 +1396,7 @@ func TestProxyCloseFailClosedRevokesActiveAndRejectsNew(t *testing.T) {
 			}
 		}
 
-		te.proxy.sweeper.mu.Lock()
-		running := te.proxy.sweeper.running
-		closed := te.proxy.sweeper.closed
-		te.proxy.sweeper.mu.Unlock()
+		running, closed := te.proxy.sweeper.loopState()
 		if running || !closed {
 			t.Fatalf("after Close(): running=%v closed=%v, want false/true", running, closed)
 		}
@@ -1412,10 +1405,8 @@ func TestProxyCloseFailClosedRevokesActiveAndRejectsNew(t *testing.T) {
 			te.Serve(context.Background(), "ins_1", TunnelModeConnect, 0, c)
 		}, "api.github.com", false, false, 403)
 
-		te.proxy.sweeper.mu.Lock()
-		afterRunning := te.proxy.sweeper.running
-		afterTotal := te.proxy.sweeper.total
-		te.proxy.sweeper.mu.Unlock()
+		afterRunning, _ := te.proxy.sweeper.loopState()
+		afterTotal := te.proxy.sweeper.trackedCount()
 		if afterRunning || afterTotal != 0 {
 			t.Fatalf("new flow tracked after Close(): running=%v total=%d", afterRunning, afterTotal)
 		}
@@ -1482,10 +1473,8 @@ func TestProxyCloseFailClosedRevokesActiveAndRejectsNew(t *testing.T) {
 			close(start)
 			wg.Wait()
 
-			p.sweeper.mu.Lock()
-			remTotal := p.sweeper.total
-			remRunning := p.sweeper.running
-			p.sweeper.mu.Unlock()
+			remTotal := p.sweeper.trackedCount()
+			remRunning, _ := p.sweeper.loopState()
 			fp.mu.Lock()
 			remActive := len(fp.active)
 			fp.mu.Unlock()
@@ -1838,11 +1827,9 @@ func TestProxyCloseCancelsInFlightDialBeforeAttach(t *testing.T) {
 	fp.mu.Lock()
 	active := len(fp.active)
 	fp.mu.Unlock()
-	p.sweeper.mu.Lock()
-	dialing := len(p.sweeper.dialing)
-	total := p.sweeper.total
-	running := p.sweeper.running
-	p.sweeper.mu.Unlock()
+	dialing := p.sweeper.dialingCount()
+	total := p.sweeper.trackedCount()
+	running, _ := p.sweeper.loopState()
 	if active != 0 || dialing != 0 || total != 0 || running {
 		t.Fatalf("residual state after mid-dial Proxy.Close(): active=%d dialing=%d total=%d running=%v",
 			active, dialing, total, running)

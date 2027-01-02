@@ -33,6 +33,7 @@ const (
 	maxProxyPolicyCacheEntries = 256
 	maxProxyPolicyCacheScore   = 3
 	connectBufPoolInitSize     = 4096
+	defaultHappyEyeballsDelay  = 250 * time.Millisecond
 )
 
 var (
@@ -74,21 +75,22 @@ type Proxy struct {
 	BlockPrivate    bool
 	DisableDNSCache bool
 
-	dnsTTL          time.Duration
-	dnsSF           singleflight.Group
-	dnsMu           sync.RWMutex
-	dnsCache        map[proxyDNSKey]int
-	dnsSlots        []dnsCacheSlot[proxyDNSKey]
-	dnsHand         int
-	dnsMinExp       time.Time
-	policyCompileFn func(Policy) *Matcher
-	policySF        singleflight.Group
-	policyMRU       atomic.Pointer[cachedPolicyMatcher]
-	policyMu        sync.RWMutex
-	policyCache     map[uint64][]*cachedPolicyMatcher
-	policySlots     []*cachedPolicyMatcher
-	policyHand      int
-	sweeper         flowSweeper
+	dnsTTL            time.Duration
+	dnsSF             singleflight.Group
+	dnsMu             sync.RWMutex
+	dnsCache          map[proxyDNSKey]int
+	dnsSlots          []dnsCacheSlot[proxyDNSKey]
+	dnsHand           int
+	dnsMinExp         time.Time
+	policyCompileFn   func(Policy) *Matcher
+	policySF          singleflight.Group
+	policyMRU         atomic.Pointer[cachedPolicyMatcher]
+	policyMu          sync.RWMutex
+	policyCache       map[uint64][]*cachedPolicyMatcher
+	policySlots       []*cachedPolicyMatcher
+	policyHand        int
+	dialFallbackDelay time.Duration
+	sweeper           flowSweeper
 }
 
 func (p *Proxy) Close() {
@@ -956,33 +958,219 @@ func (p *Proxy) connectTarget(ctx context.Context, pol *flowPolicy, host string,
 			}
 		}
 	}
-	var lastErr error
-	for _, a := range addrs {
-		a = a.Unmap()
+	var stackCandidates [8]netip.Addr
+	candidates := stackCandidates[:0]
+	for _, raw := range addrs {
+		a := raw.Unmap()
 		if !a.Is4() {
 			continue
 		}
-		flow := &activeFlow{proxy: p, policy: pol, host: host, addr: a, port: port, viaDomain: viaDomain, publicOnly: publicOnly}
-		flowCtx, ok := flow.register(ctx)
-		if !ok {
-			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
+		if slices.Contains(candidates, a) {
 			continue
 		}
-		dctx, cancel := context.WithTimeout(flowCtx, p.DialTimeout)
-		conn, err := p.Dial(dctx, "tcp", netip.AddrPortFrom(a, port).String())
-		cancel()
-		p.sweeper.unregisterDial(flow)
-		if err == nil && flow.setUpstreamAndCheck(conn) {
-			return flow, conn, true
-		}
-		revoked := flowCtx.Err() != nil
-		flow.close()
-		if revoked || err == nil {
-			return nil, nil, false
-		}
-		lastErr = err
+		candidates = append(candidates, a)
 	}
-	if lastErr != nil {
+	if len(candidates) == 0 {
+		return nil, nil, false
+	}
+	if len(candidates) == 1 {
+		return p.connectTargetSingle(ctx, pol, host, port, viaDomain, publicOnly, candidates[0])
+	}
+	return p.connectTargetMulti(ctx, pol, host, port, viaDomain, publicOnly, candidates)
+}
+
+func (p *Proxy) connectTargetSingle(
+	ctx context.Context,
+	pol *flowPolicy,
+	host string,
+	port uint16,
+	viaDomain bool,
+	publicOnly bool,
+	a netip.Addr,
+) (*activeFlow, net.Conn, bool) {
+	c := pol.client
+	flow := &activeFlow{proxy: p, policy: pol, host: host, addr: a, port: port, viaDomain: viaDomain, publicOnly: publicOnly}
+	flowCtx, ok := flow.register(ctx)
+	if !ok {
+		p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
+		return nil, nil, false
+	}
+	dctx, cancel := context.WithTimeout(flowCtx, p.DialTimeout)
+	conn, err := p.Dial(dctx, "tcp", netip.AddrPortFrom(a, port).String())
+	cancel()
+	p.sweeper.unregisterDial(flow)
+	if err == nil && flow.setUpstreamAndCheck(conn) {
+		return flow, conn, true
+	}
+	revoked := flowCtx.Err() != nil
+	flow.close()
+	if revoked || err == nil {
+		return nil, nil, false
+	}
+	p.Logger.DebugContext(ctx, "egress dial failed", "instance_id", c.InstanceID, "host", host, "port", port, "error", err)
+	return nil, nil, false
+}
+
+type dialAttemptResult struct {
+	flow    *activeFlow
+	conn    net.Conn
+	err     error
+	ok      bool
+	revoked bool
+	lost    bool
+}
+
+func (p *Proxy) connectTargetMulti(
+	ctx context.Context,
+	pol *flowPolicy,
+	host string,
+	port uint16,
+	viaDomain bool,
+	publicOnly bool,
+	candidates []netip.Addr,
+) (*activeFlow, net.Conn, bool) {
+	c := pol.client
+	delay := p.dialFallbackDelay
+	if delay <= 0 {
+		delay = defaultHappyEyeballsDelay
+	}
+	raceCtx, raceCancel := context.WithCancel(ctx)
+	var (
+		wg      sync.WaitGroup
+		claimed atomic.Bool
+		results = make(chan dialAttemptResult, len(candidates))
+	)
+
+	var timer *time.Timer
+	stopTimer := func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+	defer stopTimer()
+
+	abort := func() (*activeFlow, net.Conn, bool) {
+		raceCancel()
+		wg.Wait()
+		for {
+			select {
+			case res := <-results:
+				if res.ok && res.flow != nil {
+					res.flow.close()
+				}
+			default:
+				return nil, nil, false
+			}
+		}
+	}
+
+	nextIdx := 0
+	inFlight := 0
+	startNext := func() bool {
+		for nextIdx < len(candidates) {
+			if raceCtx.Err() != nil || p.isClosed() {
+				return false
+			}
+			a := candidates[nextIdx]
+			nextIdx++
+			flow := &activeFlow{proxy: p, policy: pol, host: host, addr: a, port: port, viaDomain: viaDomain, publicOnly: publicOnly}
+			flowCtx, ok := flow.register(ctx)
+			if !ok {
+				if raceCtx.Err() != nil || p.isClosed() {
+					return false
+				}
+				p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
+				continue
+			}
+			inFlight++
+			wg.Add(1)
+			go func(addr netip.Addr, fl *activeFlow, fCtx context.Context) {
+				defer wg.Done()
+				dctx, cancel := context.WithTimeout(fCtx, p.DialTimeout)
+				stopRace := context.AfterFunc(raceCtx, cancel)
+				conn, err := p.Dial(dctx, "tcp", netip.AddrPortFrom(addr, port).String())
+				stopRace()
+				cancel()
+				p.sweeper.unregisterDial(fl)
+				if err == nil {
+					if !claimed.CompareAndSwap(false, true) {
+						_ = conn.Close()
+						fl.close()
+						results <- dialAttemptResult{lost: true}
+						return
+					}
+					if fl.setUpstreamAndCheck(conn) {
+						raceCancel()
+						results <- dialAttemptResult{flow: fl, conn: conn, ok: true}
+						return
+					}
+					fl.close()
+					raceCancel()
+					results <- dialAttemptResult{revoked: true}
+					return
+				}
+				revoked := fCtx.Err() != nil
+				fl.close()
+				results <- dialAttemptResult{err: err, revoked: revoked}
+			}(a, flow, flowCtx)
+			return true
+		}
+		return false
+	}
+
+	if !startNext() {
+		return abort()
+	}
+
+	var timerCh <-chan time.Time
+	armTimer := func() {
+		if nextIdx >= len(candidates) {
+			stopTimer()
+			timerCh = nil
+			return
+		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
+		timerCh = timer.C
+	}
+	armTimer()
+
+	var lastErr error
+	for inFlight > 0 {
+		select {
+		case res := <-results:
+			inFlight--
+			if res.ok {
+				raceCancel()
+				wg.Wait()
+				return res.flow, res.conn, true
+			}
+			if res.revoked {
+				return abort()
+			}
+			if !res.lost && res.err != nil {
+				lastErr = res.err
+			}
+			if nextIdx < len(candidates) && raceCtx.Err() == nil {
+				if startNext() {
+					armTimer()
+				}
+			}
+		case <-timerCh:
+			timerCh = nil
+			if startNext() {
+				armTimer()
+			}
+		case <-ctx.Done():
+			return abort()
+		}
+	}
+	raceCancel()
+	wg.Wait()
+	if lastErr != nil && p.Logger != nil {
 		p.Logger.DebugContext(ctx, "egress dial failed", "instance_id", c.InstanceID, "host", host, "port", port, "error", lastErr)
 	}
 	return nil, nil, false

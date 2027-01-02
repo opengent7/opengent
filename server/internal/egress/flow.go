@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"hash/maphash"
 	"net"
 	"net/netip"
 	"sync"
@@ -13,6 +14,13 @@ const (
 	flowCheckInterval     = 2 * time.Second
 	tunnelPolicyLifetime  = 55 * time.Second
 	maxRevokeCloseWorkers = 32
+	flowDialShards        = 64
+	flowPolicyShards      = 64
+)
+
+var (
+	flowDialHashSeed   = maphash.MakeSeed()
+	flowPolicyHashSeed = maphash.MakeSeed()
 )
 
 type policySnapshot struct {
@@ -207,10 +215,12 @@ func closeRevokedFlows(revoked []revokedFlow) {
 }
 
 type flowPolicy struct {
-	client Client
-	snap   atomic.Pointer[policySnapshot]
-	mu     sync.Mutex
-	active map[*activeFlow]struct{}
+	client       Client
+	snap         atomic.Pointer[policySnapshot]
+	ownerSweeper atomic.Pointer[flowSweeper]
+	ownerTracked atomic.Int64
+	mu           sync.Mutex
+	active       map[*activeFlow]struct{}
 }
 
 func newFlowPolicy(client Client, matcher policyMatcher, until time.Time) *flowPolicy {
@@ -535,105 +545,356 @@ func (f *activeFlow) close() {
 	}
 }
 
+type dialShard struct {
+	mu      sync.Mutex
+	closed  bool
+	dialing map[*activeFlow]context.CancelFunc
+	_       [40]byte
+}
+
+type policyShard struct {
+	mu       sync.Mutex
+	closed   bool
+	policies map[*flowPolicy]int
+	_        [40]byte
+}
+
 type flowSweeper struct {
-	closedFlag   atomic.Bool
-	clientCloser connCloseQueue
-	mu           sync.Mutex
-	policies     map[*flowPolicy]int
-	dialing      map[*activeFlow]context.CancelFunc
-	total        int
-	running      bool
-	closed       bool
-	stopCh       chan struct{}
-	wg           sync.WaitGroup
+	closedFlag     atomic.Bool
+	clientCloser   connCloseQueue
+	dialShards     [flowDialShards]dialShard
+	policyShards   [flowPolicyShards]policyShard
+	activePolicies atomic.Int64
+	proxy          atomic.Pointer[Proxy]
+	loopMu         sync.Mutex
+	running        bool
+	closed         bool
+	stopCh         chan struct{}
+	wg             sync.WaitGroup
 }
 
 func (s *flowSweeper) isClosed() bool {
 	return s.closedFlag.Load()
 }
 
+func (s *flowSweeper) loopState() (running, closed bool) {
+	s.loopMu.Lock()
+	running, closed = s.running, s.closed
+	s.loopMu.Unlock()
+	return running, closed
+}
+
+func (s *flowSweeper) dialingCount() int {
+	total := 0
+	for i := range s.dialShards {
+		sh := &s.dialShards[i]
+		sh.mu.Lock()
+		total += len(sh.dialing)
+		sh.mu.Unlock()
+	}
+	return total
+}
+
+func (s *flowSweeper) trackedCount() int {
+	total := 0
+	for i := range s.policyShards {
+		sh := &s.policyShards[i]
+		sh.mu.Lock()
+		for p, n := range sh.policies {
+			if p.ownerSweeper.Load() == s {
+				total += int(p.ownerTracked.Load())
+			} else {
+				total += n
+			}
+		}
+		sh.mu.Unlock()
+	}
+	return total
+}
+
+func (s *flowSweeper) trackedPolicyCount() int {
+	total := 0
+	for i := range s.policyShards {
+		sh := &s.policyShards[i]
+		sh.mu.Lock()
+		total += len(sh.policies)
+		sh.mu.Unlock()
+	}
+	return total
+}
+
+func (s *flowSweeper) policyTrackedCount(p *flowPolicy) int {
+	sh := s.policyShardFor(p)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	n, ok := sh.policies[p]
+	if !ok {
+		return 0
+	}
+	if p.ownerSweeper.Load() == s {
+		return int(p.ownerTracked.Load())
+	}
+	return n
+}
+
+func (s *flowSweeper) adjustTrackedNoLoop(p *flowPolicy, delta int) {
+	if delta == 0 {
+		return
+	}
+	sh := s.policyShardFor(p)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if sh.policies == nil {
+		sh.policies = make(map[*flowPolicy]int)
+	}
+	owner := p.ownerSweeper.Load()
+	if owner == nil && delta > 0 {
+		if p.ownerSweeper.CompareAndSwap(nil, s) {
+			owner = s
+		} else {
+			owner = p.ownerSweeper.Load()
+		}
+	}
+	if owner == s {
+		cur := p.ownerTracked.Load()
+		next := cur + int64(delta)
+		if next <= 0 {
+			p.ownerTracked.Store(0)
+			if _, ok := sh.policies[p]; ok {
+				delete(sh.policies, p)
+				s.activePolicies.Add(-1)
+			}
+		} else {
+			if _, ok := sh.policies[p]; !ok {
+				sh.policies[p] = 0
+				s.activePolicies.Add(1)
+			}
+			p.ownerTracked.Store(next)
+		}
+		return
+	}
+	cur, had := sh.policies[p]
+	next := cur + delta
+	if next <= 0 {
+		if had {
+			delete(sh.policies, p)
+			s.activePolicies.Add(-1)
+		}
+		return
+	}
+	if !had {
+		s.activePolicies.Add(1)
+	}
+	sh.policies[p] = next
+}
+
+func (s *flowSweeper) dialShardFor(f *activeFlow) *dialShard {
+	return &s.dialShards[maphash.Comparable(flowDialHashSeed, f)&(flowDialShards-1)]
+}
+
+func (s *flowSweeper) policyShardFor(p *flowPolicy) *policyShard {
+	return &s.policyShards[maphash.Comparable(flowPolicyHashSeed, p)&(flowPolicyShards-1)]
+}
+
 func (s *flowSweeper) registerDial(f *activeFlow, cancel context.CancelFunc) bool {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	if s.closedFlag.Load() {
 		return false
 	}
-	if s.dialing == nil {
-		s.dialing = make(map[*activeFlow]context.CancelFunc)
+	sh := s.dialShardFor(f)
+	sh.mu.Lock()
+	if sh.closed {
+		sh.mu.Unlock()
+		return false
 	}
-	s.dialing[f] = cancel
-	s.mu.Unlock()
+	if sh.dialing == nil {
+		sh.dialing = make(map[*activeFlow]context.CancelFunc)
+	}
+	sh.dialing[f] = cancel
+	sh.mu.Unlock()
 	return true
 }
 
 func (s *flowSweeper) unregisterDial(f *activeFlow) {
-	s.mu.Lock()
-	delete(s.dialing, f)
-	s.mu.Unlock()
+	sh := s.dialShardFor(f)
+	sh.mu.Lock()
+	delete(sh.dialing, f)
+	sh.mu.Unlock()
 }
 
-func (s *flowSweeper) track(proxy *Proxy, p *flowPolicy) bool {
-	s.mu.Lock()
+func (s *flowSweeper) syncLoop(proxy *Proxy) {
+	s.loopMu.Lock()
+	defer s.loopMu.Unlock()
 	if s.closed {
-		s.mu.Unlock()
-		return false
+		return
 	}
-	if s.policies == nil {
-		s.policies = make(map[*flowPolicy]int)
-	}
-	s.policies[p]++
-	s.total++
-	if !s.running {
+	active := s.activePolicies.Load() > 0
+	if active && !s.running {
+		target := proxy
+		if target == nil {
+			target = s.proxy.Load()
+		}
+		if target == nil {
+			return
+		}
 		stopCh := make(chan struct{})
 		s.stopCh = stopCh
 		s.running = true
 		s.wg.Add(1)
-		go s.loop(proxy, stopCh)
-	}
-	s.mu.Unlock()
-	return true
-}
-
-func (s *flowSweeper) untrack(p *flowPolicy) {
-	s.mu.Lock()
-	if n := s.policies[p]; n <= 1 {
-		delete(s.policies, p)
-	} else {
-		s.policies[p] = n - 1
-	}
-	if s.total > 0 {
-		s.total--
-	}
-	if s.total == 0 && s.running {
+		go s.loop(target, stopCh)
+	} else if !active && s.running {
 		close(s.stopCh)
 		s.running = false
 		s.stopCh = nil
 	}
-	s.mu.Unlock()
+}
+
+func (s *flowSweeper) track(proxy *Proxy, p *flowPolicy) bool {
+	if s.closedFlag.Load() {
+		return false
+	}
+	if p.ownerSweeper.Load() == s {
+		for {
+			n := p.ownerTracked.Load()
+			if n <= 0 {
+				break
+			}
+			if p.ownerTracked.CompareAndSwap(n, n+1) {
+				if s.closedFlag.Load() {
+					s.untrack(p)
+					return false
+				}
+				return true
+			}
+		}
+	}
+	if proxy != nil {
+		s.proxy.Store(proxy)
+	}
+	sh := s.policyShardFor(p)
+	sh.mu.Lock()
+	if sh.closed {
+		sh.mu.Unlock()
+		return false
+	}
+	if sh.policies == nil {
+		sh.policies = make(map[*flowPolicy]int)
+	}
+	owner := p.ownerSweeper.Load()
+	if owner == nil {
+		if p.ownerSweeper.CompareAndSwap(nil, s) {
+			owner = s
+		} else {
+			owner = p.ownerSweeper.Load()
+		}
+	}
+	becameActive := false
+	if owner == s {
+		for {
+			n := p.ownerTracked.Load()
+			if n == 0 {
+				sh.policies[p] = 0
+				p.ownerTracked.Store(1)
+				becameActive = true
+				break
+			}
+			if p.ownerTracked.CompareAndSwap(n, n+1) {
+				break
+			}
+		}
+	} else {
+		if sh.policies[p] == 0 {
+			becameActive = true
+		}
+		sh.policies[p]++
+	}
+	sh.mu.Unlock()
+	if becameActive && s.activePolicies.Add(1) == 1 {
+		s.syncLoop(proxy)
+	}
+	return true
+}
+
+func (s *flowSweeper) untrack(p *flowPolicy) {
+	if p.ownerSweeper.Load() == s {
+		for {
+			n := p.ownerTracked.Load()
+			if n <= 1 {
+				break
+			}
+			if p.ownerTracked.CompareAndSwap(n, n-1) {
+				return
+			}
+		}
+	}
+	sh := s.policyShardFor(p)
+	sh.mu.Lock()
+	becameInactive := false
+	if p.ownerSweeper.Load() == s {
+		for {
+			n := p.ownerTracked.Load()
+			if n <= 0 {
+				break
+			}
+			if p.ownerTracked.CompareAndSwap(n, n-1) {
+				if n == 1 {
+					if _, ok := sh.policies[p]; ok {
+						delete(sh.policies, p)
+						becameInactive = true
+					}
+				}
+				break
+			}
+		}
+	} else {
+		if n, ok := sh.policies[p]; ok {
+			if n <= 1 {
+				delete(sh.policies, p)
+				becameInactive = true
+			} else {
+				sh.policies[p] = n - 1
+			}
+		}
+	}
+	sh.mu.Unlock()
+	if becameInactive && s.activePolicies.Add(-1) == 0 {
+		s.syncLoop(nil)
+	}
 }
 
 func (s *flowSweeper) close(proxy *Proxy) {
-	s.mu.Lock()
-	s.closed = true
 	s.closedFlag.Store(true)
-	policies := make([]*flowPolicy, 0, len(s.policies))
-	for p := range s.policies {
-		policies = append(policies, p)
-	}
-	var dialCancels []context.CancelFunc
-	if len(s.dialing) > 0 {
-		dialCancels = make([]context.CancelFunc, 0, len(s.dialing))
-		for _, cancel := range s.dialing {
-			dialCancels = append(dialCancels, cancel)
-		}
-		clear(s.dialing)
-	}
+
+	s.loopMu.Lock()
+	s.closed = true
 	if s.running {
 		close(s.stopCh)
 		s.running = false
 		s.stopCh = nil
 	}
-	s.mu.Unlock()
+	s.loopMu.Unlock()
+
+	var dialCancels []context.CancelFunc
+	for i := range s.dialShards {
+		sh := &s.dialShards[i]
+		sh.mu.Lock()
+		sh.closed = true
+		for _, cancel := range sh.dialing {
+			dialCancels = append(dialCancels, cancel)
+		}
+		clear(sh.dialing)
+		sh.mu.Unlock()
+	}
+
+	var policies []*flowPolicy
+	for i := range s.policyShards {
+		sh := &s.policyShards[i]
+		sh.mu.Lock()
+		sh.closed = true
+		for p := range sh.policies {
+			policies = append(policies, p)
+		}
+		sh.mu.Unlock()
+	}
 
 	for _, cancel := range dialCancels {
 		cancel()
@@ -663,19 +924,22 @@ func (s *flowSweeper) loop(proxy *Proxy, stopCh <-chan struct{}) {
 func (s *flowSweeper) sweep(proxy *Proxy) {
 	now := proxy.now()
 	var candidates []*flowPolicy
-	s.mu.Lock()
-	for p := range s.policies {
-		snap := p.snap.Load()
-		if snap == nil {
-			candidates = append(candidates, p)
-			continue
+	for i := range s.policyShards {
+		sh := &s.policyShards[i]
+		sh.mu.Lock()
+		for p := range sh.policies {
+			snap := p.snap.Load()
+			if snap == nil {
+				candidates = append(candidates, p)
+				continue
+			}
+			exp := snap.nextExpiry()
+			if !exp.IsZero() && !now.Before(exp) {
+				candidates = append(candidates, p)
+			}
 		}
-		exp := snap.nextExpiry()
-		if !exp.IsZero() && !now.Before(exp) {
-			candidates = append(candidates, p)
-		}
+		sh.mu.Unlock()
 	}
-	s.mu.Unlock()
 	if len(candidates) == 0 {
 		return
 	}

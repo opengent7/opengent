@@ -2,6 +2,7 @@ package egressapp
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -89,8 +91,10 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 			}
 		}
 	}
+	runCtx, cancel := context.WithCancel(ctx)
 	tables := &egress.Tables{}
-	report := egress.LogReporter{Logger: logger}
+	report := egress.NewAsyncLogReporter(runCtx, logger)
+	defer report.Close()
 	now := func() time.Time { return time.Now().UTC() }
 	resolver := net.DefaultResolver
 	if cfg.UpstreamDNS != "" {
@@ -104,17 +108,11 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	dns := &egress.DNSServer{Tables: tables, ProxyIP: cfg.ProxyIP, TTL: 30, Report: report, Now: now, Logger: logger}
 	if cfg.AutoProxyIP {
 		cache := newInterfacePrefixCache(3 * time.Second)
-		dns.ProxyIPFor = func(client netip.Addr) netip.Addr {
-			if addr := egress.LocalAddrFor(client, cache.get(false)); addr.IsValid() {
-				return addr
-			}
-			return egress.LocalAddrFor(client, cache.get(true))
-		}
+		dns.ProxyIPFor = cache.lookup
 	}
 
 	addr := func(port uint16) string { return net.JoinHostPort(cfg.ListenIP.String(), strconv.Itoa(int(port))) }
 	var lc net.ListenConfig
-	runCtx, cancel := context.WithCancel(ctx)
 	g, gctx := errgroup.WithContext(runCtx)
 	var listeners []io.Closer
 	defer func() {
@@ -187,36 +185,169 @@ func newEgressProxy(
 	}
 }
 
+const defaultInterfaceForceRefreshCooldown = 500 * time.Millisecond
+
+type prefixBucket struct {
+	bits  int
+	mask  uint32
+	addrs map[uint32]netip.Addr
+}
+
+type prefixIndex struct {
+	buckets []prefixBucket
+}
+
+func buildPrefixIndex(prefixes []netip.Prefix) *prefixIndex {
+	var byBits [33]map[uint32]netip.Addr
+	bucketCount := 0
+	for _, p := range prefixes {
+		addr := p.Addr()
+		if !addr.Is4() {
+			continue
+		}
+		bits := p.Bits()
+		if bits < 0 || bits > 32 {
+			continue
+		}
+		var mask uint32
+		if bits > 0 {
+			mask = ^uint32(0) << (32 - bits)
+		}
+		a4 := addr.As4()
+		netKey := binary.BigEndian.Uint32(a4[:]) & mask
+		m := byBits[bits]
+		if m == nil {
+			m = make(map[uint32]netip.Addr)
+			byBits[bits] = m
+			bucketCount++
+		}
+		if _, exists := m[netKey]; !exists {
+			m[netKey] = addr
+		}
+	}
+	if bucketCount == 0 {
+		return &prefixIndex{}
+	}
+	buckets := make([]prefixBucket, 0, bucketCount)
+	for bits := 32; bits >= 0; bits-- {
+		m := byBits[bits]
+		if m == nil {
+			continue
+		}
+		var mask uint32
+		if bits > 0 {
+			mask = ^uint32(0) << (32 - bits)
+		}
+		buckets = append(buckets, prefixBucket{bits: bits, mask: mask, addrs: m})
+	}
+	return &prefixIndex{buckets: buckets}
+}
+
+func (idx *prefixIndex) lookup(client netip.Addr) netip.Addr {
+	if idx == nil || len(idx.buckets) == 0 {
+		return netip.Addr{}
+	}
+	client = client.Unmap()
+	if !client.Is4() {
+		return netip.Addr{}
+	}
+	a4 := client.As4()
+	ip := binary.BigEndian.Uint32(a4[:])
+	for i := range idx.buckets {
+		b := &idx.buckets[i]
+		if addr, ok := b.addrs[ip&b.mask]; ok {
+			return addr
+		}
+	}
+	return netip.Addr{}
+}
+
+type interfacePrefixSnapshot struct {
+	index       *prefixIndex
+	prefixes    []netip.Prefix
+	refreshedAt time.Time
+	expires     time.Time
+}
+
 type interfacePrefixCache struct {
-	ttl      time.Duration
-	mu       sync.RWMutex
-	prefixes []netip.Prefix
-	expires  time.Time
+	ttl           time.Duration
+	forceCooldown time.Duration
+	now           func() time.Time
+	load          func() []netip.Prefix
+	snap          atomic.Pointer[interfacePrefixSnapshot]
+	mu            sync.Mutex
 }
 
 func newInterfacePrefixCache(ttl time.Duration) *interfacePrefixCache {
-	return &interfacePrefixCache{ttl: ttl}
+	return &interfacePrefixCache{
+		ttl:           ttl,
+		forceCooldown: defaultInterfaceForceRefreshCooldown,
+		now:           time.Now,
+		load:          interfacePrefixes,
+	}
 }
 
-func (c *interfacePrefixCache) get(force bool) []netip.Prefix {
-	now := time.Now()
+func (c *interfacePrefixCache) currentTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *interfacePrefixCache) loadPrefixes() []netip.Prefix {
+	if c.load != nil {
+		return c.load()
+	}
+	return interfacePrefixes()
+}
+
+func (c *interfacePrefixCache) canUseSnapshot(cur *interfacePrefixSnapshot, now time.Time, force bool) bool {
+	if cur == nil {
+		return false
+	}
 	if !force {
-		c.mu.RLock()
-		if now.Before(c.expires) {
-			out := c.prefixes
-			c.mu.RUnlock()
-			return out
-		}
-		c.mu.RUnlock()
+		return now.Before(cur.expires)
+	}
+	return now.Before(cur.expires) && c.forceCooldown > 0 && now.Sub(cur.refreshedAt) < c.forceCooldown
+}
+
+func (c *interfacePrefixCache) snapshot(force bool) *interfacePrefixSnapshot {
+	now := c.currentTime()
+	if cur := c.snap.Load(); c.canUseSnapshot(cur, now, force) {
+		return cur
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !force && now.Before(c.expires) {
-		return c.prefixes
+	now = c.currentTime()
+	if cur := c.snap.Load(); c.canUseSnapshot(cur, now, force) {
+		return cur
 	}
-	c.prefixes = interfacePrefixes()
-	c.expires = time.Now().Add(c.ttl)
-	return c.prefixes
+	prefixes := c.loadPrefixes()
+	refreshedAt := c.currentTime()
+	next := &interfacePrefixSnapshot{
+		index:       buildPrefixIndex(prefixes),
+		prefixes:    prefixes,
+		refreshedAt: refreshedAt,
+		expires:     refreshedAt.Add(c.ttl),
+	}
+	c.snap.Store(next)
+	return next
+}
+
+func (c *interfacePrefixCache) lookup(client netip.Addr) netip.Addr {
+	client = client.Unmap()
+	if !client.Is4() {
+		return netip.Addr{}
+	}
+	snap := c.snapshot(false)
+	if addr := snap.index.lookup(client); addr.IsValid() {
+		return addr
+	}
+	next := c.snapshot(true)
+	if next == snap {
+		return netip.Addr{}
+	}
+	return next.index.lookup(client)
 }
 
 func interfacePrefixes() []netip.Prefix {
