@@ -1502,6 +1502,28 @@ func TestMaskRequestBodyShadowedDuplicateKeyZeroLeak(t *testing.T) {
 			hasSecond: true,
 		},
 		{
+			name:  "chat_depth70_content_block_dup_text_clean_sibling",
+			proto: wire.Chat,
+			body:  `{"model":"gpt-4o","messages":[{"role":"user","content":[{"type":"text","extra":` + nestObj(70, deepLeafText) + `,"text":"` + deepSecret + `","te\u0078t":"clean"},{"type":"text","text":"plain"}]}]}`,
+		},
+		{
+			name:      "chat_depth70_content_block_dup_text_dirty_sibling",
+			proto:     wire.Chat,
+			body:      `{"model":"gpt-4o","messages":[{"role":"user","content":[{"type":"text","extra":` + nestObj(70, deepLeafText) + `,"text":"` + deepSecret + `","te\u0078t":"clean"},{"type":"text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "chat_depth70_tool_call_dup_arguments_clean_sibling",
+			proto: wire.Chat,
+			body:  `{"model":"gpt-4o","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"run","meta":` + nestObj(70, deepLeafGeneric) + `,"arguments":"` + deepSecret + `","argumen\u0074s":"clean"}}]},{"role":"user","content":"plain"}]}`,
+		},
+		{
+			name:      "chat_depth70_tool_call_dup_arguments_dirty_sibling",
+			proto:     wire.Chat,
+			body:      `{"model":"gpt-4o","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"run","meta":` + nestObj(70, deepLeafGeneric) + `,"arguments":"` + deepSecret + `","argumen\u0074s":"clean"}}]},{"role":"user","content":"` + sibling + `"}]}`,
+			hasSecond: true,
+		},
+		{
 			name:  "responses_depth70_arguments_clean_sibling",
 			proto: wire.Responses,
 			body:  `{"model":"gpt-5","input":[{"type":"tool_search_call","call_id":"c1","arguments":` + nestObj(70, deepLeafGeneric) + `},{"type":"message","role":"user","content":[{"type":"input_text","text":"plain"}]}]}`,
