@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 )
@@ -182,40 +184,393 @@ type ImageRejected struct{ V domain.ImageViolation }
 
 func (e *ImageRejected) Error() string { return e.V.Code + ": " + e.V.Path + ": " + e.V.Message }
 
-func BaseIndex(ctx context.Context, img v1.Image) (domain.ImageBaseIndex, error) {
-	idx := domain.ImageBaseIndex{Files: map[string]domain.ImageFileInfo{}}
-	rc := mutate.Extract(img)
-	defer func() { _ = rc.Close() }()
-	tr := tar.NewReader(rc)
+const (
+	ociWhiteoutPrefix = ".wh."
+	ociOpaqueWhiteout = ".wh..wh..opq"
+)
+
+type basePathMatcher struct {
+	matchAll    bool
+	exactAbs    map[string]struct{}
+	exactRel    map[string]struct{}
+	prefixesAbs []string
+	prefixesRel []string
+}
+
+func newBasePathMatcher() *basePathMatcher {
+	m := &basePathMatcher{
+		exactAbs: make(map[string]struct{}, 32),
+		exactRel: make(map[string]struct{}, 32),
+	}
+	addAncestors := func(p string) {
+		for cur := p; ; {
+			m.exactAbs[cur] = struct{}{}
+			if cur == "/" {
+				m.exactRel["."] = struct{}{}
+				break
+			}
+			m.exactRel[cur[1:]] = struct{}{}
+			next := path.Dir(cur)
+			if next == cur {
+				break
+			}
+			cur = next
+		}
+	}
+	addAncestors("/etc/passwd")
+	addAncestors("/etc/group")
+	for _, r := range domain.ImageProtectedRoots {
+		clean := path.Clean("/" + strings.TrimPrefix(r, "/"))
+		addAncestors(clean)
+		if clean == "/" {
+			m.matchAll = true
+			continue
+		}
+		m.prefixesAbs = append(m.prefixesAbs, clean+"/")
+		m.prefixesRel = append(m.prefixesRel, clean[1:]+"/")
+	}
+	for _, fp := range domain.ImageForbiddenPaths {
+		clean := path.Clean("/" + strings.TrimPrefix(fp, "/"))
+		addAncestors(clean)
+	}
+	return m
+}
+
+func (m *basePathMatcher) trackedAbs(p string) bool {
+	if m.matchAll {
+		return true
+	}
+	if _, ok := m.exactAbs[p]; ok {
+		return true
+	}
+	for _, pre := range m.prefixesAbs {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *basePathMatcher) trackedRaw(raw string) bool {
+	if m.matchAll {
+		return true
+	}
+	if strings.HasPrefix(raw, "/") {
+		return m.trackedAbs(raw)
+	}
+	if _, ok := m.exactRel[raw]; ok {
+		return true
+	}
+	for _, pre := range m.prefixesRel {
+		if strings.HasPrefix(raw, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+type baseLayerRecord struct {
+	path       string
+	opaque     bool
+	tombstone  bool
+	isDir      bool
+	isReg      bool
+	info       domain.ImageFileInfo
+	account    string
+	accountErr error
+}
+
+type scannedBaseLayer struct {
+	entries []baseLayerRecord
+}
+
+func cleanArchivePath(name string) string {
+	if !strings.ContainsRune(name, '\\') {
+		return path.Clean(name)
+	}
+	return path.Clean(strings.ReplaceAll(name, "\\", "/"))
+}
+
+func hasWindowsDrivePrefix(name string) bool {
+	return len(name) >= 2 &&
+		(('A' <= name[0] && name[0] <= 'Z') || ('a' <= name[0] && name[0] <= 'z')) &&
+		name[1] == ':'
+}
+
+func unsafeArchivePath(name string) bool {
+	clean := cleanArchivePath(name)
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return true
+	}
+	if strings.HasPrefix(name, "\\") {
+		return true
+	}
+	return hasWindowsDrivePrefix(clean)
+}
+
+func unsafeRelativeLink(name, linkname string) bool {
+	clean := cleanArchivePath(linkname)
+	if path.IsAbs(clean) {
+		return false
+	}
+	if hasWindowsDrivePrefix(clean) {
+		return true
+	}
+	resolved := path.Clean(path.Join(path.Dir(name), clean))
+	return strings.HasPrefix(resolved, "..")
+}
+
+func inWhiteoutDir(fileMap map[string]bool, p string) bool {
+	for p != "" && p != "/" {
+		dir := path.Dir(p)
+		if dir == p {
+			break
+		}
+		if fileMap[dir] {
+			return true
+		}
+		p = dir
+	}
+	return false
+}
+
+func inOpaqueDir(opaqueDirs map[string]bool, p string) bool {
+	for p != "" && p != "/" {
+		dir := path.Dir(p)
+		if dir == p {
+			break
+		}
+		if opaqueDirs[dir] {
+			return true
+		}
+		p = dir
+	}
+	return false
+}
+
+func drainLayer(ctx context.Context, r io.Reader) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			return idx, err
+			return err
+		}
+		_, err := io.CopyN(io.Discard, r, 64<<10)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func scanBaseLayer(ctx context.Context, layer v1.Layer, matcher *basePathMatcher) (scannedBaseLayer, error) {
+	if err := ctx.Err(); err != nil {
+		return scannedBaseLayer{}, err
+	}
+	lr, err := layer.Uncompressed()
+	if err != nil {
+		return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
+	}
+	defer func() { _ = lr.Close() }()
+
+	var (
+		out                   scannedBaseLayer
+		seenPasswd, seenGroup bool
+	)
+	tr := tar.NewReader(lr)
+	for {
+		if err := ctx.Err(); err != nil {
+			return scannedBaseLayer{}, err
 		}
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return idx, fmt.Errorf("read base image: %w", err)
+			return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
 		}
-		p := domain.CleanImagePath(h.Name)
-		if p == "" {
+		raw := path.Clean(h.Name)
+		if unsafeArchivePath(raw) {
+			return scannedBaseLayer{}, fmt.Errorf("read base image: unsafe tar path %q", raw)
+		}
+		if h.Typeflag == tar.TypeSymlink || h.Typeflag == tar.TypeLink {
+			if unsafeRelativeLink(raw, h.Linkname) {
+				continue
+			}
+		}
+		base := path.Base(raw)
+		if base == ociOpaqueWhiteout {
+			p := domain.CleanImagePath(path.Dir(raw))
+			if matcher.trackedAbs(p) {
+				out.entries = append(out.entries, baseLayerRecord{path: p, opaque: true})
+			}
 			continue
 		}
-		switch {
-		case p == "/etc/passwd" && h.Typeflag == tar.TypeReg:
-			idx.Passwd, err = readSmall(tr, h.Size)
-		case p == "/etc/group" && h.Typeflag == tar.TypeReg:
-			idx.Group, err = readSmall(tr, h.Size)
+		if strings.HasPrefix(base, ociWhiteoutPrefix) {
+			targetRaw := raw
+			if h.Typeflag != tar.TypeDir {
+				targetRaw = path.Join(path.Dir(raw), base[len(ociWhiteoutPrefix):])
+			}
+			p := domain.CleanImagePath(targetRaw)
+			if !matcher.trackedAbs(p) {
+				continue
+			}
+			switch p {
+			case "/etc/passwd":
+				seenPasswd = true
+			case "/etc/group":
+				seenGroup = true
+			}
+			out.entries = append(out.entries, baseLayerRecord{path: p, tombstone: true})
+			continue
 		}
-		if err != nil {
+		if !matcher.trackedRaw(raw) {
+			continue
+		}
+		p := domain.CleanImagePath(raw)
+		rec := baseLayerRecord{
+			path:  p,
+			isDir: h.Typeflag == tar.TypeDir,
+			isReg: h.Typeflag == tar.TypeReg,
+			info:  fileInfo(h),
+		}
+		switch p {
+		case "/etc/passwd":
+			if !seenPasswd {
+				seenPasswd = true
+				if rec.isReg {
+					if h.Size > maxAccountFile {
+						rec.accountErr = fmt.Errorf("account file too large (%d bytes)", h.Size)
+					} else {
+						rec.account, err = readSmall(tr, h.Size)
+						if err != nil {
+							return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
+						}
+					}
+				}
+			}
+		case "/etc/group":
+			if !seenGroup {
+				seenGroup = true
+				if rec.isReg {
+					if h.Size > maxAccountFile {
+						rec.accountErr = fmt.Errorf("account file too large (%d bytes)", h.Size)
+					} else {
+						rec.account, err = readSmall(tr, h.Size)
+						if err != nil {
+							return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
+						}
+					}
+				}
+			}
+		}
+		out.entries = append(out.entries, rec)
+	}
+	if err := drainLayer(ctx, lr); err != nil {
+		if ctx.Err() != nil {
+			return scannedBaseLayer{}, ctx.Err()
+		}
+		return scannedBaseLayer{}, fmt.Errorf("read base image: verifying layer: %w", err)
+	}
+	return out, nil
+}
+
+func foldBaseLayers(ctx context.Context, scanned []scannedBaseLayer) (domain.ImageBaseIndex, error) {
+	idx := domain.ImageBaseIndex{Files: map[string]domain.ImageFileInfo{}}
+	fileMap := map[string]bool{}
+	opaqueDirs := map[string]bool{}
+	for i := len(scanned) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
 			return idx, err
 		}
-		if domain.ImageIndexRelevant(p) {
-			idx.Files[p] = fileInfo(h)
+		var layerOpaque []string
+		for _, rec := range scanned[i].entries {
+			if rec.opaque {
+				layerOpaque = append(layerOpaque, rec.path)
+				continue
+			}
+			if _, ok := fileMap[rec.path]; ok && !rec.tombstone {
+				continue
+			}
+			if inWhiteoutDir(fileMap, rec.path) {
+				continue
+			}
+			if inOpaqueDir(opaqueDirs, rec.path) {
+				continue
+			}
+			fileMap[rec.path] = rec.tombstone || !rec.isDir
+			if rec.tombstone {
+				continue
+			}
+			if rec.isReg {
+				switch rec.path {
+				case "/etc/passwd":
+					if rec.accountErr != nil {
+						return idx, rec.accountErr
+					}
+					idx.Passwd = rec.account
+				case "/etc/group":
+					if rec.accountErr != nil {
+						return idx, rec.accountErr
+					}
+					idx.Group = rec.account
+				}
+			}
+			if domain.ImageIndexRelevant(rec.path) {
+				idx.Files[rec.path] = rec.info
+			}
+		}
+		for _, d := range layerOpaque {
+			opaqueDirs[d] = true
 		}
 	}
 	return idx, nil
+}
+
+func BaseIndex(ctx context.Context, img v1.Image) (domain.ImageBaseIndex, error) {
+	idx := domain.ImageBaseIndex{Files: map[string]domain.ImageFileInfo{}}
+	if err := ctx.Err(); err != nil {
+		return idx, err
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		return idx, fmt.Errorf("read base image: %w", err)
+	}
+	if len(layers) == 0 {
+		return idx, nil
+	}
+	matcher := newBasePathMatcher()
+	scanned := make([]scannedBaseLayer, len(layers))
+	limit := min(len(layers), max(runtime.GOMAXPROCS(0), 1))
+	if limit <= 1 {
+		for i := len(layers) - 1; i >= 0; i-- {
+			rec, err := scanBaseLayer(ctx, layers[i], matcher)
+			if err != nil {
+				return idx, err
+			}
+			scanned[i] = rec
+		}
+	} else {
+		g, gctx := errgroup.WithContext(ctx)
+		g.SetLimit(limit)
+		for i := len(layers) - 1; i >= 0; i-- {
+			g.Go(func() error {
+				rec, err := scanBaseLayer(gctx, layers[i], matcher)
+				if err != nil {
+					return err
+				}
+				scanned[i] = rec
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
+			if ctx.Err() != nil {
+				return idx, ctx.Err()
+			}
+			return idx, err
+		}
+	}
+	return foldBaseLayers(ctx, scanned)
 }
 
 func readSmall(r io.Reader, size int64) (string, error) {

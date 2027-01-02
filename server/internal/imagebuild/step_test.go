@@ -11,14 +11,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -140,6 +145,112 @@ func TestBaseCacheStoreAndReuse(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(active, Layout)); err != nil || !strings.Contains(target, filepath.Join("base", cacheKey(ref, platform), Layout)) {
 		t.Fatalf("unexpected activated cache link %q: %v", target, err)
 	}
+}
+
+func TestStoreBaseCacheContextSingleBlobDownload(t *testing.T) {
+	ctx := t.Context()
+	layers := []v1.Layer{
+		tarLayer(t,
+			tar.Header{Name: "etc/passwd", Mode: 0o644},
+			tar.Header{Name: "etc/group", Mode: 0o644},
+		),
+		tarLayer(t, tar.Header{Name: "opt/opengent/bin/og-init", Mode: 0o755}),
+		tarLayer(t, tar.Header{Name: "usr/local/bin/t3", Mode: 0o755}),
+		tarLayer(t, tar.Header{Name: "usr/share/doc/readme.txt", Mode: 0o644}),
+	}
+	img, err := mutate.AppendLayers(empty.Image, layers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf, err := img.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	layerDigests := make([]string, 0, len(mf.Layers))
+	for _, l := range mf.Layers {
+		layerDigests = append(layerDigests, l.Digest.String())
+	}
+
+	reg := ggcrregistry.New(ggcrregistry.Logger(stdlog.New(io.Discard, "", 0)))
+	var (
+		mu       sync.Mutex
+		blobGets = map[string]int{}
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/") {
+			dg := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			mu.Lock()
+			blobGets[dg]++
+			mu.Unlock()
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	host := strings.TrimPrefix(srv.URL, "http://")
+	tag, err := name.NewTag(host + "/opengent/platform/runtime:v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.Write(tag, img); err != nil {
+		t.Fatal(err)
+	}
+	d, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := host + "/opengent/platform/runtime@" + d.String()
+
+	remoteImg, baseInfo, err := baseImage(ctx, ref, domain.PlatformAMD64, Registry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	clear(blobGets)
+	mu.Unlock()
+
+	cacheRoot := t.TempDir()
+	if err := storeBaseCacheContext(ctx, cacheRoot, ref, domain.PlatformAMD64, remoteImg, baseInfo); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	for _, dg := range layerDigests {
+		if got := blobGets[dg]; got != 1 {
+			t.Errorf("layer blob %s fetched %d times during storeBaseCacheContext, want exactly 1", dg, got)
+		}
+	}
+	mu.Unlock()
+
+	indexPath := filepath.Join(cacheRoot, "base", cacheKey(ref, domain.PlatformAMD64), BaseIndexFile)
+	idx, ok := LoadBaseIndex(indexPath, baseInfo.Digest, domain.PlatformAMD64)
+	if !ok {
+		t.Fatalf("expected valid cached BaseIndex at %s", indexPath)
+	}
+	if idx.Passwd == "" || idx.Group == "" {
+		t.Fatalf("expected cached passwd and group, got %+v", idx)
+	}
+	if _, exists := idx.Files["/opt/opengent/bin/og-init"]; !exists {
+		t.Fatalf("expected /opt/opengent/bin/og-init in cached BaseIndex: %+v", idx.Files)
+	}
+	if _, exists := idx.Files["/usr/local/bin/t3"]; !exists {
+		t.Fatalf("expected /usr/local/bin/t3 in cached BaseIndex: %+v", idx.Files)
+	}
+
+	mu.Lock()
+	clear(blobGets)
+	mu.Unlock()
+
+	gotBase, err := cachedBase(cacheRoot, ref, domain.PlatformAMD64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensureCachedBaseIndex(ctx, cacheRoot, ref, domain.PlatformAMD64, gotBase)
+	mu.Lock()
+	if len(blobGets) != 0 {
+		t.Fatalf("expected zero registry blob fetches on cached reuse, got %+v", blobGets)
+	}
+	mu.Unlock()
 }
 
 func fakeScan(t *testing.T, e *stepEnv, exit string, report any) {

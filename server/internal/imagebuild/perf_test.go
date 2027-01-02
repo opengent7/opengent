@@ -2,23 +2,33 @@ package imagebuild
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
@@ -515,5 +525,364 @@ func TestLogChunkerConcurrentWriteAndRepeatedCloseNeverLeaksOrPanics(t *testing.
 	}
 	if got != "before-close\n[redacted]\n" {
 		t.Fatalf("output = %q, want %q", got, "before-close\n[redacted]\n")
+	}
+}
+
+func buildSyntheticTrivyReportFile(tb testing.TB, targetBytes int) (string, []string, int64) {
+	tb.Helper()
+	reportPath := filepath.Join(tb.TempDir(), ScanReport)
+	f, err := os.OpenFile(reportPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	bw := bufio.NewWriterSize(f, 256<<10)
+	baseDiffIDs := []string{
+		"sha256:" + strings.Repeat("1", 64),
+		"sha256:" + strings.Repeat("2", 64),
+		"sha256:" + strings.Repeat("3", 64),
+		"sha256:" + strings.Repeat("4", 64),
+	}
+	addedDiffIDs := []string{
+		"sha256:" + strings.Repeat("a", 64),
+		"sha256:" + strings.Repeat("b", 64),
+	}
+	sevs := []string{"CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"}
+	desc := strings.Repeat("A verbose CVE description covering affected package versions, exploit conditions, and remediation advice. ", 5)
+	refs := `["https://avd.aquasec.com/nvd/cve-2026-00001","https://nvd.nist.gov/vuln/detail/CVE-2026-00001","https://security-tracker.debian.org/tracker/CVE-2026-00001","https://access.redhat.com/security/cve/CVE-2026-00001"]`
+	cvss := `{"nvd":{"V3Vector":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","V3Score":9.8},"redhat":{"V3Vector":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","V3Score":9.8}}`
+
+	_, _ = bw.WriteString(`{"SchemaVersion":2,"ArtifactName":"opengent/runtime:latest","ArtifactType":"container_image","Metadata":{"OS":{"Family":"debian","Name":"12.8"},"ImageID":"sha256:0000000000000000000000000000000000000000000000000000000000000000","DiffIDs":["sha256:1111111111111111111111111111111111111111111111111111111111111111"]},"Results":[`)
+	written := bw.Buffered()
+	totalWritten := int64(written)
+	flushCount := func() {
+		totalWritten += int64(bw.Buffered())
+		if err := bw.Flush(); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	flushCount()
+	const numResults = 8
+	perResultTarget := targetBytes / numResults
+	vulnSeq := 0
+	for r := range numResults {
+		if r > 0 {
+			_ = bw.WriteByte(',')
+		}
+		_, _ = fmt.Fprintf(bw, `{"Target":"layer-%d/var/lib/dpkg/status","Class":"os-pkgs","Type":"debian","Packages":[{"ID":"pkg-pad-%d","Name":"libpad-%d","Version":"1.0.0"}],"Vulnerabilities":[`, r, r, r)
+		resultStart := totalWritten + int64(bw.Buffered())
+		first := true
+		for (totalWritten+int64(bw.Buffered()))-resultStart < int64(perResultTarget) || vulnSeq < 52000*(r+1)/numResults {
+			if !first {
+				_ = bw.WriteByte(',')
+			}
+			first = false
+			diff := baseDiffIDs[vulnSeq%len(baseDiffIDs)]
+			if vulnSeq%10 == 0 {
+				diff = addedDiffIDs[vulnSeq%len(addedDiffIDs)]
+			}
+			sev := sevs[vulnSeq%len(sevs)]
+			_, _ = fmt.Fprintf(
+				bw,
+				`{"VulnerabilityID":"CVE-2026-%06d","PkgID":"pkg-%d@1.2.3","PkgName":"libexample-%d","InstalledVersion":"1.2.3-1","FixedVersion":"1.2.4-1","Status":"fixed","Layer":{"DiffID":%q},"SeveritySource":"debian","PrimaryURL":"https://avd.aquasec.com/nvd/cve-2026-%06d","Title":"Buffer overflow in libexample-%d component","Description":%q,"Severity":%q,"CweIDs":["CWE-787","CWE-120"],"CVSS":%s,"References":%s}`,
+				vulnSeq, vulnSeq%2000, vulnSeq%2000, diff, vulnSeq, vulnSeq%2000, desc, sev, cvss, refs,
+			)
+			vulnSeq++
+			if bw.Buffered() > 192<<10 {
+				flushCount()
+			}
+		}
+		_, _ = bw.WriteString(`]}`)
+		flushCount()
+	}
+	_, _ = bw.WriteString(`]}`)
+	flushCount()
+	if err := f.Close(); err != nil {
+		tb.Fatal(err)
+	}
+	st, err := os.Stat(reportPath)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return reportPath, baseDiffIDs, st.Size()
+}
+
+func measurePeakHeapDelta(fn func()) uint64 {
+	runtime.GC()
+	debug.FreeOSMemory()
+	runtime.GC()
+	var base runtime.MemStats
+	runtime.ReadMemStats(&base)
+	var peak atomic.Uint64
+	peak.Store(base.HeapAlloc)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(time.Millisecond)
+		defer t.Stop()
+		var ms runtime.MemStats
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				runtime.ReadMemStats(&ms)
+				for {
+					cur := peak.Load()
+					if ms.HeapAlloc <= cur || peak.CompareAndSwap(cur, ms.HeapAlloc) {
+						break
+					}
+				}
+			}
+		}
+	}()
+	fn()
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	close(stop)
+	<-done
+	maxHeap := max(peak.Load(), after.HeapAlloc)
+	if maxHeap <= base.HeapAlloc {
+		return 0
+	}
+	return maxHeap - base.HeapAlloc
+}
+
+func BenchmarkTrivyReport64MiB(b *testing.B) {
+	reportPath, baseDiffIDs, reportSize := buildSyntheticTrivyReportFile(b, 64<<20)
+	trivyDir := b.TempDir()
+	dbDir := filepath.Join(trivyDir, VulnDB.Kind)
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	metaRaw, _ := json.Marshal(ScanDBMeta{
+		UpdatedAt:  time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC),
+		NextUpdate: time.Now().Add(time.Hour),
+	})
+	if err := os.WriteFile(filepath.Join(dbDir, "metadata.json"), metaRaw, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dbDir, VulnDB.File), []byte("db"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	scanDir := filepath.Dir(reportPath)
+	if err := os.WriteFile(filepath.Join(scanDir, ScanExit), []byte("0\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	args := stepArgs{trivy: trivyDir, scan: scanDir}
+
+	b.Run("from_file", func(b *testing.B) {
+		b.SetBytes(reportSize)
+		b.ResetTimer()
+		for range b.N {
+			res := scanResult(args, baseDiffIDs, io.Discard)
+			if !res.GetOk() || !res.GetTruncated() || len(res.GetVulnerabilities()) != MaxReportedVulns {
+				b.Fatalf("unexpected scanResult: ok=%v trunc=%v len=%d total=%d", res.GetOk(), res.GetTruncated(), len(res.GetVulnerabilities()), res.GetTotal())
+			}
+		}
+		b.StopTimer()
+		var kept *tunnelv1.ImageScanResult
+		peakDelta := measurePeakHeapDelta(func() {
+			kept = scanResult(args, baseDiffIDs, io.Discard)
+		})
+		runtime.KeepAlive(kept)
+		b.ReportMetric(float64(peakDelta)/(1<<20), "peak-heap-MiB")
+	})
+
+	raw, err := os.ReadFile(reportPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("from_bytes", func(b *testing.B) {
+		b.SetBytes(reportSize)
+		b.ResetTimer()
+		for range b.N {
+			res, err := ParseTrivyReport(raw, baseDiffIDs)
+			if err != nil || !res.GetTruncated() || len(res.GetVulnerabilities()) != MaxReportedVulns {
+				b.Fatalf("unexpected ParseTrivyReport: err=%v trunc=%v len=%d", err, res.GetTruncated(), len(res.GetVulnerabilities()))
+			}
+		}
+		b.StopTimer()
+		var kept *tunnelv1.ImageScanResult
+		peakDelta := measurePeakHeapDelta(func() {
+			var err error
+			kept, err = ParseTrivyReport(raw, baseDiffIDs)
+			if err != nil {
+				b.Fatal(err)
+			}
+		})
+		runtime.KeepAlive(kept)
+		b.ReportMetric(float64(peakDelta)/(1<<20), "peak-heap-MiB")
+	})
+}
+
+func buildMultiLayerBenchImage(tb testing.TB, layerCount, filesPerLayer, fileSize int) (v1.Image, int64) {
+	tb.Helper()
+	var (
+		layers      []v1.Layer
+		totalUncomp int64
+	)
+	pattern := make([]byte, fileSize)
+	for i := range pattern {
+		pattern[i] = byte('a' + (i*31+i/97)%26)
+	}
+	for l := range layerCount {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		writeEntry := func(h tar.Header, data []byte) {
+			if h.Typeflag == tar.TypeReg {
+				h.Size = int64(len(data))
+				totalUncomp += h.Size
+			}
+			if h.Mode == 0 {
+				if h.Typeflag == tar.TypeDir {
+					h.Mode = 0o755
+				} else {
+					h.Mode = 0o644
+				}
+			}
+			if err := tw.WriteHeader(&h); err != nil {
+				tb.Fatal(err)
+			}
+			if len(data) > 0 {
+				if _, err := tw.Write(data); err != nil {
+					tb.Fatal(err)
+				}
+			}
+		}
+		switch l {
+		case 0:
+			writeEntry(tar.Header{Name: "etc", Typeflag: tar.TypeDir}, nil)
+			writeEntry(tar.Header{Name: "etc/passwd", Typeflag: tar.TypeReg}, []byte("root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\n"))
+			writeEntry(tar.Header{Name: "etc/group", Typeflag: tar.TypeReg}, []byte("root:x:0:\nagent:x:10001:\n"))
+			writeEntry(tar.Header{Name: "opt", Typeflag: tar.TypeDir}, nil)
+			writeEntry(tar.Header{Name: "opt/opengent", Typeflag: tar.TypeDir}, nil)
+			writeEntry(tar.Header{Name: "opt/opengent/old.bin", Typeflag: tar.TypeReg}, []byte("old-binary"))
+			writeEntry(tar.Header{Name: "etc/t3code", Typeflag: tar.TypeDir}, nil)
+			writeEntry(tar.Header{Name: "etc/t3code/old.json", Typeflag: tar.TypeReg}, []byte(`{"old":true}`))
+		case layerCount / 2:
+			writeEntry(tar.Header{Name: "opt/opengent/.wh.old.bin", Typeflag: tar.TypeReg}, nil)
+			writeEntry(tar.Header{Name: "opt/opengent/bin/og-init", Typeflag: tar.TypeReg, Mode: 0o755}, []byte("og-init-binary"))
+			writeEntry(tar.Header{Name: "etc/t3code/.wh..wh..opq", Typeflag: tar.TypeReg}, nil)
+			writeEntry(tar.Header{Name: "etc/t3code/policy.json", Typeflag: tar.TypeReg}, []byte(`{"policy":"v2"}`))
+		case layerCount - 1:
+			writeEntry(tar.Header{Name: "etc/passwd", Typeflag: tar.TypeReg}, []byte("root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"))
+			writeEntry(tar.Header{Name: "etc/group", Typeflag: tar.TypeReg}, []byte("root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n"))
+			writeEntry(tar.Header{Name: "usr/local/bin/t3", Typeflag: tar.TypeReg, Mode: 0o755}, []byte("t3-binary"))
+		}
+		for f := range filesPerLayer {
+			shift := (l*131 + f*17) % max(len(pattern)/4, 1)
+			payload := make([]byte, fileSize)
+			copy(payload, pattern[shift:])
+			copy(payload[len(pattern)-shift:], pattern[:shift])
+			writeEntry(tar.Header{
+				Name:     fmt.Sprintf("usr/share/bench/layer-%02d/file-%04d.dat", l, f),
+				Typeflag: tar.TypeReg,
+			}, payload)
+		}
+		if err := tw.Close(); err != nil {
+			tb.Fatal(err)
+		}
+		raw := buf.Bytes()
+		layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(raw)), nil
+		}, tarball.WithMediaType(types.OCILayer))
+		if err != nil {
+			tb.Fatal(err)
+		}
+		layers = append(layers, layer)
+	}
+	img, err := mutate.AppendLayers(empty.Image, layers...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return img, totalUncomp
+}
+
+func BenchmarkStoreBaseCacheContextThrottled(b *testing.B) {
+	ctx := context.Background()
+	img, _ := buildMultiLayerBenchImage(b, 4, 32, 32<<10)
+	mf, err := img.Manifest()
+	if err != nil {
+		b.Fatal(err)
+	}
+	layerDigestSet := make(map[string]struct{}, len(mf.Layers))
+	for _, l := range mf.Layers {
+		layerDigestSet[l.Digest.String()] = struct{}{}
+	}
+	reg := ggcrregistry.New(ggcrregistry.Logger(stdlog.New(io.Discard, "", 0)))
+	var layerGets atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/") {
+			dg := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			if _, ok := layerDigestSet[dg]; ok {
+				layerGets.Add(1)
+				time.Sleep(15 * time.Millisecond)
+			}
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	b.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	tag, err := name.NewTag(host + "/opengent/platform/runtime:bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := remote.Write(tag, img); err != nil {
+		b.Fatal(err)
+	}
+	d, err := img.Digest()
+	if err != nil {
+		b.Fatal(err)
+	}
+	ref := host + "/opengent/platform/runtime@" + d.String()
+
+	b.ResetTimer()
+	var totalGets int64
+	for range b.N {
+		b.StopTimer()
+		remoteImg, baseInfo, err := baseImage(ctx, ref, domain.PlatformAMD64, Registry{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		cacheRoot := b.TempDir()
+		beforeGets := layerGets.Load()
+		b.StartTimer()
+		if err := storeBaseCacheContext(ctx, cacheRoot, ref, domain.PlatformAMD64, remoteImg, baseInfo); err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		totalGets += layerGets.Load() - beforeGets
+	}
+	b.ReportMetric(float64(totalGets)/float64(b.N), "layer-blob-gets/op")
+}
+
+func BenchmarkBaseIndex8LayerOCILayout(b *testing.B) {
+	ctx := context.Background()
+	img, totalUncomp := buildMultiLayerBenchImage(b, 8, 128, 64<<10)
+	dir := b.TempDir()
+	layoutDir := filepath.Join(dir, Layout)
+	digest, err := writeLayout(layoutDir, img)
+	if err != nil {
+		b.Fatal(err)
+	}
+	digestPath := filepath.Join(dir, Digest)
+	if err := os.WriteFile(digestPath, []byte(digest), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	localImg, err := openLayoutImage(layoutDir, digestPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(totalUncomp)
+	b.ResetTimer()
+	for range b.N {
+		idx, err := BaseIndex(ctx, localImg)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if idx.Passwd == "" || idx.Group == "" || len(idx.Files) == 0 {
+			b.Fatalf("incomplete base index: %+v", idx)
+		}
 	}
 }
