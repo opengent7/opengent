@@ -188,6 +188,11 @@ type Agent struct {
 	pendingRevokeGlobalMulti bool
 	pendingStopCursor        string
 	confirmedStopCursor      string
+
+	formFactorMu     sync.Mutex
+	cachedFormFactor atomic.Pointer[string]
+	detectFormFactor func() string
+	kvmDevicePath    string
 }
 
 func (a *Agent) SetStateDir(dir string) {
@@ -1828,13 +1833,53 @@ func (a *Agent) supportsIdentityRepair() bool {
 	return ok && p.SupportsInPlaceIdentityRepair()
 }
 
+const (
+	formFactorBareMetal    = "bare-metal"
+	formFactorContainerVPS = "container-vps"
+	formFactorKVMVM        = "kvm-vm"
+	formFactorUnknown      = "unknown"
+)
+
+func isCacheableFormFactor(ff string) bool {
+	return ff != "" && !strings.EqualFold(ff, formFactorUnknown)
+}
+
+func (a *Agent) formFactor() string {
+	if cached := a.cachedFormFactor.Load(); cached != nil {
+		return *cached
+	}
+	a.formFactorMu.Lock()
+	defer a.formFactorMu.Unlock()
+	if cached := a.cachedFormFactor.Load(); cached != nil {
+		return *cached
+	}
+	detect := a.detectFormFactor
+	if detect == nil {
+		detect = DetectFormFactor
+	}
+	ff := strings.TrimSpace(detect())
+	if isCacheableFormFactor(ff) {
+		v := ff
+		a.cachedFormFactor.Store(&v)
+	}
+	return ff
+}
+
+func (a *Agent) kvmAvailable() bool {
+	if a.kvmDevicePath != "" {
+		_, err := os.Stat(a.kvmDevicePath)
+		return err == nil
+	}
+	return kvmAvailable()
+}
+
 func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	host, _ := os.Hostname()
 	n := &tunnelv1.NodeInfo{
 		Hostname: host, AgentVersion: a.version, Os: runtime.GOOS, Arch: runtime.GOARCH,
-		FormFactor: DetectFormFactor(), Kvm: kvmAvailable(), DurableStopAck: true,
+		FormFactor: a.formFactor(), Kvm: a.kvmAvailable(), DurableStopAck: true,
 		MigrationProtocolVersion: 1, LinuxMachineId: ReadLocalLinuxMachineID(),
 	}
 	n.DataProtection = a.supportsDataProtection()
@@ -1862,15 +1907,15 @@ func DetectFormFactor() string {
 	v := strings.TrimSpace(string(out))
 	switch {
 	case v == "none":
-		return "bare-metal"
+		return formFactorBareMetal
 	case v == "openvz" || v == "lxc" || v == "lxc-libvirt" || v == "systemd-nspawn" || v == "docker" || v == "podman":
-		return "container-vps"
+		return formFactorContainerVPS
 	case v != "":
-		return "kvm-vm"
+		return formFactorKVMVM
 	case err != nil:
-		return "unknown"
+		return formFactorUnknown
 	}
-	return "unknown"
+	return formFactorUnknown
 }
 
 func kvmAvailable() bool {
