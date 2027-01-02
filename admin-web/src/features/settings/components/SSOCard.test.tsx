@@ -67,6 +67,7 @@ describe("SSOCard", () => {
       expect(testDraft).toHaveBeenCalledWith({
         path: { tenant: "acme" },
         body: { protocol: "oidc", issuer: "https://idp.example.com" },
+        signal: expect.any(AbortSignal),
       }),
     );
     expect(await screen.findByText("https://idp.example.com/authorize")).toBeVisible();
@@ -118,6 +119,7 @@ describe("SSOCard", () => {
           issuer: "https://idp.example.com/v2",
           client_id: "client-1",
         },
+        signal: expect.any(AbortSignal),
       }),
     );
   });
@@ -357,5 +359,138 @@ describe("SSOCard", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("aborts in-flight SSO probes on draft edit, re-test, and unmount and virtualizes large role_mappings", async () => {
+    const user = userEvent.setup();
+    const signals: AbortSignal[] = [];
+    vi.spyOn(api.tenants, "getSSO").mockResolvedValue({
+      protocol: "oidc",
+      issuer: "https://idp.example.com",
+      client_id: "client-1",
+      client_secret_last4: "abcd",
+      groups_claim: "groups",
+      role_mappings: Array.from({ length: 500 }, (_, i) => ({
+        group: `team-${i}`,
+        role: "member" as const,
+      })),
+      default_role: "member",
+      enabled: true,
+      callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
+      login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
+    });
+    vi.spyOn(api.tenants, "testSSO").mockImplementation(
+      (args) =>
+        new Promise(() => {
+          if (args?.signal) signals.push(args.signal);
+        }),
+    );
+    vi.spyOn(api.tenants, "testSSODraft").mockImplementation(
+      (args) =>
+        new Promise(() => {
+          if (args?.signal) signals.push(args.signal);
+        }),
+    );
+
+    const view = wrap(<SSOCard tenant={TENANT} />);
+    const testBtn = await screen.findByRole("button", { name: /测试连接|Test connection/ });
+    expect(view.container.querySelectorAll('[role="combobox"]').length).toBeLessThan(30);
+
+    await user.click(testBtn);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+
+    const issuer = screen.getByLabelText("Issuer");
+    await fillInput(user, issuer, "/v2");
+    expect(signals[0]!.aborted).toBe(true);
+
+    await user.click(testBtn);
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[1]!.aborted).toBe(false);
+
+    view.unmount();
+    expect(signals[1]!.aborted).toBe(true);
+  });
+
+  it("aborts and invalidates in-flight probes when saving starts and when groups_claim or role mappings change", async () => {
+    const user = userEvent.setup();
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<(res: { ok: boolean; authorization_endpoint: string }) => void> = [];
+    let resolveSave!: (res: Awaited<ReturnType<typeof api.tenants.putSSO>>) => void;
+
+    const baseConfig = {
+      protocol: "oidc" as const,
+      issuer: "https://idp.example.com",
+      client_id: "client-1",
+      client_secret_last4: "abcd",
+      groups_claim: "groups",
+      role_mappings: [{ group: "admins", role: "tenant_admin" as const }],
+      default_role: "member" as const,
+      enabled: true,
+      callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
+      login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
+    };
+
+    let currentConfig = baseConfig;
+    vi.spyOn(api.tenants, "getSSO").mockImplementation(async () => currentConfig);
+    vi.spyOn(api.tenants, "putSSO").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = (saved) => {
+            currentConfig = saved as typeof baseConfig;
+            resolve(saved);
+          };
+        }),
+    );
+    vi.spyOn(api.tenants, "testSSODraft").mockImplementation(
+      (args) =>
+        new Promise((resolve) => {
+          if (args?.signal) signals.push(args.signal);
+          resolvers.push(resolve);
+        }),
+    );
+
+    wrap(<SSOCard tenant={TENANT} />);
+    const testBtn = await screen.findByRole("button", { name: /测试连接|Test connection/ });
+
+    const groupsClaim = screen.getByLabelText(i18n.t("settings:sso.groupsClaim"));
+    await fillInput(user, groupsClaim, "_custom");
+
+    await user.click(testBtn);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+
+    await fillInput(user, groupsClaim, "2");
+    expect(signals[0]!.aborted).toBe(true);
+    resolvers[0]!({ ok: true, authorization_endpoint: "https://stale-claim.example.com/auth" });
+    await Promise.resolve();
+    expect(screen.queryByText("https://stale-claim.example.com/auth")).toBeNull();
+
+    await user.click(testBtn);
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[1]!.aborted).toBe(false);
+
+    const groupInput = screen.getByDisplayValue("admins");
+    await fillInput(user, groupInput, "-v2");
+    expect(signals[1]!.aborted).toBe(true);
+
+    await user.click(testBtn);
+    await waitFor(() => expect(signals).toHaveLength(3));
+    expect(signals[2]!.aborted).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    expect(signals[2]!.aborted).toBe(true);
+    resolvers[2]!({ ok: true, authorization_endpoint: "https://stale-presave.example.com/auth" });
+    await Promise.resolve();
+    expect(screen.queryByText("https://stale-presave.example.com/auth")).toBeNull();
+
+    resolveSave({
+      ...baseConfig,
+      groups_claim: "groups_custom2",
+      role_mappings: [{ group: "admins-v2", role: "tenant_admin" }],
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled(),
+    );
   });
 });

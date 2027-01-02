@@ -845,4 +845,25 @@ describe("TenantProvidersSection", () => {
       }),
     );
   });
+
+  it("caps DefaultModelControl autocomplete suggestions to 60 options for large route group lists", async () => {
+    const user = userEvent.setup();
+    const manyGroups: RouteGroup[] = Array.from({ length: 200 }, (_, i) => ({
+      ...ROUTE_GROUPS[0]!,
+      id: `mrg_many_${i}`,
+      name: `Model ${i}`,
+      model_slug: `claude-model-${String(i).padStart(3, "0")}`,
+    }));
+    setup([ALL_PROVIDERS[0]!], manyGroups);
+
+    const combo = await screen.findByRole("combobox", {
+      name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+    });
+    await user.click(combo);
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(60);
+
+    await fillInput(user, combo, "claude-model-199");
+    expect(await screen.findByRole("option", { name: "claude-model-199" })).toBeVisible();
+  });
 });

@@ -88,9 +88,9 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
   const [cancelling, setCancelling] = useState<Rollout | null>(null);
   const [rollingBack, setRollingBack] = useState<Rollout | null>(null);
 
+  const versionById = new Map(versions.map((rt) => [rt.id, rt.version]));
   const versionLabel = (rollout: Rollout) =>
-    versions.find((rt) => rt.id === rollout.runtime_version_id)?.version ??
-    rollout.runtime_version_id;
+    versionById.get(rollout.runtime_version_id) ?? rollout.runtime_version_id;
 
   const columns: ColumnDef<Rollout>[] = [
     {

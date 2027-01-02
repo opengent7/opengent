@@ -1,5 +1,5 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { KeyRoundIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,20 +40,43 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
+type RenewalsPageData = {
+  items: RelayCertRenewal[];
+  next_page_token?: string;
+};
+
 export function RelaySettingsSection() {
   const query = useQuery(relaySettingsQuery());
-  const renewalsPreview = useQuery(relayRenewalsQuery(undefined, undefined));
+  const [openOnly, setOpenOnly] = useState(false);
+  const [cursor, setCursor] = useState<string | undefined>();
+  const shouldLoadRenewals = Boolean(
+    query.data && (query.data.relay_available || query.data.cert_renewal === "manual"),
+  );
+  const renewals = useQuery({
+    ...relayRenewalsQuery(openOnly || undefined, cursor),
+    enabled: shouldLoadRenewals,
+  });
   if (query.isPending) return <Skeleton className="h-24" />;
   if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
-  const hasOpenRenewals = (renewalsPreview.data?.items ?? []).some((r) => r.status === "pending");
+  const hasOpenRenewals = (renewals.data?.items ?? []).some((r) => r.status === "pending");
+  const settingsKey = `${query.data.platform_entry_chooser}:${query.data.cert_renewal}:${query.data.relay_available}`;
   return (
     <>
       <RelaySettingsCard
-        key={JSON.stringify(query.data)}
+        key={settingsKey}
         settings={query.data}
         hasOpenRenewals={hasOpenRenewals}
       />
-      <RelayRenewalsCard manual={query.data.cert_renewal === "manual"} />
+      {shouldLoadRenewals ? (
+        <RelayRenewalsCard
+          manual={query.data.cert_renewal === "manual"}
+          query={renewals}
+          openOnly={openOnly}
+          onOpenOnlyChange={setOpenOnly}
+          cursor={cursor}
+          onCursorChange={setCursor}
+        />
+      ) : null}
     </>
   );
 }
@@ -153,7 +176,7 @@ function RelaySettingsCard({ settings, hasOpenRenewals }: RelaySettingsCardProps
         <AdvancedSection
           title={t("platform:relay.renewalAdvancedTitle")}
           defaultOpen={settings.cert_renewal === "manual" || hasOpenRenewals}
-          forceOpen={renewal === "manual"}
+          forceOpen={renewal === "manual" || hasOpenRenewals}
           testId="relay-renewal-advanced"
         >
           <Field>
@@ -177,17 +200,28 @@ function RelaySettingsCard({ settings, hasOpenRenewals }: RelaySettingsCardProps
   );
 }
 
-type RelayRenewalsCardProps = { manual: boolean };
+type RelayRenewalsCardProps = {
+  manual: boolean;
+  query: UseQueryResult<RenewalsPageData>;
+  openOnly: boolean;
+  onOpenOnlyChange: (openOnly: boolean) => void;
+  cursor: string | undefined;
+  onCursorChange: (cursor: string | undefined) => void;
+};
 
-function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
+function RelayRenewalsCard({
+  manual,
+  query,
+  openOnly,
+  onOpenOnlyChange,
+  cursor,
+  onCursorChange,
+}: RelayRenewalsCardProps) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const [openOnly, setOpenOnly] = useState(false);
-  const [cursor, setCursor] = useState<string | undefined>();
-  const query = useQuery(relayRenewalsQuery(openOnly || undefined, cursor));
   const pagination = useCursorPage(
     cursor,
-    setCursor,
+    onCursorChange,
     query.data?.next_page_token,
     query.isPlaceholderData,
     { list: "relay_cert_renewals", openOnly },
@@ -308,8 +342,8 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
               onValueChange={(v) => {
                 const next = v[0];
                 if (next === "open" || next === "all") {
-                  setOpenOnly(next === "open");
-                  setCursor(undefined);
+                  onOpenOnlyChange(next === "open");
+                  onCursorChange(undefined);
                 }
               }}
             >

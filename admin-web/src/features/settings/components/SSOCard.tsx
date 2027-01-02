@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { PlusIcon, XIcon } from "~/components/icons";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -21,20 +21,31 @@ import { getSessionEpoch } from "~/features/auth/session";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { settingsKeys, ssoQuery } from "~/features/settings/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Tenant = components["schemas"]["Tenant"];
+type SSOConfig = components["schemas"]["SSOConfig"];
 type Mapping = components["schemas"]["RoleMapping"];
 type Role = Mapping["role"];
 type Protocol = components["schemas"]["SSOProtocol"];
 type MappingRow = Mapping & { rowId: number };
-type SSOFormState = Omit<components["schemas"]["SSOConfigInput"], "role_mappings"> & {
+type SSOCredState = {
   protocol: Protocol;
-  role_mappings: MappingRow[];
+  issuer: string;
+  org_id: string;
+  agent_id: string;
+  client_id: string;
+  client_secret: string;
+  default_role: components["schemas"]["SSOConfigInput"]["default_role"];
+  enabled: boolean;
 };
 
 const ROLES: Role[] = ["member", "tenant_admin", "auditor"];
 const PROTOCOLS: Protocol[] = ["oidc", "feishu", "dingtalk", "wecom"];
 const NONE = "__none__";
+const ROLE_MAPPING_ROW_HEIGHT = 44;
+const ROLE_MAPPING_VIEWPORT_HEIGHT = 400;
+const ROLE_MAPPING_VIRTUAL_THRESHOLD = 30;
 
 type SSOCardProps = {
   tenant: Tenant;
@@ -42,10 +53,67 @@ type SSOCardProps = {
 };
 type SSOFormProps = {
   tenant: Tenant;
-  config: components["schemas"]["SSOConfig"] | null;
+  config: SSOConfig | null;
   queryKey: readonly unknown[];
   onDirtyChange?: (dirty: boolean) => void;
 };
+
+function roleMappingsEqual(a: readonly Mapping[], b: readonly Mapping[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]!.group !== b[i]!.group || a[i]!.role !== b[i]!.role) return false;
+  }
+  return true;
+}
+
+function ssoConfigEqual(a: SSOConfig | null, b: SSOConfig | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.protocol === b.protocol &&
+    a.issuer === b.issuer &&
+    (a.org_id ?? "") === (b.org_id ?? "") &&
+    (a.agent_id ?? "") === (b.agent_id ?? "") &&
+    a.client_id === b.client_id &&
+    (a.client_secret_last4 ?? "") === (b.client_secret_last4 ?? "") &&
+    (a.groups_claim ?? "groups") === (b.groups_claim ?? "groups") &&
+    (a.default_role ?? "member") === (b.default_role ?? "member") &&
+    a.enabled === b.enabled &&
+    (a.callback_url ?? "") === (b.callback_url ?? "") &&
+    (a.login_url ?? "") === (b.login_url ?? "") &&
+    roleMappingsEqual(a.role_mappings ?? [], b.role_mappings ?? [])
+  );
+}
+
+function initialCredState(config: SSOConfig | null): SSOCredState {
+  return {
+    protocol: config?.protocol ?? "oidc",
+    issuer: config?.protocol === "oidc" ? config.issuer : "",
+    org_id: config?.org_id ?? "",
+    agent_id: config?.agent_id ?? "",
+    client_id: config?.client_id ?? "",
+    client_secret: "",
+    default_role: (config?.default_role ?? "member") as SSOCredState["default_role"],
+    enabled: config?.enabled ?? false,
+  };
+}
+
+function initialMappingRows(config: SSOConfig | null): MappingRow[] {
+  return (config?.role_mappings ?? []).map((m, idx) => ({ ...m, rowId: idx + 1 }));
+}
+
+function credEquals(a: SSOCredState, b: SSOCredState): boolean {
+  return (
+    a.protocol === b.protocol &&
+    a.issuer === b.issuer &&
+    a.org_id === b.org_id &&
+    a.agent_id === b.agent_id &&
+    a.client_id === b.client_id &&
+    a.client_secret === b.client_secret &&
+    a.default_role === b.default_role &&
+    a.enabled === b.enabled
+  );
+}
 
 export function SSOCard({ tenant, onDirtyChange }: SSOCardProps) {
   const key = settingsKeys.sso(tenant.slug);
@@ -54,7 +122,7 @@ export function SSOCard({ tenant, onDirtyChange }: SSOCardProps) {
   if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   return (
     <SSOForm
-      key={JSON.stringify(query.data)}
+      key={tenant.slug}
       tenant={tenant}
       config={query.data}
       queryKey={key}
@@ -63,50 +131,235 @@ export function SSOCard({ tenant, onDirtyChange }: SSOCardProps) {
   );
 }
 
-function initialSSOState(config: components["schemas"]["SSOConfig"] | null): SSOFormState {
-  return {
-    protocol: config?.protocol ?? "oidc",
-    issuer: config?.protocol === "oidc" ? config.issuer : "",
-    org_id: config?.org_id ?? "",
-    agent_id: config?.agent_id ?? "",
-    client_id: config?.client_id ?? "",
-    client_secret: "",
-    groups_claim: config?.groups_claim ?? "groups",
-    role_mappings: (config?.role_mappings ?? []).map((m, idx) => ({ ...m, rowId: idx + 1 })),
-    default_role: (config?.default_role ?? "member") as SSOFormState["default_role"],
-    enabled: config?.enabled ?? false,
-  };
-}
+type RoleOption = { value: Role; label: string };
 
-function serializeForDirty(state: SSOFormState): string {
-  return JSON.stringify({
-    ...state,
-    role_mappings: state.role_mappings.map(({ group, role }) => ({ group, role })),
-  });
-}
+type SSORoleMappingRowProps = {
+  row: MappingRow;
+  index: number;
+  roleOptions: RoleOption[];
+  virtualized: boolean;
+  onUpdate: (rowId: number, patch: Partial<Mapping>) => void;
+  onRemove: (rowId: number) => void;
+};
+
+const SSORoleMappingRow = memo(function SSORoleMappingRow({
+  row,
+  index,
+  roleOptions,
+  virtualized,
+  onUpdate,
+  onRemove,
+}: SSORoleMappingRowProps) {
+  const { t } = useTranslation("settings");
+  return (
+    <div
+      className="flex items-center gap-2"
+      style={virtualized ? { height: ROLE_MAPPING_ROW_HEIGHT } : undefined}
+    >
+      <Input
+        aria-label={t("sso.group", { n: index + 1 })}
+        placeholder={t("sso.groupPlaceholder")}
+        className="font-mono"
+        value={row.group}
+        onChange={(e) => onUpdate(row.rowId, { group: e.target.value })}
+      />
+      <OptionSelect
+        className="w-40"
+        label={t("sso.role", { n: index + 1 })}
+        value={row.role}
+        options={roleOptions}
+        onChange={(r) => onUpdate(row.rowId, { role: r as Role })}
+      />
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={t("sso.removeMapping", { n: index + 1 })}
+        onClick={() => onRemove(row.rowId)}
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+});
+
+type SSORoleMappingsSectionProps = {
+  groupsClaim: string;
+  roleMappings: MappingRow[];
+  defaultOpen: boolean;
+  onChangeGroupsClaim: (next: string) => void;
+  onUpdateMapping: (rowId: number, patch: Partial<Mapping>) => void;
+  onRemoveMapping: (rowId: number) => void;
+  onAddMapping: () => void;
+};
+
+const SSORoleMappingsSection = memo(function SSORoleMappingsSection({
+  groupsClaim,
+  roleMappings,
+  defaultOpen,
+  onChangeGroupsClaim,
+  onUpdateMapping,
+  onRemoveMapping,
+  onAddMapping,
+}: SSORoleMappingsSectionProps) {
+  const { t } = useTranslation(["settings", "users"]);
+  const roleOptions: RoleOption[] = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
+  const {
+    range: mappingRange,
+    ref: mappingsScroller,
+    enabled: virtualizeMappings,
+    scrollToRow,
+  } = useRowWindow<HTMLDivElement>(
+    roleMappings.length,
+    ROLE_MAPPING_ROW_HEIGHT,
+    ROLE_MAPPING_VIEWPORT_HEIGHT,
+    ROLE_MAPPING_VIRTUAL_THRESHOLD,
+  );
+  const visibleMappings = roleMappings.slice(mappingRange.startIndex, mappingRange.endIndex);
+
+  return (
+    <AdvancedSection
+      title={t("settings:sso.mappings")}
+      description={t("settings:sso.mappingsHelp")}
+      badge={roleMappings.length > 0 ? String(roleMappings.length) : undefined}
+      defaultOpen={defaultOpen}
+      testId="sso-role-mappings-section"
+    >
+      <div className="flex flex-col gap-2">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
+            <Input
+              id="sso-claim"
+              maxLength={64}
+              className="font-mono"
+              value={groupsClaim}
+              onChange={(e) => onChangeGroupsClaim(e.target.value)}
+            />
+          </Field>
+        </div>
+        {roleMappings.length > 0 ? (
+          <div
+            ref={mappingsScroller}
+            className={
+              virtualizeMappings ? "max-h-[400px] overflow-y-auto pr-1" : "flex flex-col gap-2"
+            }
+          >
+            {mappingRange.topSpacer > 0 ? (
+              <div aria-hidden="true" style={{ height: mappingRange.topSpacer }} />
+            ) : null}
+            {visibleMappings.map((m, offset) => (
+              <SSORoleMappingRow
+                key={m.rowId}
+                row={m}
+                index={mappingRange.startIndex + offset}
+                roleOptions={roleOptions}
+                virtualized={virtualizeMappings}
+                onUpdate={onUpdateMapping}
+                onRemove={onRemoveMapping}
+              />
+            ))}
+            {mappingRange.bottomSpacer > 0 ? (
+              <div aria-hidden="true" style={{ height: mappingRange.bottomSpacer }} />
+            ) : null}
+          </div>
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={() => {
+            const targetIndex = roleMappings.length;
+            onAddMapping();
+            if (targetIndex + 1 > ROLE_MAPPING_VIRTUAL_THRESHOLD) {
+              requestAnimationFrame(() => scrollToRow(targetIndex));
+            }
+          }}
+        >
+          <PlusIcon data-icon="inline-start" />
+          {t("settings:sso.addMapping")}
+        </Button>
+      </div>
+    </AdvancedSection>
+  );
+});
 
 function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
   const { t } = useTranslation(["settings", "common", "users"]);
-  const baseline = initialSSOState(config);
-  const [v, setV] = useState<SSOFormState>(baseline);
-  const nextRowId = useRef(baseline.role_mappings.length + 1);
+  const [syncedConfig, setSyncedConfig] = useState<SSOConfig | null>(config);
+  const [baselineCred, setBaselineCred] = useState<SSOCredState>(() => initialCredState(config));
+  const [baselineGroupsClaim, setBaselineGroupsClaim] = useState<string>(
+    () => config?.groups_claim ?? "groups",
+  );
+  const [baselineMappings, setBaselineMappings] = useState<readonly Mapping[]>(
+    () => config?.role_mappings ?? [],
+  );
+  const [cred, setCred] = useState<SSOCredState>(baselineCred);
+  const [groupsClaim, setGroupsClaim] = useState<string>(baselineGroupsClaim);
+  const [roleMappings, setRoleMappings] = useState<MappingRow[]>(() => initialMappingRows(config));
+  const nextRowId = useRef(roleMappings.length + 1);
   const testDraftRev = useRef(0);
-  const defaultRoleByProtocol = useRef<Partial<Record<Protocol, SSOFormState["default_role"]>>>({
-    [baseline.protocol]: baseline.default_role,
+  const testAbortRef = useRef<AbortController | null>(null);
+  const [activeTestRev, setActiveTestRev] = useState<number | null>(null);
+  const defaultRoleByProtocol = useRef<Partial<Record<Protocol, SSOCredState["default_role"]>>>({
+    [baselineCred.protocol]: baselineCred.default_role,
   });
   const [test, setTest] = useState<components["schemas"]["SSOTestResult"] | null>(null);
   const [testError, setTestError] = useState<unknown>(null);
-  const dirty = serializeForDirty(v) !== serializeForDirty(baseline);
+
+  if (config !== syncedConfig && !ssoConfigEqual(syncedConfig, config)) {
+    const nextCred = initialCredState(config);
+    const nextGroups = config?.groups_claim ?? "groups";
+    const nextMappings = initialMappingRows(config);
+    setSyncedConfig(config);
+    setBaselineCred(nextCred);
+    setBaselineGroupsClaim(nextGroups);
+    setBaselineMappings(config?.role_mappings ?? []);
+    setCred(nextCred);
+    setGroupsClaim(nextGroups);
+    setRoleMappings(nextMappings);
+    setTest(null);
+    setTestError(null);
+    setActiveTestRev(null);
+  }
+
+  const abortTest = () => {
+    testAbortRef.current?.abort();
+    testAbortRef.current = null;
+  };
+
+  const syncedConfigRef = useRef(syncedConfig);
+
+  useEffect(() => {
+    if (syncedConfigRef.current === syncedConfig) return;
+    syncedConfigRef.current = syncedConfig;
+    testAbortRef.current?.abort();
+    testAbortRef.current = null;
+    testDraftRev.current += 1;
+  }, [syncedConfig]);
+
+  useEffect(() => {
+    return () => {
+      testAbortRef.current?.abort();
+      testAbortRef.current = null;
+    };
+  }, []);
+
+  const dirty =
+    !credEquals(cred, baselineCred) ||
+    groupsClaim !== baselineGroupsClaim ||
+    !roleMappingsEqual(roleMappings, baselineMappings);
 
   const invalidateTest = () => {
+    abortTest();
     testDraftRev.current += 1;
+    setActiveTestRev(null);
     setTest(null);
     setTestError(null);
   };
 
-  const updateTestField = (patch: Partial<SSOFormState>) => {
+  const updateTestField = (patch: Partial<SSOCredState>) => {
     invalidateTest();
-    setV((cur) => ({ ...cur, ...patch }));
+    setCred((cur) => ({ ...cur, ...patch }));
   };
 
   useEffect(() => {
@@ -117,55 +370,55 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const callbackUrl = config?.callback_url ?? `${origin}/api/v1/auth/oidc/${tenant.slug}/callback`;
   const loginUrl = config?.login_url ?? `${origin}/api/v1/auth/oidc/${tenant.slug}/authorize`;
-  const oidc = v.protocol === "oidc";
-  const issuer = v.issuer ?? "";
+  const oidc = cred.protocol === "oidc";
+  const issuer = cred.issuer;
   const issuerValid = /^https:\/\/\S+$/.test(issuer);
   const issuerInvalid = issuer !== "" && !issuerValid;
-  const agentIdValid = /^\d{1,16}$/.test(v.agent_id ?? "");
-  const agentIdInvalid = (v.agent_id ?? "") !== "" && !agentIdValid;
+  const agentIdValid = /^\d{1,16}$/.test(cred.agent_id);
+  const agentIdInvalid = cred.agent_id !== "" && !agentIdValid;
   const protocolValid = oidc
     ? issuerValid
-    : v.default_role !== "" && (v.protocol !== "wecom" || agentIdValid);
+    : cred.default_role !== "" && (cred.protocol !== "wecom" || agentIdValid);
   const identityChanged =
     config !== null &&
-    (v.protocol !== config.protocol ||
+    (cred.protocol !== config.protocol ||
       (oidc
         ? issuer.trim().replace(/\/+$/, "") !== config.issuer.trim().replace(/\/+$/, "")
-        : v.client_id.trim() !== config.client_id));
+        : cred.client_id.trim() !== config.client_id));
   const secretRequired = config === null || identityChanged;
   const valid =
-    protocolValid &&
-    v.client_id.trim() !== "" &&
-    (!secretRequired || (v.client_secret ?? "") !== "");
+    protocolValid && cred.client_id.trim() !== "" && (!secretRequired || cred.client_secret !== "");
 
   const useDraftTest = !config || dirty;
   const canTestSaved = Boolean(config) && !dirty;
   const canTestDraft = oidc
     ? issuerValid
-    : v.client_id.trim() !== "" &&
-      (v.protocol !== "wecom" || agentIdValid) &&
-      ((v.client_secret ?? "") !== "" ||
+    : cred.client_id.trim() !== "" &&
+      (cred.protocol !== "wecom" || agentIdValid) &&
+      (cred.client_secret !== "" ||
         (config !== null &&
-          v.protocol === config.protocol &&
-          v.client_id.trim() === config.client_id));
+          cred.protocol === config.protocol &&
+          cred.client_id.trim() === config.client_id));
   const canTest = useDraftTest ? canTestDraft : canTestSaved;
+  const isTesting = activeTestRev !== null;
 
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.putSSO({
         path: { tenant: tenant.slug },
         body: {
-          protocol: v.protocol,
-          client_id: v.client_id,
-          groups_claim: v.groups_claim,
-          default_role: v.default_role,
-          enabled: v.enabled,
+          protocol: cred.protocol,
+          client_id: cred.client_id,
+          groups_claim: groupsClaim,
+          default_role: cred.default_role,
+          enabled: cred.enabled,
           issuer: oidc ? issuer : undefined,
-          org_id: v.protocol === "feishu" || v.protocol === "dingtalk" ? v.org_id : undefined,
-          agent_id: v.protocol === "wecom" ? v.agent_id : undefined,
-          client_secret: v.client_secret || undefined,
+          org_id:
+            cred.protocol === "feishu" || cred.protocol === "dingtalk" ? cred.org_id : undefined,
+          agent_id: cred.protocol === "wecom" ? cred.agent_id : undefined,
+          client_secret: cred.client_secret || undefined,
           role_mappings: oidc
-            ? v.role_mappings
+            ? roleMappings
                 .filter((m) => m.group.trim() !== "")
                 .map(({ group, role }) => ({ group, role }))
             : [],
@@ -175,36 +428,46 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
     success: t("settings:saved"),
     onSuccess: () => {
       invalidateTest();
-      setV((cur) => ({ ...cur, client_secret: "" }));
+      setCred((cur) => ({ ...cur, client_secret: "" }));
     },
   });
 
   const runTest = useApiMutation({
-    mutationFn: async ({ rev, epoch }: { rev: number; epoch: number }) => {
+    mutationFn: async ({
+      rev,
+      epoch,
+      signal,
+    }: {
+      rev: number;
+      epoch: number;
+      signal: AbortSignal;
+    }) => {
       const res = !useDraftTest
-        ? await api.tenants.testSSO({ path: { tenant: tenant.slug } })
+        ? await api.tenants.testSSO({ path: { tenant: tenant.slug }, signal })
         : await api.tenants.testSSODraft({
             path: { tenant: tenant.slug },
             body: {
-              protocol: v.protocol,
+              protocol: cred.protocol,
               ...(oidc ? { issuer: issuer.trim() } : {}),
-              ...(v.client_id.trim() ? { client_id: v.client_id.trim() } : {}),
-              ...(v.protocol === "feishu" || v.protocol === "dingtalk"
-                ? v.org_id?.trim()
-                  ? { org_id: v.org_id.trim() }
+              ...(cred.client_id.trim() ? { client_id: cred.client_id.trim() } : {}),
+              ...(cred.protocol === "feishu" || cred.protocol === "dingtalk"
+                ? cred.org_id.trim()
+                  ? { org_id: cred.org_id.trim() }
                   : {}
                 : {}),
-              ...(v.protocol === "wecom" && v.agent_id?.trim()
-                ? { agent_id: v.agent_id.trim() }
+              ...(cred.protocol === "wecom" && cred.agent_id.trim()
+                ? { agent_id: cred.agent_id.trim() }
                 : {}),
-              ...(v.client_secret ? { client_secret: v.client_secret } : {}),
+              ...(cred.client_secret ? { client_secret: cred.client_secret } : {}),
             },
+            signal,
           });
-      return { rev, epoch, res };
+      return { rev, epoch, signal, res };
     },
     toastError: false,
-    onSuccess: ({ rev, epoch, res }) => {
-      if (rev === testDraftRev.current && getSessionEpoch() === epoch) {
+    onSuccess: ({ rev, epoch, signal, res }) => {
+      if (!signal.aborted && rev === testDraftRev.current && getSessionEpoch() === epoch) {
+        setActiveTestRev(null);
         setTestError(null);
         setTest(res);
       }
@@ -212,16 +475,25 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
   });
 
   const handleRunTest = () => {
+    abortTest();
+    const controller = new AbortController();
+    testAbortRef.current = controller;
     const rev = testDraftRev.current + 1;
     testDraftRev.current = rev;
     const epoch = getSessionEpoch();
+    setActiveTestRev(rev);
     setTest(null);
     setTestError(null);
     runTest.mutate(
-      { rev, epoch },
+      { rev, epoch, signal: controller.signal },
       {
         onError: (err) => {
-          if (rev === testDraftRev.current && getSessionEpoch() === epoch) {
+          if (
+            !controller.signal.aborted &&
+            rev === testDraftRev.current &&
+            getSessionEpoch() === epoch
+          ) {
+            setActiveTestRev(null);
             setTestError(err);
           }
         },
@@ -229,33 +501,61 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
     );
   };
 
-  const setMapping = (rowId: number, m: Partial<Mapping>) =>
-    setV({
-      ...v,
-      role_mappings: v.role_mappings.map((x) => (x.rowId === rowId ? { ...x, ...m } : x)),
+  const handleChangeGroupsClaim = (next: string) => {
+    invalidateTest();
+    setGroupsClaim(next);
+  };
+
+  const handleUpdateMapping = (rowId: number, patch: Partial<Mapping>) => {
+    invalidateTest();
+    setRoleMappings((prev) => prev.map((x) => (x.rowId === rowId ? { ...x, ...patch } : x)));
+  };
+
+  const handleRemoveMapping = (rowId: number) => {
+    invalidateTest();
+    setRoleMappings((prev) => prev.filter((x) => x.rowId !== rowId));
+  };
+
+  const handleAddMapping = () => {
+    invalidateTest();
+    setRoleMappings((prev) => {
+      let maxId = nextRowId.current - 1;
+      for (const row of prev) {
+        if (row.rowId > maxId) maxId = row.rowId;
+      }
+      const rowId = maxId + 1;
+      nextRowId.current = rowId + 1;
+      return [...prev, { rowId, group: "", role: "member" }];
     });
+  };
+
+  const handleSave = () => {
+    invalidateTest();
+    save.mutate();
+  };
+
   const roleOptions = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
   const protocolOptions = PROTOCOLS.map((p) => ({
     value: p,
     label: t(`settings:sso.protocols.${p}`),
   }));
   const setProtocol = (protocol: Protocol) => {
-    if (protocol === v.protocol) return;
+    if (protocol === cred.protocol) return;
     invalidateTest();
-    defaultRoleByProtocol.current[v.protocol] = v.default_role;
+    defaultRoleByProtocol.current[cred.protocol] = cred.default_role;
     const matchesSaved = config !== null && config.protocol === protocol;
     const rememberedRole = defaultRoleByProtocol.current[protocol];
-    const nextDefaultRole: SSOFormState["default_role"] =
+    const nextDefaultRole: SSOCredState["default_role"] =
       rememberedRole !== undefined
         ? protocol !== "oidc" && rememberedRole === ""
           ? "member"
           : rememberedRole
         : matchesSaved
-          ? ((config.default_role ?? "") as SSOFormState["default_role"])
-          : protocol !== "oidc" && v.default_role === ""
+          ? ((config.default_role ?? "") as SSOCredState["default_role"])
+          : protocol !== "oidc" && cred.default_role === ""
             ? "member"
-            : v.default_role;
-    setV((cur) => ({
+            : cred.default_role;
+    setCred((cur) => ({
       ...cur,
       protocol,
       issuer: protocol === "oidc" ? (matchesSaved ? config.issuer : "") : "",
@@ -273,7 +573,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
   };
 
   const hasNonDefaultMappings =
-    v.role_mappings.length > 0 || (v.groups_claim ?? "groups") !== "groups";
+    (config?.role_mappings?.length ?? 0) > 0 || (config?.groups_claim ?? "groups") !== "groups";
 
   return (
     <Card>
@@ -304,8 +604,11 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
           <Field orientation="horizontal">
             <Switch
               id="sso-enabled"
-              checked={v.enabled}
-              onCheckedChange={(enabled) => setV({ ...v, enabled })}
+              checked={cred.enabled}
+              onCheckedChange={(enabled) => {
+                invalidateTest();
+                setCred((cur) => ({ ...cur, enabled }));
+              }}
             />
             <FieldLabel htmlFor="sso-enabled">{t("settings:sso.enabled")}</FieldLabel>
           </Field>
@@ -314,7 +617,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
               <FieldLabel>{t("settings:sso.protocol")}</FieldLabel>
               <OptionSelect
                 label={t("settings:sso.protocol")}
-                value={v.protocol}
+                value={cred.protocol}
                 options={protocolOptions}
                 onChange={(p) => setProtocol(p as Protocol)}
               />
@@ -326,16 +629,17 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
               </div>
               <OptionSelect
                 label={t("settings:sso.defaultRole")}
-                value={v.default_role || NONE}
+                value={cred.default_role || NONE}
                 options={
                   oidc
                     ? [{ value: NONE, label: t("settings:sso.reject") }, ...roleOptions]
                     : roleOptions
                 }
                 onChange={(r) => {
-                  const nextRole = (r === NONE ? "" : r) as SSOFormState["default_role"];
-                  defaultRoleByProtocol.current[v.protocol] = nextRole;
-                  setV({ ...v, default_role: nextRole });
+                  const nextRole = (r === NONE ? "" : r) as SSOCredState["default_role"];
+                  defaultRoleByProtocol.current[cred.protocol] = nextRole;
+                  invalidateTest();
+                  setCred((cur) => ({ ...cur, default_role: nextRole }));
                 }}
               />
             </Field>
@@ -359,46 +663,46 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
             </Field>
           ) : (
             <Alert>
-              <AlertDescription>{t(`settings:sso.protocolHelp.${v.protocol}`)}</AlertDescription>
+              <AlertDescription>{t(`settings:sso.protocolHelp.${cred.protocol}`)}</AlertDescription>
             </Alert>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="sso-client">
-                {t(`settings:sso.clientIdLabel.${v.protocol}`)}
+                {t(`settings:sso.clientIdLabel.${cred.protocol}`)}
               </FieldLabel>
               <Input
                 id="sso-client"
                 maxLength={256}
                 className="font-mono"
-                value={v.client_id}
+                value={cred.client_id}
                 onChange={(e) => updateTestField({ client_id: e.target.value })}
               />
             </Field>
-            <Field data-invalid={identityChanged && (v.client_secret ?? "") === ""}>
+            <Field data-invalid={identityChanged && cred.client_secret === ""}>
               <FieldLabel htmlFor="sso-secret">
-                {t(`settings:sso.clientSecretLabel.${v.protocol}`)}
+                {t(`settings:sso.clientSecretLabel.${cred.protocol}`)}
               </FieldLabel>
               <Input
                 id="sso-secret"
                 type="password"
                 maxLength={1024}
                 autoComplete="off"
-                aria-invalid={identityChanged && (v.client_secret ?? "") === ""}
+                aria-invalid={identityChanged && cred.client_secret === ""}
                 placeholder={
                   config && !identityChanged
                     ? t("settings:sso.keepSecret", { last4: config.client_secret_last4 })
                     : undefined
                 }
-                value={v.client_secret ?? ""}
+                value={cred.client_secret}
                 onChange={(e) => updateTestField({ client_secret: e.target.value })}
               />
-              {identityChanged && (v.client_secret ?? "") === "" ? (
+              {identityChanged && cred.client_secret === "" ? (
                 <FieldDescription>{t("settings:sso.secretRequiredOnChange")}</FieldDescription>
               ) : null}
             </Field>
           </div>
-          {v.protocol === "feishu" || v.protocol === "dingtalk" ? (
+          {cred.protocol === "feishu" || cred.protocol === "dingtalk" ? (
             <Field>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="sso-org">{t("settings:sso.orgId")}</FieldLabel>
@@ -408,12 +712,12 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
                 id="sso-org"
                 maxLength={128}
                 className="font-mono"
-                value={v.org_id ?? ""}
+                value={cred.org_id}
                 onChange={(e) => updateTestField({ org_id: e.target.value.trim() })}
               />
             </Field>
           ) : null}
-          {v.protocol === "wecom" ? (
+          {cred.protocol === "wecom" ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field data-invalid={agentIdInvalid || undefined}>
                 <div className="flex items-center gap-1.5">
@@ -426,7 +730,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
                   className="font-mono"
                   inputMode="numeric"
                   aria-invalid={agentIdInvalid || undefined}
-                  value={v.agent_id ?? ""}
+                  value={cred.agent_id}
                   onChange={(e) => updateTestField({ agent_id: e.target.value.trim() })}
                 />
                 {agentIdInvalid ? (
@@ -436,75 +740,15 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
             </div>
           ) : null}
           {oidc ? (
-            <AdvancedSection
-              title={t("settings:sso.mappings")}
-              description={t("settings:sso.mappingsHelp")}
-              badge={v.role_mappings.length > 0 ? String(v.role_mappings.length) : undefined}
+            <SSORoleMappingsSection
+              groupsClaim={groupsClaim}
+              roleMappings={roleMappings}
               defaultOpen={hasNonDefaultMappings}
-              testId="sso-role-mappings-section"
-            >
-              <div className="flex flex-col gap-2">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
-                    <Input
-                      id="sso-claim"
-                      maxLength={64}
-                      className="font-mono"
-                      value={v.groups_claim ?? ""}
-                      onChange={(e) => setV({ ...v, groups_claim: e.target.value })}
-                    />
-                  </Field>
-                </div>
-                {v.role_mappings.map((m, i) => (
-                  <div key={m.rowId} className="flex items-center gap-2">
-                    <Input
-                      aria-label={t("settings:sso.group", { n: i + 1 })}
-                      placeholder={t("settings:sso.groupPlaceholder")}
-                      className="font-mono"
-                      value={m.group}
-                      onChange={(e) => setMapping(m.rowId, { group: e.target.value })}
-                    />
-                    <OptionSelect
-                      className="w-40"
-                      label={t("settings:sso.role", { n: i + 1 })}
-                      value={m.role}
-                      options={roleOptions}
-                      onChange={(r) => setMapping(m.rowId, { role: r as Role })}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t("settings:sso.removeMapping", { n: i + 1 })}
-                      onClick={() =>
-                        setV({
-                          ...v,
-                          role_mappings: v.role_mappings.filter((x) => x.rowId !== m.rowId),
-                        })
-                      }
-                    >
-                      <XIcon />
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  onClick={() => {
-                    const rowId = nextRowId.current;
-                    nextRowId.current += 1;
-                    setV({
-                      ...v,
-                      role_mappings: [...v.role_mappings, { rowId, group: "", role: "member" }],
-                    });
-                  }}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  {t("settings:sso.addMapping")}
-                </Button>
-              </div>
-            </AdvancedSection>
+              onChangeGroupsClaim={handleChangeGroupsClaim}
+              onUpdateMapping={handleUpdateMapping}
+              onRemoveMapping={handleRemoveMapping}
+              onAddMapping={handleAddMapping}
+            />
           ) : null}
           {testError ? <ErrorAlert error={testError} /> : null}
           {test ? (
@@ -521,19 +765,15 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
       </CardContent>
       <CardFooter className="flex-wrap justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            disabled={!canTest || runTest.isPending}
-            onClick={handleRunTest}
-          >
-            {runTest.isPending ? <Spinner data-icon="inline-start" /> : null}
+          <Button variant="outline" disabled={!canTest || isTesting} onClick={handleRunTest}>
+            {isTesting ? <Spinner data-icon="inline-start" /> : null}
             {t("settings:sso.test")}
           </Button>
           {useDraftTest && canTest ? (
             <span className="text-xs text-muted-foreground">{t("settings:sso.testDraftHint")}</span>
           ) : null}
         </div>
-        <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
+        <Button disabled={!dirty || !valid || save.isPending} onClick={handleSave}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
         </Button>

@@ -11,6 +11,8 @@ type AdvancedSectionProps = {
   borderless?: boolean;
   defaultOpen?: boolean;
   forceOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   testId?: string;
   children: ReactNode;
 };
@@ -22,16 +24,26 @@ export function AdvancedSection({
   borderless = false,
   defaultOpen = false,
   forceOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   testId,
   children,
 }: AdvancedSectionProps) {
-  const [open, setOpen] = useState(defaultOpen || forceOpen);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen || forceOpen);
   const [prevForceOpen, setPrevForceOpen] = useState(forceOpen);
+  const isControlled = controlledOpen !== undefined;
   if (forceOpen !== prevForceOpen) {
     setPrevForceOpen(forceOpen);
-    if (forceOpen) setOpen(true);
+    if (forceOpen) {
+      if (!isControlled) setUncontrolledOpen(true);
+    }
   }
-  const expanded = open;
+  const expanded = isControlled ? controlledOpen : uncontrolledOpen;
+  const toggle = () => {
+    const next = !expanded;
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   return (
     <div
       className={borderless ? "flex flex-col gap-3" : "flex flex-col gap-3 border-t pt-4"}
@@ -45,7 +57,7 @@ export function AdvancedSection({
             size="sm"
             className="-ml-2 h-8 text-xs font-medium text-muted-foreground hover:text-foreground"
             aria-expanded={expanded}
-            onClick={() => setOpen((v) => !v)}
+            onClick={toggle}
           >
             {expanded ? (
               <ChevronDownIcon data-icon="inline-start" />

@@ -21,6 +21,7 @@ import {
   verificationInstanceClassesQuery,
   verificationProjectMembersQuery,
   verificationProjectOwnerQuery,
+  verificationProjectQuery,
   verificationProjectsQuery,
 } from "~/features/platform/api";
 import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
@@ -57,23 +58,57 @@ export function RuntimeVerificationSettingsCard({
   const hasSavedVerification = Boolean(settings.verification?.tenant_id);
   const [value, setValue] = useState(initial);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
+  const projectQuery = useDebouncedValue(projectSearch.trim());
+  const [pickedProject, setPickedProject] = useState<{
+    id: string;
+    name: string;
+    status: "active" | "archived";
+  } | null>(null);
+  const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
+  const [ownerSearch, setOwnerSearch] = useState("");
+  const ownerQuery = useDebouncedValue(ownerSearch.trim());
+
   const tenants = useTenantNames([value.tenant_id]);
-  const projects = useQuery(verificationProjectsQuery(value.tenant_id));
-  const activeProjects = (projects.data ?? []).filter((x) => x.status === "active");
-  const effectiveProjectId =
-    value.project_id ||
-    (value.tenant_id && projects.isSuccess && activeProjects.length === 1
-      ? activeProjects[0]!.id
-      : "");
+  const shouldFetchProjects = Boolean(value.tenant_id) && (projectPickerOpen || !value.project_id);
+  const projects = useQuery({
+    ...verificationProjectsQuery(value.tenant_id, projectPickerOpen ? projectQuery : ""),
+    enabled: shouldFetchProjects,
+    placeholderData: keepPreviousData,
+  });
+  const activeProjects = (projects.data?.items ?? []).filter((x) => x.status === "active");
+  const singleAutoProject =
+    !value.project_id &&
+    value.tenant_id &&
+    projects.isSuccess &&
+    !projectQuery &&
+    !projects.data.next_page_token &&
+    activeProjects.length === 1
+      ? activeProjects[0]
+      : undefined;
+  const effectiveProjectId = value.project_id || singleAutoProject?.id || "";
   const effectiveValue =
     effectiveProjectId === value.project_id ? value : { ...value, project_id: effectiveProjectId };
+
+  const projectInLoadedPage = activeProjects.find((x) => x.id === effectiveProjectId);
+  const needsProjectResolve = Boolean(
+    effectiveValue.tenant_id &&
+    effectiveProjectId &&
+    pickedProject?.id !== effectiveProjectId &&
+    !projectInLoadedPage,
+  );
+  const resolvedProject = useQuery({
+    ...verificationProjectQuery(effectiveValue.tenant_id, effectiveProjectId),
+    enabled: needsProjectResolve,
+  });
+
   const instanceClasses = useQuery(
     verificationInstanceClassesQuery(effectiveValue.tenant_id, effectiveProjectId || undefined),
   );
-  const [ownerSearch, setOwnerSearch] = useState("");
-  const ownerQuery = useDebouncedValue(ownerSearch.trim());
   const members = useQuery({
     ...verificationProjectMembersQuery(effectiveValue.tenant_id, effectiveProjectId, ownerQuery),
+    enabled: Boolean(effectiveValue.tenant_id && effectiveProjectId && ownerPickerOpen),
     placeholderData: keepPreviousData,
   });
   const [owner, setOwner] = useState<SearchPickerOption | null>(
@@ -93,8 +128,30 @@ export function RuntimeVerificationSettingsCard({
 
   const selectedTenant = tenants.tenant(effectiveValue.tenant_id);
   const noActiveProjects = Boolean(
-    effectiveValue.tenant_id && projects.isSuccess && activeProjects.length === 0,
+    effectiveValue.tenant_id &&
+    !value.project_id &&
+    !projectQuery &&
+    projects.isSuccess &&
+    !projects.data.next_page_token &&
+    activeProjects.length === 0,
   );
+  const selectedProjectActive = Boolean(
+    effectiveProjectId &&
+    ((pickedProject?.id === effectiveProjectId && pickedProject.status === "active") ||
+      projectInLoadedPage !== undefined ||
+      (resolvedProject.data?.id === effectiveProjectId &&
+        resolvedProject.data.status === "active")),
+  );
+  const displayProject: SearchPickerOption | null = !effectiveProjectId
+    ? null
+    : pickedProject?.id === effectiveProjectId
+      ? { value: pickedProject.id, label: pickedProject.name }
+      : projectInLoadedPage
+        ? { value: projectInLoadedPage.id, label: projectInLoadedPage.name }
+        : resolvedProject.data?.id === effectiveProjectId
+          ? { value: resolvedProject.data.id, label: resolvedProject.data.name }
+          : { value: effectiveProjectId, label: effectiveProjectId };
+
   const projectMembers = members.data?.items ?? [];
   const classValid = verificationSettingsSchema.shape.instance_class.safeParse(
     effectiveValue.instance_class,
@@ -106,10 +163,14 @@ export function RuntimeVerificationSettingsCard({
   const valid =
     verificationSettingsSchema.safeParse(effectiveValue).success &&
     tenants.tenant(effectiveValue.tenant_id)?.status === "active" &&
-    activeProjects.some((x) => x.id === effectiveProjectId) &&
+    selectedProjectActive &&
     Boolean(effectiveValue.owner_id) &&
     classAllowed;
-  const dirty = JSON.stringify(effectiveValue) !== JSON.stringify(initial);
+  const dirty =
+    effectiveValue.tenant_id !== initial.tenant_id ||
+    effectiveValue.project_id !== initial.project_id ||
+    effectiveValue.owner_id !== initial.owner_id ||
+    effectiveValue.instance_class !== initial.instance_class;
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -140,6 +201,7 @@ export function RuntimeVerificationSettingsCard({
     save.error ??
     tenants.query.error ??
     projects.error ??
+    resolvedProject.error ??
     members.error ??
     resolvedOwner.error ??
     instanceClasses.error;
@@ -169,6 +231,8 @@ export function RuntimeVerificationSettingsCard({
 
   const handleReset = () => {
     setValue(initial);
+    setPickedProject(null);
+    setProjectSearch("");
     setOwner(initial.owner_id ? { value: initial.owner_id, label: initial.owner_id } : null);
     setOwnerSearch("");
     save.reset();
@@ -218,6 +282,8 @@ export function RuntimeVerificationSettingsCard({
                   owner_id: "",
                   instance_class: "",
                 });
+                setPickedProject(null);
+                setProjectSearch("");
                 setOwner(null);
                 setOwnerSearch("");
               }}
@@ -225,18 +291,40 @@ export function RuntimeVerificationSettingsCard({
           </Field>
           <Field>
             <FieldLabel>{t("platform:verification.project")}</FieldLabel>
-            {effectiveValue.tenant_id && projects.isPending ? (
+            {effectiveValue.tenant_id && !value.project_id && projects.isPending ? (
               <Skeleton className="h-9 w-full" aria-label={t("platform:verification.project")} />
             ) : (
-              <OptionSelect
+              <SearchPicker
                 label={t("platform:verification.project")}
-                value={effectiveProjectId || undefined}
-                disabled={!effectiveValue.tenant_id || noActiveProjects}
+                triggerLabel={t("platform:verification.project")}
+                placeholder={t("platform:verification.project")}
+                searchPlaceholder={t("platform:projects.search")}
+                value={displayProject}
                 options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
-                onChange={(project_id) => {
-                  setValue({ ...effectiveValue, project_id, owner_id: "", instance_class: "" });
+                search={projectSearch}
+                onSearchChange={setProjectSearch}
+                onChange={(o) => {
+                  setPickedProject({ id: o.value, name: o.label, status: "active" });
+                  setValue({
+                    ...effectiveValue,
+                    project_id: o.value,
+                    owner_id: "",
+                    instance_class: "",
+                  });
                   setOwner(null);
                   setOwnerSearch("");
+                }}
+                loading={projects.isFetching}
+                error={projects.error}
+                onRetry={() => void projects.refetch()}
+                truncated={Boolean(projects.data?.next_page_token)}
+                emptyText={t("platform:projects.empty")}
+                disabled={!effectiveValue.tenant_id || noActiveProjects}
+                onOpenChange={(next) => {
+                  setProjectPickerOpen(next);
+                  if (next && projects.isError && !projects.isFetching) {
+                    void projects.refetch({ cancelRefetch: false });
+                  }
                 }}
               />
             )}
@@ -280,9 +368,17 @@ export function RuntimeVerificationSettingsCard({
                 setValue({ ...effectiveValue, owner_id: o.value });
               }}
               loading={members.isFetching}
+              error={members.error}
+              onRetry={() => void members.refetch()}
               truncated={Boolean(members.data?.next_page_token)}
               emptyText={t("platform:verification.ownerEmptyProject")}
               disabled={!effectiveValue.tenant_id || !effectiveProjectId}
+              onOpenChange={(next) => {
+                setOwnerPickerOpen(next);
+                if (next && members.isError && !members.isFetching) {
+                  void members.refetch({ cancelRefetch: false });
+                }
+              }}
             />
           </Field>
           <Field data-invalid={!classValid || !classAllowed}>

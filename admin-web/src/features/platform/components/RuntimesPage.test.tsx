@@ -573,4 +573,14 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
     client.clear();
   });
+
+  it("skips runtimes.list and desktopReleases.getPolicy on the policy tab", async () => {
+    const { client } = setup([RUNTIME], [], { tab: "policy" });
+    expect(
+      await screen.findByTestId("runtime-registration-settings-card", {}, { timeout: 5000 }),
+    ).toBeVisible();
+    expect(api.runtimes.list).not.toHaveBeenCalled();
+    expect(api.desktopReleases.getPolicy).not.toHaveBeenCalled();
+    client.clear();
+  });
 });

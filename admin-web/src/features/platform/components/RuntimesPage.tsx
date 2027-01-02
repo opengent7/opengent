@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -96,8 +97,14 @@ export function RuntimesPage({ tab, status, onTabChange, onStatusChange }: Runti
     setLocalTab(next);
     onTabChange?.(next);
   };
-  const query = useQuery(runtimesQuery());
-  const desktopPolicies = useQuery(desktopReleasePolicyQuery());
+  const query = useQuery({
+    ...(activeTab === "versions" ? runtimesQuery() : runtimeCatalogQuery()),
+    enabled: activeTab !== "policy",
+  });
+  const desktopPolicies = useQuery({
+    ...desktopReleasePolicyQuery(),
+    enabled: activeTab === "versions",
+  });
   const desktopMismatches = findDesktopPolicyMismatches(
     query.data?.items,
     desktopPolicies.data?.items,

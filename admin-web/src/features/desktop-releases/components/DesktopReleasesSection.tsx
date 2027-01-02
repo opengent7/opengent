@@ -8,6 +8,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -35,7 +36,6 @@ import {
   desktopReleasesQuery,
 } from "~/features/desktop-releases/api";
 import { desktopPolicySchema } from "~/features/desktop-releases/schema";
-import { runtimesQuery } from "~/features/platform/api";
 import { useReportDirty } from "~/features/platform/components/SettingsCardForm";
 import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -47,19 +47,62 @@ type PolicyUpdate = components["schemas"]["DesktopChannelPolicyUpdate"];
 
 const CHANNELS: readonly Release["channel"][] = ["stable", "beta"];
 const PLATFORMS: readonly Release["platform"][] = ["mac", "win", "linux"];
+const MAX_VERSION_SUGGESTIONS = 50;
+const EMPTY_VERSIONS: readonly string[] = [];
 
 const loadCreateDesktopReleaseDialog = () =>
   import("~/features/desktop-releases/components/CreateDesktopReleaseDialog").then((m) => ({
     default: m.CreateDesktopReleaseDialog,
   }));
 
+function groupVersionsByChannel(
+  releases: readonly Release[] | undefined,
+): Map<Release["channel"], string[]> {
+  const sets = new Map<Release["channel"], Set<string>>();
+  for (const r of releases ?? []) {
+    let set = sets.get(r.channel);
+    if (!set) {
+      set = new Set<string>();
+      sets.set(r.channel, set);
+    }
+    set.add(r.version);
+  }
+  const byChannel = new Map<Release["channel"], string[]>();
+  for (const [channel, set] of sets) {
+    byChannel.set(channel, Array.from(set));
+  }
+  return byChannel;
+}
+
+function selectSuggestedVersions(versions: readonly string[], query: string): readonly string[] {
+  if (versions.length <= MAX_VERSION_SUGGESTIONS) return versions;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return versions.slice(0, MAX_VERSION_SUGGESTIONS);
+  const prefix: string[] = [];
+  const contains: string[] = [];
+  for (const v of versions) {
+    const lower = v.toLowerCase();
+    if (lower.startsWith(needle)) {
+      prefix.push(v);
+      if (prefix.length >= MAX_VERSION_SUGGESTIONS) return prefix;
+    } else if (
+      prefix.length + contains.length < MAX_VERSION_SUGGESTIONS &&
+      lower.includes(needle)
+    ) {
+      contains.push(v);
+    }
+  }
+  return prefix.concat(contains).slice(0, MAX_VERSION_SUGGESTIONS);
+}
+
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const releases = useQuery(desktopReleasesQuery());
   const policies = useQuery(desktopReleasePolicyQuery());
-  const runtimes = useQuery(runtimesQuery());
+  const runtimes = useQuery(runtimeCatalogQuery());
   const runtimeMismatches = findDesktopPolicyMismatches(runtimes.data?.items, policies.data?.items);
+  const versionsByChannel = groupVersionsByChannel(releases.data);
   const [creating, setCreating] = useState(false);
   const [channelFilter, setChannelFilter] = useState<Release["channel"] | undefined>();
   const [platformFilter, setPlatformFilter] = useState<Release["platform"] | undefined>();
@@ -209,22 +252,13 @@ export function DesktopReleasesSection() {
         <ErrorAlert error={policies.error} onRetry={() => void policies.refetch()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
-          {policies.data.items.map((policy) => {
-            const channelVersions = [
-              ...new Set(
-                (releases.data ?? [])
-                  .filter((r) => r.channel === policy.channel)
-                  .map((r) => r.version),
-              ),
-            ];
-            return (
-              <ChannelPolicyForm
-                key={`${policy.channel}:${policy.recommended_version}:${policy.minimum_version}`}
-                policy={policy}
-                versions={channelVersions}
-              />
-            );
-          })}
+          {policies.data.items.map((policy) => (
+            <ChannelPolicyForm
+              key={`${policy.channel}:${policy.recommended_version}:${policy.minimum_version}`}
+              policy={policy}
+              versions={versionsByChannel.get(policy.channel) ?? EMPTY_VERSIONS}
+            />
+          ))}
         </div>
       )}
     </section>
@@ -233,6 +267,7 @@ export function DesktopReleasesSection() {
 
 function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: readonly string[] }) {
   const { t } = useTranslation(["platform", "common"]);
+  const [filterQuery, setFilterQuery] = useState("");
   const {
     register,
     handleSubmit,
@@ -254,6 +289,20 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
     toastError: false,
   });
   const listId = `desktop-${policy.channel}-versions`;
+  const needsFilter = versions.length > MAX_VERSION_SUGGESTIONS;
+  const suggestedVersions = selectSuggestedVersions(versions, needsFilter ? filterQuery : "");
+
+  const recommendedReg = register("recommended_version", {
+    onChange: (event: { target: { value: string } }) => {
+      if (needsFilter) setFilterQuery(event.target.value);
+    },
+  });
+  const minimumReg = register("minimum_version", {
+    onChange: (event: { target: { value: string } }) => {
+      if (needsFilter) setFilterQuery(event.target.value);
+    },
+  });
+
   return (
     <form
       onSubmit={handleSubmit((values) => save.mutate(values))}
@@ -280,7 +329,10 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
                 id={`desktop-${policy.channel}-recommended`}
                 list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.recommended_version)}
-                {...register("recommended_version")}
+                {...recommendedReg}
+                onFocus={(e) => {
+                  if (needsFilter) setFilterQuery(e.currentTarget.value);
+                }}
                 disabled={save.isPending}
                 className="font-mono"
               />
@@ -294,7 +346,10 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
                 id={`desktop-${policy.channel}-minimum`}
                 list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.minimum_version)}
-                {...register("minimum_version")}
+                {...minimumReg}
+                onFocus={(e) => {
+                  if (needsFilter) setFilterQuery(e.currentTarget.value);
+                }}
                 disabled={save.isPending}
                 className="font-mono"
               />
@@ -302,7 +357,7 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
             </Field>
             {versions.length > 0 ? (
               <datalist id={listId}>
-                {versions.map((v) => (
+                {suggestedVersions.map((v) => (
                   <option key={v} value={v} />
                 ))}
               </datalist>

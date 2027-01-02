@@ -202,4 +202,45 @@ describe("T3PolicyPreviewSheet & PolicyApplication bounds", () => {
     expect(container.querySelectorAll("li")).toHaveLength(50);
     expect(screen.getByText("interior-changed")).toBeVisible();
   });
+
+  it("caps T3PolicyPreviewSheet autocomplete options to 60 and avoids re-stringifying policy_json on typing", async () => {
+    const instances = Array.from({ length: 200 }, (_, i) => ({
+      id: `ins_${String(i).padStart(4, "0")}`,
+      name: `box-${i}`,
+      state: "running",
+    }));
+    const policyJson = { schemaVersion: 1, organization: "Acme", marker: "cached-json" };
+    vi.spyOn(api.instances, "list").mockResolvedValue({ items: instances } as never);
+    vi.spyOn(api.agents, "previewTenantT3Policy").mockResolvedValue({
+      scope: "template",
+      policy_json: policyJson,
+      effective_digest: "sha256_cap",
+      desired_mcp_limitations: [],
+      restart_required: false,
+      locked_settings: [],
+    } as never);
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const user = userEvent.setup();
+
+    renderWithQueryClient(
+      <T3PolicyPreviewSheet
+        tenant="acme"
+        open
+        onOpenChange={() => {}}
+        hasUnsavedChanges={false}
+        draftValid
+      />,
+    );
+
+    await screen.findByTestId("t3-policy-preview-json");
+    const input = screen.getByLabelText(i18n.t("agents:t3Policy.preview.instanceLabel"));
+    await user.click(input);
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(60);
+
+    stringifySpy.mockClear();
+    await user.type(input, "ins_0199");
+    expect(await screen.findByRole("option", { name: "box-199 (ins_0199)" })).toBeVisible();
+    expect(stringifySpy).not.toHaveBeenCalledWith(policyJson, null, 2);
+  });
 });

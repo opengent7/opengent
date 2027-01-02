@@ -49,6 +49,8 @@ type TenantProvidersSectionProps = {
 };
 
 const AUTO_PROTOCOL = " auto";
+const MAX_MODEL_SUGGESTIONS = 60;
+const EMPTY_SLUGS: string[] = [];
 
 function providerRowKey(item: Pick<TenantProvider, "driver" | "acp_key">): string {
   return item.acp_key ? `${item.driver}:${item.acp_key}` : item.driver;
@@ -68,21 +70,30 @@ function buildPatchBody(
   };
 }
 
-function slugsForProtocol(
-  groups: readonly RouteGroup[],
-  protocol: GatewayProtocol | undefined,
-): string[] {
-  return Array.from(
-    new Set(
-      groups
-        .filter((g) => {
-          if (g.status !== "published" || g.model_slug.trim() === "") return false;
-          if (!protocol) return true;
-          return g.members.some((m) => m.enabled !== false && m.protocol === protocol);
-        })
-        .map((g) => g.model_slug),
-    ),
-  ).sort();
+function buildSlugsByProtocol(groups: readonly RouteGroup[]): {
+  all: string[];
+  byProtocol: Map<GatewayProtocol, string[]>;
+} {
+  const allSet = new Set<string>();
+  const protocolSets = new Map<GatewayProtocol, Set<string>>();
+  for (const g of groups) {
+    if (g.status !== "published" || g.model_slug.trim() === "") continue;
+    allSet.add(g.model_slug);
+    for (const m of g.members) {
+      if (m.enabled === false) continue;
+      let set = protocolSets.get(m.protocol);
+      if (!set) {
+        set = new Set<string>();
+        protocolSets.set(m.protocol, set);
+      }
+      set.add(g.model_slug);
+    }
+  }
+  const byProtocol = new Map<GatewayProtocol, string[]>();
+  for (const [proto, set] of protocolSets) {
+    byProtocol.set(proto, Array.from(set).sort());
+  }
+  return { all: Array.from(allSet).sort(), byProtocol };
 }
 
 function inheritedDefaultForProtocol(
@@ -136,6 +147,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
     items.every((p) => !p.enabled);
 
   const allGroups = canManageGateway ? (routeGroups.data ?? []) : [];
+  const groupedSlugs = buildSlugsByProtocol(allGroups);
   const tenantDefaultModels = tenantRes.data?.security_policy.model_gateway_default_models;
 
   const requestRouteGroups = () => {
@@ -166,7 +178,9 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
             <div className="flex flex-col gap-3">
               {gatewayProviders.map((item) => {
                 const effectiveProtocol = item.effective_protocol ?? item.default_protocol;
-                const protocolSlugs = slugsForProtocol(allGroups, effectiveProtocol);
+                const protocolSlugs = effectiveProtocol
+                  ? (groupedSlugs.byProtocol.get(effectiveProtocol) ?? EMPTY_SLUGS)
+                  : groupedSlugs.all;
                 const suggestionsUnavailable =
                   routeGroups.isError || (routeGroups.isSuccess && protocolSlugs.length === 0);
                 return (
@@ -435,8 +449,9 @@ function DefaultModelControl({
   disabled: boolean;
   onSave: (value: string) => void;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const [draft, setDraft] = useState(saved);
+  const [popupOpen, setPopupOpen] = useState(false);
   const lastSubmittedRef = useRef(saved);
 
   const commit = (raw: string) => {
@@ -457,10 +472,33 @@ function DefaultModelControl({
   const inputClassName = "w-full font-mono sm:w-64";
   const showPopup = suggestionsLoading || (!suggestionsUnavailable && suggestions.length > 0);
   const placeholder = inheritedDefault
-    ? t("providers.defaultModelInheritedPlaceholder", { model: inheritedDefault })
+    ? t("agents:providers.defaultModelInheritedPlaceholder", { model: inheritedDefault })
     : canSuggest
-      ? t("providers.defaultModelComboPlaceholder")
-      : t("providers.defaultModelPlaceholder");
+      ? t("agents:providers.defaultModelComboPlaceholder")
+      : t("agents:providers.defaultModelPlaceholder");
+
+  const exactMatches: string[] = [];
+  const partialMatches: string[] = [];
+  let totalMatches = 0;
+  if (popupOpen && suggestions.length > 0) {
+    const needle = draft.trim().toLowerCase();
+    for (const slug of suggestions) {
+      const slugLower = needle ? slug.toLowerCase() : "";
+      if (needle && !slugLower.includes(needle)) continue;
+      totalMatches += 1;
+      if (needle && slugLower === needle) {
+        if (exactMatches.length < MAX_MODEL_SUGGESTIONS) {
+          exactMatches.push(slug);
+          if (exactMatches.length + partialMatches.length > MAX_MODEL_SUGGESTIONS) {
+            partialMatches.pop();
+          }
+        }
+      } else if (exactMatches.length + partialMatches.length < MAX_MODEL_SUGGESTIONS) {
+        partialMatches.push(slug);
+      }
+    }
+  }
+  const visibleSuggestions = exactMatches.concat(partialMatches);
 
   return (
     <div className="flex flex-col gap-1">
@@ -473,10 +511,12 @@ function DefaultModelControl({
       >
         {canSuggest ? (
           <Autocomplete.Root
-            items={suggestions}
+            items={visibleSuggestions}
+            filteredItems={visibleSuggestions}
             value={draft}
             openOnInputClick
             onOpenChange={(open, details) => {
+              setPopupOpen(open);
               if (open && details.reason !== "input-change") onRequestSuggestions();
             }}
             onValueChange={(next, details) => {
@@ -486,7 +526,7 @@ function DefaultModelControl({
             }}
           >
             <Autocomplete.Input
-              aria-label={t("providers.defaultModelSelectAria", { name: displayName })}
+              aria-label={t("agents:providers.defaultModelSelectAria", { name: displayName })}
               placeholder={placeholder}
               disabled={disabled}
               onFocus={onRequestSuggestions}
@@ -507,7 +547,7 @@ function DefaultModelControl({
                       {suggestionsLoading ? (
                         <Spinner className="mx-auto size-3.5" />
                       ) : (
-                        t("providers.defaultModelNoMatch")
+                        t("agents:providers.defaultModelNoMatch")
                       )}
                     </Autocomplete.Empty>
                     <Autocomplete.List>
@@ -521,6 +561,14 @@ function DefaultModelControl({
                         </Autocomplete.Item>
                       )}
                     </Autocomplete.List>
+                    {totalMatches > MAX_MODEL_SUGGESTIONS ? (
+                      <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                        {t("common:search.refineCount", {
+                          count: visibleSuggestions.length,
+                          total: totalMatches,
+                        })}
+                      </p>
+                    ) : null}
                   </Autocomplete.Popup>
                 </Autocomplete.Positioner>
               </Autocomplete.Portal>
@@ -528,7 +576,7 @@ function DefaultModelControl({
           </Autocomplete.Root>
         ) : (
           <Input
-            aria-label={t("providers.defaultModelAria", { name: displayName })}
+            aria-label={t("agents:providers.defaultModelAria", { name: displayName })}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -551,7 +599,7 @@ function DefaultModelControl({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
+            aria-label={t("agents:providers.clearDefaultModelAria", { name: displayName })}
             disabled={disabled}
             onMouseDown={(e) => e.preventDefault()}
             onClick={clear}
@@ -562,8 +610,8 @@ function DefaultModelControl({
       </form>
       <span className="text-xs text-muted-foreground">
         {inheritedDefault
-          ? t("providers.defaultModelPrecedenceWithInherited", { model: inheritedDefault })
-          : t("providers.defaultModelPrecedence")}
+          ? t("agents:providers.defaultModelPrecedenceWithInherited", { model: inheritedDefault })
+          : t("agents:providers.defaultModelPrecedence")}
       </span>
     </div>
   );

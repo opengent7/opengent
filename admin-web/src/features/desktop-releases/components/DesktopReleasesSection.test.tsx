@@ -232,3 +232,45 @@ it("shows alignment warning when a published runtime min_client_version exceeds 
   expect(warning).toHaveTextContent("0.6.0");
   expect(warning).toHaveTextContent("1.3.0");
 });
+
+it("caps datalist option DOM nodes to 50 for large release lists and filters dynamically", async () => {
+  const manyReleases = Array.from({ length: 300 }, (_, i) => ({
+    id: `drl_${i}`,
+    version: `1.${Math.floor(i / 100)}.${i % 100}`,
+    channel: "stable" as const,
+    platform: "mac" as const,
+    arch: "arm64",
+    staging_percentage: 100,
+    files: [],
+    sha256: "a".repeat(64),
+    created_by: "usr_super",
+    created_at: "2026-10-15T08:00:00Z",
+    updated_at: "2026-10-15T08:00:00Z",
+  }));
+  vi.spyOn(api.desktopReleases, "list").mockResolvedValue({ items: manyReleases });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({
+    items: [
+      {
+        channel: "stable",
+        recommended_version: "",
+        minimum_version: "",
+        update_url: "/downloads/desktop/stable/",
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  setup();
+
+  const stable = within(await screen.findByRole("form", { name: "稳定通道更新策略" }));
+  const stableList = document.getElementById("desktop-stable-versions");
+  expect(stableList?.querySelectorAll("option")).toHaveLength(50);
+
+  await fillInput(user, stable.getByLabelText("推荐版本"), "1.2.99");
+  await waitFor(() => {
+    const values = Array.from(stableList?.querySelectorAll("option") ?? []).map((o) =>
+      o.getAttribute("value"),
+    );
+    expect(values).toContain("1.2.99");
+    expect(values.length).toBeLessThanOrEqual(50);
+  });
+});

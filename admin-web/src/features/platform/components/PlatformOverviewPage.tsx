@@ -13,6 +13,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import {
   buildInstanceStateItems,
@@ -30,7 +31,6 @@ import {
   agentsQuery,
   platformOverviewQuery,
   type PlatformTrendDays,
-  runtimesQuery,
   suspendedTenantsQuery,
   systemSettingsQuery,
 } from "~/features/platform/api";
@@ -67,7 +67,7 @@ export function PlatformOverviewPage({
 
   const overview = useQuery(platformOverviewQuery(timeZone, days));
   const suspendedTenants = useQuery(suspendedTenantsQuery());
-  const runtimes = useQuery(runtimesQuery());
+  const runtimes = useQuery(runtimeCatalogQuery());
   const agents = useQuery(agentsQuery());
   const systemSettings = useQuery(systemSettingsQuery());
 
