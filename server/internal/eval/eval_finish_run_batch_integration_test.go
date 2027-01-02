@@ -1194,3 +1194,41 @@ func TestFinishRunBatchPG18ProvisionerErrorRollsBackAllTrials(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFinishRunBatchPG18BatchProvisionerAuditAndRollback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pgURL := sharedPGPool.FreshMigratedDB(t)
+	db, err := store.Open(ctx, pgURL, 4, "opengent_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+
+	fix := seedFinishRunPGFixture(t, db, 6, 0)
+	prov := &batchRecordingProvisioner{useCount: true, batchReturn: 4}
+	svc := NewService(Options{Store: db, Provisioner: prov, Audit: audit.NewRecorder(clock.Real{})})
+	run, err := svc.FinishRun(ctx, fix.tenantID, fix.runID, fix.userID)
+	if err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	if run.Status != RunStatusCompleted {
+		t.Fatalf("status = %q, want completed", run.Status)
+	}
+	if len(prov.singleCalls) != 0 || len(prov.batchCalls) != 1 || len(prov.batchCalls[0]) != 6 {
+		t.Fatalf("unexpected provisioner calls: single=%d batch=%d items=%d", len(prov.singleCalls), len(prov.batchCalls), len(prov.batchCalls[0]))
+	}
+	var auditParamsRaw []byte
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT params_digest FROM audit_logs WHERE tenant_id = $1 AND action = 'finishEvalRun' AND resource_id = $2`, fix.tenantID, fix.runID).Scan(&auditParamsRaw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]any
+	if err := json.Unmarshal(auditParamsRaw, &params); err != nil {
+		t.Fatalf("unmarshal audit params: %v", err)
+	}
+	if got := int(params["released_instances"].(float64)); got != 4 {
+		t.Fatalf("audit released_instances = %d, want 4", got)
+	}
+}

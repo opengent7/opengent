@@ -538,6 +538,152 @@ func (p *recordingProvisioner) ReleaseTrialInstance(_ context.Context, _ *sqlc.Q
 	return p.defaultOk, nil
 }
 
+type batchRecordingProvisioner struct {
+	singleCalls []string
+	batchCalls  [][]TrialInstanceRelease
+	batchTenant string
+	batchReturn int
+	batchErr    error
+	useCount    bool
+}
+
+func (p *batchRecordingProvisioner) ProvisionTrialInstance(context.Context, *sqlc.Queries, pgx.Tx, TrialInstanceRequest) (string, error) {
+	return "ins_batch_rec", nil
+}
+
+func (p *batchRecordingProvisioner) ReleaseTrialInstance(_ context.Context, _ *sqlc.Queries, _ pgx.Tx, tenantID, instanceID, trialID string) (bool, error) {
+	p.singleCalls = append(p.singleCalls, fmt.Sprintf("%s:%s:%s", tenantID, instanceID, trialID))
+	return true, nil
+}
+
+func (p *batchRecordingProvisioner) ReleaseTrialInstances(_ context.Context, _ *sqlc.Queries, _ pgx.Tx, tenantID string, items []TrialInstanceRelease) (int, error) {
+	p.batchTenant = tenantID
+	p.batchCalls = append(p.batchCalls, slices.Clone(items))
+	if p.batchErr != nil {
+		return 0, p.batchErr
+	}
+	if p.useCount {
+		return p.batchReturn, nil
+	}
+	return len(items), nil
+}
+
+func TestFinishRunUsesBatchProvisionerWhenSupported(t *testing.T) {
+	t.Parallel()
+	arms := []ArmSpec{
+		{ArmKey: "arm-a", RouteGroupID: "mrg_arm-a", AgentVersion: "1.0"},
+		{ArmKey: "arm-b", RouteGroupID: "mrg_arm-b", AgentVersion: "2.0"},
+	}
+
+	t.Run("batches_bound_reconciled_trials_and_records_exact_audit_count", func(t *testing.T) {
+		t.Parallel()
+		trials := []sqlc.EvalTrial{
+			makeTestTrial("evt_1", "arm-a", TrialStatusRunning, "ins_1", DriveStateRunning),
+			makeTestTrial("evt_2", "arm-b", TrialStatusQueued, "ins_2", DriveStateQueued),
+			makeTestTrial("evt_3", "arm-a", TrialStatusRunning, "ins_3", DriveStateRunning),
+			makeTestTrial("evt_raced", "arm-b", TrialStatusRunning, "ins_raced", DriveStateRunning),
+			makeTestTrial("evt_unbound", "arm-a", TrialStatusRunning, "ins_unbound", DriveStateRunning),
+			makeTestTrial("evt_no_inst", "arm-b", TrialStatusRunning, "", DriveStateNone),
+		}
+		db := newFinishRunFakeDB(makeTestRunningRun(arms), trials)
+		for _, pair := range [][2]string{
+			{"ins_1", "evt_1"},
+			{"ins_2", "evt_2"},
+			{"ins_3", "evt_3"},
+			{"ins_raced", "evt_raced"},
+		} {
+			db.leases[pair[0]] = sqlc.EphemeralInstanceLease{
+				ID: "eil_" + pair[1], TenantID: "tnt_1", InstanceID: pair[0],
+				OwnerKind: domain.EphemeralOwnerAgentEval, OwnerRefID: pair[1],
+			}
+		}
+		racedDone := makeTestTrial("evt_raced", "arm-b", TrialStatusPassed, "ins_raced", DriveStateCompleted)
+		racedDone.GraderResults = []byte(`{"passed":true}`)
+		db.raceLatest["evt_raced"] = racedDone
+
+		prov := &batchRecordingProvisioner{useCount: true, batchReturn: 2}
+		st := &finishRunFakeStore{db: db}
+		svc := NewService(Options{Store: st, Provisioner: prov, Audit: audit.NewRecorder(clock.Real{})})
+		run, err := svc.FinishRun(context.Background(), "tnt_1", "evr_1", "usr_1")
+		if err != nil {
+			t.Fatalf("FinishRun: %v", err)
+		}
+		if run.Status != RunStatusCompleted {
+			t.Fatalf("status = %q, want completed", run.Status)
+		}
+		if len(prov.singleCalls) != 0 {
+			t.Fatalf("expected 0 single ReleaseTrialInstance calls, got %v", prov.singleCalls)
+		}
+		if len(prov.batchCalls) != 1 || prov.batchTenant != "tnt_1" {
+			t.Fatalf("batchCalls = %v tenant = %q, want 1 batch call for tnt_1", prov.batchCalls, prov.batchTenant)
+		}
+		wantItems := []TrialInstanceRelease{
+			{InstanceID: "ins_1", TrialID: "evt_1"},
+			{InstanceID: "ins_2", TrialID: "evt_2"},
+			{InstanceID: "ins_3", TrialID: "evt_3"},
+		}
+		if !reflect.DeepEqual(prov.batchCalls[0], wantItems) {
+			t.Fatalf("batch items = %+v, want %+v", prov.batchCalls[0], wantItems)
+		}
+		var auditParams map[string]any
+		if err := json.Unmarshal(db.lastAuditParamsRaw, &auditParams); err != nil {
+			t.Fatalf("unmarshal audit params: %v", err)
+		}
+		if db.lastAuditAction != "finishEvalRun" {
+			t.Fatalf("audit action = %q, want finishEvalRun", db.lastAuditAction)
+		}
+		if got := int(auditParams["reconciled_trials"].(float64)); got != 5 {
+			t.Fatalf("audit reconciled_trials = %d, want 5", got)
+		}
+		if got := int(auditParams["released_instances"].(float64)); got != 2 {
+			t.Fatalf("audit released_instances = %d, want 2", got)
+		}
+	})
+
+	t.Run("skips_batch_provisioner_when_no_bound_reconciled_trials", func(t *testing.T) {
+		t.Parallel()
+		trials := []sqlc.EvalTrial{
+			makeTestTrial("evt_1", "arm-a", TrialStatusRunning, "ins_1", DriveStateRunning),
+			makeTestTrial("evt_2", "arm-b", TrialStatusRunning, "", DriveStateNone),
+		}
+		db := newFinishRunFakeDB(makeTestRunningRun(arms), trials)
+		prov := &batchRecordingProvisioner{}
+		svc := NewService(Options{Store: &finishRunFakeStore{db: db}, Provisioner: prov})
+		if _, err := svc.FinishRun(context.Background(), "tnt_1", "evr_1", "usr_1"); err != nil {
+			t.Fatalf("FinishRun: %v", err)
+		}
+		if len(prov.batchCalls) != 0 || len(prov.singleCalls) != 0 {
+			t.Fatalf("expected 0 provisioner calls, got batch=%v single=%v", prov.batchCalls, prov.singleCalls)
+		}
+	})
+
+	t.Run("batch_provisioner_error_rolls_back_tx", func(t *testing.T) {
+		t.Parallel()
+		trials := []sqlc.EvalTrial{
+			makeTestTrial("evt_1", "arm-a", TrialStatusRunning, "ins_1", DriveStateRunning),
+			makeTestTrial("evt_2", "arm-b", TrialStatusRunning, "ins_2", DriveStateRunning),
+		}
+		db := newFinishRunFakeDB(makeTestRunningRun(arms), trials)
+		for _, tr := range trials {
+			db.leases[tr.InstanceID.String] = sqlc.EphemeralInstanceLease{
+				ID: "eil_" + tr.ID, TenantID: "tnt_1", InstanceID: tr.InstanceID.String,
+				OwnerKind: domain.EphemeralOwnerAgentEval, OwnerRefID: tr.ID,
+			}
+		}
+		boom := errors.New("batch release failed")
+		prov := &batchRecordingProvisioner{batchErr: boom}
+		st := &finishRunFakeStore{db: db}
+		svc := NewService(Options{Store: st, Provisioner: prov, Audit: audit.NewRecorder(clock.Real{})})
+		_, err := svc.FinishRun(context.Background(), "tnt_1", "evr_1", "usr_1")
+		if !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want %v", err, boom)
+		}
+		if st.committed != 0 || st.rolledBack != 1 {
+			t.Fatalf("tx committed=%d rolledBack=%d, want 0/1", st.committed, st.rolledBack)
+		}
+	})
+}
+
 func makeTestRunningRun(arms []ArmSpec) sqlc.EvalRun {
 	armsJSON, _ := json.Marshal(arms)
 	return sqlc.EvalRun{

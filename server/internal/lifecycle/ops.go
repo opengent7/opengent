@@ -386,3 +386,16 @@ WHERE a.tenant_id = $1 AND a.id = u.id`,
 func (q *Queue) RequestStop(ctx context.Context, qs *sqlc.Queries, tx pgx.Tx, f StopFilter, actor Actor) (int, error) {
 	return RequestStop(ctx, qs, tx, q, f, actor)
 }
+
+func (q *Queue) EnqueueOperationsTx(ctx context.Context, tx pgx.Tx, tenantID string, opIDs []string) error {
+	if len(opIDs) == 0 {
+		return nil
+	}
+	params := make([]river.InsertManyParams, len(opIDs))
+	for i, opID := range opIDs {
+		params[i] = river.InsertManyParams{
+			Args: OperationArgs{TenantID: tenantID, OperationID: opID},
+		}
+	}
+	return q.insertManyTx(ctx, tx, params, "enqueue operations")
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,6 +153,203 @@ func (s *InstanceService) ReleaseEphemeralInTx(
 		return false, err
 	}
 	return true, nil
+}
+
+type EphemeralReleaseItem struct {
+	InstanceID string
+	OwnerKind  string
+	OwnerRefID string
+}
+
+type ephemeralLockRow struct {
+	id        string
+	projectID string
+	state     string
+	dataClass string
+}
+
+func (s *InstanceService) ReleaseEphemeralsInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	tenantID string,
+	items []EphemeralReleaseItem,
+) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if tx == nil {
+		return s.releaseEphemeralsSequential(ctx, q, tx, tenantID, items)
+	}
+
+	uniqueIDs := make([]string, 0, len(items))
+	seenID := make(map[string]struct{}, len(items))
+	for _, it := range items {
+		if _, dup := seenID[it.InstanceID]; dup {
+			continue
+		}
+		seenID[it.InstanceID] = struct{}{}
+		uniqueIDs = append(uniqueIDs, it.InstanceID)
+	}
+	slices.Sort(uniqueIDs)
+
+	leases, err := q.ListEphemeralLeasesByInstances(ctx, sqlc.ListEphemeralLeasesByInstancesParams{
+		TenantID:    tenantID,
+		InstanceIds: uniqueIDs,
+	})
+	if err != nil {
+		return 0, err
+	}
+	leaseByInst := make(map[string]sqlc.ListEphemeralLeasesByInstancesRow, len(leases))
+	for _, l := range leases {
+		leaseByInst[l.InstanceID] = l
+	}
+	for _, it := range items {
+		lease, ok := leaseByInst[it.InstanceID]
+		if !ok {
+			return 0, errs.New(errs.CodePermissionDenied, "instance is not an internally leased ephemeral instance")
+		}
+		if lease.OwnerKind != it.OwnerKind || lease.OwnerRefID != it.OwnerRefID {
+			return 0, errs.New(errs.CodePermissionDenied, "ephemeral lease owner mismatch")
+		}
+	}
+
+	rows, err := tx.Query(ctx, `
+SELECT id, project_id, state, data_class
+FROM agent_instances
+WHERE tenant_id = $1 AND id = ANY($2::text[]) AND state <> 'purged'
+ORDER BY id
+FOR UPDATE`,
+		tenantID, uniqueIDs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	locked := make([]ephemeralLockRow, 0, len(uniqueIDs))
+	for rows.Next() {
+		var r ephemeralLockRow
+		if scanErr := rows.Scan(&r.id, &r.projectID, &r.state, &r.dataClass); scanErr != nil {
+			rows.Close()
+			return 0, scanErr
+		}
+		locked = append(locked, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(locked) == 0 {
+		return 0, nil
+	}
+
+	var (
+		fallbackIDs []string
+		candidates  []ephemeralLockRow
+	)
+	for _, r := range locked {
+		if !domain.IsEphemeral(r.dataClass) {
+			return 0, errs.New(errs.CodePermissionDenied, "refusing to release a durable instance")
+		}
+		st := domain.InstanceState(r.state)
+		if st == domain.StateDeleting || st == domain.StatePurged ||
+			domain.CheckAction(st, domain.ActionForceDelete, true) != nil {
+			continue
+		}
+		if st == domain.StateArchived {
+			fallbackIDs = append(fallbackIDs, r.id)
+			continue
+		}
+		candidates = append(candidates, r)
+	}
+
+	var immediate []ephemeralLockRow
+	if len(candidates) > 0 {
+		candIDs := make([]string, len(candidates))
+		for i, c := range candidates {
+			candIDs[i] = c.id
+		}
+		recIDs, recErr := q.ListInstanceRecoveriesByIDs(ctx, sqlc.ListInstanceRecoveriesByIDsParams{
+			TenantID:    tenantID,
+			InstanceIds: candIDs,
+		})
+		if recErr != nil {
+			return 0, recErr
+		}
+		hasRecovery := make(map[string]struct{}, len(recIDs))
+		for _, id := range recIDs {
+			hasRecovery[id] = struct{}{}
+		}
+		immediate = make([]ephemeralLockRow, 0, len(candidates))
+		for _, c := range candidates {
+			if _, ok := hasRecovery[c.id]; ok {
+				fallbackIDs = append(fallbackIDs, c.id)
+				continue
+			}
+			if !domain.CanTransition(domain.InstanceState(c.state), domain.StateDeleting) {
+				fallbackIDs = append(fallbackIDs, c.id)
+				continue
+			}
+			immediate = append(immediate, c)
+		}
+	}
+
+	released := 0
+	fallbackNotified := false
+	if len(fallbackIDs) > 0 {
+		slices.Sort(fallbackIDs)
+		for _, id := range fallbackIDs {
+			inst, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: id})
+			if errors.Is(lerr, pgx.ErrNoRows) {
+				continue
+			}
+			if lerr != nil {
+				return 0, lerr
+			}
+			if _, _, derr := s.delete(ctx, q, tx, inst, true, lifecycle.Actor{System: true}, ""); derr != nil {
+				if errors.Is(derr, domain.ErrOperationInProgress) {
+					continue
+				}
+				return 0, derr
+			}
+			released++
+			fallbackNotified = true
+		}
+	}
+
+	if len(immediate) > 0 {
+		batchReleased, berr := s.deleteImmediateEphemeralsBatch(ctx, tx, tenantID, immediate, !fallbackNotified)
+		if berr != nil {
+			return 0, berr
+		}
+		released += batchReleased
+	}
+	return released, nil
+}
+
+func (s *InstanceService) releaseEphemeralsSequential(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	tenantID string,
+	items []EphemeralReleaseItem,
+) (int, error) {
+	seen := make(map[EphemeralReleaseItem]struct{}, len(items))
+	released := 0
+	for _, it := range items {
+		if _, dup := seen[it]; dup {
+			continue
+		}
+		seen[it] = struct{}{}
+		ok, err := s.ReleaseEphemeralInTx(ctx, q, tx, tenantID, it.InstanceID, it.OwnerKind, it.OwnerRefID)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			released++
+		}
+	}
+	return released, nil
 }
 
 type EphemeralCleanupProvider interface {

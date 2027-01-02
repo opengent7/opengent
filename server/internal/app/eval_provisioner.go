@@ -56,6 +56,23 @@ func (p evalTrialProvisioner) ProvisionTrialInstance(ctx context.Context, q *sql
 	return op.Instance.ID, nil
 }
 
+var _ eval.TrialInstanceBatchProvisioner = evalTrialProvisioner{}
+
 func (p evalTrialProvisioner) ReleaseTrialInstance(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, instanceID, trialID string) (bool, error) {
 	return p.instances.ReleaseEphemeralInTx(ctx, q, tx, tenantID, instanceID, domain.EphemeralOwnerAgentEval, trialID)
+}
+
+func (p evalTrialProvisioner) ReleaseTrialInstances(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, items []eval.TrialInstanceRelease) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	reqs := make([]service.EphemeralReleaseItem, len(items))
+	for i, it := range items {
+		reqs[i] = service.EphemeralReleaseItem{
+			InstanceID: it.InstanceID,
+			OwnerKind:  domain.EphemeralOwnerAgentEval,
+			OwnerRefID: it.TrialID,
+		}
+	}
+	return p.instances.ReleaseEphemeralsInTx(ctx, q, tx, tenantID, reqs)
 }

@@ -766,6 +766,15 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 	return out, nil
 }
 
+type TrialInstanceRelease struct {
+	InstanceID string
+	TrialID    string
+}
+
+type TrialInstanceBatchProvisioner interface {
+	ReleaseTrialInstances(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, items []TrialInstanceRelease) (released int, err error)
+}
+
 func (s *Service) reconcileOpenRunTrials(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -844,7 +853,7 @@ func (s *Service) reconcileOpenRunTrials(
 		}
 	}
 	reconciledTrials := 0
-	releasedInstances := 0
+	var toRelease []TrialInstanceRelease
 	for pos, idx := range openIndices {
 		id := trials[idx].ID
 		if updated, ok := updatedByID[id]; ok {
@@ -852,13 +861,10 @@ func (s *Service) reconcileOpenRunTrials(
 			trials[idx] = tr
 			reconciledTrials++
 			if leaseBound[pos] && s.provisioner != nil {
-				rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, tr.InstanceID, tr.ID)
-				if rerr != nil {
-					return 0, 0, rerr
-				}
-				if rel {
-					releasedInstances++
-				}
+				toRelease = append(toRelease, TrialInstanceRelease{
+					InstanceID: tr.InstanceID,
+					TrialID:    tr.ID,
+				})
 			}
 			continue
 		}
@@ -867,6 +873,26 @@ func (s *Service) reconcileOpenRunTrials(
 			return 0, 0, pgx.ErrNoRows
 		}
 		trials[idx] = mapTrialRow(latest)
+	}
+	releasedInstances := 0
+	if len(toRelease) > 0 && s.provisioner != nil {
+		if batcher, ok := s.provisioner.(TrialInstanceBatchProvisioner); ok {
+			rel, rerr := batcher.ReleaseTrialInstances(ctx, q, tx, tenantID, toRelease)
+			if rerr != nil {
+				return 0, 0, rerr
+			}
+			releasedInstances = rel
+		} else {
+			for _, item := range toRelease {
+				rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, item.InstanceID, item.TrialID)
+				if rerr != nil {
+					return 0, 0, rerr
+				}
+				if rel {
+					releasedInstances++
+				}
+			}
+		}
 	}
 	return reconciledTrials, releasedInstances, nil
 }
