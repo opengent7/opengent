@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/scanner"
 	"go/token"
 	"io"
 	"io/fs"
@@ -141,45 +139,37 @@ func checkRoot(root string) ([]Violation, error) {
 		return violations, nil
 	}
 
-	pathCh := make(chan string, len(paths))
-	for _, p := range paths {
-		pathCh <- p
-	}
-	close(pathCh)
-
-	var (
-		mu         sync.Mutex
+	type fileResult struct {
 		violations []Violation
-		firstErr   error
-		wg         sync.WaitGroup
-	)
+		err        error
+	}
+
+	idxCh := make(chan int, len(paths))
+	for i := range paths {
+		idxCh <- i
+	}
+	close(idxCh)
+
+	results := make([]fileResult, len(paths))
+	var wg sync.WaitGroup
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var local []Violation
-			for p := range pathCh {
-				vs, cerr := checkFile(p)
-				if cerr != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = cerr
-					}
-					mu.Unlock()
-					return
-				}
-				local = append(local, vs...)
-			}
-			if len(local) > 0 {
-				mu.Lock()
-				violations = append(violations, local...)
-				mu.Unlock()
+			for idx := range idxCh {
+				vs, cerr := checkFile(paths[idx])
+				results[idx] = fileResult{violations: vs, err: cerr}
 			}
 		}()
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+
+	var violations []Violation
+	for _, res := range results {
+		if res.err != nil {
+			return nil, res.err
+		}
+		violations = append(violations, res.violations...)
 	}
 	return violations, nil
 }
@@ -222,80 +212,13 @@ func checkFile(path string) ([]Violation, error) {
 }
 
 func checkSource(path string, src []byte) ([]Violation, error) {
-	if !bytes.Contains(src, []byte("//")) && !bytes.Contains(src, []byte("/*")) {
-		return nil, nil
-	}
-	if strings.HasSuffix(path, "_test.go") && bytes.Contains(src, []byte("func Example")) {
-		return checkSourceAST(path, src)
-	}
-	return checkSourceScan(path, src)
-}
-
-func checkSourceScan(path string, src []byte) ([]Violation, error) {
 	fset := token.NewFileSet()
-	tokFile := fset.AddFile(path, fset.Base(), len(src))
-	var (
-		s         scanner.Scanner
-		scanErr   error
-		groups    []*ast.CommentGroup
-		curGroup  []*ast.Comment
-		lastEndLn int
-		pkgLine   int
-	)
-	flush := func() {
-		if len(curGroup) > 0 {
-			groups = append(groups, &ast.CommentGroup{List: curGroup})
-			curGroup = nil
-		}
-	}
-	s.Init(tokFile, src, func(pos token.Position, msg string) {
-		if scanErr == nil {
-			scanErr = fmt.Errorf("parse %s: %s: %s", path, pos, msg)
-		}
-	}, scanner.ScanComments)
-
-	for {
-		pos, tok, lit := s.Scan()
-		if tok == token.EOF {
-			flush()
-			break
-		}
-		if tok == token.COMMENT {
-			ln := tokFile.Line(pos)
-			if len(curGroup) > 0 && ln > lastEndLn+1 {
-				flush()
-			}
-			curGroup = append(curGroup, &ast.Comment{Slash: pos, Text: lit})
-			lastEndLn = ln + strings.Count(lit, "\n")
-			continue
-		}
-		flush()
-		if tok == token.PACKAGE && pkgLine == 0 {
-			pkgLine = tokFile.Line(pos)
-		}
-	}
-	if scanErr != nil {
-		return nil, scanErr
-	}
-	if len(groups) == 0 {
-		return nil, nil
-	}
-	if isGeneratedGroups(fset, groups, pkgLine) {
-		return nil, nil
-	}
-
-	var violations []Violation
-	for _, group := range groups {
-		violations = append(violations, checkCommentGroup(fset, path, group, pkgLine, nil)...)
-	}
-	return violations, nil
-}
-
-func checkSourceAST(path string, src []byte) ([]Violation, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if len(file.Comments) == 0 {
+		return nil, nil
 	}
 	pkgLine := fset.Position(file.Package).Line
 	if isGeneratedGroups(fset, file.Comments, pkgLine) {

@@ -137,11 +137,24 @@ function collectTsComments(filePath, content) {
   let spanIdx = 0;
   let i = 0;
   if (content.startsWith("#!")) {
-    const nl = content.indexOf("\n");
-    i = nl === -1 ? len : nl + 1;
+    i = 2;
+    while (i < len) {
+      const c = content.charCodeAt(i);
+      if (c === 10 || c === 0x2028 || c === 0x2029) {
+        i++;
+        break;
+      }
+      if (c === 13) {
+        i++;
+        if (i < len && content.charCodeAt(i) === 10) i++;
+        break;
+      }
+      i++;
+    }
   }
 
-  while (i < len) {
+  let nextSlash = content.indexOf("/", i);
+  while (i < len && nextSlash !== -1) {
     while (spanIdx < skipSpans.length && skipSpans[spanIdx].end <= i) {
       spanIdx++;
     }
@@ -151,11 +164,15 @@ function collectTsComments(filePath, content) {
       continue;
     }
     const nextLimit = spanIdx < skipSpans.length ? skipSpans[spanIdx].start : len;
-    const slash = content.indexOf("/", i);
-    if (slash === -1 || slash >= nextLimit) {
+    if (nextSlash < i) {
+      nextSlash = content.indexOf("/", i);
+      if (nextSlash === -1) break;
+    }
+    if (nextSlash >= nextLimit) {
       i = nextLimit;
       continue;
     }
+    const slash = nextSlash;
     const nextCh = content.charCodeAt(slash + 1);
     if (nextCh === 47) {
       let end = slash + 2;
