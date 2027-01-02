@@ -346,6 +346,50 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Error("e2e-m1b rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
 	}
 
+	imagesRaw, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "images.yml"))
+	if err != nil {
+		t.Fatalf("read images.yml: %v", err)
+	}
+	var imagesDoc workflowDoc
+	if err := yaml.Unmarshal(imagesRaw, &imagesDoc); err != nil {
+		t.Fatalf("unmarshal images.yml: %v", err)
+	}
+	normalizeT3ArchiveKey := func(job workflowJob, jobLabel string) string {
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+				if p, _ := step.With["path"].(string); strings.TrimSpace(p) == "runtime/.build/t3-archive" {
+					k, _ := step.With["key"].(string)
+					k = strings.ReplaceAll(k, "needs.plan.outputs.t3_", "t3.")
+					k = strings.ReplaceAll(k, "steps.t3-archive-key.outputs.", "t3.")
+					return k
+				}
+			}
+		}
+		t.Errorf("%s missing runtime/.build/t3-archive cache restore step", jobLabel)
+		return ""
+	}
+	ciT3Key := normalizeT3ArchiveKey(doc.Jobs["t3-artifacts"], "ci.yml:t3-artifacts")
+	runtimeT3Key := normalizeT3ArchiveKey(imagesDoc.Jobs["runtime-build"], "images.yml:runtime-build")
+	publishT3Key := normalizeT3ArchiveKey(imagesDoc.Jobs["publish-build"], "images.yml:publish-build")
+	const wantNormalizedT3Key = "t3-archive-v2-${{ t3.rev }}-${{ t3.recipe }}-${{ t3.digest }}"
+	if ciT3Key != wantNormalizedT3Key || runtimeT3Key != wantNormalizedT3Key || publishT3Key != wantNormalizedT3Key {
+		t.Errorf("t3-archive cache keys must match identically across ci.yml and images.yml: ci=%q runtime=%q publish=%q want=%q", ciT3Key, runtimeT3Key, publishT3Key, wantNormalizedT3Key)
+	}
+	ciT3FetchPinned := false
+	for _, step := range doc.Jobs["t3-artifacts"].Steps {
+		if strings.Contains(step.Run, `digest="none"`) {
+			t.Error("ci.yml:t3-artifacts must fail closed on digest resolution instead of falling back to digest=none")
+		}
+		if strings.Contains(step.Run, "make t3-fetch") {
+			if step.Env["T3_DIGEST"] == "${{ steps.t3-archive-key.outputs.digest }}" {
+				ciT3FetchPinned = true
+			}
+		}
+	}
+	if !ciT3FetchPinned {
+		t.Error("ci.yml:t3-artifacts fetch step must bind T3_DIGEST to steps.t3-archive-key.outputs.digest")
+	}
+
 	const forkGuardSub = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
 	for jobName, job := range doc.Jobs {
 		runsOn := fmt.Sprintf("%v", job.RunsOn)

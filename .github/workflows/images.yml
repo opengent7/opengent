@@ -73,6 +73,10 @@ jobs:
       run_publish: ${{ steps.detect.outputs.run_publish }}
       tag_latest: ${{ steps.detect.outputs.tag_latest }}
       cache_week: ${{ steps.detect.outputs.cache_week }}
+      t3_rev: ${{ steps.t3-meta.outputs.rev }}
+      t3_recipe: ${{ steps.t3-meta.outputs.recipe }}
+      t3_digest: ${{ steps.t3-meta.outputs.digest }}
+      t3_precompress_sha: ${{ steps.t3-meta.outputs.precompress_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -303,17 +307,96 @@ jobs:
             done
           fi
 
+          need_t3_digest="false"
+          if [ "${NEED_RUNTIME:-0}" = "1" ]; then
+            need_t3_digest="true"
+          elif [ "$run_publish" = "true" ]; then
+            t3_candidates="${PLATFORM_TARGETS:-}"
+            if [ -n "$alias_from" ] && [ "$alias_from" != "$ver" ]; then
+              t3_candidates="${t3_candidates} ${ALIAS_TARGETS:-}"
+            fi
+            for c in $t3_candidates; do
+              if [ "$c" = "gateway" ] || [ "$c" = "gateway-plugins" ]; then
+                need_t3_digest="true"
+                break
+              fi
+            done
+          fi
+
           {
             echo "platform_targets=${PLATFORM_TARGETS:-}"
             echo "alias_targets=${ALIAS_TARGETS:-}"
             echo "need_platform=$([ "${NEED_PLATFORM:-0}" = "1" ] && echo true || echo false)"
             echo "need_runtime=$([ "${NEED_RUNTIME:-0}" = "1" ] && echo true || echo false)"
+            echo "need_t3_digest=$need_t3_digest"
             echo "t3_recipe_changed=$t3_recipe_changed"
             echo "version=$ver"
             echo "alias_from=$alias_from"
             echo "run_publish=$run_publish"
             echo "tag_latest=$tag_latest"
             echo "cache_week=$(date -u +%G-W%V)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4
+        if: steps.detect.outputs.need_t3_digest == 'true'
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: Resolve and pin T3 artifact digest once for all matrix jobs
+        id: t3-meta
+        if: steps.detect.outputs.need_t3_digest == 'true'
+        env:
+          T3_RECIPE_CHANGED: ${{ steps.detect.outputs.t3_recipe_changed }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=scripts/t3-version.sh
+          . scripts/t3-version.sh
+          t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+          t3_tag="${NAMESPACE}/t3code:${t3_rev}"
+          digest=""
+          raw_digest=""
+          for attempt in 1 2; do
+            raw_digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$t3_tag" 2>/dev/null || true)
+            raw_digest=${raw_digest%$'\r'}
+            if [[ "$raw_digest" =~ ^\"(sha256:[0-9a-f]{64})\"$ ]]; then
+              digest="${BASH_REMATCH[1]#sha256:}"
+              break
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              sleep 3
+            fi
+          done
+          if [ -z "$digest" ]; then
+            echo "failed to resolve immutable manifest digest for $t3_tag after 2 attempts (got '$raw_digest'); run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
+            exit 1
+          fi
+          t3_pinned="${NAMESPACE}/t3code@sha256:${digest}"
+          recipe_sha=$(t3_recipe_sha)
+          if ! remote_recipe=$(t3_remote_artifact_recipe "$t3_pinned"); then
+            echo "failed to inspect pinned t3code artifact image $t3_pinned" >&2
+            exit 1
+          fi
+          if [ -n "$recipe_sha" ]; then
+            if [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+              echo "stale t3code artifact $t3_pinned: recipe $remote_recipe != $recipe_sha; run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+              exit 1
+            fi
+            if [ "$T3_RECIPE_CHANGED" = "true" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+              echo "stale t3code artifact $t3_pinned after runtime/t3/build.Dockerfile change (missing matching recipe $recipe_sha); run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+              exit 1
+            fi
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            precompress_sha=$(sha256sum scripts/precompress-static.mjs | awk '{print $1}')
+          else
+            precompress_sha=$(shasum -a 256 scripts/precompress-static.mjs | awk '{print $1}')
+          fi
+          {
+            echo "rev=$t3_rev"
+            echo "recipe=${recipe_sha:-none}"
+            echo "digest=$digest"
+            echo "precompress_sha=$precompress_sha"
           } >> "$GITHUB_OUTPUT"
 
   # 先解析未改动组件的可复用不可变摘要与待构建清单，随后按组件矩阵并行构建并推送到阿里云，
@@ -391,7 +474,9 @@ jobs:
           need_gateway="false"
           for c in "${build_list[@]+"${build_list[@]}"}"; do
             need_go="true"
-            [ "$c" = "node" ] && need_qemu="true"
+            if [ "$c" = "node" ] || [ "$c" = "gateway-plugins" ]; then
+              need_qemu="true"
+            fi
             if [ "$c" = "gateway" ] || [ "$c" = "gateway-plugins" ]; then
               need_gateway="true"
             fi
@@ -425,8 +510,8 @@ jobs:
 
   # 按受影响组件矩阵并行构建并推送双架构镜像：
   # - 默认使用免费 ubuntu-latest（vars.CI_RUNNER_LINUX 可覆盖），释放 Blacksmith 8-vCPU 付费分钟数；
-  # - 每个组件独立 BuildKit 实例与独立缓存作用域（纯 Go+distroless 组件 server/operator/relay 跳过 GHA 缓存导出，消除 66s+ 缓存覆写开销）；
-  # - gateway 在宿主机并行预编译 Admin Web（WEB_DIST=web-prebuilt）并复用 pnpm 缓存；
+  # - gateway 在宿主机并行预编译 Admin Web（WEB_DIST=web-prebuilt）并缓存/预压缩 User Web（USER_WEB_DIST=user-web-prebuilt），
+  #   与 server/operator/relay 一样跳过 GHA BuildKit 缓存导出，消除 31-48s 缓存上传、39s 跨境拉取与 79s 容器内单核压缩；
   # - 单次推送带 8 分钟超时与 1 次本地热缓存重试，杜绝跨境推送假死拖满 30 分钟。
   publish-build:
     needs: [plan, publish-prepare]
@@ -476,21 +561,82 @@ jobs:
       - name: Install Admin Web dependencies
         if: matrix.target == 'gateway' || matrix.target == 'gateway-plugins'
         run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
-      - name: Prebuild Go binaries (and Admin Web for gateway) in parallel
+      - name: Restore precompressed T3 user Web cache
+        id: user-web-cache
+        if: matrix.target == 'gateway' || matrix.target == 'gateway-plugins'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/t3-user-web-cache
+          key: t3-user-web-v2-${{ needs.plan.outputs.t3_rev }}-${{ needs.plan.outputs.t3_recipe }}-${{ needs.plan.outputs.t3_digest }}-${{ needs.plan.outputs.t3_precompress_sha }}
+      - name: Restore verified T3 runtime archive cache
+        id: gateway-t3-archive-cache
+        if: (matrix.target == 'gateway' || matrix.target == 'gateway-plugins') && steps.user-web-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: runtime/.build/t3-archive
+          key: t3-archive-v2-${{ needs.plan.outputs.t3_rev }}-${{ needs.plan.outputs.t3_recipe }}-${{ needs.plan.outputs.t3_digest }}
+      - name: Prebuild Go binaries (and Admin Web / User Web for gateway) in parallel
+        id: prebuild
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
           TARGET: ${{ matrix.target }}
+          USER_WEB_CACHE_HIT: ${{ steps.user-web-cache.outputs.cache-hit }}
+          T3_REV: ${{ needs.plan.outputs.t3_rev }}
+          T3_RECIPE: ${{ needs.plan.outputs.t3_recipe }}
+          T3_DIGEST: ${{ needs.plan.outputs.t3_digest }}
+          PRECOMPRESS_SHA: ${{ needs.plan.outputs.t3_precompress_sha }}
+          T3_REQUIRE_RECIPE_MATCH: ${{ needs.plan.outputs.t3_recipe_changed == 'true' && '1' || '0' }}
         run: |
           pids=()
-          (scripts/build-image-binaries.sh --parallel --targets "$TARGET" amd64 arm64) &
-          pids+=("$!")
+          user_web_valid="false"
           if [ "$TARGET" = "gateway" ] || [ "$TARGET" = "gateway-plugins" ]; then
+            if [ "$USER_WEB_CACHE_HIT" = "true" ]; then
+              if node scripts/precompress-static.mjs \
+                --verify-manifest "$RUNNER_TEMP/t3-user-web-cache/manifest.json" \
+                --rev "$T3_REV" \
+                --recipe "$T3_RECIPE" \
+                --digest "$T3_DIGEST" \
+                --script-sha "$PRECOMPRESS_SHA" \
+                "$RUNNER_TEMP/t3-user-web-cache/files"; then
+                user_web_valid="true"
+              else
+                echo "::warning::Restored t3-user-web-cache failed manifest integrity check; discarding and rebuilding from digest-pinned T3 archive"
+                rm -rf "$RUNNER_TEMP/t3-user-web-cache"
+              fi
+            fi
+            # 4 vCPU 宿主机同时编译双架构 Go 与 Admin Web 时，将 Go 调度限制为 2 核避免把 Vite+ 构建从 25s 拖长到 65s。
+            (GOMAXPROCS=2 scripts/build-image-binaries.sh --parallel --targets "$TARGET" amd64 arm64) &
+            pids+=("$!")
             (
               VITE_SOURCEMAP=false pnpm -C admin-web build
               find admin-web/dist -name "*.map" -delete
               node scripts/precompress-static.mjs admin-web/dist
             ) &
+            pids+=("$!")
+            if [ "$user_web_valid" != "true" ]; then
+              (
+                T3_DIGEST="$T3_DIGEST" make t3-fetch
+                shopt -s nullglob
+                web_archives=(runtime/.build/t3-archive/t3-web-opengent-*.tar.gz)
+                [ "${#web_archives[@]}" -eq 1 ] || { echo "expected 1 verified user web archive, got ${#web_archives[@]}" >&2; exit 1; }
+                rm -rf "$RUNNER_TEMP/t3-user-web-cache"
+                mkdir -p "$RUNNER_TEMP/t3-user-web-cache/files"
+                tar -xzf "${web_archives[0]}" -C "$RUNNER_TEMP/t3-user-web-cache/files"
+                [ -s "$RUNNER_TEMP/t3-user-web-cache/files/index.html" ] || { echo "extracted user web missing index.html" >&2; exit 1; }
+                node scripts/precompress-static.mjs "$RUNNER_TEMP/t3-user-web-cache/files"
+                node scripts/precompress-static.mjs \
+                  --write-manifest "$RUNNER_TEMP/t3-user-web-cache/manifest.json" \
+                  --rev "$T3_REV" \
+                  --recipe "$T3_RECIPE" \
+                  --digest "$T3_DIGEST" \
+                  --script-sha "$PRECOMPRESS_SHA" \
+                  "$RUNNER_TEMP/t3-user-web-cache/files"
+              ) &
+              pids+=("$!")
+            fi
+          else
+            (scripts/build-image-binaries.sh --parallel --targets "$TARGET" amd64 arm64) &
             pids+=("$!")
           fi
           status=0
@@ -503,19 +649,33 @@ jobs:
           done
           [ "$status" -eq 0 ] || exit "$status"
           if [ "$TARGET" = "gateway" ] || [ "$TARGET" = "gateway-plugins" ]; then
-            rm -rf .build/images/admin-web
-            mkdir -p .build/images/admin-web
+            node scripts/precompress-static.mjs \
+              --verify-manifest "$RUNNER_TEMP/t3-user-web-cache/manifest.json" \
+              --rev "$T3_REV" \
+              --recipe "$T3_RECIPE" \
+              --digest "$T3_DIGEST" \
+              --script-sha "$PRECOMPRESS_SHA" \
+              "$RUNNER_TEMP/t3-user-web-cache/files"
+            rm -rf .build/images/admin-web .build/images/user-web
+            mkdir -p .build/images/admin-web .build/images/user-web
             cp -R admin-web/dist/. .build/images/admin-web/
+            cp -R "$RUNNER_TEMP/t3-user-web-cache/files/." .build/images/user-web/
           fi
+      - name: Save precompressed T3 user Web cache
+        if: github.event_name == 'push' && (matrix.target == 'gateway' || matrix.target == 'gateway-plugins') && steps.user-web-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/t3-user-web-cache
+          key: ${{ steps.user-web-cache.outputs.cache-primary-key }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && matrix.target == needs.publish-prepare.outputs.primary_build_target && steps.go-images-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX, 'blacksmith-')
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-images-cache.outputs.cache-primary-key }}
-      # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；其余组件跳过 QEMU 安装。
+      # node（apk add）与 gateway-plugins（apt-get）的阶段需在 arm64 模拟下执行；其余组件跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
-        if: matrix.target == 'node'
+        if: matrix.target == 'node' || matrix.target == 'gateway-plugins'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
@@ -525,34 +685,21 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
           TARGET: ${{ matrix.target }}
-          T3_RECIPE_CHANGED: ${{ needs.plan.outputs.t3_recipe_changed }}
         run: |
-          # shellcheck source=scripts/t3-version.sh
-          . scripts/t3-version.sh
           t3_artifact="no-t3-artifact"
           web_dist="web"
+          user_web_dist="user-web"
           cache_args=()
           case "$TARGET" in
-            gateway|gateway-plugins)
+            gateway)
+              # Go 二进制、Admin Web 与 User Web 全部在宿主机预构建并由 GHA 缓存复用到位，
+              # BuildKit 内仅剩 <1s 的 build-dirs / operator-chart，跳过 GHA 缓存导出避免 31-48s 冗余上传。
               web_dist="web-prebuilt"
-              t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
-              [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
-              t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
-              recipe_sha=$(t3_recipe_sha)
-              if ! remote_recipe=$(t3_remote_artifact_recipe "$t3_artifact"); then
-                echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
-                exit 1
-              fi
-              if [ -n "$recipe_sha" ]; then
-                if [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
-                  echo "stale t3code artifact $t3_artifact: recipe $remote_recipe != $recipe_sha; run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
-                  exit 1
-                fi
-                if [ "$T3_RECIPE_CHANGED" = "true" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
-                  echo "stale t3code artifact $t3_artifact after runtime/t3/build.Dockerfile change (missing matching recipe $recipe_sha); run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
-                  exit 1
-                fi
-              fi
+              user_web_dist="user-web-prebuilt"
+              ;;
+            gateway-plugins)
+              web_dist="web-prebuilt"
+              user_web_dist="user-web-prebuilt"
               cache_args=(
                 --set "*.cache-from=type=gha,scope=platform-${TARGET}"
                 --set "*.cache-to=type=gha,mode=max,scope=platform-${TARGET}"
@@ -580,7 +727,7 @@ jobs:
           for attempt in 1 2; do
             rm -f "$meta_file"
             rc=0
-            T3_ARTIFACT="$t3_artifact" WEB_DIST="$web_dist" timeout -k 30 8m \
+            T3_ARTIFACT="$t3_artifact" WEB_DIST="$web_dist" USER_WEB_DIST="$user_web_dist" timeout -k 30 8m \
               docker buildx bake -f deploy/docker/docker-bake.hcl \
                 --metadata-file "$meta_file" \
                 "${cache_args[@]}" \
@@ -801,37 +948,20 @@ jobs:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-      - name: Resolve T3 archive cache key
-        id: t3-archive-key
-        run: |
-          # shellcheck source=scripts/t3-version.sh
-          . scripts/t3-version.sh
-          rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
-          [ -n "$rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
-          recipe=$(t3_recipe_sha)
-          digest="none"
-          if raw=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/t3code:${rev}" 2>/dev/null); then
-            raw=${raw%$'\r'}
-            if [[ "$raw" =~ ^\"(sha256:[0-9a-f]{64})\"$ ]]; then
-              digest="${BASH_REMATCH[1]#sha256:}"
-            fi
-          fi
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
-          echo "recipe=${recipe:-none}" >> "$GITHUB_OUTPUT"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Restore verified T3 runtime archive cache
         id: t3-archive-cache
-        if: steps.t3-archive-key.outputs.digest != 'none'
         uses: actions/cache/restore@v6
         with:
           path: runtime/.build/t3-archive
-          key: t3-archive-v1-${{ steps.t3-archive-key.outputs.rev }}-${{ steps.t3-archive-key.outputs.recipe }}-${{ steps.t3-archive-key.outputs.digest }}
+          key: t3-archive-v2-${{ needs.plan.outputs.t3_rev }}-${{ needs.plan.outputs.t3_recipe }}-${{ needs.plan.outputs.t3_digest }}
       - name: Fetch verified T3 runtime archive
         env:
+          T3_REV: ${{ needs.plan.outputs.t3_rev }}
+          T3_DIGEST: ${{ needs.plan.outputs.t3_digest }}
           T3_REQUIRE_RECIPE_MATCH: ${{ needs.plan.outputs.t3_recipe_changed == 'true' && '1' || '0' }}
         run: make t3-fetch
       - name: Save verified T3 runtime archive cache
-        if: matrix.arch == 'amd64' && steps.t3-archive-key.outputs.digest != 'none' && steps.t3-archive-cache.outputs.cache-hit != 'true'
+        if: matrix.arch == 'amd64' && steps.t3-archive-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: runtime/.build/t3-archive

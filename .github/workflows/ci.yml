@@ -814,8 +814,55 @@ jobs:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: resolve T3 archive cache key
+        id: t3-archive-key
+        run: |
+          set -euo pipefail
+          # shellcheck source=scripts/t3-version.sh
+          . scripts/t3-version.sh
+          rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          [ -n "$rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+          recipe=$(t3_recipe_sha)
+          tag="registry.cn-hangzhou.aliyuncs.com/opengent/t3code:${rev}"
+          digest=""
+          raw=""
+          for attempt in 1 2; do
+            raw=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "$tag" 2>/dev/null || true)
+            raw=${raw%$'\r'}
+            if [[ "$raw" =~ ^\"(sha256:[0-9a-f]{64})\"$ ]]; then
+              digest="${BASH_REMATCH[1]#sha256:}"
+              break
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              sleep 3
+            fi
+          done
+          if [ -z "$digest" ]; then
+            echo "failed to resolve immutable manifest digest for $tag after 2 attempts (got '$raw')" >&2
+            exit 1
+          fi
+          {
+            echo "rev=$rev"
+            echo "recipe=${recipe:-none}"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+      - name: restore verified T3 runtime archive cache
+        id: t3-archive-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: runtime/.build/t3-archive
+          key: t3-archive-v2-${{ steps.t3-archive-key.outputs.rev }}-${{ steps.t3-archive-key.outputs.recipe }}-${{ steps.t3-archive-key.outputs.digest }}
       - name: fetch the t3 artifacts for the recorded t3code commit
+        env:
+          T3_REV: ${{ steps.t3-archive-key.outputs.rev }}
+          T3_DIGEST: ${{ steps.t3-archive-key.outputs.digest }}
         run: make t3-fetch
+      - name: save verified T3 runtime archive cache
+        if: steps.t3-archive-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: runtime/.build/t3-archive
+          key: ${{ steps.t3-archive-cache.outputs.cache-primary-key }}
       - name: both architectures are present and complete
         run: |
           rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
