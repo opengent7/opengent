@@ -96,13 +96,9 @@ type ProviderCapabilities struct {
 	ManagementScope                      string
 }
 
-func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider) (ProviderCapabilities, error) {
+func (s *ModelGatewayService) buildConnectionCapabilities(p sqlc.ModelGatewayProvider, states []sqlc.ListTenantModelGatewayPluginStatesRow) ProviderCapabilities {
 	out := ProviderCapabilities{ProviderID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ManagementScope: p.ManagementScope}
 	entry, known := s.catalog[p.PluginKey]
-	states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
-	if err != nil {
-		return out, err
-	}
 	state := domain.GatewayPluginState{Kind: p.ProviderKind, PlatformStatus: domain.GatewayPluginDenied}
 	dedicatedAllowed := false
 	for _, r := range states {
@@ -135,22 +131,44 @@ func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sql
 	}
 	out.AvailableTiers = in.AvailableTiers
 	out.Items = domain.EffectiveConnectionCapabilities(in, modelgateway.DataPlaneCapabilities, modelgateway.ManagementCapabilities)
-	return out, nil
+	return out
+}
+
+func (s *ModelGatewayService) connectionCapabilities(ctx context.Context, q *sqlc.Queries, tenantID string, p sqlc.ModelGatewayProvider) (ProviderCapabilities, error) {
+	states, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
+	if err != nil {
+		return ProviderCapabilities{ProviderID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ManagementScope: p.ManagementScope}, err
+	}
+	return s.buildConnectionCapabilities(p, states), nil
 }
 
 func (s *ModelGatewayService) ProviderCapabilities(ctx context.Context, id string) (*ProviderCapabilities, error) {
-	var out ProviderCapabilities
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
-		if err != nil {
-			return err
-		}
-		out, err = s.connectionCapabilities(ctx, q, tenantID, p)
-		return err
-	})
+	var (
+		p      sqlc.ModelGatewayProvider
+		states []sqlc.ListTenantModelGatewayPluginStatesRow
+	)
+	err := s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+			if err != nil {
+				return err
+			}
+			p = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			states = got
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
+	out := s.buildConnectionCapabilities(p, states)
 	return &out, nil
 }
 
