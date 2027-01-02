@@ -355,7 +355,7 @@ func (r *Reconciler) stopDurable(ctx context.Context, ai *v1alpha1.AgentInstance
 			return reconcile.Result{}, err
 		}
 		owner := metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
-		if err := r.bootstrapSecret(ctx, ai, name, *owner); err != nil {
+		if err := r.bootstrapSecret(ctx, ai, name, *owner, true); err != nil {
 			return reconcile.Result{}, err
 		}
 	}

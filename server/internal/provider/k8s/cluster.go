@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -69,9 +68,6 @@ type Cluster struct {
 	waitPollInitial time.Duration
 	waitPollMax     time.Duration
 	waitDirectMax   time.Duration
-
-	crdSupportsData      atomic.Bool
-	crdSupportsHostUsers atomic.Bool
 
 	keysMu  sync.RWMutex
 	keys    map[string]cachedInstanceKey
@@ -488,9 +484,7 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 	wantProtectedData := ai.Spec.AllowCreateData != nil
 	wantSpec := ai.Spec
 	for range 4 {
-		needDryRun := (wantProtectedData && !k.crdSupportsData.Load()) ||
-			(wantHostUsersDisabled && !k.crdSupportsHostUsers.Load())
-		if needDryRun {
+		if wantHostUsersDisabled || wantProtectedData {
 			dry := ai.DeepCopy()
 			if derr := k.c.Create(ctx, dry, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
 				if wantProtectedData && unknownDataField(derr) {
@@ -510,21 +504,13 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 			if wantHostUsersDisabled && (dry.Spec.HostUsers == nil || *dry.Spec.HostUsers) {
 				return ErrUserNamespacesUnsupported
 			}
-			if wantProtectedData {
-				k.crdSupportsData.Store(true)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(true)
-			}
 		}
 		err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
 		if err == nil {
 			if wantProtectedData && !sameDataSpec(ai.Spec, wantSpec) {
-				k.crdSupportsData.Store(false)
 				return errUpgradeDataCRD
 			}
 			if wantHostUsersDisabled && (ai.Spec.HostUsers == nil || *ai.Spec.HostUsers) {
-				k.crdSupportsHostUsers.Store(false)
 				var delOpts []client.DeleteOption
 				if ai.UID != "" || ai.ResourceVersion != "" {
 					precond := client.Preconditions{}
@@ -542,12 +528,6 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 					return fmt.Errorf("%w (cleanup failed: %v)", ErrUserNamespacesUnsupported, delErr)
 				}
 				return ErrUserNamespacesUnsupported
-			}
-			if wantProtectedData {
-				k.crdSupportsData.Store(true)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(true)
 			}
 			if wantEphemeral && !ai.Spec.Ephemeral && ai.Annotations[AnnotationEphemeralFallback] != "true" {
 				k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster pruned spec.ephemeral; "+
@@ -567,14 +547,6 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 				}
 			}
 			return nil
-		}
-		if !apierrors.IsAlreadyExists(err) && !apierrors.IsConflict(err) {
-			if wantProtectedData {
-				k.crdSupportsData.Store(false)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(false)
-			}
 		}
 		if wantProtectedData && unknownDataField(err) {
 			return errUpgradeDataCRD
@@ -642,9 +614,7 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		err     error
 	)
 	for range 4 {
-		needDryRun := (wantProtectedData && !k.crdSupportsData.Load()) ||
-			(wantHostUsersDisabled && !k.crdSupportsHostUsers.Load())
-		if needDryRun {
+		if wantHostUsersDisabled || wantProtectedData {
 			dryUpdated, dryPatch := buildTarget(spec)
 			if derr := k.c.Patch(ctx, dryUpdated, dryPatch, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
 				if wantProtectedData && unknownDataField(derr) {
@@ -664,23 +634,15 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 			if wantHostUsersDisabled && (dryUpdated.Spec.HostUsers == nil || *dryUpdated.Spec.HostUsers) {
 				return nil, ErrUserNamespacesUnsupported
 			}
-			if wantProtectedData {
-				k.crdSupportsData.Store(true)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(true)
-			}
 		}
 		var patch client.Patch
 		updated, patch = buildTarget(spec)
 		err = k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
 		if err == nil {
 			if wantProtectedData && !sameDataSpec(updated.Spec, spec) {
-				k.crdSupportsData.Store(false)
 				return nil, errUpgradeDataCRD
 			}
 			if wantHostUsersDisabled && (updated.Spec.HostUsers == nil || *updated.Spec.HostUsers) {
-				k.crdSupportsHostUsers.Store(false)
 				revertBase := updated.DeepCopy()
 				reverted := existing.DeepCopy()
 				reverted.ResourceVersion = updated.ResourceVersion
@@ -689,21 +651,7 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 				}
 				return nil, ErrUserNamespacesUnsupported
 			}
-			if wantProtectedData {
-				k.crdSupportsData.Store(true)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(true)
-			}
 			return updated, nil
-		}
-		if !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
-			if wantProtectedData {
-				k.crdSupportsData.Store(false)
-			}
-			if wantHostUsersDisabled {
-				k.crdSupportsHostUsers.Store(false)
-			}
 		}
 		if wantProtectedData && unknownDataField(err) {
 			return nil, errUpgradeDataCRD
@@ -1287,19 +1235,28 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	return err
 }
 
-func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string, lastKey *types.NamespacedName) (bool, error) {
-	if lastKey.Namespace != "" && lastKey.Name != "" {
+func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string, authKey types.NamespacedName, cacheHint *types.NamespacedName) (bool, error) {
+	if authKey.Namespace != "" && authKey.Name != "" {
 		ai := &v1alpha1.AgentInstance{}
-		if err := k.c.Get(ctx, *lastKey, ai); err == nil {
+		if err := k.c.Get(ctx, authKey, ai); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
 			return false, fmt.Errorf("get %s: %w", instanceID, err)
 		}
 	} else {
-		ai, err := k.findCachedNoForget(ctx, instanceID)
+		if cacheHint != nil && cacheHint.Namespace != "" && cacheHint.Name != "" {
+			ai := &v1alpha1.AgentInstance{}
+			if err := k.c.Get(ctx, *cacheHint, ai); err == nil && matchesInstanceIdentity(instanceID, ai) {
+				return true, nil
+			} else if err != nil && !apierrors.IsNotFound(err) {
+				return false, fmt.Errorf("get %s: %w", instanceID, err)
+			}
+			*cacheHint = types.NamespacedName{}
+		}
+		ai, err := findByLabel(ctx, k.c, instanceID)
 		if err == nil && ai != nil {
-			if isCanonicalObjectKey(ai) {
-				*lastKey = client.ObjectKeyFromObject(ai)
+			if cacheHint != nil {
+				*cacheHint = client.ObjectKeyFromObject(ai)
 			}
 			return true, nil
 		}
@@ -1308,14 +1265,14 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 		}
 	}
 	listOpts := []client.ListOption{client.MatchingLabels{LabelInstance: instanceID}}
-	if lastKey.Namespace != "" {
-		listOpts = append(listOpts, client.InNamespace(lastKey.Namespace))
+	if authKey.Namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(authKey.Namespace))
 	}
-	if lastKey.Namespace != "" && lastKey.Name != "" {
-		if err := k.c.Get(ctx, client.ObjectKey{Namespace: lastKey.Namespace, Name: lastKey.Name + "-0"}, &corev1.Pod{}); err == nil {
+	if authKey.Namespace != "" && authKey.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: authKey.Namespace, Name: authKey.Name + "-0"}, &corev1.Pod{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached pod %s-0 gone: %w", lastKey.Name, err)
+			return false, fmt.Errorf("check cached pod %s-0 gone: %w", authKey.Name, err)
 		}
 	}
 	pods := &corev1.PodList{}
@@ -1328,11 +1285,11 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 	if k.tunnelOnly {
 		return false, nil
 	}
-	if lastKey.Namespace != "" && lastKey.Name != "" {
-		if err := k.c.Get(ctx, *lastKey, &appsv1.StatefulSet{}); err == nil {
+	if authKey.Namespace != "" && authKey.Name != "" {
+		if err := k.c.Get(ctx, authKey, &appsv1.StatefulSet{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached statefulset %s gone: %w", *lastKey, err)
+			return false, fmt.Errorf("check cached statefulset %s gone: %w", authKey, err)
 		}
 	}
 	sets := &appsv1.StatefulSetList{}
@@ -1342,11 +1299,11 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 	if len(sets.Items) > 0 {
 		return true, nil
 	}
-	if lastKey.Namespace != "" && lastKey.Name != "" {
-		if err := k.c.Get(ctx, client.ObjectKey{Namespace: lastKey.Namespace, Name: lastKey.Name + "-home"}, &corev1.PersistentVolumeClaim{}); err == nil {
+	if authKey.Namespace != "" && authKey.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: authKey.Namespace, Name: authKey.Name + "-home"}, &corev1.PersistentVolumeClaim{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached pvc %s-home gone: %w", lastKey.Name, err)
+			return false, fmt.Errorf("check cached pvc %s-home gone: %w", authKey.Name, err)
 		}
 	}
 	pvcs := &corev1.PersistentVolumeClaimList{}
@@ -1360,16 +1317,17 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	var lastKey types.NamespacedName
+	var authKey types.NamespacedName
 	if tenantID != "" || projectID != "" {
 		key, err := scopedInstanceKey(tenantID, projectID, instanceID)
 		if err != nil {
 			return false, err
 		}
-		lastKey = key
+		authKey = key
 	} else if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
-		lastKey = entry.key
+		authKey = entry.key
 	}
+	var cacheHint types.NamespacedName
 	delay := k.pollInitial()
 	maxDelay := k.pollMax()
 	directInterval := k.directFallback()
@@ -1386,7 +1344,7 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 		}
 		needDirect := k.apiReader == nil || time.Since(lastDirect) >= directInterval
 		if !needDirect {
-			present, cerr := k.cachedResourcesPresent(ctx, instanceID, &lastKey)
+			present, cerr := k.cachedResourcesPresent(ctx, instanceID, authKey, &cacheHint)
 			if cerr != nil {
 				return false, cerr
 			}
@@ -1401,9 +1359,9 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 				err           error
 				crAlreadyGone bool
 			)
-			if lastKey.Namespace != "" && lastKey.Name != "" {
+			if authKey.Namespace != "" && authKey.Name != "" {
 				got := &v1alpha1.AgentInstance{}
-				gerr := k.reader().Get(ctx, lastKey, got)
+				gerr := k.reader().Get(ctx, authKey, got)
 				switch {
 				case gerr == nil:
 					ai = got
@@ -1421,11 +1379,11 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 			}
 			switch {
 			case err == nil && ai != nil:
-				if lastKey.Namespace == "" && isCanonicalObjectKey(ai) {
-					lastKey = client.ObjectKeyFromObject(ai)
+				if authKey.Namespace == "" && isCanonicalObjectKey(ai) {
+					authKey = client.ObjectKeyFromObject(ai)
 				}
 			case errors.Is(err, ErrNotFound):
-				gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true, crAlreadyGone)
+				gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, authKey, true, crAlreadyGone)
 				if depErr != nil {
 					return false, depErr
 				}

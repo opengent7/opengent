@@ -41,38 +41,68 @@ const pendingRequeue = 5 * time.Second
 
 const DefaultMaxConcurrentReconciles = 16
 
+const defaultSecretOwnerCacheTTL = 30 * time.Second
+
+type attachedSecretEntry struct {
+	attemptID  string
+	verifiedAt time.Time
+}
+
 type Reconciler struct {
 	Client                  client.Client
 	Reader                  client.Reader
 	ScheduleTimeout         time.Duration
 	MaxConcurrentReconciles int
 
+	secretOwnerTTL time.Duration
+	nowFunc        func() time.Time
+
 	secretMu        sync.Mutex
-	attachedSecrets map[types.UID]string
+	attachedSecrets map[types.UID]attachedSecretEntry
+}
+
+func (r *Reconciler) now() time.Time {
+	if r.nowFunc != nil {
+		return r.nowFunc()
+	}
+	return time.Now()
+}
+
+func (r *Reconciler) secretOwnerCacheTTL() time.Duration {
+	if r.secretOwnerTTL > 0 {
+		return r.secretOwnerTTL
+	}
+	return defaultSecretOwnerCacheTTL
 }
 
 func (r *Reconciler) isSecretOwnerAttached(ai *v1alpha1.AgentInstance) bool {
 	if ai == nil || ai.UID == "" || ai.Spec.AttemptID == "" {
 		return false
 	}
+	ttl := r.secretOwnerCacheTTL()
+	now := r.now()
 	r.secretMu.Lock()
-	ok := r.attachedSecrets[ai.UID] == ai.Spec.AttemptID
+	entry, ok := r.attachedSecrets[ai.UID]
 	r.secretMu.Unlock()
-	return ok
+	return ok && entry.attemptID == ai.Spec.AttemptID && now.Sub(entry.verifiedAt) < ttl
 }
 
 func (r *Reconciler) markSecretOwnerAttached(ai *v1alpha1.AgentInstance) {
 	if ai == nil || ai.UID == "" || ai.Spec.AttemptID == "" {
 		return
 	}
+	now := r.now()
 	r.secretMu.Lock()
 	if r.attachedSecrets == nil {
-		r.attachedSecrets = make(map[types.UID]string)
+		r.attachedSecrets = make(map[types.UID]attachedSecretEntry)
 	}
 	if len(r.attachedSecrets) >= maxCachedInstanceKeys {
 		clear(r.attachedSecrets)
 	}
-	r.attachedSecrets[ai.UID] = ai.Spec.AttemptID
+	r.attachedSecrets[ai.UID] = attachedSecretEntry{
+		attemptID:  ai.Spec.AttemptID,
+		verifiedAt: now,
+	}
 	r.secretMu.Unlock()
 }
 
@@ -317,10 +347,19 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 		return reconcile.Result{}, nil
 	}
 
+	pod, err := r.getEphemeralPod(ctx, podKey, false)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	needWorkloadCreate := pod == nil
+	needWorkloadReplace := pod != nil && podOwnedBy(pod, ai) && pod.DeletionTimestamp == nil &&
+		(pod.Annotations[AnnotationPodSpecHash] != wantHash || (ai.Spec.AttemptID != "" && pod.Annotations[AnnotationPodAttempt] != ai.Spec.AttemptID))
+	needWorkloadChange := needWorkloadCreate || needWorkloadReplace
+
 	owner := *metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
 	settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
-	if len(ai.Spec.BootstrapEnv) > 0 || !settledRunning {
-		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+	if len(ai.Spec.BootstrapEnv) > 0 || !settledRunning || needWorkloadChange {
+		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner, needWorkloadChange); err != nil {
 			if errors.Is(err, ErrAttemptSuperseded) {
 				return reconcile.Result{}, nil
 			}
@@ -330,18 +369,19 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 			return reconcile.Result{}, err
 		}
 	}
-	if !r.cachedNetworkPolicyMatches(ctx, res.NetworkPolicy, nil) {
+	npReady := false
+	if needWorkloadChange {
+		npReady = r.liveNetworkPolicyMatches(ctx, res.NetworkPolicy, nil)
+	} else {
+		npReady = r.cachedNetworkPolicyMatches(ctx, res.NetworkPolicy, nil)
+	}
+	if !npReady {
 		if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
 			if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
 				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err).Error())
 			}
 			return reconcile.Result{}, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err)
 		}
-	}
-
-	pod, err := r.getEphemeralPod(ctx, podKey, false)
-	if err != nil {
-		return reconcile.Result{}, err
 	}
 	if pod == nil {
 		ok, err := r.verifyLiveEphemeralCR(ctx, ai)
@@ -703,12 +743,23 @@ func (r *Reconciler) cachedServiceMatches(ctx context.Context, want *corev1.Serv
 	return serviceMatches(got, want, owner)
 }
 
-func (r *Reconciler) cachedNetworkPolicyMatches(ctx context.Context, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
+func (r *Reconciler) networkPolicyMatchesFrom(ctx context.Context, reader client.Reader, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
 	got := &networkingv1.NetworkPolicy{}
-	if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), got); err != nil {
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(want), got); err != nil {
 		return false
 	}
 	return networkPolicyMatches(got, want, owner)
+}
+
+func (r *Reconciler) cachedNetworkPolicyMatches(ctx context.Context, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
+	return r.networkPolicyMatchesFrom(ctx, r.Client, want, owner)
+}
+
+func (r *Reconciler) liveNetworkPolicyMatches(ctx context.Context, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
+	if r.Reader == nil {
+		return false
+	}
+	return r.networkPolicyMatchesFrom(ctx, r.Reader, want, owner)
 }
 
 func (r *Reconciler) cachedStatefulSetMatches(ctx context.Context, want *appsv1.StatefulSet, owner metav1.OwnerReference) (*appsv1.StatefulSet, bool) {
@@ -737,7 +788,7 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	if svcMatched && npMatched && stsMatched && cachedHomeReady(ctx, r.Client, ai, res.PVC) {
 		settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
 		if !settledRunning {
-			if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+			if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner, false); err != nil {
 				return nil, err
 			}
 		}
@@ -749,8 +800,9 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	}
 	hadBootstrapEnv := len(ai.Spec.BootstrapEnv) > 0
 	settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
-	if hadBootstrapEnv || !settledRunning {
-		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+	needWorkloadApply := !stsMatched
+	if hadBootstrapEnv || !settledRunning || needWorkloadApply {
+		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner, needWorkloadApply); err != nil {
 			return nil, err
 		}
 	}
@@ -760,13 +812,16 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 			return nil, fmt.Errorf("apply %T %s: %w", res.Service, res.Service.GetName(), err)
 		}
 	}
+	if needWorkloadApply && npMatched {
+		npMatched = r.liveNetworkPolicyMatches(ctx, res.NetworkPolicy, &owner)
+	}
 	if !npMatched {
 		res.NetworkPolicy.SetOwnerReferences([]metav1.OwnerReference{owner})
 		if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
 			return nil, fmt.Errorf("apply %T %s: %w", res.NetworkPolicy, res.NetworkPolicy.GetName(), err)
 		}
 	}
-	if !stsMatched {
+	if needWorkloadApply {
 		if err := r.checkCurrent(ctx, ai); err != nil {
 			return nil, err
 		}
@@ -782,7 +837,7 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	return cachedSTS, nil
 }
 
-func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference) error {
+func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference, forceRevalidate bool) error {
 	if len(ai.Spec.BootstrapEnv) > 0 {
 		expectedUID := ai.UID
 		expectedAttempt := ai.Spec.AttemptID
@@ -834,17 +889,19 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 		}
 		return nil
 	}
-	if r.isSecretOwnerAttached(ai) {
+	if !forceRevalidate && r.isSecretOwnerAttached(ai) {
 		return nil
 	}
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: name}}
 	if err := r.Client.Patch(ctx, sec, client.RawPatch(types.MergePatchType, []byte("{}"))); err != nil {
+		r.forgetSecretOwnerAttached(ai.UID)
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("probe bootstrap secret %s: %w", name, err)
 	}
 	if !matchesBootstrapSecret(sec, ai.Namespace, ai.Spec.InstanceID) || sec.ResourceVersion == "" || sec.DeletionTimestamp != nil {
+		r.forgetSecretOwnerAttached(ai.UID)
 		return fmt.Errorf("cannot verify ownership of bootstrap secret %s", name)
 	}
 	if len(sec.OwnerReferences) > 0 {
@@ -852,18 +909,22 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 			r.markSecretOwnerAttached(ai)
 			return nil
 		}
+		r.forgetSecretOwnerAttached(ai.UID)
 		return fmt.Errorf("bootstrap secret %s has a different owner", name)
 	}
 	live := &v1alpha1.AgentInstance{}
 	if err := r.reader().Get(ctx, client.ObjectKeyFromObject(ai), live); err != nil {
+		r.forgetSecretOwnerAttached(ai.UID)
 		return err
 	}
 	if live.UID != owner.UID || live.Spec.AttemptID != ai.Spec.AttemptID || live.DeletionTimestamp != nil {
+		r.forgetSecretOwnerAttached(ai.UID)
 		return ErrAttemptSuperseded
 	}
 	base := sec.DeepCopy()
 	sec.OwnerReferences = []metav1.OwnerReference{owner}
 	if err := r.Client.Patch(ctx, sec, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}), client.FieldOwner(BootstrapFieldOwner)); err != nil {
+		r.forgetSecretOwnerAttached(ai.UID)
 		return err
 	}
 	r.markSecretOwnerAttached(ai)

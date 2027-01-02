@@ -627,6 +627,160 @@ func TestPerf10WHGroupCommitPersistBeforeSendAndCoalescedDelivery(t *testing.T) 
 			t.Fatalf("quota fallback counts: ok=%d quota=%d, want 2/3", okCount, quotaCount)
 		}
 	})
+
+	t.Run("flush_delivered_results_terminates_in_bounded_time_on_permanent_save_failures", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			failErr error
+		}{
+			{name: "fenced", failErr: ErrResultStoreFenced},
+			{name: "permanent_apiserver_500", failErr: errors.New("etcd permanently down")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				store := &failAfterFirstSaveStore{err: tc.failErr}
+				a := New(newFake(), nil, logger)
+				a.SetSender(&countingBenchSender{failAfter: -1})
+				if err := a.SetResultStore(ctx, store); err != nil {
+					t.Fatal(err)
+				}
+				a.batchState().flushDelay = 5 * time.Millisecond
+				res := &tunnelv1.OperationResult{OperationId: "op_perm_flush.1", Ok: true, StorageAbsentVerified: true}
+				rec, pers, err := a.recordResultForReplayOpts(ctx, "ins_perm_flush", 1, res, true, false, false, true)
+				if err != nil || !rec || !pers {
+					t.Fatalf("initial persist = (%v, %v, %v), want (true, true, nil)", rec, pers, err)
+				}
+				a.markResultDeliveredCoalesced("ins_perm_flush", res)
+
+				done := make(chan struct{})
+				go func() {
+					a.Wait()
+					a.Close()
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(time.Second):
+					t.Fatalf("%s: Wait()/Close() hung on permanent flush failure (saves=%d)", tc.name, store.saves.Load())
+				}
+				if tc.name == "fenced" && store.saves.Load() > 2 {
+					t.Fatalf("fenced FlushDeliveredResults retried too many times: saves=%d", store.saves.Load())
+				}
+				if tc.name == "permanent_apiserver_500" && store.saves.Load() > 5 {
+					t.Fatalf("permanent 500 FlushDeliveredResults did not bound retries: saves=%d", store.saves.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("first_or_promoted_caller_cancels_promptly_while_live_sibling_commits", func(t *testing.T) {
+		a := New(newFake(), nil, logger)
+		save1Started := make(chan struct{})
+		save1Release := make(chan struct{})
+		save2Started := make(chan struct{})
+		save2Release := make(chan struct{})
+		store := &twoPhaseGatedStore{
+			started: []chan struct{}{save1Started, save2Started},
+			release: []chan struct{}{save1Release, save2Release},
+		}
+		if err := a.SetResultStore(ctx, store); err != nil {
+			t.Fatal(err)
+		}
+
+		lead0Done := make(chan error, 1)
+		go func() {
+			_, _, err := a.recordResultForReplayOpts(ctx, "ins_p0", 1, &tunnelv1.OperationResult{OperationId: "op_p0.1", Ok: true}, true, false, false, true)
+			lead0Done <- err
+		}()
+		<-save1Started
+
+		promotedCtx, cancelPromoted := context.WithCancel(ctx)
+		promotedDone := make(chan error, 1)
+		go func() {
+			_, _, err := a.recordResultForReplayOpts(promotedCtx, "ins_p1_promoted", 2, &tunnelv1.OperationResult{OperationId: "op_p1.1", Ok: true}, true, false, false, true)
+			promotedDone <- err
+		}()
+		siblingCtx, cancelSibling := context.WithCancel(ctx)
+		defer cancelSibling()
+		siblingDone := make(chan error, 1)
+		go func() {
+			_, _, err := a.recordResultForReplayOpts(siblingCtx, "ins_p2_sibling", 3, &tunnelv1.OperationResult{OperationId: "op_p2.1", Ok: true}, true, false, false, true)
+			siblingDone <- err
+		}()
+		time.Sleep(15 * time.Millisecond)
+
+		close(save1Release)
+		if err := <-lead0Done; err != nil {
+			t.Fatalf("batch 1 failed: %v", err)
+		}
+		<-save2Started
+
+		cancelPromoted()
+		select {
+		case err := <-promotedDone:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled promoted caller err = %v, want context.Canceled", err)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("promoted caller blocked inside shared Save after its ctx was canceled")
+		}
+
+		close(save2Release)
+		if err := <-siblingDone; err != nil {
+			t.Fatalf("live sibling commit failed after promoted caller canceled: %v", err)
+		}
+		store.mu.Lock()
+		_, hasSibling := store.snap.Pending["ins_p2_sibling"]
+		store.mu.Unlock()
+		if !hasSibling {
+			t.Fatal("live sibling missing from persisted snapshot")
+		}
+	})
+}
+
+type failAfterFirstSaveStore struct {
+	saves atomic.Int64
+	err   error
+}
+
+func (*failAfterFirstSaveStore) Load(context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (s *failAfterFirstSaveStore) Save(_ context.Context, _ ResultSnapshot) error {
+	if s.saves.Add(1) == 1 {
+		return nil
+	}
+	return s.err
+}
+
+type twoPhaseGatedStore struct {
+	calls   atomic.Int64
+	started []chan struct{}
+	release []chan struct{}
+	mu      sync.Mutex
+	snap    ResultSnapshot
+}
+
+func (*twoPhaseGatedStore) Load(context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (s *twoPhaseGatedStore) Save(ctx context.Context, snap ResultSnapshot) error {
+	idx := int(s.calls.Add(1) - 1)
+	if idx < len(s.started) {
+		close(s.started[idx])
+	}
+	if idx < len(s.release) {
+		select {
+		case <-s.release[idx]:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	s.snap = snap
+	s.mu.Unlock()
+	return nil
 }
 
 type blockingFailStore struct {

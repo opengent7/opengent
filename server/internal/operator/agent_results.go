@@ -15,12 +15,21 @@ import (
 	"unicode/utf8"
 	"weak"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-const defaultDeliveredFlushDelay = 250 * time.Millisecond
+const (
+	defaultDeliveredFlushDelay = 250 * time.Millisecond
+	maxDeliveredFlushRetryWait = 2 * time.Second
+	maxDeliveredFlushAttempts  = 3
+	maxCoalescedFlushBackoff   = 5 * time.Second
+)
+
+var errStoreConvergenceDrifted = errors.New("operator result store drifted during convergence")
 
 type durableCommitRequest struct {
 	ctx                   context.Context //nolint:containedctx // per-waiter cancellation for group-commit batching
@@ -33,9 +42,7 @@ type durableCommitRequest struct {
 	requireDurableStopAck bool
 
 	done      chan struct{}
-	promoteCh chan struct{}
 	pickedUp  bool
-	promoted  bool
 	canceled  bool
 	recorded  bool
 	persisted bool
@@ -54,6 +61,7 @@ type resultBatchState struct {
 	deliveredFlushTimer  *time.Timer
 	deliveredFlushActive bool
 	deliveredFlushDone   chan struct{}
+	flushConsecutiveErrs int
 	stopLeaderWatch      func() bool
 	watchedLeaderCtx     context.Context //nolint:containedctx // tracks which leader context has an active cancellation hook
 }
@@ -107,6 +115,7 @@ func (st *resultBatchState) currentFlushGen() uint64 {
 
 func (st *resultBatchState) clearDeliveredFlushIfClean(expectedGen uint64) {
 	st.flushMu.Lock()
+	st.flushConsecutiveErrs = 0
 	if st.deliveredFlushGen == expectedGen {
 		st.deliveredFlushDirty = false
 		if st.deliveredFlushTimer != nil {
@@ -120,6 +129,7 @@ func (st *resultBatchState) clearDeliveredFlushIfClean(expectedGen uint64) {
 func (st *resultBatchState) stopDeliveredFlushTimer() {
 	st.flushMu.Lock()
 	st.deliveredFlushDirty = false
+	st.flushConsecutiveErrs = 0
 	if st.deliveredFlushTimer != nil {
 		st.deliveredFlushTimer.Stop()
 		st.deliveredFlushTimer = nil
@@ -130,22 +140,6 @@ func (st *resultBatchState) stopDeliveredFlushTimer() {
 		st.watchedLeaderCtx = nil
 	}
 	st.flushMu.Unlock()
-}
-
-func (st *resultBatchState) handoffOrStopLocked() {
-	for len(st.commitQueue) > 0 {
-		next := st.commitQueue[0]
-		if next.canceled {
-			st.commitQueue = st.commitQueue[1:]
-			continue
-		}
-		if !next.promoted {
-			next.promoted = true
-			close(next.promoteCh)
-		}
-		return
-	}
-	st.commitRunning = false
 }
 
 func (st *resultBatchState) cancelPendingRequest(req *durableCommitRequest) bool {
@@ -161,10 +155,6 @@ func (st *resultBatchState) cancelPendingRequest(req *durableCommitRequest) bool
 				st.commitQueue = append(st.commitQueue[:i], st.commitQueue[i+1:]...)
 				break
 			}
-		}
-		if req.promoted {
-			req.promoted = false
-			st.handoffOrStopLocked()
 		}
 	}
 	return true
@@ -1060,65 +1050,67 @@ func (a *Agent) commitDurableBatchLocked(st *resultBatchState, batch []*durableC
 	}
 }
 
-func (a *Agent) runDurableCommitBatch(st *resultBatchState) {
-	var (
-		batch    []*durableCommitRequest
-		deferred []*durableCommitRequest
-		seenIDs  map[string]struct{}
-	)
-	st.commitMu.Lock()
-	for _, req := range st.commitQueue {
-		if req.canceled {
-			continue
-		}
-		if req.ctx != nil && req.ctx.Err() != nil {
-			req.pickedUp = true
-			req.err = req.ctx.Err()
-			close(req.done)
-			continue
-		}
-		if len(batch) > 0 {
-			if seenIDs == nil {
-				seenIDs = map[string]struct{}{batch[0].instanceID: {}}
-			}
-			if _, dup := seenIDs[req.instanceID]; dup {
-				deferred = append(deferred, req)
+func (a *Agent) runDurableCommitWorker(st *resultBatchState) {
+	for {
+		var (
+			batch    []*durableCommitRequest
+			deferred []*durableCommitRequest
+			seenIDs  map[string]struct{}
+		)
+		st.commitMu.Lock()
+		for _, req := range st.commitQueue {
+			if req.canceled {
 				continue
 			}
-			seenIDs[req.instanceID] = struct{}{}
+			if req.ctx != nil && req.ctx.Err() != nil {
+				req.pickedUp = true
+				req.err = req.ctx.Err()
+				close(req.done)
+				continue
+			}
+			if len(batch) > 0 {
+				if seenIDs == nil {
+					seenIDs = map[string]struct{}{batch[0].instanceID: {}}
+				}
+				if _, dup := seenIDs[req.instanceID]; dup {
+					deferred = append(deferred, req)
+					continue
+				}
+				seenIDs[req.instanceID] = struct{}{}
+			}
+			req.pickedUp = true
+			batch = append(batch, req)
 		}
-		req.pickedUp = true
-		batch = append(batch, req)
-	}
-	st.commitQueue = deferred
-	st.commitMu.Unlock()
-
-	defer func() {
-		st.commitMu.Lock()
-		st.handoffOrStopLocked()
+		st.commitQueue = deferred
+		if len(batch) == 0 {
+			if len(st.commitQueue) == 0 {
+				st.commitRunning = false
+				st.commitMu.Unlock()
+				return
+			}
+			st.commitMu.Unlock()
+			continue
+		}
 		st.commitMu.Unlock()
-	}()
 
-	if len(batch) == 0 {
-		return
-	}
-	a.storeMu.Lock()
-	if a.resultStore == nil {
-		a.mu.Lock()
-		for _, req := range batch {
-			req.recorded, req.persisted = a.recordResultInMemoryLocked(
-				req.instanceID, req.expectedRunOpID, req.fenceSeq, req.res,
-				req.wasPreempted, req.ambiguousStopErr, req.requireDurableStopAck,
-			)
+		a.storeMu.Lock()
+		if a.resultStore == nil {
+			a.mu.Lock()
+			for _, req := range batch {
+				req.recorded, req.persisted = a.recordResultInMemoryLocked(
+					req.instanceID, req.expectedRunOpID, req.fenceSeq, req.res,
+					req.wasPreempted, req.ambiguousStopErr, req.requireDurableStopAck,
+				)
+			}
+			a.mu.Unlock()
+		} else {
+			a.commitDurableBatchLocked(st, batch)
 		}
-		a.mu.Unlock()
-	} else {
-		a.commitDurableBatchLocked(st, batch)
-	}
-	a.storeMu.Unlock()
+		a.storeMu.Unlock()
 
-	for _, req := range batch {
-		close(req.done)
+		for _, req := range batch {
+			close(req.done)
+		}
 	}
 }
 
@@ -1144,29 +1136,20 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 			ambiguousStopErr:      ambiguousStopErr,
 			requireDurableStopAck: requireDurableStopAck,
 			done:                  make(chan struct{}),
-			promoteCh:             make(chan struct{}),
 		}
 		st.commitMu.Lock()
 		st.commitQueue = append(st.commitQueue, req)
-		isLeader := !st.commitRunning
-		if isLeader {
+		if !st.commitRunning {
 			st.commitRunning = true
-			req.promoted = true
+			go a.runDurableCommitWorker(st)
 		}
 		st.commitMu.Unlock()
-		if isLeader {
-			a.runDurableCommitBatch(st)
-			return req.recorded, req.persisted, req.err
-		}
 		waitCtx := ctx
 		if waitCtx == nil {
 			waitCtx = context.Background()
 		}
 		select {
 		case <-req.done:
-			return req.recorded, req.persisted, req.err
-		case <-req.promoteCh:
-			a.runDurableCommitBatch(st)
 			return req.recorded, req.persisted, req.err
 		case <-waitCtx.Done():
 			st.cancelPendingRequest(req)
@@ -1285,7 +1268,7 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 	if !drifted {
 		st.clearDeliveredFlushIfClean(flushGen)
 	} else {
-		a.convergeStoreLocked(lctx)
+		_ = a.convergeStoreLocked(lctx)
 	}
 	a.storeMu.Unlock()
 }
@@ -1494,9 +1477,20 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 	return drifted
 }
 
-func (a *Agent) convergeStoreLocked(ctx context.Context) {
+func isPermanentFlushError(err error) bool {
+	return errors.Is(err, ErrResultStoreFenced) ||
+		errors.Is(err, ErrResultStoreQuotaExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		apierrors.IsForbidden(err) ||
+		apierrors.IsUnauthorized(err) ||
+		apierrors.IsInvalid(err) ||
+		apierrors.IsBadRequest(err)
+}
+
+func (a *Agent) convergeStoreLocked(ctx context.Context) error {
 	if a.resultStore == nil {
-		return
+		return nil
 	}
 	st := a.batchState()
 	for iter := 0; iter < 4; iter++ {
@@ -1506,26 +1500,31 @@ func (a *Agent) convergeStoreLocked(ctx context.Context) {
 		a.mu.Unlock()
 		if berr != nil {
 			a.logger.Warn("build bounded operator result snapshot failed", "error", berr)
-			return
+			return berr
 		}
 		if err := a.saveSnapshotWithBodyLocked(ctx, snap, bodyJSON); err != nil {
 			a.logger.Warn("persist pending operator results failed", "error", err)
-			return
+			return err
 		}
 		a.mu.Lock()
 		drifted := a.reconcileSavedSnapshotLocked(snap, "")
 		a.mu.Unlock()
 		if !drifted {
 			st.clearDeliveredFlushIfClean(flushGen)
-			return
+			return nil
 		}
 	}
+	return errStoreConvergenceDrifted
+}
+
+func (a *Agent) persistPendingWithErr(ctx context.Context) error {
+	a.storeMu.Lock()
+	defer a.storeMu.Unlock()
+	return a.convergeStoreLocked(ctx)
 }
 
 func (a *Agent) persistPendingBestEffort(ctx context.Context) {
-	a.storeMu.Lock()
-	defer a.storeMu.Unlock()
-	a.convergeStoreLocked(ctx)
+	_ = a.persistPendingWithErr(ctx)
 }
 
 func (a *Agent) scheduleDeliveredFlush() {
@@ -1570,35 +1569,51 @@ func (a *Agent) runCoalescedDeliveredFlush() {
 	st.deliveredFlushDone = done
 	st.flushMu.Unlock()
 
+	var flushErr error
 	defer func() {
 		hasStore := a.hasResultStore()
 		lctxErr := a.leaderContext().Err()
-		delay := st.deliveredFlushDelay()
+		baseDelay := st.deliveredFlushDelay()
 		st.flushMu.Lock()
 		st.deliveredFlushActive = false
 		close(done)
 		st.deliveredFlushDone = nil
-		if st.deliveredFlushDirty && st.deliveredFlushTimer == nil && lctxErr == nil && hasStore {
-			st.deliveredFlushTimer = time.AfterFunc(delay, a.runCoalescedDeliveredFlush)
+		if isPermanentFlushError(flushErr) || lctxErr != nil || !hasStore {
+			st.deliveredFlushDirty = false
+			st.flushConsecutiveErrs = 0
+		} else if st.deliveredFlushDirty && st.deliveredFlushTimer == nil {
+			nextDelay := baseDelay
+			if flushErr != nil {
+				st.flushConsecutiveErrs++
+				shift := min(st.flushConsecutiveErrs, 4)
+				nextDelay = min(baseDelay<<shift, maxCoalescedFlushBackoff)
+			}
+			st.deliveredFlushTimer = time.AfterFunc(nextDelay, a.runCoalescedDeliveredFlush)
 		}
 		st.flushMu.Unlock()
 	}()
 
 	lctx := a.leaderContext()
 	if lctx.Err() != nil {
-		st.flushMu.Lock()
-		st.deliveredFlushDirty = false
-		st.flushMu.Unlock()
+		flushErr = lctx.Err()
 		return
 	}
-	a.persistPendingBestEffort(lctx)
+	flushErr = a.persistPendingWithErr(lctx)
 }
 
 func (a *Agent) FlushDeliveredResults(ctx context.Context) {
 	if ctx == nil {
 		ctx = a.leaderContext()
 	}
+	flushCtx := ctx
+	var cancel context.CancelFunc
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > maxDeliveredFlushRetryWait {
+		flushCtx, cancel = context.WithTimeout(ctx, maxDeliveredFlushRetryWait)
+		defer cancel()
+	}
 	st := a.batchState()
+	attempts := 0
+	backoff := 10 * time.Millisecond
 	for {
 		hasStore := a.hasResultStore()
 		st.flushMu.Lock()
@@ -1611,7 +1626,7 @@ func (a *Agent) FlushDeliveredResults(ctx context.Context) {
 			st.flushMu.Unlock()
 			select {
 			case <-waitCh:
-			case <-ctx.Done():
+			case <-flushCtx.Done():
 				return
 			}
 			continue
@@ -1620,33 +1635,50 @@ func (a *Agent) FlushDeliveredResults(ctx context.Context) {
 			st.flushMu.Unlock()
 			return
 		}
-		if ctx.Err() != nil || !hasStore {
+		if flushCtx.Err() != nil || !hasStore {
 			st.deliveredFlushDirty = false
 			st.flushMu.Unlock()
 			return
 		}
+		startGen := st.deliveredFlushGen
 		st.deliveredFlushActive = true
 		done := make(chan struct{})
 		st.deliveredFlushDone = done
 		st.flushMu.Unlock()
 
-		a.persistPendingBestEffort(ctx)
+		flushErr := a.persistPendingWithErr(flushCtx)
+		attempts++
 
 		st.flushMu.Lock()
 		st.deliveredFlushActive = false
 		close(done)
 		st.deliveredFlushDone = nil
+		if flushErr != nil && (isPermanentFlushError(flushErr) || (attempts >= maxDeliveredFlushAttempts && st.deliveredFlushGen == startGen)) {
+			st.deliveredFlushDirty = false
+		}
 		stillDirty := st.deliveredFlushDirty
 		st.flushMu.Unlock()
-		if !stillDirty || ctx.Err() != nil {
+		if !stillDirty || flushCtx.Err() != nil {
 			return
+		}
+		if flushErr != nil {
+			if isPermanentFlushError(flushErr) || attempts >= maxDeliveredFlushAttempts {
+				return
+			}
+			t := time.NewTimer(backoff)
+			select {
+			case <-t.C:
+			case <-flushCtx.Done():
+				t.Stop()
+				return
+			}
+			backoff = min(backoff*2, 100*time.Millisecond)
 		}
 	}
 }
 
 func (a *Agent) Close() {
 	a.Wait()
-	a.FlushDeliveredResults(a.leaderContext())
 	a.batchState().stopDeliveredFlushTimer()
 }
 
