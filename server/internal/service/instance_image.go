@@ -265,14 +265,177 @@ func imageBuildState(ctx context.Context, q *sqlc.Queries, img sqlc.CustomImage,
 	return st, nil
 }
 
+const runtimeRebuildBatchSize = 500
+
+func dedupeNonEmptyPlatforms(platforms []string) []string {
+	out := make([]string, 0, len(platforms))
+	for _, p := range platforms {
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+type runtimeRebuildCandidate struct {
+	tenantID      string
+	projectID     pgtype.Text
+	customImageID string
+	revision      int32
+	platform      string
+}
+
+type runtimeRebuildInserted struct {
+	id            string
+	tenantID      string
+	customImageID string
+	revision      int32
+	platform      string
+}
+
+func (s *RuntimeRolloutService) queueRuntimeRebuildsBatchTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	rv sqlc.RuntimeVersion,
+	platforms []string,
+) (int, error) {
+	rows, err := tx.Query(ctx, `
+SELECT ci.tenant_id, ci.project_id, ci.id, ci.published_revision, p.platform
+FROM custom_images ci
+CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS p(platform, ord)
+WHERE ci.auto_rebuild
+  AND ci.published_revision IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM custom_image_builds b
+      JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+      WHERE b.tenant_id = ci.tenant_id
+        AND b.custom_image_id = ci.id
+        AND b.revision = ci.published_revision
+        AND b.runtime_version_id = $2
+        AND b.platform = p.platform
+        AND u.runtime_status IN ('published', 'deprecated')
+  )
+ORDER BY ci.tenant_id, ci.id, p.ord`,
+		platforms, rv.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	var cands []runtimeRebuildCandidate
+	for rows.Next() {
+		var c runtimeRebuildCandidate
+		if err := rows.Scan(&c.tenantID, &c.projectID, &c.customImageID, &c.revision, &c.platform); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		cands = append(cands, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(cands) == 0 {
+		return 0, nil
+	}
+	queued := 0
+	for start := 0; start < len(cands); start += runtimeRebuildBatchSize {
+		end := min(start+runtimeRebuildBatchSize, len(cands))
+		chunk := cands[start:end]
+		n := len(chunk)
+		buildIDs := make([]string, n)
+		tenantIDs := make([]string, n)
+		projectIDs := make([]string, n)
+		imageIDs := make([]string, n)
+		revisions := make([]int32, n)
+		plats := make([]string, n)
+		for i, c := range chunk {
+			buildIDs[i] = ids.New(ids.CustomImageBuild)
+			tenantIDs[i] = c.tenantID
+			if c.projectID.Valid {
+				projectIDs[i] = c.projectID.String
+			}
+			imageIDs[i] = c.customImageID
+			revisions[i] = c.revision
+			plats[i] = c.platform
+		}
+		insRows, err := tx.Query(ctx, `
+INSERT INTO custom_image_builds (
+    id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by
+)
+SELECT u.id, u.tenant_id, NULLIF(u.project_id, ''), u.custom_image_id, u.revision, $6, $7, u.platform, $8, NULL
+FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int4[], $9::text[])
+     AS u(id, tenant_id, project_id, custom_image_id, revision, platform)
+ON CONFLICT (custom_image_id, revision, runtime_version_id, platform)
+    WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying') DO NOTHING
+RETURNING id, tenant_id, custom_image_id, revision, platform`,
+			buildIDs, tenantIDs, projectIDs, imageIDs, revisions,
+			rv.ID, rv.ImageRef, domain.BuildTriggerRuntimePublished, plats,
+		)
+		if err != nil {
+			return queued, err
+		}
+		inserted := make([]runtimeRebuildInserted, 0, n)
+		for insRows.Next() {
+			var ins runtimeRebuildInserted
+			if err := insRows.Scan(&ins.id, &ins.tenantID, &ins.customImageID, &ins.revision, &ins.platform); err != nil {
+				insRows.Close()
+				return queued, err
+			}
+			inserted = append(inserted, ins)
+		}
+		insRows.Close()
+		if err := insRows.Err(); err != nil {
+			return queued, err
+		}
+		if len(inserted) == 0 {
+			continue
+		}
+		entries := make([]audit.Entry, len(inserted))
+		for i, ins := range inserted {
+			entries[i] = audit.Entry{
+				TenantID:     ins.tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      imageActor,
+				Action:       "rebuildCustomImage",
+				ResourceType: "custom_image",
+				ResourceID:   ins.customImageID,
+				Params: map[string]any{
+					"build_id":           ins.id,
+					"revision":           ins.revision,
+					"runtime_version_id": rv.ID,
+					"platform":           ins.platform,
+					"trigger":            domain.BuildTriggerRuntimePublished,
+				},
+			}
+		}
+		if err := s.audit.RecordBatch(ctx, q, entries); err != nil {
+			return queued, err
+		}
+		queued += len(inserted)
+	}
+	return queued, nil
+}
+
 func (s *RuntimeRolloutService) QueueRuntimeRebuilds(ctx context.Context, rv sqlc.RuntimeVersion) (int, error) {
 	if !s.buildEnabled || rv.Status != domain.RuntimePublished {
 		return 0, nil
 	}
 	queued := 0
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		queued = 0
 		platforms, err := lifecycle.ImageBuildPlatforms(ctx, q)
 		if err != nil {
+			return err
+		}
+		platforms = dedupeNonEmptyPlatforms(platforms)
+		if len(platforms) == 0 {
+			return nil
+		}
+		if tx != nil {
+			n, err := s.queueRuntimeRebuildsBatchTx(ctx, q, tx, rv, platforms)
+			queued = n
 			return err
 		}
 		imgs, err := q.ListAutoRebuildImages(ctx)

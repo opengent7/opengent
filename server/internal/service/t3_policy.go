@@ -240,37 +240,43 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			tenantIDs, err := q.ListPolicyTenantIDs(ctx)
-			if err != nil {
-				return err
-			}
-			var platCache *t3PolicyPlatformCache
-			for _, tid := range tenantIDs {
-				if err := ctx.Err(); err != nil {
+			if tx != nil {
+				if err := s.reconcilePlatformPolicyTenantsBatchTx(ctx, q, tx, prev, persisted, legacyURL); err != nil {
 					return err
 				}
-				tenantRaw, err := q.LockTenantT3Policy(ctx, tid)
+			} else {
+				tenantIDs, err := q.ListPolicyTenantIDs(ctx)
 				if err != nil {
-					if errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				var platCache *t3PolicyPlatformCache
+				for _, tid := range tenantIDs {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					tenantRaw, err := q.LockTenantT3Policy(ctx, tid)
+					if err != nil {
+						if errors.Is(err, pgx.ErrNoRows) {
+							continue
+						}
+						return err
+					}
+					ten, err := domain.ParseTenantT3Policy(tenantRaw)
+					if err != nil {
+						return fmt.Errorf("parse locked tenant %s T3 policy: %w", tid, err)
+					}
+					prevEff := domain.ResolveEffectiveT3Policy(prev, ten)
+					nextEff := domain.ResolveEffectiveT3Policy(persisted, ten)
+					removeInheritedLink := legacyURL != "" && prevEff.SupportURL == ""
+					if prevEff.Equal(nextEff) && !removeInheritedLink {
 						continue
 					}
-					return err
-				}
-				ten, err := domain.ParseTenantT3Policy(tenantRaw)
-				if err != nil {
-					return fmt.Errorf("parse locked tenant %s T3 policy: %w", tid, err)
-				}
-				prevEff := domain.ResolveEffectiveT3Policy(prev, ten)
-				nextEff := domain.ResolveEffectiveT3Policy(persisted, ten)
-				removeInheritedLink := legacyURL != "" && prevEff.SupportURL == ""
-				if prevEff.Equal(nextEff) && !removeInheritedLink {
-					continue
-				}
-				if platCache == nil {
-					platCache = &t3PolicyPlatformCache{}
-				}
-				if err := s.reconcileTenantPolicyDigestsWithCache(ctx, q, tx, tid, prevEff, nextEff, platCache); err != nil {
-					return err
+					if platCache == nil {
+						platCache = &t3PolicyPlatformCache{}
+					}
+					if err := s.reconcileTenantPolicyDigestsWithCache(ctx, q, tx, tid, prevEff, nextEff, platCache); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -915,6 +921,163 @@ func mapT3PolicyError(err error, platform bool) error {
 	return invalidArgument(field, err)
 }
 
+type changedPlatformPolicyTenant struct {
+	tenantID    string
+	prevEff     domain.EffectiveT3Policy
+	nextEff     domain.EffectiveT3Policy
+	blockRemote bool
+}
+
+func (s *T3PolicyService) reconcilePlatformPolicyTenantsBatchTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	prev, persisted domain.PlatformT3Policy,
+	legacyURL string,
+) error {
+	rows, err := tx.Query(ctx, `
+SELECT id, t3_policy
+FROM tenants
+WHERE NOT system AND status IN ('active', 'suspended')
+ORDER BY id
+FOR UPDATE`)
+	if err != nil {
+		return err
+	}
+	type lockedTenantRow struct {
+		id  string
+		raw []byte
+	}
+	var locked []lockedTenantRow
+	for rows.Next() {
+		var r lockedTenantRow
+		if err := rows.Scan(&r.id, &r.raw); err != nil {
+			rows.Close()
+			return err
+		}
+		locked = append(locked, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var (
+		changed       []changedPlatformPolicyTenant
+		changedIDs    []string
+		blockTrueIDs  []string
+		blockFalseIDs []string
+		runnableIDs   []string
+	)
+	for _, r := range locked {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ten, err := domain.ParseTenantT3Policy(r.raw)
+		if err != nil {
+			return fmt.Errorf("parse locked tenant %s T3 policy: %w", r.id, err)
+		}
+		prevEff := domain.ResolveEffectiveT3Policy(prev, ten)
+		nextEff := domain.ResolveEffectiveT3Policy(persisted, ten)
+		removeInheritedLink := legacyURL != "" && prevEff.SupportURL == ""
+		if prevEff.Equal(nextEff) && !removeInheritedLink {
+			continue
+		}
+		block := !prevEff.Runnable || !nextEff.Runnable ||
+			!slices.Contains(prevEff.Clients, domain.T3PolicyClientRemote) ||
+			!slices.Contains(nextEff.Clients, domain.T3PolicyClientRemote)
+		changed = append(changed, changedPlatformPolicyTenant{
+			tenantID:    r.id,
+			prevEff:     prevEff,
+			nextEff:     nextEff,
+			blockRemote: block,
+		})
+		changedIDs = append(changedIDs, r.id)
+		if block {
+			blockTrueIDs = append(blockTrueIDs, r.id)
+		} else {
+			blockFalseIDs = append(blockFalseIDs, r.id)
+		}
+		if nextEff.Runnable {
+			runnableIDs = append(runnableIDs, r.id)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if len(blockTrueIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+UPDATE agent_instances
+SET policy_generation = policy_generation + 1,
+    policy_remote_pending = policy_remote_pending OR $1::boolean,
+    updated_at = now()
+WHERE tenant_id = ANY($2::text[]) AND state <> 'purged'`,
+			true, blockTrueIDs,
+		); err != nil {
+			return err
+		}
+	}
+	if len(blockFalseIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+UPDATE agent_instances
+SET policy_generation = policy_generation + 1,
+    policy_remote_pending = policy_remote_pending OR $1::boolean,
+    updated_at = now()
+WHERE tenant_id = ANY($2::text[]) AND state <> 'purged'`,
+			false, blockFalseIDs,
+		); err != nil {
+			return err
+		}
+	}
+	if s.instanceSync != nil {
+		if err := enqueueTenantCapabilitySyncBatch(ctx, s.instanceSync, tx, changedIDs); err != nil {
+			return fmt.Errorf("enqueue T3 policy reconciliation: %w", err)
+		}
+	}
+	if len(runnableIDs) == 0 {
+		return nil
+	}
+	activeRows, err := tx.Query(ctx, `
+SELECT DISTINCT tenant_id
+FROM agent_instances
+WHERE state = 'running'
+  AND (node_id IS NOT NULL OR target_id IS NOT NULL)
+  AND tenant_id = ANY($1::text[])`,
+		runnableIDs,
+	)
+	if err != nil {
+		return err
+	}
+	activeTenants := make(map[string]struct{})
+	for activeRows.Next() {
+		var tid string
+		if err := activeRows.Scan(&tid); err != nil {
+			activeRows.Close()
+			return err
+		}
+		activeTenants[tid] = struct{}{}
+	}
+	activeRows.Close()
+	if err := activeRows.Err(); err != nil {
+		return err
+	}
+	if len(activeTenants) == 0 {
+		return nil
+	}
+	platCache := &t3PolicyPlatformCache{}
+	for _, c := range changed {
+		if !c.nextEff.Runnable {
+			continue
+		}
+		if _, ok := activeTenants[c.tenantID]; !ok {
+			continue
+		}
+		if err := s.reconcileRunningTenantPolicyDigestsWithCache(ctx, q, c.tenantID, c.nextEff, platCache); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *T3PolicyService) reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, previous, effective domain.EffectiveT3Policy) error {
 	return s.reconcileTenantPolicyDigestsWithCache(ctx, q, tx, tenantID, previous, effective, nil)
 }
@@ -931,6 +1094,13 @@ func (s *T3PolicyService) reconcileTenantPolicyDigestsWithCache(ctx context.Cont
 		if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
 			return fmt.Errorf("enqueue T3 policy reconciliation: %w", err)
 		}
+	}
+	return s.reconcileRunningTenantPolicyDigestsWithCache(ctx, q, tenantID, effective, platCache)
+}
+
+func (s *T3PolicyService) reconcileRunningTenantPolicyDigestsWithCache(ctx context.Context, q *sqlc.Queries, tenantID string, effective domain.EffectiveT3Policy, platCache *t3PolicyPlatformCache) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if !effective.Runnable {
 		return nil

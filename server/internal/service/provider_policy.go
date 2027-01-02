@@ -26,6 +26,29 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+type capabilitySyncBatcher interface {
+	EnqueueCapabilitySyncManyTx(ctx context.Context, tx pgx.Tx, items []lifecycle.CapabilitySyncArgs) error
+}
+
+func enqueueTenantCapabilitySyncBatch(ctx context.Context, syncer CapabilitySyncer, tx pgx.Tx, tenantIDs []string) error {
+	if syncer == nil || len(tenantIDs) == 0 {
+		return nil
+	}
+	if batcher, ok := syncer.(capabilitySyncBatcher); ok {
+		items := make([]lifecycle.CapabilitySyncArgs, len(tenantIDs))
+		for i, tid := range tenantIDs {
+			items[i] = lifecycle.CapabilitySyncArgs{TenantID: tid}
+		}
+		return batcher.EnqueueCapabilitySyncManyTx(ctx, tx, items)
+	}
+	for _, tid := range tenantIDs {
+		if err := syncer.EnqueueCapabilitySync(ctx, tx, tid, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type ProviderPolicyService struct {
 	store          Store
 	audit          *audit.Recorder
@@ -191,10 +214,8 @@ func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context
 			if err != nil {
 				return err
 			}
-			for _, tid := range tenantIDs {
-				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tid, ""); err != nil {
-					return err
-				}
+			if err := enqueueTenantCapabilitySyncBatch(ctx, s.instanceSync, tx, tenantIDs); err != nil {
+				return err
 			}
 		}
 		return nil

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -53,8 +55,79 @@ func (s *ModelGatewayService) dedicatedAllowed(ctx context.Context, q *sqlc.Quer
 	return nil
 }
 
+var providerDeleteRevokeTimeout = 15 * time.Second
+
 type ProviderDeletion struct {
 	ManagedKeys gateway.KeyCleanupOutcome
+}
+
+type subRevokeItem struct {
+	tenantID, upstream, accountID, secretID string
+	tokenVer                                int64
+}
+
+func (s *ModelGatewayService) revokeProviderAccountsBestEffort(ctx context.Context, items []subRevokeItem) {
+	tr := s.subTransport()
+	if tr == nil || len(items) == 0 {
+		return
+	}
+	revokeCtx, cancel := context.WithTimeout(ctx, providerDeleteRevokeTimeout)
+	defer cancel()
+	var g errgroup.Group
+	g.SetLimit(externalSweepConcurrency)
+	for _, item := range items {
+		if revokeCtx.Err() != nil {
+			break
+		}
+		it := item
+		g.Go(func() error {
+			if revokeCtx.Err() != nil {
+				return nil
+			}
+			s.revokeProviderAccountBestEffort(revokeCtx, tr, it)
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+func (s *ModelGatewayService) revokeProviderAccountBestEffort(ctx context.Context, tr SubscriptionTransport, item subRevokeItem) {
+	if !domain.IsSubscriptionUpstreamProvider(item.upstream) {
+		return
+	}
+	if item.secretID != "" {
+		var rawJSON string
+		_ = s.store.WithScope(ctx, store.Scope{TenantID: item.tenantID}, func(q *sqlc.Queries) error {
+			sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: item.tenantID, ID: item.secretID})
+			if err != nil {
+				return err
+			}
+			plain, err := openSecretValue(s.box, item.tenantID, item.secretID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
+			if err != nil {
+				return err
+			}
+			rawJSON = string(plain)
+			clear(plain)
+			return nil
+		})
+		if rawJSON != "" && ctx.Err() == nil {
+			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_, _ = tr.RevokeSubscriptionToken(rctx, gateway.SubscriptionRevokeTokenRequest{
+				UpstreamProvider: item.upstream,
+				CredentialJSON:   rawJSON,
+			})
+			cancel()
+		}
+	}
+	if item.upstream == domain.UpstreamCopilot && item.accountID != "" && ctx.Err() == nil {
+		ectx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = tr.EvictSubscriptionSession(ectx, gateway.SubscriptionEvictSessionRequest{
+			TenantID:     item.tenantID,
+			AccountID:    item.accountID,
+			TokenVersion: item.tokenVer,
+		})
+		cancel()
+	}
 }
 
 func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*ProviderDeletion, error) {
@@ -65,10 +138,6 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 			return nil, err
 		}
 		out = &ProviderDeletion{ManagedKeys: res}
-	}
-	type subRevokeItem struct {
-		tenantID, upstream, accountID, secretID string
-		tokenVer                                int64
 	}
 	var toRevoke []subRevokeItem
 	_ = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -91,8 +160,8 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 		}
 		return nil
 	})
-	for _, item := range toRevoke {
-		s.bestEffortRevokeAccountToken(ctx, item.tenantID, item.upstream, item.accountID, item.tokenVer, item.secretID)
+	if len(toRevoke) > 0 {
+		s.revokeProviderAccountsBestEffort(ctx, toRevoke)
 	}
 	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
