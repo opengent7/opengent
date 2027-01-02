@@ -23,7 +23,21 @@ var (
 	sharedFactoryctlBinPath string
 	sharedFactoryctlBinDir  string
 	sharedFactoryctlBinErr  error
+
+	sharedGoEnvOnce  sync.Once
+	sharedGoPathVal  string
+	sharedGoCacheVal string
 )
+
+func sharedGoEnv() (string, string) {
+	sharedGoEnvOnce.Do(func() {
+		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
+		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		sharedGoPathVal = strings.TrimSpace(string(goPathOut))
+		sharedGoCacheVal = strings.TrimSpace(string(goCacheOut))
+	})
+	return sharedGoPathVal, sharedGoCacheVal
+}
 
 func rewriteLedgerLine(t *testing.T, dir string, idx int, mutate func(*LedgerEvent), trailing string) {
 	t.Helper()
@@ -4614,12 +4628,11 @@ func TestRound18FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-07: explicit empty --ledger-dir touched default $HOME ledger!")
 		}
 
-		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
-		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		goPath, goCache := sharedGoEnv()
 		baseMakeEnv := append(os.Environ(),
 			"HOME="+isoHome,
-			"GOPATH="+strings.TrimSpace(string(goPathOut)),
-			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
+			"GOPATH="+goPath,
+			"GOCACHE="+goCache,
 		)
 		for _, target := range []string{"factory-migrate", "factory-report"} {
 			mkSecret := exec.Command("make", "-C", repo, target, "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR=/tmp/"+signKey+"="+marker)
@@ -4910,12 +4923,11 @@ func TestRound19FinalRegressions(t *testing.T) {
 
 	{
 		isoHome := t.TempDir()
-		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
-		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		goPath, goCache := sharedGoEnv()
 		baseEnv := append(os.Environ(),
 			"HOME="+isoHome,
-			"GOPATH="+strings.TrimSpace(string(goPathOut)),
-			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
+			"GOPATH="+goPath,
+			"GOCACHE="+goCache,
 		)
 		bin := sharedFactoryctlBin(t)
 		secretDir := "/tmp/" + signKey + "=" + marker
@@ -5271,12 +5283,11 @@ func TestRound20FinalRegressions(t *testing.T) {
 
 	{
 		isoHome := t.TempDir()
-		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
-		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		goPath, goCache := sharedGoEnv()
 		baseEnv := append(os.Environ(),
 			"HOME="+isoHome,
-			"GOPATH="+strings.TrimSpace(string(goPathOut)),
-			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
+			"GOPATH="+goPath,
+			"GOCACHE="+goCache,
 		)
 		bin := sharedFactoryctlBin(t)
 		secretDir := "/tmp/" + signKey + "=" + marker
@@ -5706,12 +5717,11 @@ func TestRound21FinalRegressions(t *testing.T) {
 
 	{
 		isoHome := t.TempDir()
-		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
-		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		goPath, goCache := sharedGoEnv()
 		baseEnv := append(os.Environ(),
 			"HOME="+isoHome,
-			"GOPATH="+strings.TrimSpace(string(goPathOut)),
-			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
+			"GOPATH="+goPath,
+			"GOCACHE="+goCache,
 		)
 		bin := sharedFactoryctlBin(t)
 		d1 := t.TempDir()

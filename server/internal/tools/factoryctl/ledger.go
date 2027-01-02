@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -3625,10 +3626,110 @@ func checkEventNoSecretsAndBounds(ev LedgerEvent) error {
 	return nil
 }
 
-func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEvent, error) {
-	if len(rawLine) > maxLedgerLineBytes {
+type validatedLineCacheKey struct {
+	lineHash  [sha256.Size]byte
+	schemaKey [sha256.Size]byte
+	hasSchema bool
+	lineLen   int
+}
+
+type validatedLineCacheEntry struct {
+	rawLine []byte
+	event   LedgerEvent
+}
+
+type validatedLineCacheShard struct {
+	mu      sync.RWMutex
+	entries map[validatedLineCacheKey]validatedLineCacheEntry
+}
+
+const (
+	validatedLineCacheShardCount      = 32
+	validatedLineCacheMaxPerShard     = 256
+	validatedLineCacheMaxKeyByteSlice = maxLedgerLineBytes
+)
+
+var validatedLineCache [validatedLineCacheShardCount]validatedLineCacheShard
+
+func cloneLedgerEvent(ev LedgerEvent) LedgerEvent {
+	out := ev
+	if ev.Task != nil {
+		taskCopy := *ev.Task
+		out.Task = &taskCopy
+	}
+	if ev.Factory != nil {
+		factoryCopy := *ev.Factory
+		out.Factory = &factoryCopy
+	}
+	if ev.Scores != nil {
+		scoresCopy := make(map[string]LedgerScore, len(ev.Scores))
+		for k, sc := range ev.Scores {
+			if sc.EvidenceRefs != nil {
+				refs := make([]string, len(sc.EvidenceRefs))
+				copy(refs, sc.EvidenceRefs)
+				sc.EvidenceRefs = refs
+			}
+			scoresCopy[k] = sc
+		}
+		out.Scores = scoresCopy
+	}
+	if ev.Signals != nil {
+		sigCopy := *ev.Signals
+		out.Signals = &sigCopy
+	}
+	if ev.EvidenceComplete != nil {
+		ecCopy := *ev.EvidenceComplete
+		out.EvidenceComplete = &ecCopy
+	}
+	if ev.Finding != nil {
+		fCopy := *ev.Finding
+		if fCopy.Categories != nil {
+			cats := make([]string, len(fCopy.Categories))
+			copy(cats, fCopy.Categories)
+			fCopy.Categories = cats
+		}
+		if fCopy.TaskKeys != nil {
+			tks := make([]string, len(fCopy.TaskKeys))
+			copy(tks, fCopy.TaskKeys)
+			fCopy.TaskKeys = tks
+		}
+		out.Finding = &fCopy
+	}
+	return out
+}
+
+func decodeAndValidateLedgerLinePayload(loaded *LoadedFactory, rawLine []byte) (LedgerEvent, error) {
+	if len(rawLine) > validatedLineCacheMaxKeyByteSlice {
 		return LedgerEvent{}, fmt.Errorf("ledger line size %d exceeds max %d bytes", len(rawLine), maxLedgerLineBytes)
 	}
+	hasSchema := loaded != nil && loaded.Schemas != nil && loaded.Schemas.ledgerEvent != nil
+	var schemaKey [sha256.Size]byte
+	if hasSchema {
+		schemaKey = loaded.Schemas.cacheKey
+	}
+	canCache := !hasSchema || schemaKey != ([sha256.Size]byte{})
+	var (
+		key   validatedLineCacheKey
+		shard *validatedLineCacheShard
+	)
+	if canCache {
+		lineHash := sha256.Sum256(rawLine)
+		key = validatedLineCacheKey{
+			lineHash:  lineHash,
+			schemaKey: schemaKey,
+			hasSchema: hasSchema,
+			lineLen:   len(rawLine),
+		}
+		shard = &validatedLineCache[lineHash[0]%validatedLineCacheShardCount]
+		shard.mu.RLock()
+		if entry, ok := shard.entries[key]; ok && bytes.Equal(entry.rawLine, rawLine) {
+			cloned := cloneLedgerEvent(entry.event)
+			shard.mu.RUnlock()
+			return cloned, nil
+		}
+		shard.mu.RUnlock()
+	}
+
 	rawObj, err := scanAndDecodeJSONNoSecrets(rawLine, true, 0)
 	if err != nil {
 		return LedgerEvent{}, err
@@ -3636,7 +3737,7 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if _, isMap := rawObj.(map[string]any); !isMap {
 		return LedgerEvent{}, errors.New("ledger line must be a JSON object")
 	}
-	if loaded != nil && loaded.Schemas != nil && loaded.Schemas.ledgerEvent != nil {
+	if hasSchema {
 		if err := loaded.Schemas.ledgerEvent.Validate(rawObj); err != nil {
 			return LedgerEvent{}, fmt.Errorf("ledger-event schema validation failed: %w", err)
 		}
@@ -3644,6 +3745,26 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 
 	var ev LedgerEvent
 	if err := json.Unmarshal(rawLine, &ev); err != nil {
+		return LedgerEvent{}, err
+	}
+
+	if canCache {
+		rawCopy := make([]byte, len(rawLine))
+		copy(rawCopy, rawLine)
+		cachedEv := cloneLedgerEvent(ev)
+		shard.mu.Lock()
+		if shard.entries == nil || len(shard.entries) >= validatedLineCacheMaxPerShard {
+			shard.entries = make(map[validatedLineCacheKey]validatedLineCacheEntry, validatedLineCacheMaxPerShard)
+		}
+		shard.entries[key] = validatedLineCacheEntry{rawLine: rawCopy, event: cachedEv}
+		shard.mu.Unlock()
+	}
+	return ev, nil
+}
+
+func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEvent, error) {
+	ev, err := decodeAndValidateLedgerLinePayload(loaded, rawLine)
+	if err != nil {
 		return LedgerEvent{}, err
 	}
 	if ev.SchemaVersion != 2 {
