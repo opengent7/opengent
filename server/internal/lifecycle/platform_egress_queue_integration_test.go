@@ -4,14 +4,17 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
+
+	"github.com/opengent7/opengent/server/internal/store"
 )
 
 type fakePlatformInstanceEgressSyncer struct {
@@ -20,6 +23,7 @@ type fakePlatformInstanceEgressSyncer struct {
 	started  chan string
 	block    chan struct{}
 	applyLag time.Duration
+	onList   func(ctx context.Context) error
 }
 
 func (f *fakePlatformInstanceEgressSyncer) SyncEgress(context.Context, time.Time) error { return nil }
@@ -32,7 +36,12 @@ func (f *fakePlatformInstanceEgressSyncer) SyncPlatformEgress(context.Context, t
 	return 0, nil
 }
 
-func (f *fakePlatformInstanceEgressSyncer) ListPlatformEgressTargets(context.Context) ([]PlatformEgressTarget, error) {
+func (f *fakePlatformInstanceEgressSyncer) ListPlatformEgressTargets(ctx context.Context) ([]PlatformEgressTarget, error) {
+	if f.onList != nil {
+		if err := f.onList(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return append([]PlatformEgressTarget(nil), f.targets...), nil
 }
 
@@ -176,22 +185,41 @@ func TestPlatformEgressFanoutMeasurementLivePG18(t *testing.T) {
 			started: make(chan string, 4),
 			block:   make(chan struct{}),
 		}
+		var unblockOnce sync.Once
+		unblock := func() {
+			unblockOnce.Do(func() { close(syncer.block) })
+		}
+
 		c := NewController(Options{Logger: logger, FetchPollInterval: 25 * time.Millisecond})
 		c.SetEgressSyncer(syncer)
-		queue, runner, err := NewQueue(db.Pool(), c, 4, logger)
+		ws := river.NewWorkers()
+		river.AddWorker(ws, &platformInstanceEgressSyncWorker{c: c})
+		client, err := river.NewClient(riverpgxv5.New(db.Pool()), &river.Config{
+			Logger:  logger,
+			Workers: ws,
+			Queues: map[string]river.QueueConfig{
+				QueuePlatformEgress: {
+					MaxWorkers:        1,
+					FetchCooldown:     25 * time.Millisecond,
+					FetchPollInterval: 25 * time.Millisecond,
+				},
+			},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := runner.Start(ctx); err != nil {
+		c.queue = &Queue{client: client, pool: db.Pool(), logger: logger}
+		if err := client.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = runner.Stop(stopCtx)
+			_ = client.Stop(stopCtx)
 		})
+		t.Cleanup(unblock)
 
-		if _, err := queue.client.Insert(ctx, PlatformInstanceEgressSyncArgs(target), nil); err != nil {
+		if _, err := client.Insert(ctx, PlatformInstanceEgressSyncArgs(target), nil); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -227,7 +255,7 @@ func TestPlatformEgressFanoutMeasurementLivePG18(t *testing.T) {
 				runningCnt, waitingCnt)
 		}
 
-		close(syncer.block)
+		unblock()
 		deadline := time.Now().Add(10 * time.Second)
 		for syncer.calls.Load() < 2 {
 			if time.Now().After(deadline) {
@@ -235,7 +263,23 @@ func TestPlatformEgressFanoutMeasurementLivePG18(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(150 * time.Millisecond)
+		for {
+			var liveCnt int
+			if err := db.Pool().QueryRow(ctx, `
+				SELECT count(*) FROM river_job
+				WHERE kind = $1 AND args->>'instance_id' = $2
+				  AND state IN ('available', 'pending', 'scheduled', 'retryable', 'running')`,
+				PlatformInstanceEgressSyncArgs{}.Kind(), target.InstanceID).Scan(&liveCnt); err != nil {
+				t.Fatal(err)
+			}
+			if liveCnt == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("live jobs did not drain: %d remaining", liveCnt)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if got := syncer.calls.Load(); got != 2 {
 			t.Fatalf("total calls after draining = %d, want exactly 2 (initial + 1 coalesced follow-up)", got)
 		}
@@ -309,9 +353,62 @@ func TestPlatformEgressFanoutMeasurementLivePG18(t *testing.T) {
 		}
 	})
 
-	t.Run("advisory_lock_serializes_fanout_and_preserves_queued_triggers", func(t *testing.T) {
+	t.Run("concurrent_fanout_xact_lock_deduplicates", func(t *testing.T) {
 		db, logger := startQueueDB(t)
-		syncer := &fakePlatformInstanceEgressSyncer{targets: makeTargets(5)}
+		syncer := &fakePlatformInstanceEgressSyncer{targets: makeTargets(50)}
+		c := NewController(Options{Logger: logger})
+		c.SetEgressSyncer(syncer)
+		if _, _, err := NewQueue(db.Pool(), c, 0, logger); err != nil {
+			t.Fatal(err)
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 4)
+		for i := range 4 {
+			wg.Add(1)
+			go func(id int64) {
+				defer wg.Done()
+				w := &platformEgressSyncWorker{c: c, pool: db.Pool()}
+				job := &river.Job[PlatformEgressSyncArgs]{JobRow: &rivertype.JobRow{ID: id, Kind: PlatformEgressSyncArgs{}.Kind()}}
+				if err := w.Work(ctx, job); err != nil {
+					errs <- err
+				}
+			}(int64(i + 1))
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("concurrent Work: %v", err)
+		}
+
+		var totalAvail, distinctAvail int
+		if err := db.Pool().QueryRow(ctx, `
+			SELECT count(*), count(DISTINCT (args->>'tenant_id', args->>'instance_id'))
+			FROM river_job
+			WHERE kind = $1 AND state = 'available'`, PlatformInstanceEgressSyncArgs{}.Kind()).Scan(&totalAvail, &distinctAvail); err != nil {
+			t.Fatal(err)
+		}
+		if totalAvail != 50 || distinctAvail != 50 {
+			t.Fatalf("concurrent fanout: total=%d distinct=%d, want 50/50", totalAvail, distinctAvail)
+		}
+	})
+
+	t.Run("max_conns_1_zero_deadlock", func(t *testing.T) {
+		url := sharedPGPool.FreshMigratedDB(t)
+		db, err := store.Open(ctx, url, 1, "opengent_app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+
+		logger := integrationDiscard
+		syncer := &fakePlatformInstanceEgressSyncer{
+			targets: makeTargets(5),
+			onList: func(lctx context.Context) error {
+				var one int
+				return db.Pool().QueryRow(lctx, `SELECT 1`).Scan(&one)
+			},
+		}
 		c := NewController(Options{Logger: logger})
 		c.SetEgressSyncer(syncer)
 		queue, _, err := NewQueue(db.Pool(), c, 0, logger)
@@ -324,47 +421,25 @@ func TestPlatformEgressFanoutMeasurementLivePG18(t *testing.T) {
 			}
 		}
 
-		holder, err := db.Pool().Acquire(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock(`+egressPlatformSyncLockID+`)`); err != nil {
-			t.Fatal(err)
-		}
-
 		w := &platformEgressSyncWorker{c: c, pool: db.Pool()}
 		job := &river.Job[PlatformEgressSyncArgs]{JobRow: &rivertype.JobRow{ID: 99, Kind: PlatformEgressSyncArgs{}.Kind()}}
-		var snooze *river.JobSnoozeError
-		if err := w.Work(ctx, job); !errors.As(err, &snooze) {
-			t.Fatalf("expected JobSnoozeError while lock held, got %v", err)
+		bctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for range 2 {
+			if err := w.Work(bctx, job); err != nil {
+				t.Fatalf("max_conns=1 Work: %v", err)
+			}
 		}
+
 		var queuedTriggers, queuedInsts int
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available'`, PlatformEgressSyncArgs{}.Kind()).Scan(&queuedTriggers); err != nil {
+		if err := db.Pool().QueryRow(bctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available'`, PlatformEgressSyncArgs{}.Kind()).Scan(&queuedTriggers); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, PlatformInstanceEgressSyncArgs{}.Kind()).Scan(&queuedInsts); err != nil {
-			t.Fatal(err)
-		}
-		if queuedTriggers != 2 || queuedInsts != 0 {
-			t.Fatalf("while lock held: queuedTriggers=%d queuedInsts=%d, want 2/0", queuedTriggers, queuedInsts)
-		}
-
-		if _, err := holder.Exec(ctx, `SELECT pg_advisory_unlock(`+egressPlatformSyncLockID+`)`); err != nil {
-			t.Fatal(err)
-		}
-		holder.Release()
-
-		if err := w.Work(ctx, job); err != nil {
-			t.Fatalf("Work after unlock: %v", err)
-		}
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available'`, PlatformEgressSyncArgs{}.Kind()).Scan(&queuedTriggers); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available'`, PlatformInstanceEgressSyncArgs{}.Kind()).Scan(&queuedInsts); err != nil {
+		if err := db.Pool().QueryRow(bctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available'`, PlatformInstanceEgressSyncArgs{}.Kind()).Scan(&queuedInsts); err != nil {
 			t.Fatal(err)
 		}
 		if queuedTriggers != 0 || queuedInsts != 5 {
-			t.Fatalf("after unlock: queuedTriggers=%d queuedInsts=%d, want 0/5", queuedTriggers, queuedInsts)
+			t.Fatalf("max_conns=1 result: queuedTriggers=%d queuedInsts=%d, want 0/5", queuedTriggers, queuedInsts)
 		}
 	})
 }

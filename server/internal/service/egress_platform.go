@@ -501,8 +501,10 @@ func (s *EgressService) filterPlatformEgressRows(ctx context.Context, rows []sql
 		if !cached {
 			rules, err := cache.platformEgressRules(r.TenantID, r.ProjectID)
 			if err == nil {
-				_, dig, _ := desiredPlatformEgress(r.EgressMode, rules, checks[i].addrs, checks[i].spec)
-				res = digestResult{digest: dig, ok: true}
+				_, dig, translateErr := desiredPlatformEgress(r.EgressMode, rules, checks[i].addrs, checks[i].spec)
+				if translateErr == nil {
+					res = digestResult{digest: dig, ok: true}
+				}
 			}
 			digests[key] = res
 		}

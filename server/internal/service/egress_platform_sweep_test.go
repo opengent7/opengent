@@ -519,6 +519,7 @@ func TestPlatformEgressFilterBoundaryMatrix(t *testing.T) {
 		gotIDs[i] = target.InstanceID
 	}
 	wantIDs := []string{
+		"ins_converged_limited_min",
 		"ins_drifted_digest",
 		"ins_wrong_proj_digest",
 		"ins_wrong_entry_digest",
@@ -596,8 +597,111 @@ func TestSyncEgressRetrySharesSweepCacheAndIncrementallyLoadsProjects(t *testing
 	if !slices.Equal(drv.appliedIDs, []string{"ins_p2_drifted_missing_p2_rule"}) {
 		t.Fatalf("appliedIDs = %v, want [ins_p2_drifted_missing_p2_rule]", drv.appliedIDs)
 	}
-	if got := db.presetReads.Load(); got != 4 {
-		t.Fatalf("presetReads = %d, want 4 (1 tnt_1 sweep + 1 tnt_2 sweep + 1 pre-apply + 1 post-apply for drifted ins_p2)", got)
+	if got := db.presetReads.Load(); got != 5 {
+		t.Fatalf("presetReads = %d, want 5 (1 tnt_1 node sweep + 1 tnt_1 full refresh for prj_2 + 1 tnt_2 sweep + 1 pre-apply + 1 post-apply for drifted ins_p2)", got)
+	}
+}
+
+type hookSenderForSweep struct {
+	onSend func()
+}
+
+func (h *hookSenderForSweep) SendControl(context.Context, string, *tunnelv1.ControlMessage) error {
+	if h.onSend != nil {
+		h.onSend()
+	}
+	return nil
+}
+
+func TestSyncEgressRetryDetectsTenantRuleRevocationOnProjectRefresh(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	specOSB := provider.EgressSpec{Domains: true, Wildcards: true, PrivateDenied: true, PlainHTTP: true, DomainPorts: []uint16{80, 443}}
+	drv := &multiSpecPlatformDriver{specs: map[string]provider.EgressSpec{"opensandbox": specOSB}}
+
+	ruleKept := sqlc.EgressRule{ID: "r_kept", TenantID: "tnt_1", Domain: "kept.t1.example", Action: "allow", Source: "manual"}
+	ruleRevoked := sqlc.EgressRule{ID: "r_revoked", TenantID: "tnt_1", Domain: "revoked.t1.example", Action: "allow", Source: "manual"}
+	ruleP2 := sqlc.EgressRule{ID: "r_p2", TenantID: "tnt_1", ProjectID: pgtype.Text{String: "prj_2", Valid: true}, Domain: "p2.t1.example", Action: "allow", Source: "manual"}
+
+	db := &multiTenantPlatformSweepDB{
+		nodes: []sqlc.ListEgressNodesRow{
+			{ID: "nod_1", TenantID: "tnt_1", EgressPolicyHash: ""},
+		},
+		nodeInstances: []sqlc.ListNodesEgressInstancesRow{
+			{NodeID: "nod_1", ID: "ins_node_1", TenantID: "tnt_1", ProjectID: "prj_1"},
+		},
+		rulesByTenant: map[string][]sqlc.EgressRule{
+			"tnt_1": {ruleKept, ruleRevoked, ruleP2},
+		},
+		egressStates: map[string]*sqlc.InstancePlatformEgress{},
+	}
+	var revoked atomic.Bool
+	sender := &hookSenderForSweep{
+		onSend: func() {
+			if revoked.CompareAndSwap(false, true) {
+				db.mu.Lock()
+				db.rulesByTenant["tnt_1"] = []sqlc.EgressRule{ruleKept, ruleP2}
+				db.mu.Unlock()
+			}
+		},
+	}
+	st := &multiTenantPlatformSweepStore{db: db}
+	svc := NewEgressService(st, nil, fixedPlatformClock{t: now}, nil, sender, nil, slog.New(slog.DiscardHandler))
+	svc.SetPlatformEgress(drv, func(_ string) (PlatformAddrs, error) {
+		return PlatformAddrs{Enroll: "api.opengent.example:443"}, nil
+	})
+
+	polP1Old, digP1Old := computeExpectedDigest(t, svc, []domain.EgressRule{ruleFromRow(ruleKept), ruleFromRow(ruleRevoked)}, now, []string{"api.opengent.example:443"}, specOSB)
+	polP2Old, digP2Old := computeExpectedDigest(t, svc, []domain.EgressRule{ruleFromRow(ruleKept), ruleFromRow(ruleRevoked), ruleFromRow(ruleP2)}, now, []string{"api.opengent.example:443"}, specOSB)
+	rawP1Old, _ := json.Marshal(polP1Old)
+	rawP2Old, _ := json.Marshal(polP2Old)
+
+	db.platformRows = []sqlc.ListPlatformEgressInstancesRow{
+		{ID: "ins_p1", TenantID: "tnt_1", ProjectID: "prj_1", TargetID: "tgt_1", EgressMode: "platform", Driver: "opensandbox", AppliedDigest: digP1Old, HasState: true},
+		{ID: "ins_p2", TenantID: "tnt_1", ProjectID: "prj_2", TargetID: "tgt_1", EgressMode: "platform", Driver: "opensandbox", AppliedDigest: digP2Old, HasState: true},
+	}
+	db.egressStates["ins_p1"] = &sqlc.InstancePlatformEgress{InstanceID: "ins_p1", TenantID: "tnt_1", AppliedPolicy: rawP1Old, AppliedDigest: digP1Old}
+	db.egressStates["ins_p2"] = &sqlc.InstancePlatformEgress{InstanceID: "ins_p2", TenantID: "tnt_1", AppliedPolicy: rawP2Old, AppliedDigest: digP2Old}
+
+	if retry, err := svc.SyncEgressRetry(t.Context(), now); err != nil || retry != 0 {
+		t.Fatalf("SyncEgressRetry: retry=%v err=%v", retry, err)
+	}
+	if !revoked.Load() {
+		t.Fatal("expected between-phase revocation hook to run during node sync")
+	}
+	drv.mu.Lock()
+	applied := append([]string(nil), drv.appliedIDs...)
+	drv.mu.Unlock()
+	slices.Sort(applied)
+	want := []string{"ins_p1", "ins_p2"}
+	if !slices.Equal(applied, want) {
+		t.Fatalf("appliedIDs = %v, want %v (tenant-wide revocation must reconcile both projects)", applied, want)
+	}
+}
+
+func TestEgressSweepCacheRejectsUnloadedProject(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	db := &multiTenantPlatformSweepDB{
+		rulesByTenant: map[string][]sqlc.EgressRule{
+			"tnt_1": {{ID: "r1", TenantID: "tnt_1", Domain: "base.t1.example", Action: "allow", Source: "manual"}},
+		},
+	}
+	st := &multiTenantPlatformSweepStore{db: db}
+	svc := NewEgressService(st, nil, fixedPlatformClock{t: now}, nil, noopSenderForSweep{}, nil, slog.New(slog.DiscardHandler))
+	cache := newEgressSweepCache(svc, now)
+	cache.preloadTenants(t.Context(), map[string][]string{"tnt_1": {"prj_loaded"}})
+
+	if _, err := cache.platformEgressRules("tnt_1", "prj_loaded"); err != nil {
+		t.Fatalf("platformEgressRules(prj_loaded): %v", err)
+	}
+	if _, err := cache.platformEgressRules("tnt_1", "prj_unloaded"); err == nil || !strings.Contains(err.Error(), "project snapshot not loaded") {
+		t.Fatalf("platformEgressRules(prj_unloaded) err = %v, want project snapshot not loaded", err)
+	}
+	if _, err := cache.compiledRules("tnt_1", "prj_unloaded", false); err == nil || !strings.Contains(err.Error(), "project snapshot not loaded") {
+		t.Fatalf("compiledRules(prj_unloaded) err = %v, want project snapshot not loaded", err)
 	}
 }
 
