@@ -317,6 +317,14 @@ func (s *TargetService) fillNodeStatusSummaries(v *TargetView, nodes []sqlc.List
 }
 
 func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetView, error) {
+	return s.list(ctx, projectID, false)
+}
+
+func (s *TargetService) ListSummary(ctx context.Context, projectID string) ([]*TargetView, error) {
+	return s.list(ctx, projectID, true)
+}
+
+func (s *TargetService) list(ctx context.Context, projectID string, nodeSummaries bool) ([]*TargetView, error) {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
@@ -342,7 +350,7 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		if len(targets) == 0 {
 			return []*TargetView{}, nil
 		}
-		views, err := s.viewsBatchRun(ctx, targets, func(steps ...func(*sqlc.Queries) error) error {
+		views, err := s.viewsBatchRun(ctx, targets, nodeSummaries, func(steps ...func(*sqlc.Queries) error) error {
 			return withScopeReadBatch(ctx, s.store, sc, steps...)
 		})
 		if err != nil {
@@ -377,7 +385,7 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		if err != nil {
 			return err
 		}
-		views, err := s.viewsBatch(ctx, q, tx, targets)
+		views, err := s.viewsBatch(ctx, q, tx, targets, nodeSummaries)
 		if err != nil {
 			return err
 		}
@@ -542,13 +550,13 @@ func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, e
 	return out, nil
 }
 
-func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, targets []sqlc.ExecutionTarget) ([]*TargetView, error) {
-	return s.viewsBatchRun(ctx, targets, func(steps ...func(*sqlc.Queries) error) error {
+func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, targets []sqlc.ExecutionTarget, nodeSummaries bool) ([]*TargetView, error) {
+	return s.viewsBatchRun(ctx, targets, nodeSummaries, func(steps ...func(*sqlc.Queries) error) error {
 		return store.Batch(ctx, tx, q, steps...)
 	})
 }
 
-func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.ExecutionTarget, runBatch func(steps ...func(*sqlc.Queries) error) error) ([]*TargetView, error) {
+func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.ExecutionTarget, nodeSummaries bool, runBatch func(steps ...func(*sqlc.Queries) error) error) ([]*TargetView, error) {
 	if len(targets) == 0 {
 		return []*TargetView{}, nil
 	}
@@ -588,7 +596,15 @@ func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.Execut
 		tenantID string
 		targetID string
 	}
-	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
+	var (
+		nodesByTarget         map[targetKey][]sqlc.TargetNode
+		nodeSummariesByTarget map[targetKey][]sqlc.ListTargetNodeStatusSummariesByTargetsRow
+	)
+	if nodeSummaries {
+		nodeSummariesByTarget = make(map[targetKey][]sqlc.ListTargetNodeStatusSummariesByTargetsRow, len(targets))
+	} else {
+		nodesByTarget = make(map[targetKey][]sqlc.TargetNode, len(targets))
+	}
 	k8sByTarget := make(map[targetKey]sqlc.ListTargetK8sCredentialsByTargetsRow)
 	assignByTarget := make(map[targetKey][]string)
 	sandboxCfgByTarget := make(map[targetKey]sqlc.ListTargetSandboxConfigsByTargetsRow)
@@ -629,17 +645,31 @@ func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.Execut
 	for _, tid := range groupOrder {
 		tenantID := tid
 		g := groups[tenantID]
-		steps = append(steps, func(bq *sqlc.Queries) error {
-			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{TenantID: tenantID, TargetIds: g.allIDs})
-			if err != nil {
-				return err
-			}
-			for _, n := range rows {
-				k := targetKey{tenantID: tenantID, targetID: n.TargetID}
-				nodesByTarget[k] = append(nodesByTarget[k], n)
-			}
-			return nil
-		})
+		if nodeSummaries {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetNodeStatusSummariesByTargets(ctx, sqlc.ListTargetNodeStatusSummariesByTargetsParams{TenantID: tenantID, TargetIds: g.allIDs})
+				if err != nil {
+					return err
+				}
+				for _, n := range rows {
+					k := targetKey{tenantID: tenantID, targetID: n.TargetID}
+					nodeSummariesByTarget[k] = append(nodeSummariesByTarget[k], n)
+				}
+				return nil
+			})
+		} else {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{TenantID: tenantID, TargetIds: g.allIDs})
+				if err != nil {
+					return err
+				}
+				for _, n := range rows {
+					k := targetKey{tenantID: tenantID, targetID: n.TargetID}
+					nodesByTarget[k] = append(nodesByTarget[k], n)
+				}
+				return nil
+			})
+		}
 		if len(g.apiIDs) > 0 {
 			steps = append(steps, func(bq *sqlc.Queries) error {
 				rows, err := bq.ListTargetK8sCredentialsByTargets(ctx, sqlc.ListTargetK8sCredentialsByTargetsParams{TenantID: tenantID, TargetIds: g.apiIDs})
@@ -776,7 +806,11 @@ func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.Execut
 		}
 		v.Pool = t.TenantID == ids.PoolTenant
 		k := targetKey{tenantID: t.TenantID, targetID: t.ID}
-		s.fillNodes(v, nodesByTarget[k])
+		if nodeSummaries {
+			s.fillNodeStatusSummaries(v, nodeSummariesByTarget[k])
+		} else {
+			s.fillNodes(v, nodesByTarget[k])
+		}
 		if v.Pool && (!hasScope || tenantScope.TenantID != ids.PoolTenant) {
 			v.Nodes = []NodeInfo{}
 			v.Labels = map[string]string{}
