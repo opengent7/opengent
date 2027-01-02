@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -193,23 +194,26 @@ func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize 
 	if err != nil {
 		return nil, err
 	}
-	var page SnapshotPage
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
-			return err
-		}
-		rows, err := q.ListInstanceSnapshotsPage(ctx, sqlc.ListInstanceSnapshotsPageParams{
-			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	if err := s.authorizeInstanceRead(ctx, readScope, sc.TenantID, instanceID, p); err != nil {
+		return nil, fmt.Errorf("list snapshots of %s: %w", instanceID, err)
+	}
+	limit := pageLimit(size)
+	var rows []sqlc.Snapshot
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, qerr := q.ListInstanceSnapshotsPage(ctx, sqlc.ListInstanceSnapshotsPageParams{
+			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: limit,
 		})
-		if err != nil {
-			return err
+		if qerr != nil {
+			return qerr
 		}
-		page = buildPage(rows, size, func(r sqlc.Snapshot) (time.Time, string) { return r.CreatedAt.Time, r.ID }, newSnapshotView)
+		rows = r
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list snapshots of %s: %w", instanceID, err)
 	}
+	page := buildPage(rows, size, func(r sqlc.Snapshot) (time.Time, string) { return r.CreatedAt.Time, r.ID }, newSnapshotView)
 	return &page, nil
 }
 
@@ -218,13 +222,18 @@ func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string
 	if err != nil {
 		return SnapshotView{}, err
 	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	if err := s.authorizeInstanceRead(ctx, readScope, sc.TenantID, instanceID, p); err != nil {
+		return SnapshotView{}, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
+	}
 	var row sqlc.Snapshot
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
-			return err
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, qerr := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
+		if qerr != nil {
+			return notFoundOr(qerr, "snapshot")
 		}
-		row, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
-		return notFoundOr(err, "snapshot")
+		row = r
+		return nil
 	})
 	if err != nil {
 		return SnapshotView{}, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
@@ -609,17 +618,36 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 	return firstErr
 }
 
-func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
-	_, p, err := scopeAndPrincipal(ctx)
+func (s *SnapshotService) authorizeInstanceRead(
+	ctx context.Context,
+	readScope store.Scope,
+	tenantID, instanceID string,
+	p authz.Principal,
+) error {
+	var inst sqlc.AgentInstance
+	err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		i, qerr := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+		if qerr != nil {
+			return notFoundOr(qerr, "instance")
+		}
+		inst = i
+		return nil
+	})
 	if err != nil {
-		return sqlc.AgentInstance{}, err
+		return err
 	}
-	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
-	if err != nil {
-		return inst, notFoundOr(err, "instance")
+	if p.SuperAdmin || p.TenantRole == authz.TenantAdmin || p.TenantRole == "" {
+		_, err = authz.CanInstance(p, "", inst.OwnerID == p.UserID)
+		return err
 	}
-	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
-		return inst, err
-	}
-	return inst, nil
+	return withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		role, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+			TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
+		})
+		if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+			return qerr
+		}
+		_, qerr = authz.CanInstance(p, role, inst.OwnerID == p.UserID)
+		return qerr
+	})
 }
