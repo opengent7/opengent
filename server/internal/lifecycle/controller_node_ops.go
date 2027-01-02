@@ -193,6 +193,8 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 	}
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	c.evictAgentClient(inst.ID)
+	defer c.evictAgentClient(inst.ID)
 	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts), fenceSeq); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
@@ -230,7 +232,6 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
-	c.evictAgentClient(inst.ID)
 	c.observePhaseCompleted(ctx, op, inst, awaitPhase)
 	if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
 		return waitFor(c.startupPollInterval(sqlc.Operation{})), nil
@@ -916,6 +917,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 						attemptID := nodeOpID(op, newAttempt)
 						stopBudget := stopDispatchBudget(c.stopTimeout(op))
 						sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
+						c.evictAgentClient(inst.ID)
 						rerr := c.providerFor(ctx, inst).Stop(sctx, provider.StopRequest{
 							AttemptID:             attemptID,
 							Instance:              instanceRef(inst),
@@ -927,6 +929,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							FenceSeq:              fenceSeq,
 						})
 						scancel()
+						c.evictAgentClient(inst.ID)
 						if rerr != nil {
 							c.o.Logger.WarnContext(ctx, "redispatch unacknowledged stop attempt failed; keeping await phase",
 								"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID, "error", rerr)
