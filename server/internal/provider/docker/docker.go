@@ -51,6 +51,12 @@ const (
 const (
 	dockerBatchConcurrency = 16
 	externalUsageCacheTTL  = 60 * time.Second
+	usageCacheTTLJitter    = 15 * time.Second
+
+	defaultIdentityValidTTL       = 2 * time.Minute
+	defaultIdentityValidTTLJitter = 2 * time.Minute
+	maxIdentityValidCacheEntries  = 4096
+	identityUptimeSafetyMargin    = 2 * time.Second
 )
 
 type cachedContainerUsage struct {
@@ -194,20 +200,27 @@ type Provider struct {
 	egressReconciled bool
 	startBarrier     func(context.Context, func() error) error
 	// external: Skip net.ipv6.* sysctls when the host kernel disables IPv6 (ipv6.disable=1), otherwise container creation fails.
-	kernelWithoutIPv6   bool
-	imageUse            imageUse
-	imagePulls          singleflight.Group
-	imagePolicy         atomic.Pointer[ImageCachePolicy]
-	imageFilter         func(refs []string) bool
-	identityWaitTimeout time.Duration
-	identityWaitInitial time.Duration
-	identityWaitMax     time.Duration
-	extUsageMu          sync.Mutex
-	extUsageCache       map[string]cachedContainerUsage
-	runUsageMu          sync.Mutex
-	runUsageCache       map[string]cachedContainerUsage
-	usageCacheTTL       time.Duration
-	now                 func() time.Time
+	kernelWithoutIPv6      bool
+	imageUse               imageUse
+	imagePulls             singleflight.Group
+	imagePolicy            atomic.Pointer[ImageCachePolicy]
+	imageFilter            func(refs []string) bool
+	identityWaitTimeout    time.Duration
+	identityWaitInitial    time.Duration
+	identityWaitMax        time.Duration
+	extUsageMu             sync.Mutex
+	extUsageCache          map[string]cachedContainerUsage
+	runUsageMu             sync.Mutex
+	runUsageCache          map[string]cachedContainerUsage
+	usageCacheTTL          time.Duration
+	identityValidMu        sync.Mutex
+	identityValidCache     map[string]identityValidEntry
+	identityInvalidated    map[string]uint64
+	identityEpoch          uint64
+	identityFloorGen       uint64
+	identityValidTTL       time.Duration
+	identityValidTTLJitter time.Duration
+	now                    func() time.Time
 }
 
 func (p *Provider) clockNow() time.Time {
@@ -222,6 +235,15 @@ func (p *Provider) usageTTL() time.Duration {
 		return p.usageCacheTTL
 	}
 	return externalUsageCacheTTL
+}
+
+func jitteredTTL(base, maxJitter time.Duration, key string) time.Duration {
+	if base <= 0 || maxJitter <= 0 {
+		return base
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key))
+	return base + time.Duration(h.Sum64()%uint64(maxJitter)) //nolint:gosec // maxJitter > 0 bounds remainder within int64
 }
 
 func New(opts Options) (*Provider, error) {
@@ -334,12 +356,20 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 	if spec.InPlaceIdentityRepair && token == "" {
 		return "", errors.New("bootstrap token is required for in-place identity repair")
 	}
+	p.invalidateIdentity("", spec.InstanceID)
+	var ensuredID string
+	defer func() {
+		p.invalidateIdentity(ensuredID, spec.InstanceID)
+	}()
 	spec.BootstrapToken = ""
 	spec.Env = sanitizeContainerEnv(spec.Env)
 	name := containerName(spec.InstanceID)
 	existing, err := p.inspectManaged(ctx, spec)
 	if err != nil {
 		return "", err
+	}
+	if existing != nil {
+		ensuredID = existing.ID
 	}
 	if spec.InPlaceIdentityRepair && existing == nil {
 		return "", ErrNotFound
@@ -375,6 +405,7 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 		existing = current
 	}
 	if existing != nil && existing.Config.Labels[LabelSpecHash] != hash {
+		p.invalidateIdentity(existing.ID, spec.InstanceID)
 		if _, err := p.cli.ContainerRemove(ctx, existing.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 			return "", fmt.Errorf("remove outdated %s: %w", name, err)
 		}
@@ -389,12 +420,14 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 	} else {
 		id = existing.ID
 		if existing.State != nil && existing.State.Running {
+			ensuredID = id
 			return p.finishEnsure(ctx, spec, id, token)
 		}
 	}
 	if id == "" {
 		return "", errors.New("empty container ID returned by Docker")
 	}
+	ensuredID = id
 	if err := p.verifyData(ctx, spec, id); err != nil {
 		return "", err
 	}
@@ -622,6 +655,7 @@ func (p *Provider) ensureNetworkMode(
 		if insp.Container.State != nil && insp.Container.State.Running {
 			return false, fmt.Errorf("instance %s must be stopped before its egress network can be migrated", instanceID)
 		}
+		p.invalidateIdentity(insp.Container.ID, instanceID)
 		if _, err := p.cli.ContainerRemove(ctx, nameOfContainer, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
 			return false, fmt.Errorf("remove stopped %s for network migration: %w", nameOfContainer, err)
 		}
@@ -647,6 +681,30 @@ func hostAddr(subnet netip.Prefix, host byte) netip.Addr {
 	return netip.AddrFrom4(b)
 }
 
+func connectedNetworkSet(c container.InspectResponse) map[string]struct{} {
+	if c.NetworkSettings == nil || len(c.NetworkSettings.Networks) == 0 {
+		return map[string]struct{}{}
+	}
+	out := make(map[string]struct{}, len(c.NetworkSettings.Networks))
+	for name := range c.NetworkSettings.Networks {
+		out[name] = struct{}{}
+	}
+	return out
+}
+
+func filterDisconnectedEgressNetworks(networks []egressNetwork, connected map[string]struct{}) []egressNetwork {
+	if len(connected) == 0 {
+		return networks
+	}
+	var missing []egressNetwork
+	for _, net := range networks {
+		if _, ok := connected[net.name]; !ok {
+			missing = append(missing, net)
+		}
+	}
+	return missing
+}
+
 func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []network.IPAMConfig) (netip.Addr, error) {
 	if p.opts.Egress == nil {
 		return netip.Addr{}, nil
@@ -661,14 +719,11 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 	addr := hostAddr(subnet, egressHost)
 	p.egressMu.Lock()
 	defer p.egressMu.Unlock()
-	if err := p.ensureEgressContainer(ctx); err != nil {
+	connected, err := p.ensureEgressContainerState(ctx)
+	if err != nil {
 		return netip.Addr{}, err
 	}
-	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
-	if err != nil {
-		return netip.Addr{}, fmt.Errorf("inspect %s: %w", egressContainer, err)
-	}
-	if _, ok := insp.Container.NetworkSettings.Networks[netName]; ok {
+	if _, ok := connected[netName]; ok {
 		return addr, nil
 	}
 	if err := p.connectEgressNetwork(ctx, egressNetwork{name: netName, addr: addr}); err != nil {
@@ -678,62 +733,77 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 }
 
 func (p *Provider) ensureEgressContainer(ctx context.Context) error {
+	_, err := p.ensureEgressContainerState(ctx)
+	return err
+}
+
+func (p *Provider) ensureEgressContainerState(ctx context.Context) (map[string]struct{}, error) {
 	if err := p.requireRoutedGatewayPriority(); err != nil {
-		return err
+		return nil, err
 	}
 	e := p.opts.Egress
 	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
 	containerExists := err == nil
-	if err == nil && (insp.Container.Config.Labels[LabelManaged] != "true" || insp.Container.Config.Labels[LabelEgress] != "true") {
-		return fmt.Errorf("container %s exists but is not managed by OpenGent; remove or rename it", egressContainer)
+	if err == nil && (insp.Container.Config == nil || insp.Container.Config.Labels[LabelManaged] != "true" || insp.Container.Config.Labels[LabelEgress] != "true") {
+		return nil, fmt.Errorf("container %s exists but is not managed by OpenGent; remove or rename it", egressContainer)
 	}
 	gatewayPriorityReady := true
 	if err == nil && e.Routed {
-		gatewayPriorityReady = egressGatewayPriorityReady(insp.Container.NetworkSettings.Networks)
+		var nets map[string]*network.EndpointSettings
+		if insp.Container.NetworkSettings != nil {
+			nets = insp.Container.NetworkSettings.Networks
+		}
+		gatewayPriorityReady = egressGatewayPriorityReady(nets)
 	}
 	switch {
 	case err == nil && insp.Container.Config.Image == e.Image && gatewayPriorityReady && p.egressContainerCurrent(insp.Container):
+		connected := connectedNetworkSet(insp.Container)
 		if !p.egressReconciled {
 			networks, err := p.managedEgressNetworks(ctx)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if err := p.connectEgressNetworks(ctx, networks); err != nil {
-				return err
+			missing := filterDisconnectedEgressNetworks(networks, connected)
+			if err := p.connectEgressNetworks(ctx, missing); err != nil {
+				return nil, err
+			}
+			for _, n := range missing {
+				connected[n.name] = struct{}{}
 			}
 			p.egressReconciled = true
 		}
 		if insp.Container.State != nil && insp.Container.State.Running {
-			return nil
+			return connected, nil
 		}
 		if _, err := p.cli.ContainerStart(ctx, egressContainer, client.ContainerStartOptions{}); err != nil {
-			return fmt.Errorf("start %s: %w", egressContainer, err)
+			return nil, fmt.Errorf("start %s: %w", egressContainer, err)
 		}
-		return nil
+		return connected, nil
 	case err == nil:
 	case !errdefs.IsNotFound(err):
-		return fmt.Errorf("inspect %s: %w", egressContainer, err)
+		return nil, fmt.Errorf("inspect %s: %w", egressContainer, err)
 	}
 	p.egressReconciled = false
 	networks, err := p.managedEgressNetworks(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := p.ensureEgressOutNetwork(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if err := p.ensureImage(ctx, e.Image, ""); err != nil {
-		return err
+		return nil, err
 	}
 	if containerExists {
 		if _, err := p.cli.ContainerRemove(ctx, egressContainer, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("remove outdated %s: %w", egressContainer, err)
+			return nil, fmt.Errorf("remove outdated %s: %w", egressContainer, err)
 		}
 	}
 	policyMount := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir, Target: egressPolicyTarget, ReadOnly: true}
 	if e.PolicyVolume != "" {
 		policyMount = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume, Target: egressPolicyTarget, ReadOnly: true}
 	}
+	connected := map[string]struct{}{}
 	_, err = p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: egressContainer,
 		Config: &container.Config{
@@ -754,25 +824,30 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	})
 	if err != nil {
 		if !errdefs.IsConflict(err) {
-			return fmt.Errorf("create %s: %w", egressContainer, err)
+			return nil, fmt.Errorf("create %s: %w", egressContainer, err)
 		}
 		conflict, inspectErr := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
 		if inspectErr != nil {
-			return fmt.Errorf("inspect conflicting %s: %w", egressContainer, inspectErr)
+			return nil, fmt.Errorf("inspect conflicting %s: %w", egressContainer, inspectErr)
 		}
-		if conflict.Container.Config.Labels[LabelManaged] != "true" || conflict.Container.Config.Labels[LabelEgress] != "true" ||
+		if conflict.Container.Config == nil || conflict.Container.Config.Labels[LabelManaged] != "true" || conflict.Container.Config.Labels[LabelEgress] != "true" ||
 			conflict.Container.Config.Image != e.Image || !p.egressContainerCurrent(conflict.Container) {
-			return fmt.Errorf("container %s was replaced by an unexpected container", egressContainer)
+			return nil, fmt.Errorf("container %s was replaced by an unexpected container", egressContainer)
 		}
+		connected = connectedNetworkSet(conflict.Container)
 	}
-	if err := p.connectEgressNetworks(ctx, networks); err != nil {
-		return err
+	missing := filterDisconnectedEgressNetworks(networks, connected)
+	if err := p.connectEgressNetworks(ctx, missing); err != nil {
+		return nil, err
+	}
+	for _, n := range missing {
+		connected[n.name] = struct{}{}
 	}
 	p.egressReconciled = true
 	if _, err := p.cli.ContainerStart(ctx, egressContainer, client.ContainerStartOptions{}); err != nil {
-		return fmt.Errorf("start %s: %w", egressContainer, err)
+		return nil, fmt.Errorf("start %s: %w", egressContainer, err)
 	}
-	return nil
+	return connected, nil
 }
 
 const egressPolicyTarget = "/etc/opengent-egress"
@@ -1244,6 +1319,8 @@ func (p *Provider) ensureImage(ctx context.Context, ref, registryToken string) e
 }
 
 func (p *Provider) Start(ctx context.Context, instanceID string) error {
+	p.invalidateIdentity("", instanceID)
+	defer p.invalidateIdentity("", instanceID)
 	if err := p.startContainer(ctx, containerName(instanceID)); err != nil {
 		if errdefs.IsNotFound(err) {
 			return ErrNotFound
@@ -1269,6 +1346,8 @@ func (p *Provider) Stop(ctx context.Context, instanceID string, grace time.Durat
 }
 
 func (p *Provider) StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error {
+	p.invalidateIdentity(expectedContainerID, instanceID)
+	defer p.invalidateIdentity(expectedContainerID, instanceID)
 	if grace <= 0 {
 		grace = p.opts.StopGrace
 	}
@@ -1304,35 +1383,65 @@ func (p *Provider) StopRoutedInstances(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	stopped := 0
-	var errs []error
+	routed := make([]managedInstanceNetwork, 0, len(networks))
 	for _, network := range networks {
-		if network.internal {
-			continue
+		if !network.internal {
+			routed = append(routed, network)
 		}
-		name := containerName(network.instanceID)
+	}
+	if len(routed) == 0 {
+		return 0, nil
+	}
+	type stopResult struct {
+		stopped bool
+		err     error
+	}
+	results := make([]stopResult, len(routed))
+	boundErr := runBounded(ctx, len(routed), dockerBatchConcurrency, func(i int) {
+		net := routed[i]
+		name := containerName(net.instanceID)
 		insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 		if errdefs.IsNotFound(err) {
-			continue
+			return
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("inspect %s: %w", name, err))
-			continue
+			results[i].err = fmt.Errorf("inspect %s: %w", name, err)
+			return
+		}
+		if insp.Container.Config == nil {
+			results[i].err = fmt.Errorf("container %s does not match its managed routed network", name)
+			return
 		}
 		labels := insp.Container.Config.Labels
-		if labels[LabelManaged] != "true" || labels[LabelInstance] != network.instanceID || labels[LabelTenant] != network.tenantID {
-			errs = append(errs, fmt.Errorf("container %s does not match its managed routed network", name))
-			continue
+		if labels[LabelManaged] != "true" || labels[LabelInstance] != net.instanceID || labels[LabelTenant] != net.tenantID {
+			results[i].err = fmt.Errorf("container %s does not match its managed routed network", name)
+			return
 		}
 		if insp.Container.State == nil || !insp.Container.State.Running {
-			continue
+			return
 		}
+		p.invalidateIdentity(insp.Container.ID, net.instanceID)
 		zero := 0
 		if _, err := p.cli.ContainerStop(ctx, name, client.ContainerStopOptions{Timeout: &zero}); err != nil {
-			errs = append(errs, fmt.Errorf("emergency stop %s: %w", network.instanceID, err))
-			continue
+			p.invalidateIdentity(insp.Container.ID, net.instanceID)
+			results[i].err = fmt.Errorf("emergency stop %s: %w", net.instanceID, err)
+			return
 		}
-		stopped++
+		p.invalidateIdentity(insp.Container.ID, net.instanceID)
+		results[i].stopped = true
+	})
+	stopped := 0
+	var errs []error
+	for _, r := range results {
+		if r.stopped {
+			stopped++
+		}
+		if r.err != nil {
+			errs = append(errs, r.err)
+		}
+	}
+	if boundErr != nil {
+		errs = append(errs, boundErr)
 	}
 	return stopped, errors.Join(errs...)
 }
@@ -1341,6 +1450,11 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 	if !dataID.MatchString(instanceID) {
 		return provider.ErrDataAuthorization
 	}
+	p.invalidateIdentity("", instanceID)
+	var deletedID string
+	defer func() {
+		p.invalidateIdentity(deletedID, instanceID)
+	}()
 	tenant := ""
 	res, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
 	if err == nil {
@@ -1348,10 +1462,12 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 		if c.ID == "" || c.Config == nil {
 			return dataError("cannot verify Docker container for deletion")
 		}
+		deletedID = c.ID
 		tenant = c.Config.Labels[LabelTenant]
 		if tenant == "" || !p.managed(c.Config.Labels, Spec{InstanceID: instanceID, TenantID: tenant}) {
 			return dataError("foreign Docker container")
 		}
+		p.invalidateIdentity(c.ID, instanceID)
 		if _, err := p.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 			return fmt.Errorf("remove %s: %w", instanceID, err)
 		}
@@ -1466,8 +1582,11 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]VolumeUsage, error) {
 }
 
 func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error) {
+	probeGen := p.currentIdentityEpoch()
+	verifiedAt := p.clockNow()
 	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
+		p.invalidateIdentity("", instanceID)
 		return Status{InstanceID: instanceID, State: StateMissing}, nil
 	}
 	if err != nil {
@@ -1477,8 +1596,12 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	if insp.Container.ID != "" {
 		st.RuntimeToken = insp.Container.ID
 	}
-	if st.State == StateRunning && insp.Container.Config != nil {
-		st.Detail = p.resolveRunningIdentityDetail(ctx, insp.Container.ID, instanceID, insp.Container.Config.Labels[LabelTenant], st.Detail)
+	if st.State != StateRunning {
+		p.invalidateIdentity(insp.Container.ID, instanceID)
+		return st, nil
+	}
+	if insp.Container.Config != nil {
+		st.Detail = p.resolveRunningIdentityDetailFromInspect(ctx, insp.Container, instanceID, insp.Container.Config.Labels[LabelTenant], st.Detail, verifiedAt, probeGen)
 	}
 	return st, nil
 }
@@ -1529,6 +1652,7 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
+	now := p.clockNow()
 	type probeTarget struct {
 		outIdx int
 		cid    string
@@ -1537,7 +1661,9 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		detail string
 	}
 	out := make([]Status, 0, len(res.Items))
+	liveRunning := make(map[string]struct{}, len(res.Items))
 	var toProbe []probeTarget
+	p.identityValidMu.Lock()
 	for _, c := range res.Items {
 		id := c.Labels[LabelInstance]
 		if id == "" || !p.inScope(c.Labels) {
@@ -1555,15 +1681,33 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		outIdx := len(out)
 		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
 		if st == StateRunning && c.ID != "" && c.Labels[LabelTenant] != "" {
+			tenant := c.Labels[LabelTenant]
+			if c.State == container.StateRunning {
+				liveRunning[c.ID] = struct{}{}
+				nameOK := len(c.Names) == 0 || hasCanonicalContainerName(c.Names, id)
+				if !nameOK {
+					delete(p.identityValidCache, c.ID)
+				} else if p.isIdentityValidCachedForListLocked(c.ID, id, tenant, c.ImageID, c.Status, now) {
+					continue
+				}
+			} else {
+				delete(p.identityValidCache, c.ID)
+			}
 			toProbe = append(toProbe, probeTarget{
 				outIdx: outIdx,
 				cid:    c.ID,
 				id:     id,
-				tenant: c.Labels[LabelTenant],
+				tenant: tenant,
 				detail: detail,
 			})
 		}
 	}
+	for cid := range p.identityValidCache {
+		if _, ok := liveRunning[cid]; !ok {
+			delete(p.identityValidCache, cid)
+		}
+	}
+	p.identityValidMu.Unlock()
 	if len(toProbe) > 0 {
 		if err := runBounded(ctx, len(toProbe), dockerBatchConcurrency, func(i int) {
 			pt := toProbe[i]
@@ -1634,6 +1778,7 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 	}
 	now := p.clockNow()
 	ttl := p.usageTTL()
+	usageJitter := min(usageCacheTTLJitter, ttl/4)
 	live := make(map[string]struct{}, len(res.Items))
 	var needInspect []string
 
@@ -1643,7 +1788,7 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 			continue
 		}
 		live[c.ID] = struct{}{}
-		if cached, ok := p.extUsageCache[c.ID]; ok && now.Sub(cached.fetchedAt) < ttl {
+		if cached, ok := p.extUsageCache[c.ID]; ok && !now.Before(cached.fetchedAt) && now.Sub(cached.fetchedAt) < jitteredTTL(ttl, usageJitter, c.ID) {
 			cpuMillis += cached.cpuMillis
 			memoryBytes += cached.memoryBytes
 			continue
@@ -1695,6 +1840,7 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 			return 0, 0, r.err
 		}
 		if !r.found {
+			delete(p.extUsageCache, needInspect[i])
 			continue
 		}
 		cpuMillis += r.cpu
@@ -1752,42 +1898,44 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("list containers: %w", err)
 	}
-	now := p.clockNow()
-	ttl := p.usageTTL()
-	live := make(map[string]struct{}, len(res.Items))
-	var needInspect []string
-
-	p.runUsageMu.Lock()
-	if p.runUsageCache == nil {
-		p.runUsageCache = make(map[string]cachedContainerUsage, len(res.Items))
-	}
+	var unlabeled []string
 	for _, c := range res.Items {
 		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" || !p.inScope(c.Labels) {
 			continue
 		}
-		live[c.ID] = struct{}{}
-		if cached, ok := p.runUsageCache[c.ID]; ok {
-			if now.Sub(cached.fetchedAt) < ttl {
-				cpuMillis += cached.cpuMillis
-				memoryBytes += cached.memoryBytes
-				running++
-				continue
-			}
-			needInspect = append(needInspect, c.ID)
-			continue
-		}
 		if cpu, mem, ok := parseUsageLabels(c.Labels); ok {
-			p.runUsageCache[c.ID] = cachedContainerUsage{
-				cpuMillis:   cpu,
-				memoryBytes: mem,
-				fetchedAt:   now,
-			}
 			cpuMillis += cpu
 			memoryBytes += mem
 			running++
 			continue
 		}
-		needInspect = append(needInspect, c.ID)
+		unlabeled = append(unlabeled, c.ID)
+	}
+	if len(unlabeled) == 0 {
+		p.runUsageMu.Lock()
+		if len(p.runUsageCache) > 0 {
+			clear(p.runUsageCache)
+		}
+		p.runUsageMu.Unlock()
+		return cpuMillis, memoryBytes, running, nil
+	}
+
+	now := p.clockNow()
+	ttl := p.usageTTL()
+	usageJitter := min(usageCacheTTLJitter, ttl/4)
+	live := make(map[string]struct{}, len(unlabeled))
+	var needInspect []string
+
+	p.runUsageMu.Lock()
+	for _, cid := range unlabeled {
+		live[cid] = struct{}{}
+		if cached, ok := p.runUsageCache[cid]; ok && !now.Before(cached.fetchedAt) && now.Sub(cached.fetchedAt) < jitteredTTL(ttl, usageJitter, cid) {
+			cpuMillis += cached.cpuMillis
+			memoryBytes += cached.memoryBytes
+			running++
+			continue
+		}
+		needInspect = append(needInspect, cid)
 	}
 	for id := range p.runUsageCache {
 		if _, ok := live[id]; !ok {
@@ -1825,6 +1973,9 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 		return 0, 0, 0, err
 	}
 	p.runUsageMu.Lock()
+	if p.runUsageCache == nil {
+		p.runUsageCache = make(map[string]cachedContainerUsage, len(needInspect))
+	}
 	for i, r := range results {
 		if r.err != nil {
 			p.runUsageMu.Unlock()
