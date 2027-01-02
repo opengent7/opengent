@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	_ ConditionalOwnerStore = (*cache.Memory)(nil)
-	_ ConditionalOwnerStore = (*cache.Redis)(nil)
+	_ OwnerStore = (*cache.Memory)(nil)
+	_ OwnerStore = (*cache.Redis)(nil)
 )
 
 type serialOnlyNodeOwners struct {
@@ -28,6 +28,7 @@ type serialOnlyNodeOwners struct {
 	maxInFlight atomic.Int64
 	getCalls    atomic.Int64
 	setCalls    atomic.Int64
+	setNXCalls  atomic.Int64
 	mu          sync.Mutex
 	renewHits   map[string]int
 }
@@ -48,6 +49,11 @@ func (o *serialOnlyNodeOwners) Get(ctx context.Context, key string) (string, boo
 func (o *serialOnlyNodeOwners) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	o.setCalls.Add(1)
 	return o.mem.Set(ctx, key, value, ttl)
+}
+
+func (o *serialOnlyNodeOwners) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	o.setNXCalls.Add(1)
+	return o.mem.SetNX(ctx, key, value, ttl)
 }
 
 func (o *serialOnlyNodeOwners) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
@@ -379,11 +385,18 @@ func TestHubNodeClaimRecoveryWhenMissingAndRespectsForeignOwner(t *testing.T) {
 			name = "batch_store"
 		}
 		t.Run(name, func(t *testing.T) {
-			var owners OwnerStore
+			var (
+				owners    OwnerStore
+				getSetCnt func() (int64, int64)
+			)
 			if batched {
-				owners = newNodeBatchOwners()
+				bo := newNodeBatchOwners()
+				owners = bo
+				getSetCnt = func() (int64, int64) { return bo.setCalls.Load(), bo.setNXCalls.Load() }
 			} else {
-				owners = newSerialOnlyNodeOwners(0)
+				so := newSerialOnlyNodeOwners(0)
+				owners = so
+				getSetCnt = func() (int64, int64) { return so.setCalls.Load(), so.setNXCalls.Load() }
 			}
 			h := NewHub(HubConfig{
 				Logger:   quiet,
@@ -417,12 +430,20 @@ func TestHubNodeClaimRecoveryWhenMissingAndRespectsForeignOwner(t *testing.T) {
 			if err := owners.Set(context.Background(), ownerKey("nod_rec_b"), "hub-other", time.Minute); err != nil {
 				t.Fatalf("set foreign owner: %v", err)
 			}
+			setsBeforeRecovery, _ := getSetCnt()
 
 			waitOwner(t, owners, "nod_rec_a", "hub-a")
 			time.Sleep(100 * time.Millisecond)
 			gotB, foundB, err := owners.Get(context.Background(), ownerKey("nod_rec_b"))
 			if err != nil || !foundB || gotB != "hub-other" {
 				t.Fatalf("foreign owner overwritten: got=%q found=%v err=%v", gotB, foundB, err)
+			}
+			setsAfterRecovery, setNXAfterRecovery := getSetCnt()
+			if setsAfterRecovery != setsBeforeRecovery {
+				t.Fatalf("recovery called non-atomic Set %d times, want 0", setsAfterRecovery-setsBeforeRecovery)
+			}
+			if setNXAfterRecovery == 0 {
+				t.Fatal("recovery did not use atomic SetNX")
 			}
 		})
 	}
@@ -1144,6 +1165,7 @@ func TestHubNodeRecoveryUsesAtomicSetNXPreventingCrossHubOverwrite(t *testing.T)
 		<-done
 	})
 
+	setsBeforeRecovery := owners.setCalls.Load()
 	if deleted, err := owners.Memory.CompareAndDelete(context.Background(), key, "hub-a"); err != nil || !deleted {
 		t.Fatalf("delete key to trigger recovery: deleted=%v err=%v", deleted, err)
 	}
@@ -1157,6 +1179,9 @@ func TestHubNodeRecoveryUsesAtomicSetNXPreventingCrossHubOverwrite(t *testing.T)
 		t.Fatal("hub-a did not attempt SetNX recovery")
 	}
 
+	if got := owners.setCalls.Load(); got != setsBeforeRecovery {
+		t.Fatalf("recovery executed non-atomic Set %d times, want 0", got-setsBeforeRecovery)
+	}
 	got, found, err := owners.Memory.Get(context.Background(), key)
 	if err != nil || !found || got != "hub-b" {
 		t.Fatalf("owner after TOCTOU recovery = (%q, %v, %v), want (hub-b, true, nil)", got, found, err)

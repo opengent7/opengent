@@ -99,16 +99,13 @@ type HubConfig struct {
 type OwnerStore interface {
 	Get(ctx context.Context, key string) (string, bool, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
 }
 
 type BatchOwnerStore interface {
 	CompareAndExpireBatch(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error)
-}
-
-type ConditionalOwnerStore interface {
-	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
 func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
@@ -797,14 +794,7 @@ func (h *Hub) recoverNodeOwner(wCtx context.Context, entry *watchedNodeOwner) {
 	h.nodeWatcher.mu.Unlock()
 	defer setCancel()
 
-	ttl := h.nodeOwnerTTL()
-	if cond, ok := h.cfg.Owners.(ConditionalOwnerStore); ok {
-		if _, err := cond.SetNX(setCtx, entry.ownerKey, h.cfg.Self, ttl); err != nil && entry.log != nil {
-			entry.log.WarnContext(setCtx, "record tunnel owner", "error", err)
-		}
-		return
-	}
-	if err := h.cfg.Owners.Set(setCtx, entry.ownerKey, h.cfg.Self, ttl); err != nil && entry.log != nil {
+	if _, err := h.cfg.Owners.SetNX(setCtx, entry.ownerKey, h.cfg.Self, h.nodeOwnerTTL()); err != nil && entry.log != nil {
 		entry.log.WarnContext(setCtx, "record tunnel owner", "error", err)
 	}
 }

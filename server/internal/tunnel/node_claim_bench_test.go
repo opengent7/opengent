@@ -109,6 +109,10 @@ func (o *nodeClaimBenchOwners) Set(context.Context, string, string, time.Duratio
 	return nil
 }
 
+func (o *nodeClaimBenchOwners) SetNX(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
 func (o *nodeClaimBenchOwners) CompareAndDelete(context.Context, string, string) (bool, error) {
 	o.deleteCalls.Add(1)
 	return true, nil
