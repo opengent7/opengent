@@ -162,6 +162,19 @@ SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed
 FROM runtime_rollout_instances WHERE (tenant_id = $1 OR (SELECT app_platform_scope())) AND rollout_id = $2;
 
+-- name: ListRuntimeRolloutProgressByIDs :many
+-- scope: platform Runtime 灰度发布列表按页批量汇总全平台或单租户进度计数。
+SELECT rollout_id,
+       count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+       count(*) FILTER (WHERE status = 'waiting_image')::bigint AS waiting_image,
+       count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
+       count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
+       count(*) FILTER (WHERE status = 'failed')::bigint AS failed
+FROM runtime_rollout_instances
+WHERE (tenant_id = sqlc.arg('tenant_id') OR (SELECT app_platform_scope()))
+  AND rollout_id = ANY(sqlc.arg('rollout_ids')::text[])
+GROUP BY rollout_id;
+
 -- name: GetRuntimeRolloutInstance :one
 SELECT * FROM runtime_rollout_instances WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3;
 

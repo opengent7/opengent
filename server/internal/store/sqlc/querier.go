@@ -1130,6 +1130,8 @@ type Querier interface {
 	ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error)
 	// scope: platform 按灰度计划扫描追踪行以推进升级或回滚。
 	ListRuntimeRolloutInstancesForRollout(ctx context.Context, arg ListRuntimeRolloutInstancesForRolloutParams) ([]RuntimeRolloutInstance, error)
+	// scope: platform Runtime 灰度发布列表按页批量汇总全平台或单租户进度计数。
+	ListRuntimeRolloutProgressByIDs(ctx context.Context, arg ListRuntimeRolloutProgressByIDsParams) ([]ListRuntimeRolloutProgressByIDsRow, error)
 	ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRolloutsParams) ([]RuntimeRollout, error)
 	ListRuntimeVerifications(ctx context.Context, arg ListRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	ListRuntimeVersionVariants(ctx context.Context, runtimeVersionID string) ([]RuntimeVersionVariant, error)
