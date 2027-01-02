@@ -28,10 +28,18 @@ const (
 	maxOpsPerInstance           = 64
 	opStateFileName             = "node-op-state.json"
 	opStateWALFileName          = "node-op-state.wal"
-	walFrameHeaderSize          = 12
+	opStateCheckpointVersion    = 2
+	walFrameHeaderSize          = 20
 	maxWALFramePayloadBytes     = 16 << 20
+	walBatchMaxDeltaBytes       = 4 << 20
 	defaultWALCompactMaxBytes   = 4 << 20
 	defaultWALCompactMaxRecords = 2048
+)
+
+const (
+	walFlagCommitted  uint32 = 0
+	walFlagTxPrepared uint32 = 1
+	walFlagTxCommit   uint32 = 2
 )
 
 type storedResult struct {
@@ -200,6 +208,17 @@ type persistedOpState struct {
 	TombstoneOrder    []string                     `json:"tombstone_order,omitempty"`
 	WALEpoch          uint64                       `json:"wal_epoch,omitempty"`
 	WALSeq            uint64                       `json:"wal_seq,omitempty"`
+}
+
+type persistedOpStateEnvelope struct {
+	FormatVersion int             `json:"format_version"`
+	SHA256        string          `json:"sha256"`
+	State         json.RawMessage `json:"state"`
+}
+
+type walTxCommitMarker struct {
+	Epoch uint64 `json:"epoch"`
+	Seq   uint64 `json:"seq"`
 }
 
 type walDeltaOp struct {
@@ -520,6 +539,19 @@ type opTracker struct {
 	walNextCompactAt     int
 	walCompactMaxBytes   int64
 	walCompactMaxRecords int
+	nextMutGen           uint64
+	instanceMutGen       map[string]uint64
+}
+
+func (t *opTracker) bumpInstanceMutGenLocked(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	if t.instanceMutGen == nil {
+		t.instanceMutGen = map[string]uint64{}
+	}
+	t.nextMutGen++
+	t.instanceMutGen[instanceID] = t.nextMutGen
 }
 
 func (t *opTracker) buildRecordDeltaOpLocked(instanceID string, rec *instanceOpRecord, mut recordMutation) walDeltaOp {
@@ -752,6 +784,7 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		mut.evictedPrev = evictNode.prev
 		t.orderList.removeNode(&t.order, evictNode)
 		delete(t.instances, mut.evictedID)
+		delete(t.instanceMutGen, mut.evictedID)
 	}
 	rec := &instanceOpRecord{}
 	if tomb, ok := t.deletedTombstones[instanceID]; ok {

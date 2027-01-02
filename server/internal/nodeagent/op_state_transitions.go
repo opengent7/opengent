@@ -177,6 +177,7 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -307,6 +308,7 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -397,6 +399,7 @@ func (t *opTracker) clearFailedEnsureRun(instanceID, opID string) {
 		return
 	}
 	rec.LastEnsureOpBase = ""
+	t.bumpInstanceMutGenLocked(instanceID)
 }
 
 func (t *opTracker) hasRuntimeToken(instanceID string) bool {
@@ -510,7 +513,9 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 			t.corrupted = true
 			t.corruptErr = perr
 		}
+		return
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 }
 
 func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
@@ -552,6 +557,7 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 		}
 		return false
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return true
 }
 
@@ -764,6 +770,7 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	if markInFlight {
 		if t.inFlightStops == nil {
 			t.inFlightStops = map[string]string{}
@@ -885,6 +892,7 @@ func (t *opTracker) recordWithToken(instanceID, kind, opID string, fenceSeq uint
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -978,6 +986,38 @@ func (t *opTracker) reconcileStoppedEntryLocked(instanceID, state, detail, liveT
 	return "", nil, mutated, touchUndo
 }
 
+type stopProbeGuardSnapshot struct {
+	pendingStopOpID string
+	lastStoppedOpID string
+	mutationGen     uint64
+}
+
+type guardedStopObservation struct {
+	status   docker.Status
+	hasGuard bool
+	guard    stopProbeGuardSnapshot
+}
+
+func (t *opTracker) stopProbeGuard(instanceID string) (stopProbeGuardSnapshot, bool) {
+	if instanceID == "" {
+		return stopProbeGuardSnapshot{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return stopProbeGuardSnapshot{}, false
+	}
+	rec := t.instances[instanceID]
+	if rec == nil || (rec.PendingStopOpID == "" && rec.LastStoppedOpID == "") {
+		return stopProbeGuardSnapshot{}, false
+	}
+	return stopProbeGuardSnapshot{
+		pendingStopOpID: rec.PendingStopOpID,
+		lastStoppedOpID: rec.LastStoppedOpID,
+		mutationGen:     t.instanceMutGen[instanceID],
+	}, true
+}
+
 func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string) (tagOpID string, promoted *tunnelv1.OperationResult) {
 	if instanceID == "" || (state != docker.StateMissing && !isConfirmedStoppedStatus(state, detail)) {
 		return "", nil
@@ -1014,18 +1054,29 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		}
 		return "", nil
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return tag, prom
 }
 
 func (t *opTracker) reconcileStoppedBatch(statuses []docker.Status) ([]string, map[string]*tunnelv1.OperationResult) {
-	tags := make([]string, len(statuses))
-	if len(statuses) == 0 {
-		return tags, nil
+	obs := make([]guardedStopObservation, len(statuses))
+	for i, st := range statuses {
+		obs[i] = guardedStopObservation{status: st}
+	}
+	tags, promoted, _ := t.reconcileStoppedBatchGuarded(obs)
+	return tags, promoted
+}
+
+func (t *opTracker) reconcileStoppedBatchGuarded(obs []guardedStopObservation) ([]string, map[string]*tunnelv1.OperationResult, []bool) {
+	tags := make([]string, len(obs))
+	stale := make([]bool, len(obs))
+	if len(obs) == 0 {
+		return tags, nil, stale
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.corrupted {
-		return tags, nil
+		return tags, nil, stale
 	}
 	var (
 		prevRecs   map[string]*instanceOpRecord
@@ -1035,13 +1086,25 @@ func (t *opTracker) reconcileStoppedBatch(statuses []docker.Status) ([]string, m
 		touchUndos []opOrderTouchUndo
 		promoted   map[string]*tunnelv1.OperationResult
 	)
-	for i, st := range statuses {
+	for i, ob := range obs {
+		st := ob.status
 		if st.InstanceID == "" || (st.State != docker.StateMissing && !isConfirmedStoppedStatus(st.State, st.Detail)) {
 			continue
 		}
 		rec := t.instances[st.InstanceID]
 		if rec == nil {
+			if ob.hasGuard {
+				stale[i] = true
+			}
 			continue
+		}
+		if ob.hasGuard {
+			if rec.PendingStopOpID != ob.guard.pendingStopOpID ||
+				rec.LastStoppedOpID != ob.guard.lastStoppedOpID ||
+				t.instanceMutGen[st.InstanceID] != ob.guard.mutationGen {
+				stale[i] = true
+				continue
+			}
 		}
 		var saved *instanceOpRecord
 		if rec.PendingStopOpID != "" {
@@ -1077,7 +1140,7 @@ func (t *opTracker) reconcileStoppedBatch(statuses []docker.Status) ([]string, m
 		}
 	}
 	if len(mutatedIDs) == 0 {
-		return tags, promoted
+		return tags, promoted, stale
 	}
 	ops := make([]walDeltaOp, 0, len(mutatedIDs))
 	for _, id := range mutatedIDs {
@@ -1098,14 +1161,17 @@ func (t *opTracker) reconcileStoppedBatch(statuses []docker.Status) ([]string, m
 			t.corrupted = true
 			t.corruptErr = perr
 		}
-		for i, st := range statuses {
-			if t.corrupted || mutatedSet[st.InstanceID] {
+		for i, ob := range obs {
+			if t.corrupted || mutatedSet[ob.status.InstanceID] {
 				tags[i] = ""
 			}
 		}
-		return tags, nil
+		return tags, nil, stale
 	}
-	return tags, promoted
+	for _, id := range mutatedIDs {
+		t.bumpInstanceMutGenLocked(id)
+	}
+	return tags, promoted, stale
 }
 
 func isRecordedDefinitiveRejectionLocked(rec *instanceOpRecord, opID string) bool {

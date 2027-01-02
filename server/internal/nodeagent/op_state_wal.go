@@ -2,7 +2,9 @@ package nodeagent
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,7 +57,7 @@ func (osWalFS) MkdirAll(path string, perm os.FileMode) error { return os.MkdirAl
 func (osWalFS) SyncDir(dir string) error                     { return syncDirectory(dir) }
 func (osWalFS) CheckDirWritable(dir string) error            { return unix.Access(dir, unix.W_OK) }
 
-var walFrameMagic = [4]byte{'O', 'G', 'W', '1'}
+var walFrameMagic = [4]byte{'O', 'G', 'W', '2'}
 
 func walLogPath(statePath string) string {
 	if statePath == "" {
@@ -72,28 +74,60 @@ func walLogPath(statePath string) string {
 	return statePath + ".wal"
 }
 
-func walFrameCRC(headerPrefix, payload []byte) uint32 {
+func walAbortPath(walPath string) string {
+	return walPath + ".abort"
+}
+
+func walHeaderCRC(headerPrefix []byte) uint32 {
+	return crc32.ChecksumIEEE(headerPrefix)
+}
+
+func walPayloadCRC(headerWithCRC, payload []byte) uint32 {
 	h := crc32.NewIEEE()
-	_, _ = h.Write(headerPrefix)
+	_, _ = h.Write(headerWithCRC)
 	_, _ = h.Write(payload)
 	return h.Sum32()
 }
 
+func isValidWALFlag(flags uint32) bool {
+	return flags == walFlagCommitted || flags == walFlagTxPrepared || flags == walFlagTxCommit
+}
+
+func encodeWALFrameWithFlags(flags uint32, payload []byte) ([]byte, error) {
+	if !isValidWALFlag(flags) {
+		return nil, fmt.Errorf("invalid node op wal frame flags %d", flags)
+	}
+	if len(payload) == 0 || len(payload) > maxWALFramePayloadBytes {
+		return nil, fmt.Errorf("node op wal frame size %d out of bounds", len(payload))
+	}
+	buf := make([]byte, walFrameHeaderSize+len(payload))
+	copy(buf[0:4], walFrameMagic[:])
+	binary.LittleEndian.PutUint32(buf[4:8], flags)
+	binary.LittleEndian.PutUint32(buf[8:12], uint32(len(payload))) //nolint:gosec // bounded by maxWALFramePayloadBytes
+	binary.LittleEndian.PutUint32(buf[12:16], walHeaderCRC(buf[0:12]))
+	binary.LittleEndian.PutUint32(buf[16:20], walPayloadCRC(buf[0:16], payload))
+	copy(buf[walFrameHeaderSize:], payload)
+	return buf, nil
+}
+
 func encodeWALFrame(frame walDeltaFrame) ([]byte, error) {
+	return encodeWALDeltaFrameWithFlags(walFlagCommitted, frame)
+}
+
+func encodeWALDeltaFrameWithFlags(flags uint32, frame walDeltaFrame) ([]byte, error) {
 	payload, err := json.Marshal(frame)
 	if err != nil {
 		return nil, fmt.Errorf("encode node op wal delta: %w", err)
 	}
-	if len(payload) == 0 || len(payload) > maxWALFramePayloadBytes {
-		return nil, fmt.Errorf("node op wal delta size %d out of bounds", len(payload))
+	return encodeWALFrameWithFlags(flags, payload)
+}
+
+func encodeWALTxCommitFrame(epoch, seq uint64) ([]byte, error) {
+	payload, err := json.Marshal(walTxCommitMarker{Epoch: epoch, Seq: seq})
+	if err != nil {
+		return nil, fmt.Errorf("encode node op wal tx commit: %w", err)
 	}
-	buf := make([]byte, walFrameHeaderSize+len(payload))
-	copy(buf[0:4], walFrameMagic[:])
-	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(payload))) //nolint:gosec // bounded by maxWALFramePayloadBytes
-	crc := walFrameCRC(buf[0:8], payload)
-	binary.LittleEndian.PutUint32(buf[8:12], crc)
-	copy(buf[walFrameHeaderSize:], payload)
-	return buf, nil
+	return encodeWALFrameWithFlags(walFlagTxCommit, payload)
 }
 
 func isAllZeros(b []byte) bool {
@@ -119,8 +153,20 @@ func isPartialWALHeader(b []byte) bool {
 		return false
 	}
 	if len(b) >= 8 {
-		n := binary.LittleEndian.Uint32(b[4:8])
+		flags := binary.LittleEndian.Uint32(b[4:8])
+		if !isValidWALFlag(flags) {
+			return false
+		}
+	}
+	if len(b) >= 12 {
+		n := binary.LittleEndian.Uint32(b[8:12])
 		if n == 0 || n > maxWALFramePayloadBytes {
+			return false
+		}
+	}
+	if len(b) >= 16 {
+		wantHdrCRC := binary.LittleEndian.Uint32(b[12:16])
+		if walHeaderCRC(b[0:12]) != wantHdrCRC {
 			return false
 		}
 	}
@@ -154,16 +200,27 @@ type walReplaySummary struct {
 	validBytes     int64
 	staleOnly      bool
 	needTruncate   bool
+	abortConsumed  bool
 }
 
-func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrderList, baseEpoch, baseSeq uint64, instCap, tombCap int) (walReplaySummary, error) {
+type pendingPreparedTx struct {
+	frame    walDeltaFrame
+	startOff int
+	stale    bool
+}
+
+func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrderList, baseEpoch, baseSeq uint64, instCap, tombCap int, abortedTx *walTxCommitMarker) (walReplaySummary, error) {
 	var (
-		off             int
-		sawCurrentEpoch bool
-		staleOnly       bool
-		expectedSeq     = baseSeq + 1
-		appliedRecords  int
-		needTruncate    bool
+		off              int
+		sawCurrentEpoch  bool
+		staleOnly        bool
+		staleEpoch       uint64
+		staleExpectedSeq uint64 = 1
+		expectedSeq             = baseSeq + 1
+		appliedRecords   int
+		needTruncate     bool
+		abortConsumed    bool
+		pendingTx        *pendingPreparedTx
 	)
 	for off < len(raw) {
 		rem := len(raw) - off
@@ -181,7 +238,15 @@ func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrd
 			}
 			return walReplaySummary{}, fmt.Errorf("corrupted node op wal magic at offset %d", off)
 		}
-		payloadLen := binary.LittleEndian.Uint32(raw[off+4 : off+8])
+		flags := binary.LittleEndian.Uint32(raw[off+4 : off+8])
+		payloadLen := binary.LittleEndian.Uint32(raw[off+8 : off+12])
+		wantHdrCRC := binary.LittleEndian.Uint32(raw[off+12 : off+16])
+		if walHeaderCRC(raw[off:off+12]) != wantHdrCRC {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal header crc mismatch at offset %d", off)
+		}
+		if !isValidWALFlag(flags) {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame flags %d at offset %d", flags, off)
+		}
 		if payloadLen == 0 || payloadLen > maxWALFramePayloadBytes {
 			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame length %d at offset %d", payloadLen, off)
 		}
@@ -190,25 +255,87 @@ func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrd
 			needTruncate = true
 			break
 		}
-		wantCRC := binary.LittleEndian.Uint32(raw[off+8 : off+12])
+		wantPayloadCRC := binary.LittleEndian.Uint32(raw[off+16 : off+20])
 		payload := raw[off+walFrameHeaderSize : off+frameSize]
-		gotCRC := walFrameCRC(raw[off:off+8], payload)
-		if gotCRC != wantCRC {
-			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame crc mismatch at offset %d", off)
+		if walPayloadCRC(raw[off:off+16], payload) != wantPayloadCRC {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal payload crc mismatch at offset %d", off)
 		}
 		trimmed := bytes.TrimSpace(payload)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
 			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame json at offset %d", off)
 		}
+
+		if flags == walFlagTxCommit {
+			if pendingTx == nil {
+				return walReplaySummary{}, fmt.Errorf("corrupted node op wal stray tx commit at offset %d", off)
+			}
+			var marker walTxCommitMarker
+			if err := json.Unmarshal(trimmed, &marker); err != nil {
+				return walReplaySummary{}, fmt.Errorf("decode node op wal tx commit at offset %d: %w", off, err)
+			}
+			if marker.Epoch != pendingTx.frame.Epoch || marker.Seq != pendingTx.frame.Seq {
+				return walReplaySummary{}, fmt.Errorf("corrupted node op wal tx commit (%d,%d) != prepared (%d,%d) at offset %d",
+					marker.Epoch, marker.Seq, pendingTx.frame.Epoch, pendingTx.frame.Seq, off)
+			}
+			isAborted := abortedTx != nil && abortedTx.Epoch == marker.Epoch && abortedTx.Seq == marker.Seq
+			if isAborted {
+				if off+frameSize != len(raw) {
+					return walReplaySummary{}, fmt.Errorf("corrupted node op wal aborted tx (%d,%d) followed by additional records at offset %d", marker.Epoch, marker.Seq, off)
+				}
+				off = pendingTx.startOff
+				pendingTx = nil
+				needTruncate = true
+				abortConsumed = true
+				break
+			}
+			if pendingTx.stale {
+				staleExpectedSeq++
+				pendingTx = nil
+				off += frameSize
+				continue
+			}
+			if err := applyWALDeltaFrame(st, orderList, tombList, &pendingTx.frame, instCap, tombCap); err != nil {
+				return walReplaySummary{}, fmt.Errorf("apply node op wal prepared frame seq=%d at offset %d: %w", pendingTx.frame.Seq, off, err)
+			}
+			sawCurrentEpoch = true
+			expectedSeq++
+			appliedRecords++
+			pendingTx = nil
+			off += frameSize
+			continue
+		}
+
+		if pendingTx != nil {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal uncommitted prepared frame (%d,%d) followed by non-commit frame at offset %d",
+				pendingTx.frame.Epoch, pendingTx.frame.Seq, off)
+		}
+
 		var frame walDeltaFrame
 		if err := json.Unmarshal(trimmed, &frame); err != nil {
 			return walReplaySummary{}, fmt.Errorf("decode node op wal frame at offset %d: %w", off, err)
+		}
+		if err := validateDeltaFrame(&frame); err != nil {
+			return walReplaySummary{}, fmt.Errorf("validate node op wal frame seq=%d at offset %d: %w", frame.Seq, off, err)
 		}
 		if frame.Epoch < baseEpoch {
 			if sawCurrentEpoch {
 				return walReplaySummary{}, fmt.Errorf("corrupted node op wal epoch regressed from %d to %d at offset %d", baseEpoch, frame.Epoch, off)
 			}
-			staleOnly = true
+			if !staleOnly {
+				staleOnly = true
+				staleEpoch = frame.Epoch
+				staleExpectedSeq = 1
+			} else if frame.Epoch != staleEpoch {
+				return walReplaySummary{}, fmt.Errorf("corrupted node op wal stale epoch changed from %d to %d at offset %d", staleEpoch, frame.Epoch, off)
+			}
+			if frame.Seq != staleExpectedSeq {
+				return walReplaySummary{}, fmt.Errorf("corrupted node op wal stale sequence %d != expected %d at offset %d", frame.Seq, staleExpectedSeq, off)
+			}
+			if flags == walFlagTxPrepared {
+				pendingTx = &pendingPreparedTx{frame: frame, startOff: off, stale: true}
+			} else {
+				staleExpectedSeq++
+			}
 			off += frameSize
 			continue
 		}
@@ -221,6 +348,11 @@ func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrd
 		if frame.Seq != expectedSeq {
 			return walReplaySummary{}, fmt.Errorf("corrupted node op wal sequence %d != expected %d at offset %d", frame.Seq, expectedSeq, off)
 		}
+		if flags == walFlagTxPrepared {
+			pendingTx = &pendingPreparedTx{frame: frame, startOff: off, stale: false}
+			off += frameSize
+			continue
+		}
 		if err := applyWALDeltaFrame(st, orderList, tombList, &frame, instCap, tombCap); err != nil {
 			return walReplaySummary{}, fmt.Errorf("apply node op wal frame seq=%d at offset %d: %w", frame.Seq, off, err)
 		}
@@ -229,10 +361,19 @@ func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrd
 		appliedRecords++
 		off += frameSize
 	}
+
+	if pendingTx != nil {
+		off = pendingTx.startOff
+		needTruncate = true
+		if abortedTx != nil && abortedTx.Epoch == pendingTx.frame.Epoch && abortedTx.Seq == pendingTx.frame.Seq {
+			abortConsumed = true
+		}
+	}
 	if staleOnly && !sawCurrentEpoch {
 		return walReplaySummary{
-			lastSeq:   baseSeq,
-			staleOnly: true,
+			lastSeq:       baseSeq,
+			staleOnly:     true,
+			abortConsumed: abortConsumed,
 		}, nil
 	}
 	return walReplaySummary{
@@ -240,6 +381,7 @@ func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrd
 		lastSeq:        expectedSeq - 1,
 		validBytes:     int64(off),
 		needTruncate:   needTruncate,
+		abortConsumed:  abortConsumed,
 	}, nil
 }
 
@@ -274,6 +416,23 @@ func validateDeltaFrame(frame *walDeltaFrame) error {
 		}
 	}
 	return nil
+}
+
+func estimateDeltaOpsBytes(ops []walDeltaOp) int {
+	total := 64
+	for i := range ops {
+		op := &ops[i]
+		total += 96 + len(op.InstanceID) + len(op.EvictedID) + len(op.PoppedTombID)
+		if rec := op.Record; rec != nil {
+			total += 256 + len(rec.CompletedStops)*220 + len(rec.MaxAttemptByOp)*64 +
+				len(rec.RetiredEnsureOps)*48 + len(rec.PriorPendingStopOpIDs)*48 +
+				len(rec.PendingStopTokens)*80 + len(rec.PendingStopFences)*48 + len(rec.PendingStopMeta)*128
+		}
+		if op.EvictedTomb != nil {
+			total += 192
+		}
+	}
+	return total
 }
 
 func applyWALDeltaFrame(st *persistedOpState, orderList, tombList *opOrderList, frame *walDeltaFrame, instCap, tombCap int) error {
@@ -370,6 +529,89 @@ func applyWALDeltaFrame(st *persistedOpState, orderList, tombList *opOrderList, 
 	return nil
 }
 
+func decodeCheckpointBytes(p string, raw []byte) (persistedOpState, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return persistedOpState{}, fmt.Errorf("validate node op state %s: top-level JSON value must be an object", p)
+	}
+	var env persistedOpStateEnvelope
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return persistedOpState{}, fmt.Errorf("decode node op state %s: %w", p, err)
+	}
+	if env.FormatVersion != 0 || env.SHA256 != "" || len(env.State) > 0 {
+		if env.FormatVersion != opStateCheckpointVersion {
+			return persistedOpState{}, fmt.Errorf("validate node op state %s: unsupported format_version %d", p, env.FormatVersion)
+		}
+		if len(env.SHA256) != sha256.Size*2 {
+			return persistedOpState{}, fmt.Errorf("validate node op state %s: invalid checkpoint sha256 length", p)
+		}
+		stateTrimmed := bytes.TrimSpace(env.State)
+		if len(stateTrimmed) == 0 || stateTrimmed[0] != '{' {
+			return persistedOpState{}, fmt.Errorf("validate node op state %s: envelope state must be a JSON object", p)
+		}
+		sum := sha256.Sum256(env.State)
+		if hex.EncodeToString(sum[:]) != env.SHA256 {
+			return persistedOpState{}, fmt.Errorf("validate node op state %s: checkpoint sha256 mismatch", p)
+		}
+		var st persistedOpState
+		if err := json.Unmarshal(stateTrimmed, &st); err != nil {
+			return persistedOpState{}, fmt.Errorf("decode node op state %s: %w", p, err)
+		}
+		if st.WALEpoch == 0 {
+			return persistedOpState{}, fmt.Errorf("validate node op state %s: enveloped checkpoint missing wal_epoch", p)
+		}
+		return st, nil
+	}
+	var st persistedOpState
+	if err := json.Unmarshal(trimmed, &st); err != nil {
+		return persistedOpState{}, fmt.Errorf("decode node op state %s: %w", p, err)
+	}
+	if st.WALEpoch != 0 || st.WALSeq != 0 {
+		return persistedOpState{}, fmt.Errorf("validate node op state %s: unauthenticated wal metadata in legacy checkpoint", p)
+	}
+	return st, nil
+}
+
+func encodeCheckpointEnvelope(st persistedOpState) ([]byte, error) {
+	stateRaw, err := json.Marshal(st)
+	if err != nil {
+		return nil, fmt.Errorf("encode node op state: %w", err)
+	}
+	sum := sha256.Sum256(stateRaw)
+	env := persistedOpStateEnvelope{
+		FormatVersion: opStateCheckpointVersion,
+		SHA256:        hex.EncodeToString(sum[:]),
+		State:         json.RawMessage(stateRaw),
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil, fmt.Errorf("encode node op state envelope: %w", err)
+	}
+	return raw, nil
+}
+
+func readWALAbortMarker(fs walFS, abortPath string) (*walTxCommitMarker, error) {
+	raw, err := fs.ReadFile(abortPath)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read node op wal abort marker %s: %w", abortPath, err)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, fmt.Errorf("validate node op wal abort marker %s: top-level JSON value must be an object", abortPath)
+	}
+	var marker walTxCommitMarker
+	if err := json.Unmarshal(trimmed, &marker); err != nil {
+		return nil, fmt.Errorf("decode node op wal abort marker %s: %w", abortPath, err)
+	}
+	if marker.Seq == 0 {
+		return nil, fmt.Errorf("validate node op wal abort marker %s: seq must be positive", abortPath)
+	}
+	return &marker, nil
+}
+
 func (t *opTracker) loadFromDir(dir string) error {
 	if dir == "" {
 		return nil
@@ -394,21 +636,15 @@ func (t *opTracker) loadFromDir(dir string) error {
 	)
 	raw, err := fs.ReadFile(p)
 	if err == nil {
-		trimmed := bytes.TrimSpace(raw)
-		if len(trimmed) == 0 || trimmed[0] != '{' {
+		decoded, derr := decodeCheckpointBytes(p, raw)
+		if derr != nil {
 			t.mu.Lock()
 			t.corrupted = true
-			t.corruptErr = fmt.Errorf("validate node op state %s: top-level JSON value must be an object", p)
+			t.corruptErr = derr
 			t.mu.Unlock()
 			return t.corruptErr
 		}
-		if err := json.Unmarshal(trimmed, &st); err != nil {
-			t.mu.Lock()
-			t.corrupted = true
-			t.corruptErr = fmt.Errorf("decode node op state %s: %w", p, err)
-			t.mu.Unlock()
-			return t.corruptErr
-		}
+		st = decoded
 		if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
 			st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
 		}
@@ -439,6 +675,16 @@ func (t *opTracker) loadFromDir(dir string) error {
 	tombList.rebuildFromSlice(&st.TombstoneOrder)
 
 	walPath := walLogPath(p)
+	abortPath := walAbortPath(walPath)
+	abortedTx, abortErr := readWALAbortMarker(fs, abortPath)
+	if abortErr != nil {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = abortErr
+		t.mu.Unlock()
+		return t.corruptErr
+	}
+
 	var (
 		replayRes        walReplaySummary
 		walNeedsReset    bool
@@ -450,7 +696,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 	if walErr == nil {
 		if len(walRaw) > 0 {
 			var rerr error
-			replayRes, rerr = replayWALBytes(walRaw, &st, &orderList, &tombList, st.WALEpoch, st.WALSeq, t.instanceCap(), t.tombstoneCap())
+			replayRes, rerr = replayWALBytes(walRaw, &st, &orderList, &tombList, st.WALEpoch, st.WALSeq, t.instanceCap(), t.tombstoneCap(), abortedTx)
 			if rerr != nil {
 				t.mu.Lock()
 				t.corrupted = true
@@ -468,6 +714,13 @@ func (t *opTracker) loadFromDir(dir string) error {
 				}
 				if replayRes.needTruncate {
 					if terr := truncateAndSyncWAL(fs, walPath, replayRes.validBytes); terr != nil {
+						if replayRes.abortConsumed {
+							t.mu.Lock()
+							t.corrupted = true
+							t.corruptErr = fmt.Errorf("truncate aborted node op wal %s: %w", walPath, terr)
+							t.mu.Unlock()
+							return t.corruptErr
+						}
 						walHasPendTrunc = true
 						walPendTruncTo = replayRes.validBytes
 					}
@@ -480,6 +733,36 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.corruptErr = fmt.Errorf("read node op wal %s: %w", walPath, walErr)
 		t.mu.Unlock()
 		return t.corruptErr
+	}
+
+	if abortedTx != nil {
+		if !replayRes.abortConsumed {
+			curSeq := st.WALSeq
+			if replayRes.appliedRecords > 0 {
+				curSeq = replayRes.lastSeq
+			}
+			if st.WALEpoch == abortedTx.Epoch && curSeq >= abortedTx.Seq {
+				t.mu.Lock()
+				t.corrupted = true
+				t.corruptErr = fmt.Errorf("aborted node op wal tx (%d,%d) already superseded by seq %d", abortedTx.Epoch, abortedTx.Seq, curSeq)
+				t.mu.Unlock()
+				return t.corruptErr
+			}
+		}
+		if rerr := fs.Remove(abortPath); rerr != nil && !os.IsNotExist(rerr) {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("remove node op wal abort marker %s: %w", abortPath, rerr)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		if serr := t.syncDir(dir); serr != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("sync dir after removing node op wal abort marker %s: %w", dir, serr)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
 	}
 
 	if !checkpointExists && !walReplayedValid {
@@ -497,6 +780,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.walHasPendingTrunc = walHasPendTrunc
 		t.walPendingTruncTo = walPendTruncTo
 		t.walNextCompactAt = 0
+		t.instanceMutGen = nil
 		t.mu.Unlock()
 		return nil
 	}
@@ -539,6 +823,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 	t.walHasPendingTrunc = walHasPendTrunc
 	t.walPendingTruncTo = walPendTruncTo
 	t.walNextCompactAt = 0
+	t.instanceMutGen = nil
 	if normalized {
 		if perr := t.persistLocked(); perr != nil {
 			t.corrupted = true
@@ -884,6 +1169,30 @@ func validateInstanceOpRecord(id string, rec *instanceOpRecord) error {
 	return nil
 }
 
+func checkAdvisoryDirWritable(fs walFS, dir string) error {
+	checker, ok := fs.(walDirWriteChecker)
+	if !ok {
+		return nil
+	}
+	err := checker.CheckDirWritable(dir)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+		return nil
+	}
+	if errors.Is(err, unix.ENOENT) || os.IsNotExist(err) {
+		if mkErr := fs.MkdirAll(dir, 0o700); mkErr != nil {
+			return fmt.Errorf("mkdir node op state dir: %w", mkErr)
+		}
+		err = checker.CheckDirWritable(dir)
+		if err == nil || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+			return nil
+		}
+	}
+	return fmt.Errorf("node op state dir not writable: %w", err)
+}
+
 func (t *opTracker) persistDeltaLocked(frame walDeltaFrame, transactional bool) (bool, error) {
 	if t.statePath == "" {
 		return false, nil
@@ -897,19 +1206,47 @@ func (t *opTracker) persistDeltaLocked(frame walDeltaFrame, transactional bool) 
 		}
 		return false, nil
 	}
-	return t.appendDeltaLocked(frame)
+	return t.appendDeltaLocked(frame, transactional)
 }
 
-func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
+func (t *opTracker) appendDeltaLocked(frame walDeltaFrame, transactional bool) (bool, error) {
 	if err := validateDeltaFrame(&frame); err != nil {
 		return true, fmt.Errorf("validate node op wal delta before write: %w", err)
 	}
+	if !transactional && len(frame.Ops) > 1 && estimateDeltaOpsBytes(frame.Ops) > walBatchMaxDeltaBytes {
+		if err := t.persistLocked(); err != nil {
+			return !errors.Is(err, errUncertainPersist), err
+		}
+		return false, nil
+	}
 	frame.Epoch = t.walEpoch
 	frame.Seq = t.walSeq + 1
-	raw, err := encodeWALFrame(frame)
+	payload, err := json.Marshal(frame)
+	if err != nil {
+		return true, fmt.Errorf("encode node op wal delta: %w", err)
+	}
+	if !transactional && len(payload) > walBatchMaxDeltaBytes {
+		if err := t.persistLocked(); err != nil {
+			return !errors.Is(err, errUncertainPersist), err
+		}
+		return false, nil
+	}
+	flag := walFlagCommitted
+	if transactional {
+		flag = walFlagTxPrepared
+	}
+	raw, err := encodeWALFrameWithFlags(flag, payload)
 	if err != nil {
 		return true, err
 	}
+	var commitRaw []byte
+	if transactional {
+		commitRaw, err = encodeWALTxCommitFrame(frame.Epoch, frame.Seq)
+		if err != nil {
+			return true, err
+		}
+	}
+
 	fs := t.getFS()
 	dir := filepath.Dir(t.statePath)
 	walPath := walLogPath(t.statePath)
@@ -936,19 +1273,8 @@ func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
 			return true, fmt.Errorf("mkdir node op state dir: %w", err)
 		}
 	}
-	if checker, ok := fs.(walDirWriteChecker); ok {
-		if err := checker.CheckDirWritable(dir); err != nil {
-			if errors.Is(err, unix.ENOENT) {
-				if mkErr := fs.MkdirAll(dir, 0o700); mkErr != nil {
-					return true, fmt.Errorf("mkdir node op state dir: %w", mkErr)
-				}
-				if err = checker.CheckDirWritable(dir); err != nil {
-					return true, fmt.Errorf("node op state dir not writable: %w", err)
-				}
-			} else {
-				return true, fmt.Errorf("node op state dir not writable: %w", err)
-			}
-		}
+	if err := checkAdvisoryDirWritable(fs, dir); err != nil {
+		return true, err
 	}
 
 	f, err := fs.OpenFile(walPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -957,6 +1283,7 @@ func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
 	}
 	prevSize := t.walBytes
 	needDirSync := !t.walFileSyncedDir
+
 	n, werr := f.Write(raw)
 	if werr != nil || n != len(raw) {
 		_ = f.Close()
@@ -979,9 +1306,10 @@ func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
 		t.corruptErr = fmt.Errorf("%w: sync node op wal %s: %v", errUncertainPersist, walPath, serr)
 		return false, t.corruptErr
 	}
-	_ = f.Close()
+
 	if needDirSync {
 		if derr := t.syncDir(dir); derr != nil {
+			_ = f.Close()
 			if t.revertDeltaAppendLocked(fs, walPath, prevSize) {
 				if prevSize == 0 {
 					_ = fs.Remove(walPath)
@@ -995,15 +1323,46 @@ func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
 		t.walFileSyncedDir = true
 	}
 
+	totalWritten := int64(len(raw))
+	if transactional {
+		commitOff := prevSize + int64(len(raw))
+		cn, cwerr := f.Write(commitRaw)
+		if cwerr != nil || cn != len(commitRaw) {
+			if cwerr == nil {
+				cwerr = fmt.Errorf("short write to node op wal commit: %d < %d", cn, len(commitRaw))
+			}
+			restored := t.revertTxCommitLocked(fs, f, dir, walPath, prevSize, commitOff, frame.Epoch, frame.Seq)
+			if restored {
+				return true, fmt.Errorf("write node op wal commit %s: %w", walPath, cwerr)
+			}
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: write node op wal commit %s: %v", errUncertainPersist, walPath, cwerr)
+			return false, t.corruptErr
+		}
+		if cserr := f.Sync(); cserr != nil {
+			restored := t.revertTxCommitLocked(fs, f, dir, walPath, prevSize, commitOff, frame.Epoch, frame.Seq)
+			if restored {
+				return true, fmt.Errorf("sync node op wal commit %s: %w", walPath, cserr)
+			}
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: sync node op wal commit %s: %v", errUncertainPersist, walPath, cserr)
+			return false, t.corruptErr
+		}
+		totalWritten += int64(len(commitRaw))
+	}
+	_ = f.Close()
+
 	t.walSeq = frame.Seq
-	t.walBytes = prevSize + int64(len(raw))
+	t.walBytes = prevSize + totalWritten
 	t.walRecords++
 	t.orderList.materialize(&t.order)
 	t.tombList.materialize(&t.tombstoneOrder)
 
 	if t.shouldCompactLocked() {
 		if cerr := t.compactLocked(); cerr != nil {
-			t.walNextCompactAt = t.walRecords + 256
+			if !errors.Is(cerr, errUncertainPersist) {
+				t.walNextCompactAt = t.walRecords + 256
+			}
 		}
 	}
 	return false, nil
@@ -1021,6 +1380,38 @@ func (t *opTracker) revertDeltaAppendLocked(fs walFS, walPath string, prevSize i
 		_ = f.Sync()
 		_ = f.Close()
 	}
+	return false
+}
+
+func (t *opTracker) revertTxCommitLocked(fs walFS, f walFile, dir, walPath string, prevSize, commitOff int64, epoch, seq uint64) bool {
+	if f != nil {
+		_, _ = f.WriteAt([]byte{0xff, 0xff, 0xff, 0xff}, commitOff)
+		_ = f.Sync()
+		_ = f.Close()
+	}
+	if err := truncateAndSyncWAL(fs, walPath, prevSize); err == nil {
+		return true
+	}
+	if err := truncateAndSyncWAL(fs, walPath, commitOff); err == nil {
+		t.walHasPendingTrunc = true
+		t.walPendingTruncTo = prevSize
+		return true
+	}
+	abortPath := walAbortPath(walPath)
+	if abortRaw, err := json.Marshal(walTxCommitMarker{Epoch: epoch, Seq: seq}); err == nil {
+		if werr := t.writeAndRenameWALTemp(abortPath+".tmp", abortPath, abortRaw); werr == nil {
+			_ = t.syncDir(dir)
+		}
+	}
+	if err := truncateAndSyncWAL(fs, walPath, commitOff); err == nil {
+		return false
+	}
+	if rf, err := fs.OpenFile(walPath, os.O_WRONLY, 0o600); err == nil {
+		_, _ = rf.WriteAt([]byte{0xff, 0xff, 0xff, 0xff}, commitOff)
+		_ = rf.Sync()
+		_ = rf.Close()
+	}
+	_ = fs.Truncate(walPath, prevSize)
 	return false
 }
 
@@ -1044,7 +1435,9 @@ func (t *opTracker) compactLocked() error {
 		return err
 	}
 	if err := t.syncDir(dir); err != nil {
-		return err
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: sync compacted checkpoint dir %s: %v", errUncertainPersist, dir, err)
+		return t.corruptErr
 	}
 	t.walEpoch = nextEpoch
 	t.walSeq = 0
@@ -1319,9 +1712,9 @@ func (t *opTracker) encodeAndPrepareWALWithEpoch(epoch uint64) ([]byte, string, 
 	if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
 		return nil, "", fmt.Errorf("validate node op state before write: %w", err)
 	}
-	raw, err := json.Marshal(st)
+	raw, err := encodeCheckpointEnvelope(st)
 	if err != nil {
-		return nil, "", fmt.Errorf("encode node op state: %w", err)
+		return nil, "", err
 	}
 	dir := filepath.Dir(t.statePath)
 	if err := t.getFS().MkdirAll(dir, 0o700); err != nil {

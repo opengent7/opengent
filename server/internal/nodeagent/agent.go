@@ -1757,7 +1757,7 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 		}
 	}
 	lastCursor := cursor
-	var probed []docker.Status
+	var probed []guardedStopObservation
 	for i := 0; i < len(ids); i++ {
 		instID := ids[(startIdx+i)%len(ids)]
 		if _, ok := seen[instID]; ok {
@@ -1768,6 +1768,10 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 		}
 		lastCursor = instID
 		seen[instID] = struct{}{}
+		guard, ok := a.ops.stopProbeGuard(instID)
+		if !ok {
+			continue
+		}
 		stCtx, stCancel := context.WithTimeout(recCtx, statusTimeout)
 		st, serr := a.prov.Status(stCtx, instID)
 		stCancel()
@@ -1775,15 +1779,23 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 			continue
 		}
 		if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
-			probed = append(probed, st)
+			probed = append(probed, guardedStopObservation{
+				status:   st,
+				hasGuard: true,
+				guard:    guard,
+			})
 		}
 	}
 	if len(probed) > 0 {
-		tags, promoted := a.ops.reconcileStoppedBatch(probed)
+		tags, promoted, stale := a.ops.reconcileStoppedBatchGuarded(probed)
 		for id, res := range promoted {
 			replayByInst[id] = res
 		}
-		for i, st := range probed {
+		for i, ob := range probed {
+			if stale[i] {
+				continue
+			}
+			st := ob.status
 			st.Detail = annotateStoppedDetail(st.State, st.Detail, tags[i])
 			r.Instances = append(r.Instances, statusMsg(st))
 		}

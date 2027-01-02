@@ -1,15 +1,19 @@
 package nodeagent
 
 import (
+	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -118,63 +122,71 @@ func TestDeltaWALCrashFSModelChecker(t *testing.T) {
 		}
 
 		for failAt := 1; failAt <= len(trace); failAt++ {
-			for _, burst := range []int{1, 2, 3, 1000} {
-				fs, tr := seedDeltaWALCrashFS(t, dir, mode, sInit)
-				remaining := burst
-				fs.inject = func(step int, op, _ string) error {
-					if step < failAt {
+			for _, burst := range []int{1, 2, 3, 4, 8, 1000} {
+				for _, dirtyWrite := range []bool{false, true} {
+					if dirtyWrite && trace[failAt-1].op != "WriteAt" {
+						continue
+					}
+					fs, tr := seedDeltaWALCrashFS(t, dir, mode, sInit)
+					fs.dirtyOnWriteErr = dirtyWrite
+					remaining := burst
+					fs.inject = func(step int, op, _ string) error {
+						if step < failAt {
+							return nil
+						}
+						if op == "ReadFile" {
+							return nil
+						}
+						if remaining > 0 {
+							remaining--
+							return errInjectedEIO
+						}
 						return nil
 					}
-					if op == "ReadFile" {
-						return nil
-					}
-					if remaining > 0 {
-						remaining--
-						return errInjectedEIO
-					}
-					return nil
-				}
-				berr := tr.begin("ins_mc", "stop", "op_new_2.1", 5)
-				totalEIOs++
+					berr := tr.begin("ins_mc", "stop", "op_new_2.1", 5)
+					totalEIOs++
 
-				pcOut, pcErr := classifyRecovery(fs.powerCut(), dir, sOld, sNew)
-				if pcOut == walOutcomeTorn {
-					t.Fatalf("%s EIO(step=%d %s, burst=%d) PowerCut = TORN: %v", mode, failAt, trace[failAt-1].op, burst, pcErr)
-				}
-				if berr == nil {
-					if pcOut != walOutcomeNew {
-						t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but PowerCut = %s, want S_new",
-							mode, failAt, trace[failAt-1].op, burst, pcOut)
-					}
-				} else {
-					if pcOut == walOutcomeNew {
-						t.Fatalf("%s SILENT COMMIT on PowerCut! EIO(step=%d %s, burst=%d) err=%v corrupted=%v",
-							mode, failAt, trace[failAt-1].op, burst, berr, tr.corrupted)
-					}
-					if !tr.corrupted && pcOut != walOutcomeOld {
-						t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v PowerCut = %s, want S_old",
-							mode, failAt, trace[failAt-1].op, burst, berr, pcOut)
-					}
-				}
-
-				if burst <= 3 {
-					prOut, prErr := classifyRecovery(fs.processRestart(), dir, sOld, sNew)
-					if prOut == walOutcomeTorn {
-						t.Fatalf("%s EIO(step=%d %s, burst=%d) ProcessRestart = TORN: %v", mode, failAt, trace[failAt-1].op, burst, prErr)
+					pcOut, pcErr := classifyRecovery(fs.powerCut(), dir, sOld, sNew)
+					if pcOut == walOutcomeTorn {
+						t.Fatalf("%s EIO(step=%d %s, burst=%d, dirty=%v) PowerCut = TORN: %v",
+							mode, failAt, trace[failAt-1].op, burst, dirtyWrite, pcErr)
 					}
 					if berr == nil {
-						if prOut != walOutcomeNew {
-							t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but ProcessRestart = %s, want S_new",
-								mode, failAt, trace[failAt-1].op, burst, prOut)
+						if pcOut != walOutcomeNew {
+							t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but PowerCut = %s, want S_new",
+								mode, failAt, trace[failAt-1].op, burst, pcOut)
 						}
 					} else {
-						if prOut == walOutcomeNew {
-							t.Fatalf("%s SILENT COMMIT on ProcessRestart! EIO(step=%d %s, burst=%d) err=%v corrupted=%v",
-								mode, failAt, trace[failAt-1].op, burst, berr, tr.corrupted)
+						if pcOut == walOutcomeNew {
+							t.Fatalf("%s SILENT COMMIT on PowerCut! EIO(step=%d %s, burst=%d, dirty=%v) err=%v corrupted=%v",
+								mode, failAt, trace[failAt-1].op, burst, dirtyWrite, berr, tr.corrupted)
 						}
-						if !tr.corrupted && prOut != walOutcomeOld {
-							t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v ProcessRestart = %s, want S_old",
-								mode, failAt, trace[failAt-1].op, burst, berr, prOut)
+						if !tr.corrupted && pcOut != walOutcomeOld {
+							t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v PowerCut = %s, want S_old",
+								mode, failAt, trace[failAt-1].op, burst, berr, pcOut)
+						}
+					}
+
+					if burst < 1000 {
+						prOut, prErr := classifyRecovery(fs.processRestart(), dir, sOld, sNew)
+						if prOut == walOutcomeTorn {
+							t.Fatalf("%s EIO(step=%d %s, burst=%d, dirty=%v) ProcessRestart = TORN: %v",
+								mode, failAt, trace[failAt-1].op, burst, dirtyWrite, prErr)
+						}
+						if berr == nil {
+							if prOut != walOutcomeNew {
+								t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but ProcessRestart = %s, want S_new",
+									mode, failAt, trace[failAt-1].op, burst, prOut)
+							}
+						} else {
+							if prOut == walOutcomeNew {
+								t.Fatalf("%s SILENT COMMIT on ProcessRestart! EIO(step=%d %s, burst=%d, dirty=%v) err=%v corrupted=%v",
+									mode, failAt, trace[failAt-1].op, burst, dirtyWrite, berr, tr.corrupted)
+							}
+							if !tr.corrupted && prOut != walOutcomeOld {
+								t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v ProcessRestart = %s, want S_old",
+									mode, failAt, trace[failAt-1].op, burst, berr, prOut)
+							}
 						}
 					}
 				}
@@ -183,6 +195,218 @@ func TestDeltaWALCrashFSModelChecker(t *testing.T) {
 	}
 
 	t.Logf("Delta WAL Crash-FS model checker passed: power_cut_states=%d eio_states=%d (0 torn states, 0 silent commits)", totalPowerCuts, totalEIOs)
+}
+
+func TestDeltaWALTxPreparedAdversarialRecovery(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/delta-tx-adv"
+	walPath := filepath.Join(dir, opStateWALFileName)
+	abortPath := walAbortPath(walPath)
+	sInit := makeModelState("op_base_1", 1, "")
+
+	t.Run("uncommitted_txPrepared_without_txCommit_rolls_back_to_old", func(t *testing.T) {
+		fs, tr := seedDeltaWALCrashFS(t, dir, "existing_checkpoint_with_wal", sInit)
+		sOld := clonePersistedState(trackerSnapshot(tr))
+		prep, err := encodeWALDeltaFrameWithFlags(walFlagTxPrepared, walDeltaFrame{
+			Epoch: tr.walEpoch,
+			Seq:   tr.walSeq + 1,
+			Ops: []walDeltaOp{{
+				InstanceID: "ins_uncommitted",
+				Record:     &instanceOpRecord{MaxFenceSeq: 9, LastOpBase: "op_uncommitted"},
+				TouchOrder: true,
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := fs.OpenFile(walPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(prep); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+
+		reloaded := newOpTracker()
+		reloaded.fs = fs.powerCut()
+		if err := reloaded.loadFromDir(dir); err != nil {
+			t.Fatalf("load uncommitted txPrepared failed: %v", err)
+		}
+		if !statesEqual(trackerSnapshot(reloaded), sOld) {
+			t.Fatal("uncommitted txPrepared was not rolled back to S_old")
+		}
+	})
+
+	t.Run("abort_sentinel_rolls_back_txCommit_and_survives_nested_recovery_crash", func(t *testing.T) {
+		fs, tr := seedDeltaWALCrashFS(t, dir, "existing_checkpoint_with_wal", sInit)
+		sOld := clonePersistedState(trackerSnapshot(tr))
+		commitSeq := tr.walSeq + 1
+		commitEpoch := tr.walEpoch
+		if err := tr.begin("ins_mc", "stop", "op_aborted.1", 5); err != nil {
+			t.Fatal(err)
+		}
+		sNew := clonePersistedState(trackerSnapshot(tr))
+
+		abortRaw, err := json.Marshal(walTxCommitMarker{Epoch: commitEpoch, Seq: commitSeq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		af, err := fs.OpenFile(abortPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := af.Write(abortRaw); err != nil {
+			t.Fatal(err)
+		}
+		if err := af.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		_ = af.Close()
+		if err := fs.SyncDir(dir); err != nil {
+			t.Fatal(err)
+		}
+
+		seed := fs.powerCut()
+		traceFS := seed.clone()
+		recTrace := newOpTracker()
+		recTrace.fs = traceFS
+		if err := recTrace.loadFromDir(dir); err != nil {
+			t.Fatalf("baseline abort recovery failed: %v", err)
+		}
+		if !statesEqual(trackerSnapshot(recTrace), sOld) {
+			t.Fatal("abort sentinel did not roll back committed tx to S_old")
+		}
+		recSteps := len(traceFS.trace)
+		for cut := 0; cut <= recSteps; cut++ {
+			rfs := seed.clone()
+			var snap *crashFS
+			if cut == 0 {
+				snap = rfs.clone()
+			}
+			rfs.inject = func(step int, _, _ string) error {
+				if step == cut+1 && snap == nil {
+					snap = rfs.clone()
+					return errInjectedEIO
+				}
+				if snap != nil {
+					return errInjectedEIO
+				}
+				return nil
+			}
+			r1 := newOpTracker()
+			r1.fs = rfs
+			_ = r1.loadFromDir(dir)
+			if snap == nil {
+				snap = rfs.clone()
+			}
+			out, rerr := classifyRecovery(snap.powerCut(), dir, sOld, sNew)
+			if out != walOutcomeOld {
+				t.Fatalf("nested abort-recovery crash at step %d/%d = %s (%v), want S_old", cut, recSteps, out, rerr)
+			}
+		}
+	})
+
+	t.Run("commit_sync_eio_with_all_truncates_blocked_uses_abort_sentinel_or_fail_closed", func(t *testing.T) {
+		fs, tr := seedDeltaWALCrashFS(t, dir, "existing_checkpoint_with_wal", sInit)
+		sOld := clonePersistedState(trackerSnapshot(tr))
+		shadowFS := fs.clone()
+		shadowTr := newOpTracker()
+		shadowTr.fs = shadowFS
+		if err := shadowTr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := shadowTr.begin("ins_mc", "stop", "op_new_adv.1", 5); err != nil {
+			t.Fatal(err)
+		}
+		sNew := clonePersistedState(trackerSnapshot(shadowTr))
+
+		syncCount := 0
+		fs.inject = func(_ int, op, path string) error {
+			if op == "Sync" && path == walPath {
+				syncCount++
+				if syncCount >= 2 {
+					return errInjectedEIO
+				}
+			}
+			if syncCount >= 2 && (op == "Truncate" || op == "WriteAt") {
+				return errInjectedEIO
+			}
+			return nil
+		}
+		if err := tr.begin("ins_mc", "stop", "op_new_adv.1", 5); err == nil {
+			t.Fatal("expected begin to fail when txCommit Sync and Truncate fail")
+		}
+		for _, nextFS := range []*crashFS{fs.powerCut(), fs.processRestart()} {
+			out, rerr := classifyRecovery(nextFS, dir, sOld, sNew)
+			if out == walOutcomeNew || out == walOutcomeTorn {
+				t.Fatalf("SILENT COMMIT / TORN after abort sentinel fallback: %s (%v)", out, rerr)
+			}
+		}
+	})
+}
+
+func TestDeltaWALCompactionPostRenameSyncDirFailClosed(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/compact-syncdir-fail"
+	sInit := makeModelState("op_base_1", 1, "")
+	fs, tr := seedDeltaWALCrashFS(t, dir, "compaction_trigger", sInit)
+
+	renamedCheckpoint := false
+	fs.inject = func(_ int, op, path string) error {
+		if op == "Rename" && strings.HasSuffix(path, "->"+filepath.Join(dir, opStateFileName)) {
+			renamedCheckpoint = true
+			return nil
+		}
+		if renamedCheckpoint && op == "SyncDir" {
+			return errInjectedEIO
+		}
+		return nil
+	}
+
+	if err := tr.begin("ins_mc", "stop", "op_trigger.1", 5); err != nil {
+		t.Fatalf("triggering append (already durable in WAL) returned error: %v", err)
+	}
+	if !renamedCheckpoint {
+		t.Fatal("test setup failed: checkpoint rename was not triggered")
+	}
+	if !tr.isCorrupted() {
+		t.Fatal("post-rename SyncDir failure in compactLocked must latch corrupted=true")
+	}
+	wantTriggerState := clonePersistedState(trackerSnapshot(tr))
+
+	fs.inject = nil
+	if err := tr.begin("ins_after_fail", "ensure", "op_after.1", 6); err == nil {
+		t.Fatal("subsequent begin after post-rename SyncDir failure must fail closed")
+	}
+	if err := tr.record("ins_mc", "stop", "op_trigger.1", 5, &tunnelv1.OperationResult{OperationId: "op_trigger.1", Ok: true}); err == nil {
+		t.Fatal("subsequent record after post-rename SyncDir failure must fail closed")
+	}
+	if _, exists := tr.instances["ins_after_fail"]; exists {
+		t.Fatal("rejected subsequent mutation leaked ins_after_fail")
+	}
+
+	for _, restart := range []struct {
+		name string
+		next *crashFS
+	}{
+		{name: "PowerCut", next: fs.powerCut()},
+		{name: "ProcessRestart", next: fs.processRestart()},
+	} {
+		reloaded := newOpTracker()
+		reloaded.fs = restart.next
+		if err := reloaded.loadFromDir(dir); err != nil {
+			t.Fatalf("%s recovery failed: %v", restart.name, err)
+		}
+		if !statesEqual(trackerSnapshot(reloaded), wantTriggerState) {
+			t.Fatalf("%s recovered state mismatch after post-rename SyncDir failure", restart.name)
+		}
+	}
 }
 
 func TestDeltaWALTruncatedTailEveryByteOffset(t *testing.T) {
@@ -282,21 +506,23 @@ func TestDeltaWALTruncatedTailEveryByteOffset(t *testing.T) {
 func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 	t.Parallel()
 
-	buildThreeFrameDir := func(t *testing.T) (string, []byte, []byte, [3]int) {
+	buildThreeFrameDir := func(t *testing.T) ([]byte, []byte, [3]int) {
 		t.Helper()
 		dir := t.TempDir()
 		tr := newOpTracker()
 		if err := tr.loadFromDir(dir); err != nil {
 			t.Fatal(err)
 		}
-		if err := tr.begin("ins_0", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+		op0 := ids.New(ids.Operation) + ".1"
+		if err := tr.begin("ins_0", "ensure", op0, 1); err != nil {
 			t.Fatal(err)
 		}
 		var offsets [3]int
 		for i := range 3 {
 			walNow, _ := os.ReadFile(filepath.Join(dir, opStateWALFileName))
 			offsets[i] = len(walNow)
-			if err := tr.begin(fmt.Sprintf("ins_%d", i+1), "ensure", ids.New(ids.Operation)+".1", uint64(i+2)); err != nil { //nolint:gosec // small constant
+			opID := ids.New(ids.Operation) + ".1"
+			if err := tr.record(fmt.Sprintf("ins_%d", i+1), "ensure", opID, uint64(i+2), &tunnelv1.OperationResult{OperationId: opID, Ok: true}); err != nil { //nolint:gosec // small constant
 				t.Fatal(err)
 			}
 		}
@@ -308,10 +534,10 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return dir, ckpt, walRaw, offsets
+		return ckpt, walRaw, offsets
 	}
 
-	_, baseCkpt, baseWAL, offsets := buildThreeFrameDir(t)
+	baseCkpt, baseWAL, offsets := buildThreeFrameDir(t)
 
 	encodeRaw := func(frame walDeltaFrame) []byte {
 		b, err := encodeWALFrame(frame)
@@ -321,12 +547,37 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 		return b
 	}
 
+	for idx, label := range []string{"first_frame", "middle_frame", "final_frame"} {
+		for bit := range 32 {
+			t.Run(fmt.Sprintf("single_bit_length_flip_%s_bit%02d", label, bit), func(t *testing.T) {
+				corrupted := append([]byte(nil), baseWAL...)
+				lenOff := offsets[idx] + 8 + bit/8
+				corrupted[lenOff] ^= byte(1 << (bit % 8))
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, opStateFileName), baseCkpt, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, opStateWALFileName), corrupted, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				tr := newOpTracker()
+				err := tr.loadFromDir(dir)
+				if err == nil || !tr.isCorrupted() {
+					t.Fatalf("%s bit %d length flip silently succeeded: err=%v corrupted=%v", label, bit, err, tr.isCorrupted())
+				}
+				gotWAL, rerr := os.ReadFile(filepath.Join(dir, opStateWALFileName))
+				if rerr != nil || !bytes.Equal(gotWAL, corrupted) {
+					t.Fatalf("%s bit %d length flip mutated/truncated WAL file on disk", label, bit)
+				}
+			})
+		}
+	}
+
 	cases := []struct {
-		name      string
-		ckpt      []byte
-		wal       []byte
-		omitCkpt  bool
-		expectErr bool
+		name     string
+		ckpt     []byte
+		wal      []byte
+		omitCkpt bool
 	}{
 		{
 			name: "mid_log_frame1_payload_bitflip",
@@ -336,17 +587,33 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				b[offsets[0]+walFrameHeaderSize+5] ^= 0x01
 				return b
 			}(),
-			expectErr: true,
 		},
 		{
-			name: "mid_log_frame2_crc_bitflip",
+			name: "mid_log_frame2_payload_crc_bitflip",
 			ckpt: baseCkpt,
 			wal: func() []byte {
 				b := append([]byte(nil), baseWAL...)
-				b[offsets[1]+8] ^= 0x80
+				b[offsets[1]+16] ^= 0x80
 				return b
 			}(),
-			expectErr: true,
+		},
+		{
+			name: "mid_log_frame2_header_crc_bitflip",
+			ckpt: baseCkpt,
+			wal: func() []byte {
+				b := append([]byte(nil), baseWAL...)
+				b[offsets[1]+12] ^= 0x01
+				return b
+			}(),
+		},
+		{
+			name: "mid_log_frame2_flags_bitflip",
+			ckpt: baseCkpt,
+			wal: func() []byte {
+				b := append([]byte(nil), baseWAL...)
+				b[offsets[1]+4] ^= 0x01
+				return b
+			}(),
 		},
 		{
 			name: "last_frame_payload_bitflip",
@@ -356,7 +623,6 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				b[len(b)-2] ^= 0x04
 				return b
 			}(),
-			expectErr: true,
 		},
 		{
 			name: "mid_log_bad_magic",
@@ -366,45 +632,76 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				b[offsets[1]] = 'X'
 				return b
 			}(),
-			expectErr: true,
 		},
 		{
-			name:      "offset0_garbage",
-			ckpt:      baseCkpt,
-			wal:       []byte("not-a-valid-wal"),
-			expectErr: true,
+			name: "offset0_garbage",
+			ckpt: baseCkpt,
+			wal:  []byte("not-a-valid-wal"),
 		},
 		{
-			name:      "short_garbage_tail",
-			ckpt:      baseCkpt,
-			wal:       append(append([]byte(nil), baseWAL...), []byte("BAD!")...),
-			expectErr: true,
+			name: "short_garbage_tail",
+			ckpt: baseCkpt,
+			wal:  append(append([]byte(nil), baseWAL...), []byte("BAD!")...),
 		},
 		{
-			name:      "zero_length_partial_header",
-			ckpt:      baseCkpt,
-			wal:       append(append([]byte(nil), baseWAL...), 'O', 'G', 'W', '1', 0, 0, 0, 0),
-			expectErr: true,
+			name: "zero_length_partial_header",
+			ckpt: baseCkpt,
+			wal:  append(append([]byte(nil), baseWAL...), 'O', 'G', 'W', '2', 0, 0, 0, 0, 0, 0, 0, 0),
 		},
 		{
-			name:      "oversize_length_partial_header",
-			ckpt:      baseCkpt,
-			wal:       append(append([]byte(nil), baseWAL...), 'O', 'G', 'W', '1', 0xff, 0xff, 0xff, 0xff),
-			expectErr: true,
+			name: "oversize_length_partial_header",
+			ckpt: baseCkpt,
+			wal:  append(append([]byte(nil), baseWAL...), 'O', 'G', 'W', '2', 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff),
+		},
+		{
+			name: "bad_header_crc_partial_header",
+			ckpt: baseCkpt,
+			wal:  append(append([]byte(nil), baseWAL...), 'O', 'G', 'W', '2', 0, 0, 0, 0, 0x10, 0, 0, 0, 0xde, 0xad, 0xbe, 0xef),
 		},
 		{
 			name: "valid_crc_invalid_json",
 			ckpt: baseCkpt,
 			wal: func() []byte {
-				payload := []byte("not-json-object")
-				buf := make([]byte, walFrameHeaderSize+len(payload))
-				copy(buf[0:4], walFrameMagic[:])
-				binary.LittleEndian.PutUint32(buf[4:8], uint32(len(payload))) //nolint:gosec // small constant
-				binary.LittleEndian.PutUint32(buf[8:12], walFrameCRC(buf[0:8], payload))
-				copy(buf[walFrameHeaderSize:], payload)
-				return append(append([]byte(nil), baseWAL...), buf...)
+				raw, err := encodeWALFrameWithFlags(walFlagCommitted, []byte("not-json-object"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(append([]byte(nil), baseWAL...), raw...)
 			}(),
-			expectErr: true,
+		},
+		{
+			name: "stray_tx_commit_without_prepared",
+			ckpt: baseCkpt,
+			wal: func() []byte {
+				raw, err := encodeWALTxCommitFrame(1, 4)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(append([]byte(nil), baseWAL...), raw...)
+			}(),
+		},
+		{
+			name: "uncommitted_prepared_followed_by_other_frame",
+			ckpt: baseCkpt,
+			wal: func() []byte {
+				prep, err := encodeWALDeltaFrameWithFlags(walFlagTxPrepared, walDeltaFrame{
+					Epoch:           1,
+					Seq:             4,
+					ClearPendingIDs: []string{"ins_0"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				nextFrame := encodeRaw(walDeltaFrame{
+					Epoch:           1,
+					Seq:             5,
+					ClearPendingIDs: []string{"ins_1"},
+				})
+				out := append([]byte(nil), baseWAL...)
+				out = append(out, prep...)
+				out = append(out, nextFrame...)
+				return out
+			}(),
 		},
 		{
 			name: "sequence_gap",
@@ -414,7 +711,6 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				Seq:             99,
 				ClearPendingIDs: []string{"ins_0"},
 			})...),
-			expectErr: true,
 		},
 		{
 			name: "future_epoch",
@@ -424,7 +720,6 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				Seq:             1,
 				ClearPendingIDs: []string{"ins_0"},
 			}),
-			expectErr: true,
 		},
 		{
 			name: "epoch_regression_mid_log",
@@ -434,7 +729,6 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				Seq:             4,
 				ClearPendingIDs: []string{"ins_0"},
 			})...),
-			expectErr: true,
 		},
 		{
 			name:     "missing_checkpoint_with_nonzero_epoch",
@@ -444,13 +738,11 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				Seq:             1,
 				ClearPendingIDs: []string{"ins_0"},
 			}),
-			expectErr: true,
 		},
 		{
-			name:      "corrupted_checkpoint_with_valid_wal",
-			ckpt:      []byte("{broken-checkpoint"),
-			wal:       baseWAL,
-			expectErr: true,
+			name: "corrupted_checkpoint_with_valid_wal",
+			ckpt: []byte("{broken-checkpoint"),
+			wal:  baseWAL,
 		},
 		{
 			name: "invalid_record_in_valid_crc_frame",
@@ -465,7 +757,6 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 					},
 				}},
 			})...),
-			expectErr: true,
 		},
 	}
 
@@ -484,17 +775,145 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 			}
 			tr := newOpTracker()
 			err := tr.loadFromDir(dir)
-			if tc.expectErr && (err == nil || !tr.isCorrupted()) {
+			if err == nil || !tr.isCorrupted() {
 				t.Fatalf("%s: expected fail-closed error, got err=%v corrupted=%v", tc.name, err, tr.isCorrupted())
 			}
 			if tc.wal != nil {
 				gotWAL, rerr := os.ReadFile(filepath.Join(dir, opStateWALFileName))
-				if rerr != nil || string(gotWAL) != string(tc.wal) {
+				if rerr != nil || !bytes.Equal(gotWAL, tc.wal) {
 					t.Fatalf("%s: corrupted WAL file was altered on disk", tc.name)
 				}
 			}
 		})
 	}
+}
+
+func TestDeltaWALCheckpointEpochTamperAndStaleWALProvenance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid_json_checkpoint_wal_epoch_bitflip_fails_closed_preserving_both_files", func(t *testing.T) {
+		dir := t.TempDir()
+		tr := newOpTracker()
+		if err := tr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_a", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_b", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
+			t.Fatal(err)
+		}
+		ckptPath := filepath.Join(dir, opStateFileName)
+		walPath := filepath.Join(dir, opStateWALFileName)
+		origCkpt, err := os.ReadFile(ckptPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origWAL, err := os.ReadFile(walPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tamperedCkpt := bytes.Replace(origCkpt, []byte(`"wal_epoch":1`), []byte(`"wal_epoch":3`), 1)
+		if bytes.Equal(tamperedCkpt, origCkpt) {
+			t.Fatalf("failed to tamper wal_epoch in checkpoint: %s", string(origCkpt))
+		}
+		if err := os.WriteFile(ckptPath, tamperedCkpt, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		reloaded := newOpTracker()
+		if err := reloaded.loadFromDir(dir); err == nil || !reloaded.isCorrupted() {
+			t.Fatalf("tampered wal_epoch checkpoint must fail closed: err=%v corrupted=%v", err, reloaded.isCorrupted())
+		}
+		gotCkpt, err := os.ReadFile(ckptPath)
+		if err != nil || !bytes.Equal(gotCkpt, tamperedCkpt) {
+			t.Fatal("tampered checkpoint file was modified on disk")
+		}
+		gotWAL, err := os.ReadFile(walPath)
+		if err != nil || !bytes.Equal(gotWAL, origWAL) {
+			t.Fatal("WAL file was deleted or modified despite tampered checkpoint")
+		}
+	})
+
+	t.Run("unauthenticated_legacy_wal_epoch_rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		raw := []byte(`{"instances":{},"wal_epoch":3}`)
+		if err := os.WriteFile(filepath.Join(dir, opStateFileName), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tr := newOpTracker()
+		if err := tr.loadFromDir(dir); err == nil || !tr.isCorrupted() {
+			t.Fatalf("unauthenticated wal_epoch in legacy JSON must fail closed: err=%v corrupted=%v", err, tr.isCorrupted())
+		}
+	})
+
+	t.Run("corrupted_or_nonmonotonic_stale_wal_fails_closed_and_is_not_removed", func(t *testing.T) {
+		makeCompactedDir := func(t *testing.T) string {
+			t.Helper()
+			dir := t.TempDir()
+			tr := newOpTracker()
+			if err := tr.loadFromDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := tr.begin("ins_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+				t.Fatal(err)
+			}
+			tr.mu.Lock()
+			err := tr.compactLocked()
+			tr.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tr.walEpoch < 2 {
+				t.Fatalf("expected walEpoch >= 2 after compact, got %d", tr.walEpoch)
+			}
+			return dir
+		}
+
+		f1, err := encodeWALFrame(walDeltaFrame{
+			Epoch:           1,
+			Seq:             1,
+			ClearPendingIDs: []string{"ins_1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fGap, err := encodeWALFrame(walDeltaFrame{
+			Epoch:           1,
+			Seq:             3,
+			ClearPendingIDs: []string{"ins_1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fCorruptCRC := append([]byte(nil), f1...)
+		fCorruptCRC[len(fCorruptCRC)-1] ^= 0x01
+
+		for _, tc := range []struct {
+			name string
+			wal  []byte
+		}{
+			{name: "stale_wal_seq_gap", wal: append(append([]byte(nil), f1...), fGap...)},
+			{name: "stale_wal_bad_crc", wal: fCorruptCRC},
+			{name: "stale_wal_garbage", wal: []byte("corrupt-stale-wal")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := makeCompactedDir(t)
+				walPath := filepath.Join(dir, opStateWALFileName)
+				if err := os.WriteFile(walPath, tc.wal, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				reloaded := newOpTracker()
+				if err := reloaded.loadFromDir(dir); err == nil || !reloaded.isCorrupted() {
+					t.Fatalf("%s must fail closed, got err=%v corrupted=%v", tc.name, err, reloaded.isCorrupted())
+				}
+				got, rerr := os.ReadFile(walPath)
+				if rerr != nil || !bytes.Equal(got, tc.wal) {
+					t.Fatalf("%s removed or altered corrupted stale WAL", tc.name)
+				}
+			})
+		}
+	})
 }
 
 func TestDeltaWALLegacyUpgradeAndTxRecovery(t *testing.T) {
@@ -785,6 +1204,280 @@ func TestDeltaWALTombstoneResurrectionGuardAcrossReplayAndCompaction(t *testing.
 	verifyGuards("after_compaction_reload", reloadedCompacted)
 }
 
+type blockingSecondProbeProvider struct {
+	*fakeProvider
+	blockID string
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingSecondProbeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
+	if id == p.blockID {
+		p.once.Do(func() { close(p.entered) })
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+			return docker.Status{}, ctx.Err()
+		}
+	}
+	return p.fakeProvider.Status(ctx, id)
+}
+
+func TestProbeMissingStopsConcurrentMutationGuard(t *testing.T) {
+	t.Parallel()
+
+	prov := &blockingSecondProbeProvider{
+		fakeProvider: newFake(),
+		blockID:      "ins_probe_b",
+		entered:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	a := New(prov, "test", quiet)
+	ch := make(chan *tunnelv1.AgentMessage, 16)
+	a.SetSender(sink{ch: ch})
+
+	opStop1 := ids.New(ids.Operation) + ".1"
+	opStopB := ids.New(ids.Operation) + ".1"
+	if err := a.ops.begin("ins_probe_a", "stop", opStop1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ops.begin("ins_probe_b", "stop", opStopB, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	repCh := make(chan *tunnelv1.ReconcileReport, 1)
+	go func() {
+		repCh <- a.Reconcile(context.Background())
+	}()
+
+	<-prov.entered
+
+	opEnsure2 := ids.New(ids.Operation)
+	opStop2 := ids.New(ids.Operation) + ".1"
+	prov.setState("ins_probe_a", docker.StateRunning)
+	if err := a.ops.begin("ins_probe_a", "ensure", opEnsure2+".1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ops.record("ins_probe_a", "ensure", opEnsure2+".1", 2, &tunnelv1.OperationResult{OperationId: opEnsure2 + ".1", Ok: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ops.begin("ins_probe_a", "stop", opStop2, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	close(prov.release)
+	rep := <-repCh
+	if rep == nil {
+		t.Fatal("Reconcile returned nil report")
+	}
+
+	a.ops.mu.Lock()
+	recA := a.ops.instances["ins_probe_a"].clone()
+	recB := a.ops.instances["ins_probe_b"].clone()
+	a.ops.mu.Unlock()
+
+	if recA.PendingStopOpID != opStop2 {
+		t.Fatalf("stale probe fabricated completion for newer stop %s: recA=%+v", opStop2, recA)
+	}
+	if _, fabricated := recA.CompletedStops[opStop2]; fabricated {
+		t.Fatalf("stale probe recorded newer stop %s in CompletedStops", opStop2)
+	}
+	if recB.PendingStopOpID != "" || recB.LastStoppedOpID != opStopB {
+		t.Fatalf("unaffected ins_probe_b was not promoted: recB=%+v", recB)
+	}
+	for _, st := range rep.GetInstances() {
+		if st.GetInstanceId() == "ins_probe_a" {
+			t.Fatalf("stale StateMissing observation for ins_probe_a leaked into ReconcileReport: %+v", st)
+		}
+	}
+	for len(ch) > 0 {
+		if r := (<-ch).GetResult(); r != nil && r.GetOperationId() == opStop2 && r.GetOk() {
+			t.Fatalf("stale probe replayed fabricated Ok=true for newer stop %s", opStop2)
+		}
+	}
+}
+
+func TestReconcileStoppedBatchFullCapacityOversizedFallback(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	tr := newOpTracker()
+	if err := tr.loadFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	stopOps := make([]string, maxStopsPerInstance)
+	for j := range maxStopsPerInstance {
+		stopOps[j] = fmt.Sprintf("s%02d.1", j)
+	}
+	opBases := make([]string, maxOpsPerInstance)
+	for j := range maxOpsPerInstance {
+		opBases[j] = fmt.Sprintf("o%02d", j)
+	}
+	retiredBases := make([]string, maxOpsPerInstance)
+	for j := range maxOpsPerInstance {
+		retiredBases[j] = fmt.Sprintf("r%02d", j)
+	}
+
+	statuses := make([]docker.Status, maxTrackedInstances)
+	for i := range maxTrackedInstances {
+		id := fmt.Sprintf("ins_f_%04d", i)
+		comp := make(map[string]storedResult, maxStopsPerInstance)
+		for _, sop := range stopOps {
+			comp[sop] = storedResult{
+				OperationID: sop,
+				Ok:          false,
+				ErrorCode:   provider.CodeStaleStop,
+				FenceSeq:    1,
+			}
+		}
+		att := make(map[string]int64, maxOpsPerInstance)
+		for _, ob := range opBases {
+			att[ob] = 1
+		}
+		ret := make(map[string]bool, maxOpsPerInstance)
+		for _, rb := range retiredBases {
+			ret[rb] = true
+		}
+		pendOp := fmt.Sprintf("p%04d.1", i)
+		tr.instances[id] = &instanceOpRecord{
+			CompletedStops:   comp,
+			StopOrder:        append([]string(nil), stopOps...),
+			MaxAttemptByOp:   att,
+			OpOrder:          append([]string(nil), opBases...),
+			RetiredEnsureOps: ret,
+			RetiredOrder:     append([]string(nil), retiredBases...),
+			MaxFenceSeq:      uint64(100 + i), //nolint:gosec // non-negative
+			LastOpBase:       opBaseOf(pendOp),
+			PendingStopOpID:  pendOp,
+		}
+		tr.order = append(tr.order, id)
+		statuses[i] = docker.Status{InstanceID: id, State: docker.StateStopped, Detail: "exited (0)"}
+	}
+	tr.mu.Lock()
+	if err := tr.persistLocked(); err != nil {
+		tr.mu.Unlock()
+		t.Fatal(err)
+	}
+	tr.mu.Unlock()
+
+	tags, promoted := tr.reconcileStoppedBatch(statuses)
+	if len(promoted) != maxTrackedInstances {
+		t.Fatalf("promoted count = %d, want %d", len(promoted), maxTrackedInstances)
+	}
+	for i, tag := range tags {
+		want := fmt.Sprintf("p%04d.1", i)
+		if tag != want {
+			t.Fatalf("tags[%d] = %q, want %q", i, tag, want)
+		}
+	}
+	ckptInfo, err := os.Stat(filepath.Join(dir, opStateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ckptInfo.Size() <= maxWALFramePayloadBytes {
+		t.Fatalf("test setup invariant: checkpoint size %d must exceed maxWALFramePayloadBytes %d", ckptInfo.Size(), maxWALFramePayloadBytes)
+	}
+
+	reloaded := newOpTracker()
+	if err := reloaded.loadFromDir(dir); err != nil {
+		t.Fatalf("reload after full-capacity oversized reconcile failed: %v", err)
+	}
+	if len(reloaded.instances) != maxTrackedInstances {
+		t.Fatalf("reloaded instances = %d, want %d", len(reloaded.instances), maxTrackedInstances)
+	}
+	for i := range maxTrackedInstances {
+		id := fmt.Sprintf("ins_f_%04d", i)
+		rec := reloaded.instances[id]
+		want := fmt.Sprintf("p%04d.1", i)
+		if rec == nil || rec.PendingStopOpID != "" || rec.LastStoppedOpID != want {
+			t.Fatalf("reloaded %s mismatch: rec=%+v", id, rec)
+		}
+	}
+}
+
+type mockDirCheckFS struct {
+	*crashFS
+	checkErrs []error
+	checks    int
+	mkdirs    int
+}
+
+func (m *mockDirCheckFS) CheckDirWritable(_ string) error {
+	m.checks++
+	if len(m.checkErrs) == 0 {
+		return nil
+	}
+	err := m.checkErrs[0]
+	m.checkErrs = m.checkErrs[1:]
+	return err
+}
+
+func (m *mockDirCheckFS) MkdirAll(path string, perm os.FileMode) error {
+	m.mkdirs++
+	return m.crashFS.MkdirAll(path, perm)
+}
+
+func TestDeltaWALAdvisoryDirWriteChecker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("eacces_blocks_append_and_rolls_back", func(t *testing.T) {
+		mfs := &mockDirCheckFS{crashFS: newCrashFS()}
+		tr := newOpTracker()
+		tr.fs = mfs
+		if err := tr.loadFromDir("/adv-eacces"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+		mfs.checkErrs = []error{unix.EACCES}
+		if err := tr.begin("ins_2", "ensure", ids.New(ids.Operation)+".1", 2); err == nil {
+			t.Fatal("expected EACCES error from advisory dir write checker")
+		}
+		if _, leaked := tr.instances["ins_2"]; leaked {
+			t.Fatal("EACCES append failure leaked ins_2")
+		}
+	})
+
+	t.Run("enoent_triggers_mkdir_and_recheck", func(t *testing.T) {
+		mfs := &mockDirCheckFS{crashFS: newCrashFS()}
+		tr := newOpTracker()
+		tr.fs = mfs
+		if err := tr.loadFromDir("/adv-enoent"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+		prevMkdirs := mfs.mkdirs
+		mfs.checkErrs = []error{unix.ENOENT, nil}
+		if err := tr.begin("ins_2", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
+			t.Fatalf("ENOENT recovery failed: %v", err)
+		}
+		if mfs.mkdirs <= prevMkdirs {
+			t.Fatal("expected MkdirAll called on ENOENT")
+		}
+	})
+
+	t.Run("enosys_is_advisory_and_allows_append", func(t *testing.T) {
+		mfs := &mockDirCheckFS{crashFS: newCrashFS()}
+		tr := newOpTracker()
+		tr.fs = mfs
+		if err := tr.loadFromDir("/adv-enosys"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+		mfs.checkErrs = []error{unix.ENOSYS}
+		if err := tr.begin("ins_2", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
+			t.Fatalf("advisory ENOSYS must not block append: %v", err)
+		}
+	})
+}
+
 func TestMarkDeliveredBatchReconcileBatchAndRuntimeTokenCoalesce(t *testing.T) {
 	t.Parallel()
 
@@ -941,8 +1634,8 @@ func TestMarkDeliveredBatchReconcileBatchAndRuntimeTokenCoalesce(t *testing.T) {
 		if res == nil || !res.GetOk() {
 			t.Fatalf("coalesced ensure failed: %+v", res)
 		}
-		if got := cfs.syncCalls.Load(); got != 3 {
-			t.Fatalf("HandleControl(Ensure) syncCalls = %d, want 3 (begin + coalesced record/token + markDelivered)", got)
+		if got := cfs.syncCalls.Load(); got != 4 {
+			t.Fatalf("HandleControl(Ensure) syncCalls = %d, want 4 (2-step begin + coalesced record/token + markDelivered)", got)
 		}
 		reloaded := newOpTracker()
 		if err := reloaded.loadFromDir(dir); err != nil {

@@ -167,12 +167,16 @@ func BenchmarkOpTrackerEnsureCycleMature(b *testing.B) {
 					b.Fatal(err)
 				}
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
-				if err := tr.record(instID, "ensure", opID, fence, res); err != nil {
+				tok := fmt.Sprintf("ctr-%05d-%06d", i%tc.instances, seq)
+				if err := tr.recordWithToken(instID, "ensure", opID, fence, res, tok); err != nil {
 					b.Fatal(err)
 				}
 				tr.markDelivered(instID, res)
 			}
 			b.StopTimer()
+			if pending := tr.snapshotReplay(false); len(pending) != 0 {
+				b.Fatalf("expected 0 pending results after FullEnsureCycle, got %d", len(pending))
+			}
 			b.ReportMetric(float64(cfs.bytesWritten.Load())/float64(b.N), "disk-B/op")
 			b.ReportMetric(float64(cfs.syncCalls.Load()+cfs.dirSyncCalls.Load())/float64(b.N), "fsyncs/op")
 		})
@@ -207,7 +211,7 @@ func BenchmarkOpTrackerEnsureCycleMature(b *testing.B) {
 				opID := benchULIDOp(seq) + ".1"
 				fence := uint64(tc.instances + seq) //nolint:gosec // positive
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
-				if err := tr.record(instID, "ensure", opID, fence, res); err != nil {
+				if err := tr.recordWithToken(instID, "ensure", opID, fence, res, fmt.Sprintf("ctr-%d", seq)); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -262,12 +266,19 @@ func BenchmarkAgentReplay500PendingHalfCap(b *testing.B) {
 			a.replayItems(ctx, items)
 		}
 		b.StopTimer()
+		if pending := tr.snapshotReplay(false); len(pending) != 0 {
+			b.Fatalf("expected 0 pending results after BatchedMarkDelivered, got %d", len(pending))
+		}
 		b.ReportMetric(float64(cfs.bytesWritten.Load())/float64(b.N), "disk-B/op")
 		b.ReportMetric(float64(cfs.syncCalls.Load()+cfs.dirSyncCalls.Load())/float64(b.N), "fsyncs/op")
 	})
 
 	b.Run("PerItemMarkDelivered", func(b *testing.B) {
 		tr, cfs, items := seedMatureOpTracker(b, 2000, 40000, 500)
+		a := New(newFake(), "bench", quiet)
+		a.ops = tr
+		a.SetSender(discardSender{})
+		ctx := context.Background()
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -281,10 +292,15 @@ func BenchmarkAgentReplay500PendingHalfCap(b *testing.B) {
 			tr.mu.Unlock()
 			b.StartTimer()
 			for _, it := range items {
-				tr.markDelivered(it.instanceID, it.res)
+				if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: it.res}}); err == nil {
+					tr.markDelivered(it.instanceID, it.res)
+				}
 			}
 		}
 		b.StopTimer()
+		if pending := tr.snapshotReplay(false); len(pending) != 0 {
+			b.Fatalf("expected 0 pending results after PerItemMarkDelivered, got %d", len(pending))
+		}
 		b.ReportMetric(float64(cfs.bytesWritten.Load())/float64(b.N), "disk-B/op")
 		b.ReportMetric(float64(cfs.syncCalls.Load()+cfs.dirSyncCalls.Load())/float64(b.N), "fsyncs/op")
 	})
@@ -323,6 +339,9 @@ func BenchmarkAgentReconcile100PendingStopsHalfCap(b *testing.B) {
 		_ = a.Reconcile(ctx)
 	}
 	b.StopTimer()
+	if pending := tr.snapshotReplay(false); len(pending) != 0 {
+		b.Fatalf("expected 0 pending results after Reconcile100PendingStops, got %d", len(pending))
+	}
 	b.ReportMetric(float64(cfs.bytesWritten.Load())/float64(b.N), "disk-B/op")
 	b.ReportMetric(float64(cfs.syncCalls.Load()+cfs.dirSyncCalls.Load())/float64(b.N), "fsyncs/op")
 }
