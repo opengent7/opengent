@@ -10,10 +10,16 @@ import (
 	"net/netip"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+type counterState struct {
+	packets uint64
+	gen     uint64
+}
 
 type HostFirewall struct {
 	Pool         netip.Prefix
@@ -21,13 +27,17 @@ type HostFirewall struct {
 	Table        string
 	Run          func(ctx context.Context, script string) error
 	ReadCounters func(ctx context.Context) ([]byte, error)
+	ReadHealth   func(ctx context.Context) ([]byte, error)
 	Check        func(ctx context.Context) error
 
 	mu         sync.Mutex
 	last       string
-	lastOwners string
+	lastTable  string
+	lastPools  []netip.Prefix
+	lastPairs  []Pair
 	counters   map[string]Pair
-	lastCounts map[string]uint64
+	lastCounts map[string]*counterState
+	countGen   uint64
 	pending    []blockLine
 }
 
@@ -45,21 +55,18 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 	if err != nil {
 		return err
 	}
-	script := renderNftablesPools(pools, pairs, table)
-	owners := pairOwners(pairs)
+	valid := canonicalPairs(pairs)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if script == f.last && owners == f.lastOwners {
+	if f.last != "" && table == f.lastTable && slices.Equal(pools, f.lastPools) && slices.Equal(valid, f.lastPairs) {
 		return f.ensureHealthyLocked(ctx)
 	}
-	if f.last != "" {
-		if err := f.healthLocked(ctx); err == nil {
-			lines, err := f.blockedLocked(ctx)
-			if err == nil {
-				f.pending = append(f.pending, lines...)
-			}
+	if f.last != "" && len(f.counters) > 0 {
+		if lines, err := f.collectBeforeApplyLocked(ctx); err == nil {
+			f.pending = append(f.pending, lines...)
 		}
 	}
+	script := renderNftablesPools(pools, valid, table)
 	run := f.Run
 	if run == nil {
 		run = runNft
@@ -68,10 +75,42 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 		return err
 	}
 	f.last = script
-	f.lastOwners = owners
-	f.counters = counterPairs(pairs)
-	f.lastCounts = map[string]uint64{}
+	f.lastTable = table
+	f.lastPools = pools
+	f.lastPairs = valid
+	f.counters = counterPairs(valid)
+	f.lastCounts = nil
+	f.countGen = 0
 	return nil
+}
+
+func (f *HostFirewall) collectBeforeApplyLocked(ctx context.Context) ([]blockLine, error) {
+	if f.Check != nil {
+		if err := f.Check(ctx); err != nil {
+			return nil, err
+		}
+		raw, err := f.readCounters(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var doc nftTableDump
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, err
+		}
+		return f.extractBlockedLocked(&doc), nil
+	}
+	raw, err := f.readCounters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var doc nftTableDump
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if err := validateNftTableDump(&doc, f.counters); err != nil {
+		return nil, err
+	}
+	return f.extractBlockedLocked(&doc), nil
 }
 
 func (f *HostFirewall) Ensure(ctx context.Context) error {
@@ -96,20 +135,31 @@ func (f *HostFirewall) Remove(ctx context.Context) error {
 		return err
 	}
 	f.mu.Lock()
-	f.last, f.lastOwners, f.counters, f.lastCounts = "", "", nil, nil
+	f.last, f.lastTable, f.lastPools, f.lastPairs, f.counters, f.lastCounts, f.countGen = "", "", nil, nil, nil, nil, 0
 	f.mu.Unlock()
 	return nil
 }
 
-func pairOwners(pairs []Pair) string {
-	owners := make([]string, 0, len(pairs))
+func canonicalPairs(pairs []Pair) []Pair {
+	out := make([]Pair, 0, len(pairs))
 	for _, p := range pairs {
 		if p.Instance.Is4() && p.Proxy.Is4() {
-			owners = append(owners, p.Instance.String()+"\x00"+p.Proxy.String()+"\x00"+p.InstanceID+"\x00"+p.TenantID)
+			out = append(out, p)
 		}
 	}
-	slices.Sort(owners)
-	return strings.Join(owners, "\x01")
+	slices.SortFunc(out, func(a, b Pair) int {
+		if c := a.Instance.Compare(b.Instance); c != 0 {
+			return c
+		}
+		if c := a.Proxy.Compare(b.Proxy); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.InstanceID, b.InstanceID); c != 0 {
+			return c
+		}
+		return strings.Compare(a.TenantID, b.TenantID)
+	})
+	return out
 }
 
 func (f *HostFirewall) tableName() (string, error) {
@@ -133,7 +183,7 @@ func counterName(addr netip.Addr) string {
 }
 
 func counterPairs(pairs []Pair) map[string]Pair {
-	out := map[string]Pair{}
+	out := make(map[string]Pair, len(pairs))
 	for _, p := range pairs {
 		if p.Instance.Is4() && p.Proxy.Is4() && p.InstanceID != "" {
 			out[counterName(p.Instance)] = p
@@ -143,7 +193,11 @@ func counterPairs(pairs []Pair) map[string]Pair {
 }
 
 func firewallPools(primary netip.Prefix, existing []netip.Prefix) ([]netip.Prefix, error) {
-	pools := make([]netip.Prefix, 0, len(existing)+1)
+	capHint := len(existing)
+	if primary.IsValid() {
+		capHint++
+	}
+	pools := make([]netip.Prefix, 0, capHint)
 	if primary.IsValid() {
 		pools = append(pools, primary)
 	}
@@ -255,11 +309,22 @@ func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 	out := f.pending
 	f.pending = nil
 	raw, err := f.readCounters(ctx)
+	var doc nftTableDump
 	if err == nil {
 		if f.Check != nil {
 			err = f.Check(ctx)
+			if err == nil && len(f.counters) > 0 {
+				if decodeErr := json.Unmarshal(raw, &doc); decodeErr != nil {
+					f.pending = out
+					return nil, fmt.Errorf("decode nftables counters: %w", decodeErr)
+				}
+			}
 		} else {
-			err = validateNftHealth(raw, f.counters)
+			if decodeErr := json.Unmarshal(raw, &doc); decodeErr != nil {
+				err = fmt.Errorf("decode nftables health: %w", decodeErr)
+			} else {
+				err = validateNftTableDump(&doc, f.counters)
+			}
 		}
 	}
 	if err != nil {
@@ -270,10 +335,9 @@ func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 		f.pending = out
 		return nil, restoreErr
 	}
-	lines, err := f.blockedRawLocked(raw)
-	if err != nil {
-		f.pending = out
-		return nil, err
+	lines := f.extractBlockedLocked(&doc)
+	if len(out) == 0 {
+		return lines, nil
 	}
 	return append(out, lines...), nil
 }
@@ -296,7 +360,8 @@ func (f *HostFirewall) restoreLocked(ctx context.Context) error {
 	if err := run(ctx, f.last); err != nil {
 		return fmt.Errorf("restore nftables rules: %w", err)
 	}
-	f.lastCounts = map[string]uint64{}
+	f.lastCounts = nil
+	f.countGen = 0
 	return nil
 }
 
@@ -304,121 +369,449 @@ func (f *HostFirewall) healthLocked(ctx context.Context) error {
 	if f.Check != nil {
 		return f.Check(ctx)
 	}
-	raw, err := f.readCounters(ctx)
+	raw, err := f.readHealth(ctx)
 	if err != nil {
 		return err
 	}
 	return validateNftHealth(raw, f.counters)
 }
 
-func validateNftHealth(raw []byte, counters map[string]Pair) error {
-	var doc struct {
-		Nftables []struct {
-			Set *struct {
-				Name string `json:"name"`
-			} `json:"set"`
-			Chain *struct {
-				Name string `json:"name"`
-			} `json:"chain"`
-			Rule *struct {
-				Chain string `json:"chain"`
-			} `json:"rule"`
-		} `json:"nftables"`
+type nftHealthDump struct {
+	Nftables []nftHealthItem `json:"nftables"`
+}
+
+type nftHealthItem struct {
+	Set   *nftNamed `json:"set"`
+	Chain *nftNamed `json:"chain"`
+	Rule  *nftRule  `json:"rule"`
+}
+
+type nftNamed struct {
+	Name string `json:"name"`
+}
+
+type nftRule struct {
+	Chain string `json:"chain"`
+}
+
+type nftTableDump struct {
+	Nftables []nftTableItem `json:"nftables"`
+}
+
+type nftTableItem struct {
+	Set   *nftTableSet `json:"set"`
+	Chain *nftNamed    `json:"chain"`
+	Rule  *nftRule     `json:"rule"`
+}
+
+type nftTableSet struct {
+	Name string           `json:"name"`
+	Elem []nftSetElemItem `json:"elem"`
+}
+
+type nftSetElemItem struct {
+	Elem nftElemDetail `json:"elem"`
+}
+
+type nftElemDetail struct {
+	Val     nftElemVal    `json:"val"`
+	Counter nftCounterVal `json:"counter"`
+}
+
+type nftElemVal struct {
+	Concat nftConcatAddrPort `json:"concat"`
+}
+
+type nftConcatAddrPort struct {
+	addr  netip.Addr
+	port  uint16
+	valid bool
+}
+
+type nftCounterVal struct {
+	packets uint64
+	present bool
+}
+
+func trimJSONSpace(b []byte) []byte {
+	start := 0
+	for start < len(b) && (b[start] == ' ' || b[start] == '\t' || b[start] == '\r' || b[start] == '\n') {
+		start++
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("decode nftables health: %w", err)
+	end := len(b)
+	for end > start && (b[end-1] == ' ' || b[end-1] == '\t' || b[end-1] == '\r' || b[end-1] == '\n') {
+		end--
 	}
-	sets := map[string]bool{}
-	chains := map[string]bool{}
-	rules := map[string]int{}
-	for _, item := range doc.Nftables {
-		if item.Set != nil {
-			sets[item.Set.Name] = true
+	return b[start:end]
+}
+
+func parseIPv4Bytes(b []byte) (netip.Addr, bool) {
+	if len(b) < 7 || len(b) > 15 {
+		return netip.Addr{}, false
+	}
+	var octets [4]byte
+	i := 0
+	for part := range 4 {
+		if part > 0 {
+			if i >= len(b) || b[i] != '.' {
+				return netip.Addr{}, false
+			}
+			i++
 		}
-		if item.Chain != nil {
-			chains[item.Chain.Name] = true
+		if i >= len(b) || b[i] < '0' || b[i] > '9' {
+			return netip.Addr{}, false
 		}
-		if item.Rule != nil {
-			rules[item.Rule.Chain]++
+		start := i
+		var val int
+		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+			val = val*10 + int(b[i]-'0')
+			if val > 255 {
+				return netip.Addr{}, false
+			}
+			i++
+		}
+		if i-start > 1 && b[start] == '0' {
+			return netip.Addr{}, false
+		}
+		octets[part] = byte(val)
+	}
+	if i != len(b) {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4(octets), true
+}
+
+func (c *nftConcatAddrPort) UnmarshalJSON(data []byte) error {
+	*c = nftConcatAddrPort{}
+	b := trimJSONSpace(data)
+	if len(b) < 2 || b[0] != '[' || b[len(b)-1] != ']' {
+		return nil
+	}
+	b = trimJSONSpace(b[1 : len(b)-1])
+	if len(b) == 0 || b[0] != '"' {
+		return nil
+	}
+	i := 1
+	escaped := false
+	for i < len(b) {
+		ch := b[i]
+		if ch == '\\' {
+			escaped = true
+			i += 2
+			continue
+		}
+		if ch == '"' {
+			break
+		}
+		i++
+	}
+	if i >= len(b) {
+		return nil
+	}
+	var addr netip.Addr
+	if escaped {
+		var addrStr string
+		if json.Unmarshal(b[:i+1], &addrStr) != nil {
+			return nil
+		}
+		parsed, err := netip.ParseAddr(addrStr)
+		if err != nil {
+			return nil
+		}
+		addr = parsed
+	} else if parsed4, ok := parseIPv4Bytes(b[1:i]); ok {
+		addr = parsed4
+	} else {
+		parsed, err := netip.ParseAddr(string(b[1:i]))
+		if err != nil {
+			return nil
+		}
+		addr = parsed
+	}
+	b = trimJSONSpace(b[i+1:])
+	if len(b) == 0 || b[0] != ',' {
+		return nil
+	}
+	b = trimJSONSpace(b[1:])
+	if len(b) == 0 || b[0] < '0' || b[0] > '9' {
+		return nil
+	}
+	var port uint32
+	j := 0
+	for j < len(b) && b[j] >= '0' && b[j] <= '9' {
+		port = port*10 + uint32(b[j]-'0')
+		if port > 65535 {
+			return nil
+		}
+		j++
+	}
+	if j > 1 && b[0] == '0' {
+		return nil
+	}
+	if len(trimJSONSpace(b[j:])) != 0 {
+		return nil
+	}
+	c.addr = addr
+	c.port = uint16(port)
+	c.valid = true
+	return nil
+}
+
+func parseUint64Bytes(b []byte) (uint64, bool) {
+	if len(b) == 0 || (len(b) > 1 && b[0] == '0') {
+		return 0, false
+	}
+	var val uint64
+	for _, ch := range b {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		d := uint64(ch - '0')
+		if val > (^uint64(0)-d)/10 {
+			return 0, false
+		}
+		val = val*10 + d
+	}
+	return val, true
+}
+
+func parseCounterPacketsFast(b []byte) (uint64, bool) {
+	if len(b) < 2 || b[0] != '{' || b[len(b)-1] != '}' {
+		return 0, false
+	}
+	cur := trimJSONSpace(b[1 : len(b)-1])
+	var packets uint64
+	for len(cur) > 0 {
+		if cur[0] != '"' {
+			return 0, false
+		}
+		endKey := bytes.IndexByte(cur[1:], '"')
+		if endKey < 0 {
+			return 0, false
+		}
+		key := cur[1 : 1+endKey]
+		if bytes.IndexByte(key, '\\') >= 0 {
+			return 0, false
+		}
+		cur = trimJSONSpace(cur[2+endKey:])
+		if len(cur) == 0 || cur[0] != ':' {
+			return 0, false
+		}
+		cur = trimJSONSpace(cur[1:])
+		if len(cur) == 0 {
+			return 0, false
+		}
+		if bytes.Equal(key, []byte("packets")) {
+			if cur[0] < '0' || cur[0] > '9' {
+				return 0, false
+			}
+			j := 0
+			for j < len(cur) && cur[j] >= '0' && cur[j] <= '9' {
+				j++
+			}
+			if j < len(cur) && (cur[j] == '.' || cur[j] == 'e' || cur[j] == 'E') {
+				return 0, false
+			}
+			val, ok := parseUint64Bytes(cur[:j])
+			if !ok {
+				return 0, false
+			}
+			packets = val
+			cur = trimJSONSpace(cur[j:])
+		} else if bytes.EqualFold(key, []byte("packets")) {
+			return 0, false
+		} else {
+			if cur[0] == '{' || cur[0] == '[' || cur[0] == '"' {
+				return 0, false
+			}
+			j := 0
+			for j < len(cur) && cur[j] != ',' && cur[j] != ' ' && cur[j] != '\t' && cur[j] != '\r' && cur[j] != '\n' {
+				j++
+			}
+			cur = trimJSONSpace(cur[j:])
+		}
+		if len(cur) == 0 {
+			return packets, true
+		}
+		if cur[0] != ',' {
+			return 0, false
+		}
+		cur = trimJSONSpace(cur[1:])
+		if len(cur) == 0 {
+			return 0, false
 		}
 	}
-	if !sets["instance_proxy"] || !chains["forward"] || !chains["input"] ||
-		rules["forward"] != 4+2*len(counters) || rules["input"] != 2+2*len(counters) {
+	return packets, true
+}
+
+func (c *nftCounterVal) UnmarshalJSON(data []byte) error {
+	*c = nftCounterVal{}
+	b := trimJSONSpace(data)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return nil
+	}
+	if packets, ok := parseCounterPacketsFast(b); ok {
+		c.packets = packets
+		c.present = true
+		return nil
+	}
+	var raw struct {
+		Packets uint64 `json:"packets"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	c.packets = raw.Packets
+	c.present = true
+	return nil
+}
+
+type healthValidator struct {
+	counters         map[string]Pair
+	seenCounters     map[string]struct{}
+	matchedCounters  int
+	hasInstanceProxy bool
+	hasForwardChain  bool
+	hasInputChain    bool
+	forwardRules     int
+	inputRules       int
+}
+
+func newHealthValidator(counters map[string]Pair) healthValidator {
+	v := healthValidator{counters: counters}
+	if len(counters) > 0 {
+		v.seenCounters = make(map[string]struct{}, len(counters))
+	}
+	return v
+}
+
+func (v *healthValidator) addSet(name string) {
+	if name == "instance_proxy" {
+		v.hasInstanceProxy = true
+		return
+	}
+	if _, ok := v.counters[name]; ok {
+		if _, dup := v.seenCounters[name]; !dup {
+			v.seenCounters[name] = struct{}{}
+			v.matchedCounters++
+		}
+	}
+}
+
+func (v *healthValidator) addChain(name string) {
+	switch name {
+	case "forward":
+		v.hasForwardChain = true
+	case "input":
+		v.hasInputChain = true
+	}
+}
+
+func (v *healthValidator) addRule(chain string) {
+	switch chain {
+	case "forward":
+		v.forwardRules++
+	case "input":
+		v.inputRules++
+	}
+}
+
+func (v *healthValidator) validate() error {
+	if !v.hasInstanceProxy || !v.hasForwardChain || !v.hasInputChain ||
+		v.forwardRules != 4+2*len(v.counters) || v.inputRules != 2+2*len(v.counters) {
 		return errors.New("nftables host firewall is missing chains, sets, or rules")
 	}
-	for name := range counters {
-		if !sets[name] {
-			return fmt.Errorf("nftables host firewall is missing set %s", name)
+	if v.matchedCounters != len(v.counters) {
+		for name := range v.counters {
+			if _, ok := v.seenCounters[name]; !ok {
+				return fmt.Errorf("nftables host firewall is missing set %s", name)
+			}
 		}
 	}
 	return nil
 }
 
-func (f *HostFirewall) blockedLocked(ctx context.Context) ([]blockLine, error) {
-	if len(f.counters) == 0 {
-		return nil, nil
+func validateNftHealth(raw []byte, counters map[string]Pair) error {
+	var doc nftHealthDump
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode nftables health: %w", err)
 	}
-	raw, err := f.readCounters(ctx)
-	if err != nil {
-		return nil, err
+	v := newHealthValidator(counters)
+	for i := range doc.Nftables {
+		item := &doc.Nftables[i]
+		if item.Set != nil {
+			v.addSet(item.Set.Name)
+		}
+		if item.Chain != nil {
+			v.addChain(item.Chain.Name)
+		}
+		if item.Rule != nil {
+			v.addRule(item.Rule.Chain)
+		}
 	}
-	return f.blockedRawLocked(raw)
+	return v.validate()
 }
 
-func (f *HostFirewall) blockedRawLocked(raw []byte) ([]blockLine, error) {
+func validateNftTableDump(doc *nftTableDump, counters map[string]Pair) error {
+	v := newHealthValidator(counters)
+	for i := range doc.Nftables {
+		item := &doc.Nftables[i]
+		if item.Set != nil {
+			v.addSet(item.Set.Name)
+		}
+		if item.Chain != nil {
+			v.addChain(item.Chain.Name)
+		}
+		if item.Rule != nil {
+			v.addRule(item.Rule.Chain)
+		}
+	}
+	return v.validate()
+}
+
+func (f *HostFirewall) extractBlockedLocked(doc *nftTableDump) []blockLine {
 	if len(f.counters) == 0 {
-		return nil, nil
+		return nil
 	}
-	type nftCounter struct {
-		Packets uint64 `json:"packets"`
+	if f.lastCounts == nil {
+		f.lastCounts = map[string]*counterState{}
 	}
-	type nftElement struct {
-		Elem struct {
-			Val struct {
-				Concat []json.RawMessage `json:"concat"`
-			} `json:"val"`
-			Counter *nftCounter `json:"counter"`
-		} `json:"elem"`
-	}
-	var doc struct {
-		Nftables []struct {
-			Set *struct {
-				Name string       `json:"name"`
-				Elem []nftElement `json:"elem"`
-			} `json:"set"`
-		} `json:"nftables"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("decode nftables counters: %w", err)
-	}
-	var out []blockLine
-	now := time.Now().UTC()
-	seen := make(map[string]bool)
-	for _, item := range doc.Nftables {
-		if item.Set == nil {
+	f.countGen++
+	gen := f.countGen
+	var (
+		out    []blockLine
+		now    time.Time
+		keyBuf = make([]byte, 0, 80)
+	)
+	for i := range doc.Nftables {
+		set := doc.Nftables[i].Set
+		if set == nil {
 			continue
 		}
-		p, ok := f.counters[item.Set.Name]
+		p, ok := f.counters[set.Name]
 		if !ok {
 			continue
 		}
-		for _, element := range item.Set.Elem {
-			if len(element.Elem.Val.Concat) != 2 || element.Elem.Counter == nil {
+		for j := range set.Elem {
+			detail := &set.Elem[j].Elem
+			if !detail.Val.Concat.valid || !detail.Counter.present {
 				continue
 			}
-			var addr string
-			var port uint32
-			if json.Unmarshal(element.Elem.Val.Concat[0], &addr) != nil || json.Unmarshal(element.Elem.Val.Concat[1], &port) != nil {
-				continue
+			keyBuf = keyBuf[:0]
+			keyBuf = append(keyBuf, set.Name...)
+			keyBuf = append(keyBuf, 0)
+			keyBuf = detail.Val.Concat.addr.AppendTo(keyBuf)
+			keyBuf = append(keyBuf, 0)
+			keyBuf = strconv.AppendUint(keyBuf, uint64(detail.Val.Concat.port), 10)
+			current := detail.Counter.packets
+			var previous uint64
+			if entry := f.lastCounts[string(keyBuf)]; entry != nil {
+				entry.gen = gen
+				previous = entry.packets
+				entry.packets = current
+			} else {
+				f.lastCounts[string(keyBuf)] = &counterState{packets: current, gen: gen}
 			}
-			if _, err := netip.ParseAddr(addr); err != nil || port > 65535 {
-				continue
-			}
-			key := item.Set.Name + "\x00" + addr + "\x00" + fmt.Sprint(port)
-			seen[key] = true
-			previous := f.lastCounts[key]
-			current := element.Elem.Counter.Packets
-			f.lastCounts[key] = current
 			var delta uint64
 			switch {
 			case current > previous:
@@ -428,18 +821,35 @@ func (f *HostFirewall) blockedRawLocked(raw []byte) ([]blockLine, error) {
 			default:
 				continue
 			}
+			if now.IsZero() {
+				now = time.Now().UTC()
+			}
 			out = append(out, blockLine{
 				Time: now, Msg: "egress blocked", Reason: "address_not_allowed", InstanceID: p.InstanceID, TenantID: p.TenantID,
-				Addr: addr, Port: port, Count: uint32(min(delta, uint64(^uint32(0)))),
+				Addr: detail.Val.Concat.addr.String(), Port: uint32(detail.Val.Concat.port), Count: uint32(min(delta, uint64(^uint32(0)))),
 			})
 		}
 	}
-	for key := range f.lastCounts {
-		if !seen[key] {
+	for key, entry := range f.lastCounts {
+		if entry.gen != gen {
 			delete(f.lastCounts, key)
 		}
 	}
-	return out, nil
+	return out
+}
+
+func (f *HostFirewall) readHealth(ctx context.Context) ([]byte, error) {
+	if f.ReadHealth != nil {
+		return f.ReadHealth(ctx)
+	}
+	if f.ReadCounters != nil {
+		return f.ReadCounters(ctx)
+	}
+	table, err := f.tableName()
+	if err != nil {
+		return nil, err
+	}
+	return readNftHealth(ctx, table)
 }
 
 func (f *HostFirewall) readCounters(ctx context.Context) ([]byte, error) {
@@ -451,6 +861,16 @@ func (f *HostFirewall) readCounters(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return readNftCounters(ctx, table)
+}
+
+func readNftHealth(ctx context.Context, table string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "nft", "-t", "-j", "list", "table", "inet", table).CombinedOutput() //nolint:gosec // table is validated identifier-only
+	if err != nil {
+		return nil, fmt.Errorf("read nftables health: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return out, nil
 }
 
 func readNftCounters(ctx context.Context, table string) ([]byte, error) {

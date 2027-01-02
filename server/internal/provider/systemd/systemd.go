@@ -13,10 +13,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"os/user"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +107,7 @@ type Provider struct {
 	pullFlightMu          sync.Mutex
 	pullFlights           map[string]*pullFlight
 	openIdentity          func(string, string, record, int) (*os.Root, error)
+	lookupUser            func(uid string) (*user.User, error)
 	identityVerifyTimeout time.Duration
 	inFlightPulls         atomic.Int32
 	recs                  map[string]record
@@ -147,6 +150,7 @@ func New(o Options) (*Provider, error) {
 		o: o, recs: map[string]record{}, pullFlights: map[string]*pullFlight{},
 		stateFile:             filepath.Join(o.DataDir, "systemd-instances.json"),
 		openIdentity:          openProcessIdentity,
+		lookupUser:            user.LookupId,
 		identityVerifyTimeout: defaultIdentityVerifyTimeout,
 	}
 	if o.Pull == nil {
@@ -342,6 +346,7 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 	}); err != nil {
 		return err
 	}
+	persistedRecord := r
 	if spec.InPlaceIdentityRepair {
 		if token == "" || r.Image != spec.Image || r.Rootfs == "" {
 			return errors.New("identity repair requires the existing SSH runtime and a bootstrap token")
@@ -383,7 +388,7 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 		if err != nil {
 			return fmt.Errorf("read %s from the runtime image: %w", f.name, err)
 		}
-		if err := replaceFile(filepath.Join(dir, f.name), RewriteAccounts(src, f.group, id), 0o644); err != nil { //nolint:gosec // 账户文件只读挂入
+		if err := replaceFileIfChanged(filepath.Join(dir, f.name), RewriteAccounts(src, f.group, id), 0o644); err != nil { //nolint:gosec // 账户文件只读挂入
 			return err
 		}
 	}
@@ -391,7 +396,7 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 		"resolv.conf": "nameserver " + entryDNS.Addr().String() + "\noptions ndots:1\n",
 		"hosts":       "127.0.0.1 localhost\n::1 localhost\n",
 	} {
-		if err := replaceFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil { //nolint:gosec // 只读挂入
+		if err := replaceFileIfChanged(filepath.Join(dir, name), []byte(content), 0o644); err != nil { //nolint:gosec // 只读挂入
 			return err
 		}
 	}
@@ -409,7 +414,7 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 		return err
 	}
 	envFile := filepath.Join(dir, "env")
-	if err := replaceFile(envFile, []byte(envText), 0o600); err != nil {
+	if err := replaceFileIfChanged(envFile, []byte(envText), 0o600); err != nil {
 		return err
 	}
 	if err := p.WipeBootstrapEnv(spec.InstanceID); err != nil {
@@ -432,40 +437,46 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 		StopGraceSec: int(p.o.StopGrace / time.Second), Identity: id,
 	})
 	r.Rootfs, r.Image, r.CPUMillis, r.MemoryBytes = rootfs, spec.Image, spec.CPUMillis, spec.MemoryBytes
-	if err := p.withRecords(ctx, func() error {
-		p.recs[spec.InstanceID] = r
-		return p.saveLocked()
-	}); err != nil {
-		return err
-	}
-	name := UnitName(spec.InstanceID)
-	path := filepath.Join(p.o.UnitDir, name)
-	old, _ := os.ReadFile(path) //nolint:gosec // 单元目录中的本实例单元
-	changed := !bytes.Equal(old, []byte(unit))
-	if changed {
-		if err := replaceFile(path, []byte(unit), 0o644); err != nil { //nolint:gosec // 单元文件
+	if !recordEqual(persistedRecord, r) {
+		if err := p.withRecords(ctx, func() error {
+			if existing, ok := p.recs[spec.InstanceID]; ok && recordEqual(existing, r) {
+				return nil
+			}
+			p.recs[spec.InstanceID] = r
+			return p.saveLocked()
+		}); err != nil {
 			return err
 		}
 	}
-	var st string
-	if !changed {
-		st, err = p.unitState(ctx, name)
+	name := UnitName(spec.InstanceID)
+	unitPath := filepath.Join(p.o.UnitDir, name)
+	unitBytes := []byte(unit)
+	changed := !fileMatches(unitPath, unitBytes, 0o644)
+	if changed {
+		if err := replaceFile(unitPath, unitBytes, 0o644); err != nil { //nolint:gosec // 单元文件
+			return err
+		}
 	}
-	if changed || err != nil || (st != "active" && st != "activating") {
+	var state ensureUnitState
+	if !changed {
+		state, err = p.unitEnsureState(ctx, name)
+	}
+	if needsDaemonReload(changed, err, state) {
 		if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return err
 		}
-		st, err = p.unitState(ctx, name)
+		st, err := p.unitState(ctx, name)
 		if err != nil {
 			return err
 		}
+		state.activeState = st
 	}
 	if r.Data != nil {
 		if err := verifyData(dir, *r.Data); err != nil {
 			return err
 		}
 	}
-	if st != "active" && st != "activating" {
+	if state.activeState != "active" && state.activeState != "activating" {
 		if _, err := p.o.Run(ctx, "systemctl", "start", name); err != nil {
 			return err
 		}
@@ -476,14 +487,39 @@ func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGran
 	return nil
 }
 
+func recordEqual(a, b record) bool {
+	if a.Slot != b.Slot ||
+		a.TenantID != b.TenantID ||
+		a.Image != b.Image ||
+		a.Rootfs != b.Rootfs ||
+		a.CPUMillis != b.CPUMillis ||
+		a.MemoryBytes != b.MemoryBytes ||
+		a.Staged != b.Staged ||
+		!slices.Equal(a.AgentPackages, b.AgentPackages) {
+		return false
+	}
+	if (a.Data == nil) != (b.Data == nil) {
+		return false
+	}
+	return a.Data == nil || *a.Data == *b.Data
+}
+
 func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identity) {
+	lookup := p.lookupUser
+	if lookup == nil {
+		lookup = user.LookupId
+	}
 	n := shortName(instanceID)
 	for _, u := range []struct {
 		name string
 		uid  int
 	}{{n, id.AgentUID}, {n + "-rt", id.RuntimeUID}} {
+		uidStr := strconv.Itoa(u.uid)
+		if existing, err := lookup(uidStr); err == nil && existing != nil && existing.Username == u.name {
+			continue
+		}
 		_, _ = p.o.Run(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
-			"--uid", strconv.Itoa(u.uid), "--user-group", u.name)
+			"--uid", uidStr, "--user-group", u.name)
 	}
 }
 
@@ -521,6 +557,64 @@ func internActiveState(v []byte) string {
 	default:
 		return string(v)
 	}
+}
+
+type ensureUnitState struct {
+	loadState        string
+	activeState      string
+	needDaemonReload bool
+}
+
+func parseEnsureUnitState(out []byte) ensureUnitState {
+	var state ensureUnitState
+	hasKV := false
+	var single string
+	nonEmptyLines := 0
+	for raw := range bytes.Lines(out) {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
+			continue
+		}
+		nonEmptyLines++
+		if idx := bytes.IndexByte(line, '='); idx >= 0 {
+			hasKV = true
+			k, v := line[:idx], line[idx+1:]
+			switch string(k) {
+			case "LoadState":
+				state.loadState = string(v)
+			case "ActiveState":
+				state.activeState = internActiveState(v)
+			case "NeedDaemonReload":
+				state.needDaemonReload = string(v) == "yes"
+			}
+			continue
+		}
+		if nonEmptyLines == 1 {
+			single = internActiveState(line)
+		}
+	}
+	if !hasKV && nonEmptyLines == 1 {
+		state.activeState = single
+	}
+	return state
+}
+
+func needsDaemonReload(changed bool, queryErr error, state ensureUnitState) bool {
+	if changed || queryErr != nil || state.needDaemonReload {
+		return true
+	}
+	if state.loadState != "" {
+		return state.loadState != "loaded"
+	}
+	return state.activeState != "active" && state.activeState != "activating"
+}
+
+func (p *Provider) unitEnsureState(ctx context.Context, name string) (ensureUnitState, error) {
+	out, err := p.o.Run(ctx, "systemctl", "show", "--property=LoadState,ActiveState,NeedDaemonReload", name)
+	if err != nil {
+		return ensureUnitState{}, err
+	}
+	return parseEnsureUnitState(out), nil
 }
 
 func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
