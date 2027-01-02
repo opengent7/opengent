@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -581,6 +582,33 @@ func (s *SnapshotStorage) ListKeys(ctx context.Context, tenantID, prefix string)
 	out := make([]string, len(objs))
 	for i, o := range objs {
 		out[i] = o.Key
+	}
+	return out, nil
+}
+
+func (s *SnapshotStorage) ListKeyPrefix(ctx context.Context, tenantID, keyPrefix string) ([]string, error) {
+	scope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var objs []objectstore.ObjectInfo
+	if lister, ok := s.objects.(keyPrefixLister); ok {
+		objs, err = lister.ListKeyPrefix(ctx, scope, keyPrefix)
+	} else {
+		dirPrefix := keyPrefix
+		if idx := strings.LastIndex(keyPrefix, "/"); idx > 0 {
+			dirPrefix = keyPrefix[:idx]
+		}
+		objs, err = s.objects.List(ctx, scope, dirPrefix)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(objs))
+	for _, o := range objs {
+		if strings.HasPrefix(o.Key, keyPrefix) {
+			out = append(out, o.Key)
+		}
 	}
 	return out, nil
 }

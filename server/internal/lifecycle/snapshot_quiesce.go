@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -44,7 +45,14 @@ func (w *failedSnapshotCleanupSweepWorker) Work(ctx context.Context, _ *river.Jo
 	return w.c.SweepFailedSnapshotCleanups(ctx)
 }
 
-const failedSnapshotSweepPageLimit = 100
+const (
+	failedSnapshotSweepPageLimit         = 100
+	failedSnapshotObjectSweepConcurrency = 16
+)
+
+type snapshotKeyPrefixLister interface {
+	ListKeyPrefix(ctx context.Context, tenantID, keyPrefix string) ([]string, error)
+}
 
 func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 	if c == nil || c.o.Store == nil {
@@ -188,29 +196,62 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 			}
 		}
 
+		type snapSweepOutcome struct {
+			ready bool
+			err   error
+		}
+		outcomes := make([]snapSweepOutcome, len(quiesced))
+		var eg errgroup.Group
+		eg.SetLimit(failedSnapshotObjectSweepConcurrency)
+		for i, snap := range quiesced {
+			if snap.ObjectKey == "" || c.o.Snapshots == nil {
+				outcomes[i].ready = true
+				continue
+			}
+			isV2 := snap.FormatVersion >= 2
+			var regPacks map[string]bool
+			if isV2 {
+				if failedPackLookupTenant[snap.TenantID] {
+					continue
+				}
+				regPacks = regPacksByInstance[tenantInstanceKey{tenantID: snap.TenantID, instanceID: snap.InstanceID}]
+			}
+			idx := i
+			s := snap
+			eg.Go(func() error {
+				if err := ctx.Err(); err != nil {
+					outcomes[idx].err = err
+					return nil
+				}
+				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, s.TenantID, isV2, s.InstanceID, s.ID, s.ObjectKey, regPacks)
+				if serr != nil {
+					outcomes[idx].err = serr
+					return nil
+				}
+				outcomes[idx].ready = absent
+				return nil
+			})
+		}
+		_ = eg.Wait()
+
+		if err := ctx.Err(); err != nil {
+			for _, out := range outcomes {
+				if out.err != nil && !errors.Is(out.err, context.Canceled) && !errors.Is(out.err, context.DeadlineExceeded) {
+					sweepErrs = append(sweepErrs, out.err)
+				}
+			}
+			return errors.Join(append(sweepErrs, err)...)
+		}
+
 		readyByTenant := map[string][]string{}
 		var readyTenantOrder []string
-		for _, snap := range quiesced {
-			if err := ctx.Err(); err != nil {
-				return errors.Join(append(sweepErrs, err)...)
+		for i, snap := range quiesced {
+			if outcomes[i].err != nil {
+				sweepErrs = append(sweepErrs, outcomes[i].err)
+				continue
 			}
-			if snap.ObjectKey != "" && c.o.Snapshots != nil {
-				isV2 := snap.FormatVersion >= 2
-				var regPacks map[string]bool
-				if isV2 {
-					if failedPackLookupTenant[snap.TenantID] {
-						continue
-					}
-					regPacks = regPacksByInstance[tenantInstanceKey{tenantID: snap.TenantID, instanceID: snap.InstanceID}]
-				}
-				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, snap.TenantID, isV2, snap.InstanceID, snap.ID, snap.ObjectKey, regPacks)
-				if serr != nil {
-					sweepErrs = append(sweepErrs, serr)
-					continue
-				}
-				if !absent {
-					continue
-				}
+			if !outcomes[i].ready {
+				continue
 			}
 			if _, ok := readyByTenant[snap.TenantID]; !ok {
 				readyTenantOrder = append(readyTenantOrder, snap.TenantID)
@@ -507,12 +548,13 @@ func SweepFailedSnapshotObjects(
 		if err != nil {
 			return false, 0, err
 		}
-		if len(keys) > 0 {
-			if err := st.DeleteKeys(ctx, tenantID, keys); err != nil {
-				return false, 0, err
-			}
-			deleted += len(keys)
+		if len(keys) == 0 {
+			return domain.IsFailedSnapshotObjectsAbsent(false, snapID, keys, false, nil, nil), 0, nil
 		}
+		if err := st.DeleteKeys(ctx, tenantID, keys); err != nil {
+			return false, 0, err
+		}
+		deleted += len(keys)
 		remaining, err := st.ListKeys(ctx, tenantID, objectKey)
 		if err != nil {
 			return false, deleted, err
@@ -525,7 +567,13 @@ func SweepFailedSnapshotObjects(
 	if err != nil {
 		return false, 0, err
 	}
-	packKeys, err := st.ListKeys(ctx, tenantID, packsDir)
+	listPackKeys := func() ([]string, error) {
+		if lister, ok := st.(snapshotKeyPrefixLister); ok {
+			return lister.ListKeyPrefix(ctx, tenantID, packsDir+"/"+snapID+"-")
+		}
+		return st.ListKeys(ctx, tenantID, packsDir)
+	}
+	packKeys, err := listPackKeys()
 	if err != nil {
 		return false, 0, err
 	}
@@ -535,8 +583,10 @@ func SweepFailedSnapshotObjects(
 	if err != nil {
 		return false, 0, err
 	}
+	indexExists := false
 	for _, k := range snapDirKeys {
 		if k == indexKey {
+			indexExists = true
 			toDelete = append(toDelete, indexKey)
 		}
 	}
@@ -551,27 +601,28 @@ func SweepFailedSnapshotObjects(
 		}
 		toDelete = append(toDelete, k)
 	}
-	if len(toDelete) > 0 {
-		if err := st.DeleteKeys(ctx, tenantID, toDelete); err != nil {
-			return false, 0, err
-		}
-		deleted += len(toDelete)
+	if len(toDelete) == 0 {
+		return domain.IsFailedSnapshotObjectsAbsent(true, snapID, nil, indexExists, packKeys, registeredPackIDs), 0, nil
 	}
+	if err := st.DeleteKeys(ctx, tenantID, toDelete); err != nil {
+		return false, 0, err
+	}
+	deleted += len(toDelete)
 
 	afterSnapDir, err := st.ListKeys(ctx, tenantID, objectKey)
 	if err != nil {
 		return false, deleted, err
 	}
-	indexExists := false
+	afterIndexExists := false
 	for _, k := range afterSnapDir {
 		if k == indexKey {
-			indexExists = true
+			afterIndexExists = true
 			break
 		}
 	}
-	afterPackKeys, err := st.ListKeys(ctx, tenantID, packsDir)
+	afterPackKeys, err := listPackKeys()
 	if err != nil {
 		return false, deleted, err
 	}
-	return domain.IsFailedSnapshotObjectsAbsent(true, snapID, nil, indexExists, afterPackKeys, registeredPackIDs), deleted, nil
+	return domain.IsFailedSnapshotObjectsAbsent(true, snapID, nil, afterIndexExists, afterPackKeys, registeredPackIDs), deleted, nil
 }

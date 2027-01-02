@@ -1,7 +1,12 @@
 package objectstore
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -81,5 +86,96 @@ func TestScopeListPrefix(t *testing.T) {
 	}
 	if _, err := (Scope{}).listPrefix(""); !errors.Is(err, ErrOutOfScope) {
 		t.Fatalf("zero scope listPrefix(\"\") = %v, want ErrOutOfScope", err)
+	}
+}
+
+func TestStoreListKeyPrefixValidationAndWirePrefix(t *testing.T) {
+	a, err := TenantScope(tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix, err := a.Key("instances", "ins_01", "packs", "snp_fail-")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gotPrefix string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
+			gotPrefix = r.URL.Query().Get("prefix")
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` +
+				`<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
+				`<Name>test-bucket</Name>` +
+				`<Prefix>` + gotPrefix + `</Prefix>` +
+				`<KeyCount>1</KeyCount>` +
+				`<IsTruncated>false</IsTruncated>` +
+				`<Contents><Key>` + wantPrefix + `00001.pack</Key><Size>12</Size><ETag>"abc"</ETag></Contents>` +
+				`</ListBucketResult>`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := New(Config{
+		Endpoint:        u.Host,
+		Bucket:          "test-bucket",
+		AccessKey:       "ak",
+		SecretKey:       "sk",
+		Region:          "us-east-1",
+		AddressingStyle: AddressingPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	objs, err := st.ListKeyPrefix(ctx, a, wantPrefix)
+	if err != nil {
+		t.Fatalf("ListKeyPrefix(%q): %v", wantPrefix, err)
+	}
+	if gotPrefix != wantPrefix {
+		t.Fatalf("wire S3 prefix = %q, want %q (must not append trailing slash)", gotPrefix, wantPrefix)
+	}
+	if len(objs) != 1 || objs[0].Key != wantPrefix+"00001.pack" {
+		t.Fatalf("objs = %+v, want 1 matching pack", objs)
+	}
+
+	badPrefixes := []struct {
+		name   string
+		scope  Scope
+		prefix string
+		want   error
+	}{
+		{name: "empty_prefix", scope: a, prefix: "", want: ErrOutOfScope},
+		{name: "tenant_root_only", scope: a, prefix: "tenants/" + tenantA + "/", want: ErrOutOfScope},
+		{name: "cross_tenant", scope: a, prefix: "tenants/" + tenantB + "/instances/ins_01/packs/snp_1-", want: ErrOutOfScope},
+		{name: "platform_scope_from_tenant", scope: a, prefix: "platform/packs/snp_1-", want: ErrOutOfScope},
+		{name: "zero_scope", scope: Scope{}, prefix: wantPrefix, want: ErrOutOfScope},
+		{name: "trailing_slash", scope: a, prefix: wantPrefix + "/", want: ErrInvalidKey},
+		{name: "empty_segment", scope: a, prefix: "tenants/" + tenantA + "/instances//packs/snp_1-", want: ErrInvalidKey},
+		{name: "dotdot_traversal", scope: a, prefix: "tenants/" + tenantA + "/instances/../packs/snp_1-", want: ErrInvalidKey},
+		{name: "leading_dash_segment", scope: a, prefix: "tenants/" + tenantA + "/instances/ins_01/packs/-snp", want: ErrInvalidKey},
+		{name: "leading_dot_segment", scope: a, prefix: "tenants/" + tenantA + "/instances/ins_01/packs/.hidden", want: ErrInvalidKey},
+		{name: "invalid_char_wildcard", scope: a, prefix: "tenants/" + tenantA + "/instances/ins_01/packs/snp_*", want: ErrInvalidKey},
+	}
+	for _, tc := range badPrefixes {
+		t.Run(tc.name, func(t *testing.T) {
+			gotPrefix = ""
+			if _, err := st.ListKeyPrefix(ctx, tc.scope, tc.prefix); !errors.Is(err, tc.want) {
+				t.Fatalf("ListKeyPrefix(%q) err = %v, want %v", tc.prefix, err, tc.want)
+			}
+			if gotPrefix != "" {
+				t.Fatalf("rejected prefix %q still issued S3 request %q", tc.prefix, gotPrefix)
+			}
+		})
+	}
+	if strings.HasSuffix(wantPrefix, "/") {
+		t.Fatalf("test sanity: wantPrefix %q should not end with /", wantPrefix)
 	}
 }

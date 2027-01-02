@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"runtime"
 	"slices"
 	"sync"
@@ -23,21 +24,23 @@ import (
 )
 
 const (
-	FormatV1                  = 1
-	FormatV2                  = 2
-	DefaultPackSize           = 64 << 20
-	MaxPackSize               = 128 << 20
-	idSize                    = 32
-	nonceSize                 = 12
-	indexMagic                = "OGIDX2\n"
-	maxPipelineWorkers        = 4
-	maxRestoreFetchWorkers    = 8
-	maxBackupSealInFlight     = 32 << 20
-	maxBackupPackInFlight     = 128 << 20
-	maxRestoreInFlightBytes   = 48 << 20
-	restoreWindowChunks       = 256
-	maxRestoreCacheBytes      = 32 << 20
-	maxRestoreCacheEntryBytes = ChunkMax + ChunkMax/8 + 1024
+	FormatV1                    = 1
+	FormatV2                    = 2
+	DefaultPackSize             = 64 << 20
+	MaxPackSize                 = 128 << 20
+	idSize                      = 32
+	nonceSize                   = 12
+	indexMagic                  = "OGIDX2\n"
+	maxPipelineWorkers          = 4
+	maxRestoreFetchWorkers      = 8
+	maxBackupSealInFlight       = 32 << 20
+	maxBackupPackInFlight       = 128 << 20
+	maxRestoreInFlightBytes     = 48 << 20
+	restoreWindowChunks         = 256
+	maxRestoreCoalesceGap       = 512 << 10
+	maxRestoreCoalesceSpanBytes = MaxPackSize
+	maxRestoreCacheBytes        = 32 << 20
+	maxRestoreCacheEntryBytes   = ChunkMax + ChunkMax/8 + 1024
 )
 
 var (
@@ -933,17 +936,197 @@ func (e *restoreCacheEntry) release(pool *sync.Pool, maxKeep int) {
 	}
 }
 
+type restoreFetchItem struct {
+	idx    int
+	offset uint64
+	length uint32
+}
+
+type restoreFetchBatch struct {
+	windowStart int
+	minIdx      int
+	pack        string
+	offset      uint64
+	length      uint64
+	items       []restoreFetchItem
+}
+
 type restorePlan struct {
-	fetchSpans []restoreSpan
-	cacheSpans []restoreSpan
-	entryCache []*restoreCacheEntry
-	cache      *restoreCache
-	cacheBytes int64
+	fetchSpans   []restoreSpan
+	cacheSpans   []restoreSpan
+	fetchBatches []restoreFetchBatch
+	entryCache   []*restoreCacheEntry
+	cache        *restoreCache
+	cacheBytes   int64
+}
+
+func restoreEntryCost(e IndexEntry) int64 {
+	return max(int64(e.Length)+int64(e.PlainLength), 1)
+}
+
+func buildCoalescedFetchBatches(entries []IndexEntry, fetchSpans []restoreSpan, hasCacheSpans bool, maxGap, maxSpanBytes uint64) []restoreFetchBatch {
+	if len(entries) == 0 {
+		return nil
+	}
+	isFetched := make([]bool, len(entries))
+	spanEndAt := make([]int, len(entries))
+	for _, sp := range fetchSpans {
+		if sp.start < len(entries) {
+			spanEndAt[sp.start] = sp.end
+		}
+		for i := sp.start; i < sp.end; i++ {
+			isFetched[i] = true
+		}
+	}
+
+	windowByteLimit := int64(maxRestoreInFlightBytes)
+	if hasCacheSpans {
+		windowByteLimit = maxRestoreInFlightBytes / 2
+	}
+
+	var batches []restoreFetchBatch
+
+	for wStart := 0; wStart < len(entries); {
+		if end := spanEndAt[wStart]; end > wStart {
+			var spanCost int64
+			for i := wStart; i < end; i++ {
+				spanCost += restoreEntryCost(entries[i])
+			}
+			if spanCost > windowByteLimit {
+				items := make([]restoreFetchItem, 0, end-wStart)
+				var totalLen uint64
+				for i := wStart; i < end; i++ {
+					items = append(items, restoreFetchItem{
+						idx:    i,
+						offset: entries[i].Offset,
+						length: entries[i].Length,
+					})
+					totalLen += uint64(entries[i].Length)
+				}
+				batches = append(batches, restoreFetchBatch{
+					windowStart: wStart,
+					minIdx:      wStart,
+					pack:        entries[wStart].Pack,
+					offset:      entries[wStart].Offset,
+					length:      totalLen,
+					items:       items,
+				})
+				wStart = end
+				continue
+			}
+		}
+
+		wEnd := wStart
+		var winCost int64
+		for wEnd < len(entries) && wEnd-wStart < restoreWindowChunks {
+			var c int64
+			if isFetched[wEnd] {
+				c = restoreEntryCost(entries[wEnd])
+			}
+			if wEnd > wStart && c > 0 && winCost+c > windowByteLimit {
+				break
+			}
+			winCost += c
+			wEnd++
+		}
+
+		byPack := map[string][]restoreFetchItem{}
+		var packOrder []string
+		for i := wStart; i < wEnd; i++ {
+			if !isFetched[i] {
+				continue
+			}
+			e := entries[i]
+			if _, ok := byPack[e.Pack]; !ok {
+				packOrder = append(packOrder, e.Pack)
+			}
+			byPack[e.Pack] = append(byPack[e.Pack], restoreFetchItem{
+				idx:    i,
+				offset: e.Offset,
+				length: e.Length,
+			})
+		}
+
+		var winBatches []restoreFetchBatch
+		for _, pack := range packOrder {
+			items := byPack[pack]
+			slices.SortFunc(items, func(a, b restoreFetchItem) int {
+				if c := cmp.Compare(a.offset, b.offset); c != 0 {
+					return c
+				}
+				return cmp.Compare(a.idx, b.idx)
+			})
+			for i := 0; i < len(items); {
+				first := items[i]
+				startOff := first.offset
+				endOff := first.offset + uint64(first.length)
+				useful := uint64(first.length)
+				minIdx := first.idx
+				j := i + 1
+				if endOff >= first.offset {
+					for j < len(items) {
+						next := items[j]
+						if next.offset < endOff {
+							break
+						}
+						gap := next.offset - endOff
+						if gap > maxGap {
+							break
+						}
+						nextEnd := next.offset + uint64(next.length)
+						if nextEnd < next.offset || nextEnd < startOff {
+							break
+						}
+						newTotal := nextEnd - startOff
+						if newTotal > maxSpanBytes {
+							break
+						}
+						newUseful := useful + uint64(next.length)
+						if newUseful*2 < newTotal {
+							break
+						}
+						endOff = nextEnd
+						useful = newUseful
+						if next.idx < minIdx {
+							minIdx = next.idx
+						}
+						j++
+					}
+				}
+				winBatches = append(winBatches, restoreFetchBatch{
+					windowStart: wStart,
+					minIdx:      minIdx,
+					pack:        pack,
+					offset:      startOff,
+					length:      endOff - startOff,
+					items:       items[i:j],
+				})
+				i = j
+			}
+		}
+		slices.SortFunc(winBatches, func(a, b restoreFetchBatch) int {
+			return cmp.Compare(a.minIdx, b.minIdx)
+		})
+		batches = append(batches, winBatches...)
+		wStart = wEnd
+	}
+	return batches
+}
+
+func finishRestorePlan(entries []IndexEntry, plan *restorePlan) *restorePlan {
+	plan.fetchBatches = buildCoalescedFetchBatches(
+		entries,
+		plan.fetchSpans,
+		len(plan.cacheSpans) > 0,
+		maxRestoreCoalesceGap,
+		maxRestoreCoalesceSpanBytes,
+	)
+	return plan
 }
 
 func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePlan {
 	if len(entries) < 2 || maxBytes <= 0 || maxEntryBytes <= 0 {
-		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+		return finishRestorePlan(entries, &restorePlan{fetchSpans: buildRestoreSpans(entries)})
 	}
 
 	counts := make(map[restoreChunkKey]int, len(entries))
@@ -959,7 +1142,7 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 		}
 	}
 	if !hasDup {
-		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+		return finishRestorePlan(entries, &restorePlan{fetchSpans: buildRestoreSpans(entries)})
 	}
 
 	type chunkCandidate struct {
@@ -991,7 +1174,7 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 		})
 	}
 	if len(candidates) == 0 {
-		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+		return finishRestorePlan(entries, &restorePlan{fetchSpans: buildRestoreSpans(entries)})
 	}
 
 	slices.SortFunc(candidates, func(a, b chunkCandidate) int {
@@ -1015,7 +1198,7 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 		admittedBytes += sz
 	}
 	if len(admitted) == 0 {
-		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+		return finishRestorePlan(entries, &restorePlan{fetchSpans: buildRestoreSpans(entries)})
 	}
 
 	isHit := func(idx int) (restoreChunkKey, bool) {
@@ -1084,7 +1267,7 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 	}
 
 	if len(cacheSpans) == 0 {
-		return &restorePlan{fetchSpans: rawSpans}
+		return finishRestorePlan(entries, &restorePlan{fetchSpans: rawSpans})
 	}
 
 	cache := &restoreCache{
@@ -1115,13 +1298,20 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 		}
 	}
 
-	return &restorePlan{
+	return finishRestorePlan(entries, &restorePlan{
 		fetchSpans: fetchSpans,
 		cacheSpans: cacheSpans,
 		entryCache: entryCache,
 		cache:      cache,
 		cacheBytes: plannedBytes,
+	})
+}
+
+func validateFetchRange(pack string, offset, length uint64) (int64, int64, error) {
+	if length == 0 || offset > math.MaxInt64 || length > math.MaxInt64 || length > uint64(math.MaxInt64)-offset {
+		return 0, 0, fmt.Errorf("read pack %s: invalid byte range [%d, +%d)", pack, offset, length)
 	}
+	return int64(offset), int64(length), nil
 }
 
 func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {
@@ -1150,7 +1340,12 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 		})
 		defer stopAbort()
 		e := entries[0]
-		rc, err := fetch(ctx, e.Pack, int64(e.Offset), int64(e.Length)) //nolint:gosec // 偏移来自已认证的索引
+		off, length, err := validateFetchRange(e.Pack, e.Offset, uint64(e.Length))
+		if err != nil {
+			triggerAbort(err)
+			return err
+		}
+		rc, err := fetch(ctx, e.Pack, off, length)
 		if err != nil {
 			rerr := fmt.Errorf("read pack %s: %w", e.Pack, err)
 			triggerAbort(rerr)
@@ -1195,9 +1390,12 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 		})
 	}
 
-	spans := plan.fetchSpans
+	batches := plan.fetchBatches
+	if len(batches) == 0 && len(plan.fetchSpans) > 0 {
+		batches = buildCoalescedFetchBatches(entries, plan.fetchSpans, len(plan.cacheSpans) > 0, maxRestoreCoalesceGap, maxRestoreCoalesceSpanBytes)
+	}
 	workers := min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))
-	fetchWorkers := min(maxRestoreFetchWorkers, len(spans))
+	fetchWorkers := min(maxRestoreFetchWorkers, len(batches))
 	decodeWorkers := min(workers, len(entries))
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -1241,18 +1439,18 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 	const maxKeepPlain = ChunkMax
 
 	var (
-		spanMu   sync.Mutex
-		nextSpan int
+		batchMu   sync.Mutex
+		nextBatch int
 	)
-	takeSpan := func() (restoreSpan, bool) {
-		spanMu.Lock()
-		defer spanMu.Unlock()
-		if nextSpan >= len(spans) {
-			return restoreSpan{}, false
+	takeBatch := func() (restoreFetchBatch, bool) {
+		batchMu.Lock()
+		defer batchMu.Unlock()
+		if nextBatch >= len(batches) {
+			return restoreFetchBatch{}, false
 		}
-		sp := spans[nextSpan]
-		nextSpan++
-		return sp, true
+		b := batches[nextBatch]
+		nextBatch++
+		return b, true
 	}
 
 	decodeCh := make(chan decodeJob, decodeWorkers*2)
@@ -1263,25 +1461,56 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 		go func() {
 			defer fetchWG.Done()
 			for runCtx.Err() == nil {
-				sp, ok := takeSpan()
+				b, ok := takeBatch()
 				if !ok {
 					return
 				}
-				rc, err := fetch(runCtx, sp.pack, int64(sp.offset), int64(sp.length)) //nolint:gosec // 偏移来自已认证的索引
+				if b.windowStart > 0 {
+					mu.Lock()
+					for firstErr == nil && nextToEmit < b.windowStart {
+						cond.Wait()
+					}
+					if firstErr != nil {
+						mu.Unlock()
+						return
+					}
+					mu.Unlock()
+				}
+				off, length, err := validateFetchRange(b.pack, b.offset, b.length)
 				if err != nil {
-					fail(fmt.Errorf("read pack %s: %w", sp.pack, err))
+					fail(err)
 					return
 				}
-				for k := sp.start; k < sp.end; k++ {
+				rc, err := fetch(runCtx, b.pack, off, length)
+				if err != nil {
+					fail(fmt.Errorf("read pack %s: %w", b.pack, err))
+					return
+				}
+				curOff := b.offset
+				for _, item := range b.items {
+					gap := item.offset - curOff
+					if gap > 0 {
+						if gap > math.MaxInt64 {
+							_ = rc.Close()
+							fail(fmt.Errorf("read pack %s: gap exceeds int64", b.pack))
+							return
+						}
+						if _, err := io.CopyN(io.Discard, rc, int64(gap)); err != nil {
+							_ = rc.Close()
+							if errors.Is(err, io.EOF) {
+								err = io.ErrUnexpectedEOF
+							}
+							fail(fmt.Errorf("read pack %s: %w", b.pack, err))
+							return
+						}
+						curOff += gap
+					}
+					k := item.idx
 					e := entries[k]
-					cost := max(int64(e.Length)+int64(e.PlainLength), 1)
+					cost := restoreEntryCost(e)
 					mu.Lock()
 					for firstErr == nil {
-						limit := int64(maxRestoreInFlightBytes)
-						if len(plan.cacheSpans) > 0 && k-nextToEmit >= decodeWorkers*2 {
-							limit = maxRestoreInFlightBytes / 2
-						}
-						if k-nextToEmit < restoreWindowChunks && (k == nextToEmit || inFlightBytes+cost <= limit) {
+						if k-nextToEmit < restoreWindowChunks && (k == nextToEmit || inFlightBytes+cost <= maxRestoreInFlightBytes) {
 							break
 						}
 						cond.Wait()
@@ -1306,6 +1535,7 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 						fail(fmt.Errorf("read pack %s: %w", e.Pack, err))
 						return
 					}
+					curOff += uint64(e.Length)
 					if ce != nil {
 						ce.publish(blob)
 					}
@@ -1343,9 +1573,9 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 					}
 					blob := ce.data
 					e := entries[k]
-					cost := max(int64(e.Length)+int64(e.PlainLength), 1)
+					cost := restoreEntryCost(e)
 					mu.Lock()
-					for firstErr == nil && (k-nextToEmit >= restoreWindowChunks || (k != nextToEmit && inFlightBytes+cost > maxRestoreInFlightBytes)) {
+					for firstErr == nil && (k-nextToEmit >= restoreWindowChunks || (k != nextToEmit && inFlightBytes+cost > maxRestoreInFlightBytes/2)) {
 						cond.Wait()
 					}
 					if firstErr != nil {

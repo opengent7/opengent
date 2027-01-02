@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -25,8 +26,11 @@ var (
 )
 
 const (
-	maxDecoderWindow = 64 << 20
-	archiveCopyBuf   = 64 << 10
+	maxDecoderWindow          = 64 << 20
+	archiveCopyBuf            = 64 << 10
+	unpackRootCacheLimit      = 64
+	restoreMaxScopedRootDepth = 64
+	restoreSyncWorkers        = 24
 )
 
 func Pack(w io.Writer, roots Roots) error {
@@ -409,6 +413,62 @@ func syncAllStagedTrees(destinations map[string]*restoreDestination, names []str
 	return nil
 }
 
+type stagedDirSyncNode struct {
+	parentRel string
+	base      string
+	rel       string
+	depth     int
+	mode      fs.FileMode
+	mtime     time.Time
+	chmodded  bool
+}
+
+func openRegularForSync(root *os.Root, name string) (*os.File, error) {
+	f, err := root.Open(name)
+	if err == nil {
+		return f, nil
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil, err
+	}
+	info, lerr := root.Lstat(name)
+	if lerr != nil {
+		return nil, lerr
+	}
+	mode := info.Mode()
+	if !mode.IsRegular() {
+		return nil, err
+	}
+	if cerr := root.Chmod(name, mode|0o400); cerr != nil {
+		return nil, cerr
+	}
+	f, err = root.Open(name)
+	if err != nil {
+		_ = root.Chmod(name, mode)
+		_ = root.Chtimes(name, info.ModTime(), info.ModTime())
+		return nil, err
+	}
+	if err := errors.Join(
+		f.Chmod(mode),
+		setFileMtime(root, name, f, info.ModTime()),
+	); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+func restoreChmoddedStagedDirs(root *os.Root, dirsByDepth [][]stagedDirSyncNode, fromDepth int) {
+	for depth := fromDepth; depth >= 0; depth-- {
+		for _, node := range dirsByDepth[depth] {
+			if !node.chmodded {
+				continue
+			}
+			_ = root.Chmod(node.rel, node.mode)
+			_ = root.Chtimes(node.rel, node.mtime, node.mtime)
+		}
+	}
+}
+
 func syncStagedTreeWith(root *os.Root, name string, syncFile func(f *os.File) error) error {
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -418,88 +478,293 @@ func syncStagedTreeWith(root *os.Root, name string, syncFile func(f *os.File) er
 	switch {
 	case mode&fs.ModeSymlink != 0:
 		return nil
-	case mode.IsDir():
-		chmodded := false
-		if mode.Perm()&0o500 != 0o500 {
-			if err := root.Chmod(name, mode|0o700); err != nil {
-				return err
-			}
-			chmodded = true
-		}
-		dirFile, err := root.Open(name)
+	case mode.IsRegular():
+		f, err := openRegularForSync(root, name)
 		if err != nil {
-			if chmodded {
-				_ = root.Chmod(name, mode)
-				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
-			}
 			return err
 		}
-		entries, err := dirFile.ReadDir(-1)
-		if err != nil {
-			if chmodded {
-				_ = dirFile.Chmod(mode)
-				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
-			}
-			return errors.Join(err, dirFile.Close())
+		return syncFile(f)
+	case !mode.IsDir():
+		return nil
+	}
+
+	fileSyncCh := make(chan *os.File, restoreSyncWorkers)
+	var (
+		fileWG  sync.WaitGroup
+		errMu   sync.Mutex
+		syncErr error
+	)
+	recordErr := func(e error) {
+		if e == nil {
+			return
 		}
-		if !chmodded {
-			if cerr := dirFile.Close(); cerr != nil {
-				return cerr
-			}
-			for _, entry := range entries {
-				if err := syncStagedTreeWith(root, path.Join(name, entry.Name()), syncFile); err != nil {
-					return err
+		errMu.Lock()
+		if syncErr == nil {
+			syncErr = e
+		}
+		errMu.Unlock()
+	}
+	getErr := func() error {
+		errMu.Lock()
+		e := syncErr
+		errMu.Unlock()
+		return e
+	}
+	for range restoreSyncWorkers {
+		fileWG.Add(1)
+		go func() {
+			defer fileWG.Done()
+			for f := range fileSyncCh {
+				if err := syncFile(f); err != nil {
+					recordErr(err)
 				}
 			}
-			f, err := root.Open(name)
+		}()
+	}
+
+	var dirsByDepth [][]stagedDirSyncNode
+	addDirNode := func(node stagedDirSyncNode) {
+		for len(dirsByDepth) <= node.depth {
+			dirsByDepth = append(dirsByDepth, nil)
+		}
+		dirsByDepth[node.depth] = append(dirsByDepth[node.depth], node)
+	}
+
+	var walkDir func(parentRoot *os.Root, curName, relPath, parentRel string, depth int) error
+	walkDir = func(parentRoot *os.Root, curName, relPath, parentRel string, depth int) error {
+		if err := getErr(); err != nil {
+			return err
+		}
+		st, err := parentRoot.Lstat(curName)
+		if err != nil {
+			return err
+		}
+		m := st.Mode()
+		switch {
+		case m&fs.ModeSymlink != 0:
+			return nil
+		case m.IsRegular():
+			f, err := openRegularForSync(parentRoot, curName)
 			if err != nil {
 				return err
 			}
-			return syncFile(f)
+			fileSyncCh <- f
+			return nil
+		case !m.IsDir():
+			return nil
 		}
-		for _, entry := range entries {
-			if err := syncStagedTreeWith(root, path.Join(name, entry.Name()), syncFile); err != nil {
-				_ = dirFile.Chmod(mode)
-				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
-				return errors.Join(err, dirFile.Close())
-			}
-		}
-		if err := errors.Join(
-			dirFile.Chmod(mode),
-			root.Chtimes(name, info.ModTime(), info.ModTime()),
-		); err != nil {
-			return errors.Join(err, dirFile.Close())
-		}
-		return syncFile(dirFile)
-	case mode.IsRegular():
-		f, err := root.Open(name)
+
 		chmodded := false
-		if errors.Is(err, fs.ErrPermission) {
-			if cerr := root.Chmod(name, mode|0o400); cerr != nil {
-				return cerr
+		if m.Perm()&0o500 != 0o500 {
+			if err := parentRoot.Chmod(curName, m|0o700); err != nil {
+				return err
 			}
 			chmodded = true
-			f, err = root.Open(name)
 		}
-		if err != nil {
-			if chmodded {
-				_ = root.Chmod(name, mode)
-				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
+		nodeBase := curName
+		if depth > 0 {
+			nodeBase = path.Base(relPath)
+		}
+		addDirNode(stagedDirSyncNode{
+			parentRel: parentRel,
+			base:      nodeBase,
+			rel:       relPath,
+			depth:     depth,
+			mode:      m,
+			mtime:     st.ModTime(),
+			chmodded:  chmodded,
+		})
+
+		if depth < restoreMaxScopedRootDepth {
+			child, err := parentRoot.OpenRoot(curName)
+			if err != nil {
+				return err
 			}
+			entries, err := restoreEntries(child, ".")
+			if err != nil {
+				_ = child.Close()
+				return err
+			}
+			for _, entry := range entries {
+				if err := getErr(); err != nil {
+					_ = child.Close()
+					return err
+				}
+				ename := entry.Name()
+				typ := entry.Type()
+				switch {
+				case typ&fs.ModeSymlink != 0:
+					continue
+				case typ.IsRegular():
+					f, err := openRegularForSync(child, ename)
+					if err != nil {
+						_ = child.Close()
+						return err
+					}
+					fileSyncCh <- f
+				default:
+					if err := walkDir(child, ename, path.Join(relPath, ename), relPath, depth+1); err != nil {
+						_ = child.Close()
+						return err
+					}
+				}
+			}
+			return child.Close()
+		}
+
+		entries, err := restoreEntries(parentRoot, curName)
+		if err != nil {
 			return err
 		}
-		if chmodded {
-			if err := errors.Join(
-				f.Chmod(mode),
-				root.Chtimes(name, info.ModTime(), info.ModTime()),
-			); err != nil {
-				return errors.Join(err, f.Close())
+		for _, entry := range entries {
+			if err := getErr(); err != nil {
+				return err
+			}
+			ename := entry.Name()
+			if entry.Type()&fs.ModeSymlink != 0 {
+				continue
+			}
+			childName := path.Join(curName, ename)
+			if entry.Type().IsRegular() {
+				f, err := openRegularForSync(parentRoot, childName)
+				if err != nil {
+					return err
+				}
+				fileSyncCh <- f
+				continue
+			}
+			if err := walkDir(parentRoot, childName, path.Join(relPath, ename), relPath, depth+1); err != nil {
+				return err
 			}
 		}
-		return syncFile(f)
-	default:
 		return nil
 	}
+
+	walkErr := walkDir(root, name, name, "", 0)
+	close(fileSyncCh)
+	fileWG.Wait()
+	if walkErr != nil {
+		restoreChmoddedStagedDirs(root, dirsByDepth, len(dirsByDepth)-1)
+		return walkErr
+	}
+	if err := getErr(); err != nil {
+		restoreChmoddedStagedDirs(root, dirsByDepth, len(dirsByDepth)-1)
+		return err
+	}
+
+	for depth := len(dirsByDepth) - 1; depth >= 0; depth-- {
+		nodes := dirsByDepth[depth]
+		if len(nodes) == 0 {
+			continue
+		}
+		if err := syncStagedDirLevel(root, nodes, syncFile); err != nil {
+			restoreChmoddedStagedDirs(root, dirsByDepth, depth-1)
+			return err
+		}
+	}
+	return nil
+}
+
+func syncStagedDirLevel(root *os.Root, nodes []stagedDirSyncNode, syncFile func(f *os.File) error) error {
+	type dirJob struct {
+		parent *os.Root
+		node   stagedDirSyncNode
+	}
+	parentGroups := map[string][]stagedDirSyncNode{}
+	var parentOrder []string
+	for _, n := range nodes {
+		if _, ok := parentGroups[n.parentRel]; !ok {
+			parentOrder = append(parentOrder, n.parentRel)
+		}
+		parentGroups[n.parentRel] = append(parentGroups[n.parentRel], n)
+	}
+
+	for start := 0; start < len(parentOrder); start += unpackRootCacheLimit {
+		end := min(start+unpackRootCacheLimit, len(parentOrder))
+		var openedParents []*os.Root
+		var jobs []dirJob
+		var openErr error
+		for _, pRel := range parentOrder[start:end] {
+			pRoot := root
+			if pRel != "" {
+				var err error
+				pRoot, err = root.OpenRoot(pRel)
+				if err != nil {
+					openErr = err
+					break
+				}
+				openedParents = append(openedParents, pRoot)
+			}
+			for _, n := range parentGroups[pRel] {
+				jobs = append(jobs, dirJob{parent: pRoot, node: n})
+			}
+		}
+		if openErr != nil {
+			for _, r := range openedParents {
+				_ = r.Close()
+			}
+			return openErr
+		}
+
+		var levelErr error
+		if len(jobs) == 1 {
+			levelErr = syncOneStagedDir(jobs[0].parent, jobs[0].node, syncFile)
+		} else {
+			workers := min(restoreSyncWorkers, len(jobs))
+			jobCh := make(chan dirJob, workers)
+			var (
+				wg    sync.WaitGroup
+				errMu sync.Mutex
+			)
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for j := range jobCh {
+						if err := syncOneStagedDir(j.parent, j.node, syncFile); err != nil {
+							errMu.Lock()
+							if levelErr == nil {
+								levelErr = err
+							}
+							errMu.Unlock()
+						}
+					}
+				}()
+			}
+			for _, j := range jobs {
+				jobCh <- j
+			}
+			close(jobCh)
+			wg.Wait()
+		}
+		for _, r := range openedParents {
+			_ = r.Close()
+		}
+		if levelErr != nil {
+			return levelErr
+		}
+	}
+	return nil
+}
+
+func syncOneStagedDir(parent *os.Root, node stagedDirSyncNode, syncFile func(f *os.File) error) error {
+	f, err := parent.Open(node.base)
+	if err != nil {
+		if node.chmodded {
+			_ = parent.Chmod(node.base, node.mode)
+			_ = parent.Chtimes(node.base, node.mtime, node.mtime)
+		}
+		return err
+	}
+	if node.chmodded {
+		if err := errors.Join(
+			f.Chmod(node.mode),
+			setFileMtime(parent, node.base, f, node.mtime),
+		); err != nil {
+			return errors.Join(err, f.Close())
+		}
+	}
+	return syncFile(f)
 }
 
 func applyRestoreDirectoryMeta(root *os.Root, name string, mode fs.FileMode, mtime time.Time) error {
@@ -529,10 +794,10 @@ func finishRestoreDirectory(root *os.Root, name string, mode fs.FileMode, mtime 
 	if err != nil {
 		return err
 	}
-	if err := root.Chmod(name, mode); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
+	if err := f.Chmod(mode); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
 		return errors.Join(err, f.Close())
 	}
-	if err := root.Chtimes(name, mtime, mtime); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
+	if err := setFileMtime(root, name, f, mtime); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
 		return errors.Join(err, f.Close())
 	}
 	return syncAndCloseRestore(f)
@@ -548,6 +813,10 @@ func restoreEntries(root *os.Root, name string) ([]fs.DirEntry, error) {
 }
 
 func removeRestoreEntry(root *os.Root, name string) error {
+	return removeRestoreEntryDepth(root, name, 0)
+}
+
+func removeRestoreEntryDepth(root *os.Root, name string, depth int) error {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -556,20 +825,52 @@ func removeRestoreEntry(root *os.Root, name string) error {
 		return err
 	}
 	if info.IsDir() {
-		if err := root.Chmod(name, info.Mode()|0o700); err != nil {
-			return err
-		}
-		entries, err := restoreEntries(root, name)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if err := removeRestoreEntry(root, path.Join(name, entry.Name())); err != nil {
+		if info.Mode().Perm()&0o700 != 0o700 {
+			if err := root.Chmod(name, info.Mode()|0o700); err != nil {
 				return err
 			}
 		}
+		if depth < restoreMaxScopedRootDepth {
+			child, err := root.OpenRoot(name)
+			if err != nil {
+				return err
+			}
+			entries, err := restoreEntries(child, ".")
+			if err != nil {
+				_ = child.Close()
+				return err
+			}
+			for _, entry := range entries {
+				ename := entry.Name()
+				if typ := entry.Type(); typ != 0 && !typ.IsDir() {
+					if rerr := child.Remove(ename); rerr == nil || errors.Is(rerr, fs.ErrNotExist) {
+						continue
+					}
+				}
+				if rerr := removeRestoreEntryDepth(child, ename, depth+1); rerr != nil {
+					_ = child.Close()
+					return rerr
+				}
+			}
+			if err := child.Close(); err != nil {
+				return err
+			}
+		} else {
+			entries, err := restoreEntries(root, name)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if err := removeRestoreEntryDepth(root, path.Join(name, entry.Name()), depth+1); err != nil {
+					return err
+				}
+			}
+		}
 	}
-	return root.Remove(name)
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 type archiveReader struct {
@@ -601,22 +902,379 @@ func (r *archiveReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+type rootCacheKey struct {
+	top string
+	dir string
+}
+
+type rootCacheEntry struct {
+	key  rootCacheKey
+	root *os.Root
+	prev *rootCacheEntry
+	next *rootCacheEntry
+}
+
+type unpackRootCache struct {
+	limit   int
+	entries map[rootCacheKey]*rootCacheEntry
+	head    *rootCacheEntry
+	tail    *rootCacheEntry
+}
+
+func newUnpackRootCache(limit int) *unpackRootCache {
+	return &unpackRootCache{
+		limit:   limit,
+		entries: make(map[rootCacheKey]*rootCacheEntry, limit),
+	}
+}
+
+func (c *unpackRootCache) moveToFront(e *rootCacheEntry) {
+	if c.head == e {
+		return
+	}
+	if e.prev != nil {
+		e.prev.next = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	}
+	if c.tail == e {
+		c.tail = e.prev
+	}
+	e.prev = nil
+	e.next = c.head
+	if c.head != nil {
+		c.head.prev = e
+	}
+	c.head = e
+	if c.tail == nil {
+		c.tail = e
+	}
+}
+
+func (c *unpackRootCache) get(top, dir string) *os.Root {
+	e, ok := c.entries[rootCacheKey{top: top, dir: dir}]
+	if !ok {
+		return nil
+	}
+	c.moveToFront(e)
+	return e.root
+}
+
+func (c *unpackRootCache) put(top, dir string, r *os.Root) {
+	key := rootCacheKey{top: top, dir: dir}
+	if e, ok := c.entries[key]; ok {
+		if e.root != r {
+			_ = e.root.Close()
+			e.root = r
+		}
+		c.moveToFront(e)
+		return
+	}
+	if len(c.entries) >= c.limit && c.tail != nil {
+		evict := c.tail
+		c.tail = evict.prev
+		if c.tail != nil {
+			c.tail.next = nil
+		} else {
+			c.head = nil
+		}
+		delete(c.entries, evict.key)
+		_ = evict.root.Close()
+	}
+	e := &rootCacheEntry{key: key, root: r, next: c.head}
+	if c.head != nil {
+		c.head.prev = e
+	}
+	c.head = e
+	if c.tail == nil {
+		c.tail = e
+	}
+	c.entries[key] = e
+}
+
+func (c *unpackRootCache) openParent(top string, topRoot *os.Root, dir string) (*os.Root, error) {
+	if dir == "." || dir == "" {
+		return topRoot, nil
+	}
+	if r := c.get(top, dir); r != nil {
+		return r, nil
+	}
+	parentDir := path.Dir(dir)
+	var (
+		child *os.Root
+		err   error
+	)
+	if parentDir != "." && parentDir != "" {
+		if pr := c.get(top, parentDir); pr != nil {
+			child, err = pr.OpenRoot(path.Base(dir))
+		} else {
+			child, err = topRoot.OpenRoot(dir)
+		}
+	} else {
+		child, err = topRoot.OpenRoot(dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.put(top, dir, child)
+	return child, nil
+}
+
+func (c *unpackRootCache) closeAll() {
+	for e := c.head; e != nil; e = e.next {
+		_ = e.root.Close()
+	}
+	clear(c.entries)
+	c.head = nil
+	c.tail = nil
+}
+
+type unpackDirTime struct {
+	top   string
+	root  *os.Root
+	rel   string
+	mode  fs.FileMode
+	mtime time.Time
+}
+
+func finishUnpackDirsParallel(dirs []unpackDirTime) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	maxDepth := 0
+	for _, d := range dirs {
+		if d.rel != "." {
+			depth := 1 + strings.Count(d.rel, "/")
+			if depth > maxDepth {
+				maxDepth = depth
+			}
+		}
+	}
+	byDepth := make([][]unpackDirTime, maxDepth+1)
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d := dirs[i]
+		depth := 0
+		if d.rel != "." {
+			depth = 1 + strings.Count(d.rel, "/")
+		}
+		byDepth[depth] = append(byDepth[depth], d)
+	}
+
+	type dirKey struct {
+		top string
+		rel string
+	}
+	type parentKey struct {
+		top  string
+		root *os.Root
+		dir  string
+	}
+	type dirJob struct {
+		parent *os.Root
+		base   string
+		mode   fs.FileMode
+		mtime  time.Time
+	}
+
+	for depth := maxDepth; depth >= 0; depth-- {
+		level := byDepth[depth]
+		if len(level) == 0 {
+			continue
+		}
+		seenAtDepth := make(map[dirKey]struct{}, len(level))
+		hasDup := false
+		for _, d := range level {
+			k := dirKey{top: d.top, rel: d.rel}
+			if _, ok := seenAtDepth[k]; ok {
+				hasDup = true
+				break
+			}
+			seenAtDepth[k] = struct{}{}
+		}
+		if hasDup || len(level) == 1 {
+			for _, d := range level {
+				if err := finishRestoreDirectory(d.root, d.rel, d.mode, d.mtime); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
+		parentGroups := map[parentKey][]unpackDirTime{}
+		var parentOrder []parentKey
+		for _, d := range level {
+			pDir := "."
+			if d.rel != "." {
+				pDir = path.Dir(d.rel)
+			}
+			pk := parentKey{top: d.top, root: d.root, dir: pDir}
+			if _, ok := parentGroups[pk]; !ok {
+				parentOrder = append(parentOrder, pk)
+			}
+			parentGroups[pk] = append(parentGroups[pk], d)
+		}
+
+		for start := 0; start < len(parentOrder); start += unpackRootCacheLimit {
+			end := min(start+unpackRootCacheLimit, len(parentOrder))
+			var openedParents []*os.Root
+			var jobs []dirJob
+			var openErr error
+			for _, pk := range parentOrder[start:end] {
+				pRoot := pk.root
+				if pk.dir != "." && pk.dir != "" {
+					var err error
+					pRoot, err = pk.root.OpenRoot(pk.dir)
+					if err != nil {
+						openErr = err
+						break
+					}
+					openedParents = append(openedParents, pRoot)
+				}
+				for _, d := range parentGroups[pk] {
+					base := "."
+					if d.rel != "." {
+						base = path.Base(d.rel)
+					}
+					jobs = append(jobs, dirJob{
+						parent: pRoot,
+						base:   base,
+						mode:   d.mode,
+						mtime:  d.mtime,
+					})
+				}
+			}
+			if openErr != nil {
+				for _, r := range openedParents {
+					_ = r.Close()
+				}
+				return openErr
+			}
+
+			workers := min(restoreSyncWorkers, len(jobs))
+			jobCh := make(chan dirJob, workers)
+			var (
+				wg       sync.WaitGroup
+				errMu    sync.Mutex
+				levelErr error
+			)
+			for range workers {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for j := range jobCh {
+						if err := finishRestoreDirectory(j.parent, j.base, j.mode, j.mtime); err != nil {
+							errMu.Lock()
+							if levelErr == nil {
+								levelErr = err
+							}
+							errMu.Unlock()
+						}
+					}
+				}()
+			}
+			for _, j := range jobs {
+				jobCh <- j
+			}
+			close(jobCh)
+			wg.Wait()
+			for _, r := range openedParents {
+				_ = r.Close()
+			}
+			if levelErr != nil {
+				return levelErr
+			}
+		}
+	}
+	return nil
+}
+
+type createModeProber struct {
+	statFn func(*os.File) (fs.FileInfo, error)
+	modes  map[rootCacheKey]fs.FileMode
+}
+
+func newCreateModeProber(statFn func(*os.File) (fs.FileInfo, error)) *createModeProber {
+	if statFn == nil {
+		statFn = func(f *os.File) (fs.FileInfo, error) { return f.Stat() }
+	}
+	return &createModeProber{
+		statFn: statFn,
+		modes:  map[rootCacheKey]fs.FileMode{},
+	}
+}
+
+func (p *createModeProber) matchesCreated(top, parentDir string, f *os.File, target fs.FileMode) bool {
+	if target&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+		return false
+	}
+	key := rootCacheKey{top: top, dir: parentDir}
+	if known, ok := p.modes[key]; ok {
+		return known == target
+	}
+	info, err := p.statFn(f)
+	if err != nil {
+		return false
+	}
+	actual := info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	p.modes[key] = actual
+	return actual == target
+}
+
 func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 	opened := map[string]*os.Root{}
 	madeDirs := map[string]map[string]struct{}{}
+	rootCache := newUnpackRootCache(unpackRootCacheLimit)
 	defer func() {
 		for _, root := range opened {
 			_ = root.Close()
 		}
 	}()
-	type dirTime struct {
-		root  *os.Root
-		rel   string
-		mode  fs.FileMode
-		mtime time.Time
+	defer rootCache.closeAll()
+
+	var (
+		fileSyncCh chan *os.File
+		fileSyncWG sync.WaitGroup
+		syncErrMu  sync.Mutex
+		fileErr    error
+	)
+	getFileSyncErr := func() error {
+		syncErrMu.Lock()
+		e := fileErr
+		syncErrMu.Unlock()
+		return e
 	}
-	var dirs []dirTime
+	stopFileSync := func() {}
+	if syncEntries {
+		fileSyncCh = make(chan *os.File, restoreSyncWorkers)
+		for range restoreSyncWorkers {
+			fileSyncWG.Add(1)
+			go func() {
+				defer fileSyncWG.Done()
+				for f := range fileSyncCh {
+					if err := syncAndCloseRestore(f); err != nil {
+						syncErrMu.Lock()
+						if fileErr == nil {
+							fileErr = err
+						}
+						syncErrMu.Unlock()
+					}
+				}
+			}()
+		}
+		var stopOnce sync.Once
+		stopFileSync = func() {
+			stopOnce.Do(func() {
+				close(fileSyncCh)
+				fileSyncWG.Wait()
+			})
+		}
+		defer stopFileSync()
+	}
+
+	var dirs []unpackDirTime
 	copyBuf := make([]byte, archiveCopyBuf)
+	modeProber := newCreateModeProber(nil)
 	ensureDir := func(top string, root *os.Root, dir string) error {
 		if dir == "." || dir == "" {
 			return nil
@@ -628,6 +1286,20 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 		}
 		if _, ok := seen[dir]; ok {
 			return nil
+		}
+		parentDir := path.Dir(dir)
+		if parentDir == "." || parentDir == "" {
+			if err := root.Mkdir(dir, 0o700); err == nil {
+				seen[dir] = struct{}{}
+				return nil
+			}
+		} else if _, ok := seen[parentDir]; ok {
+			if pr := rootCache.get(top, parentDir); pr != nil {
+				if err := pr.Mkdir(path.Base(dir), 0o700); err == nil {
+					seen[dir] = struct{}{}
+					return nil
+				}
+			}
 		}
 		if err := root.MkdirAll(dir, 0o700); err != nil {
 			return err
@@ -681,12 +1353,22 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 					return fmt.Errorf("%s: %w", hdr.Name, err)
 				}
 			}
-			dirs = append(dirs, dirTime{root, rest, mode, hdr.ModTime})
+			dirs = append(dirs, unpackDirTime{top: top, root: root, rel: rest, mode: mode, mtime: hdr.ModTime})
 		case tar.TypeReg:
-			if err := ensureDir(top, root, path.Dir(rest)); err != nil {
+			parentDir := path.Dir(rest)
+			if err := ensureDir(top, root, parentDir); err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
-			f, err := root.OpenFile(rest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+			parentRoot, err := rootCache.openParent(top, root, parentDir)
+			if err != nil {
+				return fmt.Errorf("%s: %w", hdr.Name, err)
+			}
+			base := path.Base(rest)
+			f, err := parentRoot.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			created := err == nil
+			if errors.Is(err, fs.ErrExist) {
+				f, err = parentRoot.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
@@ -701,24 +1383,33 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 					return fmt.Errorf("%s: %w", hdr.Name, io.ErrUnexpectedEOF)
 				}
 			}
-			if err := f.Chmod(mode); err != nil {
-				return errors.Join(err, f.Close())
+			if !created || !modeProber.matchesCreated(top, parentDir, f, mode) {
+				if err := f.Chmod(mode); err != nil {
+					return errors.Join(err, f.Close())
+				}
 			}
-			if err := root.Chtimes(rest, hdr.ModTime, hdr.ModTime); err != nil {
+			if err := setFileMtime(parentRoot, base, f, hdr.ModTime); err != nil {
 				return errors.Join(err, f.Close())
 			}
 			if syncEntries {
-				if err := syncAndCloseRestore(f); err != nil {
+				if err := getFileSyncErr(); err != nil {
+					_ = f.Close()
 					return err
 				}
+				fileSyncCh <- f
 			} else if err := f.Close(); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
-			if err := ensureDir(top, root, path.Dir(rest)); err != nil {
+			parentDir := path.Dir(rest)
+			if err := ensureDir(top, root, parentDir); err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
-			if err := root.Symlink(hdr.Linkname, rest); err != nil {
+			parentRoot, err := rootCache.openParent(top, root, parentDir)
+			if err != nil {
+				return fmt.Errorf("%s: %w", hdr.Name, err)
+			}
+			if err := parentRoot.Symlink(hdr.Linkname, path.Base(rest)); err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
 		default:
@@ -733,14 +1424,29 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 			return fmt.Errorf("snapshot archive is missing root %q", name)
 		}
 	}
+	if syncEntries {
+		stopFileSync()
+		if err := getFileSyncErr(); err != nil {
+			return err
+		}
+		rootCache.closeAll()
+		// external: Kubelet-mounted volume root directories may not allow chmod/chtimes.
+		return finishUnpackDirsParallel(dirs)
+	}
 	// external: Kubelet-mounted volume root directories may not allow chmod/chtimes.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
-		if syncEntries {
-			if err := finishRestoreDirectory(d.root, d.rel, d.mode, d.mtime); err != nil {
+		if d.rel == "." {
+			if err := applyRestoreDirectoryMeta(d.root, ".", d.mode, d.mtime); err != nil {
 				return err
 			}
-		} else if err := applyRestoreDirectoryMeta(d.root, d.rel, d.mode, d.mtime); err != nil {
+			continue
+		}
+		parentRoot, err := rootCache.openParent(d.top, d.root, path.Dir(d.rel))
+		if err != nil {
+			return err
+		}
+		if err := applyRestoreDirectoryMeta(parentRoot, path.Base(d.rel), d.mode, d.mtime); err != nil {
 			return err
 		}
 	}
