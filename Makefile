@@ -198,10 +198,11 @@ vuln: ## 已知漏洞检查：并行运行 govulncheck 扫描 server 与 sdk/go�
 	exit "$$rc2"
 
 TEST_INT_TIMEOUT ?= 45m
+TEST_INT_SERIAL ?=
+TEST_INT_PARALLEL ?=
 
-test-int: ## 集成测试（testcontainers + 本机 Docker）
-	@# -p 1：规避 macOS 上并发增删 Docker 网络导致的容器 IP 路由滞后；串行全量约 25m，显式调高超时。
-	cd $(SERVER_DIR) && go test -tags=integration -p 1 -timeout $(TEST_INT_TIMEOUT) ./...
+test-int: ## 集成测试（单实例 tmpfs Postgres + 隔离库并发执行，Docker 网络相关包仍串行；TEST_INT_SERIAL=1 退回全量串行 -p 1）
+	TEST_INT_TIMEOUT="$(TEST_INT_TIMEOUT)" TEST_INT_SERIAL="$(TEST_INT_SERIAL)" TEST_INT_PARALLEL="$(TEST_INT_PARALLEL)" ./scripts/test-int-local.sh
 
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
 	./scripts/e2e-m1a.sh
