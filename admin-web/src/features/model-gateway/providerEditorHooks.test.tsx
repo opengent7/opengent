@@ -449,4 +449,44 @@ describe("useProviderModels", () => {
     expect(result.current.mergedModels).toBe(mergedBefore);
     expect(result.current.protocolOverrides).toBe(overridesBefore);
   });
+
+  it.each([true, false])(
+    "tracks explicit user auto-publish opt-in when toggling off then on (defaultAutoPublishRoutes=%s)",
+    (defaultAutoPublishRoutes) => {
+      const { result } = renderHook(
+        () =>
+          useProviderModels({
+            tenant: "acme",
+            initial: null,
+            editing: true,
+            initialFetchModels: true,
+            defaultAutoPublishRoutes,
+            baseApi: "chat",
+            currentDraftUrls: () => ({
+              chat: "https://api.openai.com/v1",
+              responses: "",
+              anthropic: "",
+              gemini: "",
+              models: "",
+            }),
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      expect(result.current.autoPublishRoutes).toBe(defaultAutoPublishRoutes);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(false);
+
+      act(() => {
+        result.current.onAutoPublishRoutesChange(false);
+      });
+      expect(result.current.autoPublishRoutes).toBe(false);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(false);
+
+      act(() => {
+        result.current.onAutoPublishRoutesChange(true);
+      });
+      expect(result.current.autoPublishRoutes).toBe(true);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(true);
+    },
+  );
 });

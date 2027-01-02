@@ -751,7 +751,7 @@ export function useProviderModels({
     setFetchError,
     onClearDiscovered: () => setDiscoveredModels([]),
     autoPublishRoutes,
-    explicitlyEnabledAutoPublish: !effectiveDefaultAutoPublish && autoPublishRoutes,
+    explicitlyEnabledAutoPublish: autoPublishOverride === true,
     onAutoPublishRoutesChange: (next: boolean) => setAutoPublishOverride(next),
     reconcileForUrls,
     applyPresetSelection,

@@ -1,14 +1,12 @@
-import type { QueryClient } from "@tanstack/react-query";
 import type { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import {
-  type GatewayProvider,
-  modelGatewayKeys,
-  type Protocol,
-  type RouteGroup,
-  type UpstreamCloudConfig,
+import type {
+  GatewayProvider,
+  Protocol,
+  RouteGroup,
+  UpstreamCloudConfig,
 } from "~/features/model-gateway/api";
 import {
   autoPublishRouteGroupsForProvider,
@@ -242,32 +240,6 @@ export function selectEditAutoPublishTargets(opts: {
   return hasRoutingChange ? targets : [];
 }
 
-export function collectKnownProviderStatuses(
-  queryClient: QueryClient,
-  tenant: string,
-): Map<string, GatewayProvider["status"]> {
-  const statuses = new Map<string, GatewayProvider["status"]>();
-  for (const [, data] of queryClient.getQueriesData<
-    GatewayProvider[] | { items?: GatewayProvider[] }
-  >({ queryKey: modelGatewayKeys.providers(tenant) })) {
-    const list = Array.isArray(data) ? data : data?.items;
-    if (!list) continue;
-    for (const item of list) {
-      if (item && typeof item.id === "string" && item.status) {
-        statuses.set(item.id, item.status);
-      }
-    }
-  }
-  for (const [, data] of queryClient.getQueriesData<GatewayProvider>({
-    queryKey: [...modelGatewayKeys.all(tenant), "provider"],
-  })) {
-    if (data && typeof data.id === "string" && data.status) {
-      statuses.set(data.id, data.status);
-    }
-  }
-  return statuses;
-}
-
 function isAbortErr(err: unknown, signal?: AbortSignal): boolean {
   return (
     Boolean(signal?.aborted) ||
@@ -284,7 +256,6 @@ export async function runAutoPublishRoutes(opts: {
   targets: AutoPublishModelTarget[];
   invalidateRouteGroups?: () => void;
   signal?: AbortSignal;
-  knownProviderStatuses?: ReadonlyMap<string, GatewayProvider["status"]>;
   onGroupMutated?: (group: RouteGroup) => void;
   t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
 }) {
@@ -295,7 +266,6 @@ export async function runAutoPublishRoutes(opts: {
       opts.targets,
       {
         signal: opts.signal,
-        knownProviderStatuses: opts.knownProviderStatuses,
         onGroupMutated: opts.onGroupMutated,
       },
     );
@@ -353,10 +323,11 @@ export async function syncProviderCatalogModels(opts: {
   setSelectedOverrides: (
     updater: (prev: Record<string, boolean>) => Record<string, boolean>,
   ) => void;
-  fetchFreshCatalog: () => Promise<
-    Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
-  >;
+  fetchFreshCatalog: (
+    signal?: AbortSignal,
+  ) => Promise<Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]>;
   invalidateModels?: () => void;
+  onLateCommit?: () => void;
   signal?: AbortSignal;
 }) {
   type CatalogListItem = Awaited<
@@ -407,10 +378,11 @@ export async function syncProviderCatalogModels(opts: {
   }
   if (ops.length === 0) return;
 
+  const signalOpt = opts.signal ? { signal: opts.signal } : {};
   let freshCatalogByModelPromise: Promise<Map<string, CatalogListItem>> | null = null;
   const getFreshCatalogByModel = () => {
     if (!freshCatalogByModelPromise) {
-      freshCatalogByModelPromise = opts.fetchFreshCatalog().then((entries) => {
+      freshCatalogByModelPromise = opts.fetchFreshCatalog(opts.signal).then((entries) => {
         const byModel = new Map<string, CatalogListItem>();
         for (const entry of entries) {
           if (!entry.backend_route_ref && !byModel.has(entry.backend_model)) {
@@ -440,7 +412,11 @@ export async function syncProviderCatalogModels(opts: {
               ...(op.protocols ? { protocols: op.protocols } : {}),
               ...(op.modelSlug ? { model_slug: op.modelSlug } : {}),
             },
+            ...signalOpt,
           });
+          if (opts.signal?.aborted) {
+            opts.onLateCommit?.();
+          }
           return;
         }
 
@@ -457,8 +433,12 @@ export async function syncProviderCatalogModels(opts: {
               context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
               enabled: true,
             },
+            ...signalOpt,
           });
           opts.committedCatalog.add(m.id);
+          if (opts.signal?.aborted) {
+            opts.onLateCommit?.();
+          }
         } catch (err) {
           if (isAbortErr(err, opts.signal)) {
             throw err;
@@ -492,9 +472,13 @@ export async function syncProviderCatalogModels(opts: {
                   ...(sameProtos ? {} : { protocols: desiredProtos }),
                   ...(sameSlug ? {} : { model_slug: desiredSlug }),
                 },
+                ...signalOpt,
               });
             }
             opts.committedCatalog.add(m.id);
+            if (opts.signal?.aborted) {
+              opts.onLateCommit?.();
+            }
           } else {
             throw err;
           }

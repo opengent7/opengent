@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { collect } from "@opengent/sdk";
+import {
+  type InvalidateQueryFilters,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { BoxIcon, CopyIcon, ExternalLinkIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +25,6 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { toast } from "~/components/ui/toast";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
-  allCatalogEntriesQuery,
   type CatalogEntry,
   catalogRouteFilters,
   type DetectProtocolsResponse,
@@ -44,7 +49,6 @@ import { ProviderAdvancedSection } from "~/features/model-gateway/components/Pro
 import { ProviderBaseUrlSection } from "~/features/model-gateway/components/ProviderBaseUrlSection";
 import { ProviderCloudConfigSection } from "~/features/model-gateway/components/ProviderCloudConfigSection";
 import {
-  collectKnownProviderStatuses,
   defaultCloudConfigForUpstream,
   defaultPlaceholderForProtocol,
   EDITABLE_UPSTREAM_PROVIDERS,
@@ -109,12 +113,16 @@ function isAbortError(err: unknown): boolean {
 async function runWithAbortController<T>(
   ref: { current: AbortController | null },
   fn: (signal: AbortSignal) => Promise<T>,
+  onError?: (err: unknown) => void,
 ): Promise<T> {
   ref.current?.abort();
   const controller = new AbortController();
   ref.current = controller;
   try {
     return await fn(controller.signal);
+  } catch (err) {
+    onError?.(err);
+    throw err;
   } finally {
     if (ref.current === controller) {
       ref.current = null;
@@ -859,6 +867,61 @@ function NativeProviderEditor({
     toast.add({ type: "success", title: t("modelGateway:providerEditor.appliedDetected") });
   };
 
+  const buildRouteInvalidationFilters = (providerId: string): InvalidateQueryFilters[] => {
+    const filters = catalogRouteFilters(queryClient, tenant, providerId);
+    const touched = touchedGroupIdsRef.current;
+    if (touched.size === 0) return filters;
+    const extraTouchedIds = new Set<string>();
+    for (const groupId of touched) {
+      const cached = queryClient.getQueryData<{
+        managed_mode?: string;
+        members?: { provider_id?: string }[];
+        content_routing?: { decision_model?: { provider_id?: string } };
+      }>(modelGatewayKeys.routeGroup(tenant, groupId));
+      const alreadyAffected =
+        !cached ||
+        cached.managed_mode === "auto" ||
+        cached.members?.some((m) => m.provider_id === providerId) ||
+        cached.content_routing?.decision_model?.provider_id === providerId;
+      if (!alreadyAffected) {
+        extraTouchedIds.add(groupId);
+      }
+    }
+    if (extraTouchedIds.size === 0) return filters;
+    return [
+      ...filters,
+      {
+        queryKey: modelGatewayKeys.routeGroupDetails(tenant),
+        predicate: ({ queryKey }) => extraTouchedIds.has(String(queryKey[4])),
+      },
+      {
+        queryKey: modelGatewayKeys.allRevisions(tenant),
+        predicate: ({ queryKey }) =>
+          queryKey[5] === "page" && extraTouchedIds.has(String(queryKey[4])),
+      },
+    ];
+  };
+
+  const invalidateCommittedProviderCaches = (
+    providerId: string,
+    includeExistingSubqueries: boolean,
+  ) => {
+    const filters = [
+      { queryKey: modelGatewayKeys.providers(tenant) },
+      ...(includeExistingSubqueries
+        ? [
+            { queryKey: modelGatewayKeys.provider(tenant, providerId) },
+            { queryKey: modelGatewayKeys.models(tenant, providerId) },
+            { queryKey: modelGatewayKeys.accounts(tenant, providerId) },
+          ]
+        : []),
+      ...buildRouteInvalidationFilters(providerId),
+    ];
+    for (const filter of filters) {
+      void queryClient.invalidateQueries(filter);
+    }
+  };
+
   const saveMutation = useApiMutation({
     mutationFn: async () => {
       const trimmedName = name.trim();
@@ -897,282 +960,316 @@ function NativeProviderEditor({
       }
 
       touchedGroupIdsRef.current = new Set();
+      let committedProviderId: string | null = null;
 
-      return runWithAbortController(saveAbortRef, async (saveSignal) => {
-        if (!initial) {
-          const accountsPayload = isSubscriptionProvider
-            ? []
-            : accounts.buildCreateAccountsPayload();
-          let skippedUnroutableCount = 0;
-          const modelsPayload = models.selectedModels.flatMap((m) => {
-            const protocols = routableProtos(m.protocols, !isSubscriptionProvider);
-            if (protocols.length === 0) {
-              skippedUnroutableCount += 1;
-              return [];
-            }
-            const slug = m.modelSlug?.trim() || m.id;
-            return [
-              {
-                backend_model: m.id,
-                model_slug: slug,
-                display_name: m.displayName || undefined,
-                protocols,
-                context_tokens:
-                  m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-                ...(m.price ? { price: m.price } : {}),
-                enabled: true,
-              },
-            ];
-          });
-
-          const created = await api.modelGateway.createProvider({
-            headers: { "X-OpenGent-Tenant": tenant },
-            body: {
-              plugin_key: "opengent",
-              conversion: "opengent",
-              upstream_provider: presetUpstreamProvider,
-              upstream_config: isCloudProvider ? upstreamConfig : undefined,
-              name: trimmedName,
-              status: enabled ? "active" : "disabled",
-              base_api: effectiveBaseApi,
-              chat_base_url: isSubscriptionProvider ? undefined : chatBaseUrl.trim() || undefined,
-              responses_base_url: isSubscriptionProvider
-                ? undefined
-                : responsesBaseUrl.trim() || undefined,
-              anthropic_base_url: isSubscriptionProvider
-                ? undefined
-                : anthropicBaseUrl.trim() || undefined,
-              gemini_base_url: isSubscriptionProvider
-                ? undefined
-                : geminiBaseUrl.trim() || undefined,
-              models_url: isSubscriptionProvider ? undefined : modelsUrl.trim() || undefined,
-              auth_header: isSubscriptionProvider ? undefined : advanced.authHeader || undefined,
-              fetch_models: models.fetchModels,
-              allowed_project_ids: advanced.allowedProjectIds,
-              effort_rounding:
-                advanced.effortRounding === "inherit" ? undefined : advanced.effortRounding,
-              ...(parsedRate !== 1 ? { price_rate: parsedRate } : {}),
-              ...(advanced.countFree ? { count_free: true } : {}),
-              ...(advanced.useFirst ? { use_first: true } : {}),
-              ...(advanced.noStandIn ? { no_stand_in: true } : {}),
-              model_sync: advanced.modelSync ? "on" : "off",
-              auto_disable_missing: advanced.autoDisableMissing,
-              disable_on_empty_list: false,
-              notify_email: false,
-              accounts: accountsPayload.length > 0 ? accountsPayload : undefined,
-              models: modelsPayload.length > 0 ? modelsPayload : undefined,
-            },
-          });
-          if (skippedUnroutableCount > 0 && !saveSignal.aborted) {
-            toast.add({
-              type: "warning",
-              title: t("modelGateway:providerEditor.skippedUnroutableToast", {
-                count: skippedUnroutableCount,
-              }),
+      return runWithAbortController(
+        saveAbortRef,
+        async (saveSignal) => {
+          if (!initial) {
+            const accountsPayload = isSubscriptionProvider
+              ? []
+              : accounts.buildCreateAccountsPayload();
+            let skippedUnroutableCount = 0;
+            const modelsPayload = models.selectedModels.flatMap((m) => {
+              const protocols = routableProtos(m.protocols, !isSubscriptionProvider);
+              if (protocols.length === 0) {
+                skippedUnroutableCount += 1;
+                return [];
+              }
+              const slug = m.modelSlug?.trim() || m.id;
+              return [
+                {
+                  backend_model: m.id,
+                  model_slug: slug,
+                  display_name: m.displayName || undefined,
+                  protocols,
+                  context_tokens:
+                    m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+                  ...(m.price ? { price: m.price } : {}),
+                  enabled: true,
+                },
+              ];
             });
-          }
-          if (
-            models.autoPublishRoutes &&
-            modelsPayload.length > 0 &&
-            enabled &&
-            !saveSignal.aborted
-          ) {
-            const targets: AutoPublishModelTarget[] = modelsPayload.map((m) => ({
-              backendModel: m.backend_model,
-              modelSlug: m.model_slug,
-              displayName: isExplicitModelAlias(m.backend_model, m.model_slug)
-                ? undefined
-                : m.display_name,
-              protocol: m.protocols[0]!,
-              protocols: m.protocols,
-            }));
-            await runAutoPublishRoutes({
-              tenant,
-              created,
-              targets,
-              signal: saveSignal,
-              knownProviderStatuses: collectKnownProviderStatuses(queryClient, tenant),
-              onGroupMutated: (group) => {
-                touchedGroupIdsRef.current.add(group.id);
+
+            const created = await api.modelGateway.createProvider({
+              headers: { "X-OpenGent-Tenant": tenant },
+              body: {
+                plugin_key: "opengent",
+                conversion: "opengent",
+                upstream_provider: presetUpstreamProvider,
+                upstream_config: isCloudProvider ? upstreamConfig : undefined,
+                name: trimmedName,
+                status: enabled ? "active" : "disabled",
+                base_api: effectiveBaseApi,
+                chat_base_url: isSubscriptionProvider ? undefined : chatBaseUrl.trim() || undefined,
+                responses_base_url: isSubscriptionProvider
+                  ? undefined
+                  : responsesBaseUrl.trim() || undefined,
+                anthropic_base_url: isSubscriptionProvider
+                  ? undefined
+                  : anthropicBaseUrl.trim() || undefined,
+                gemini_base_url: isSubscriptionProvider
+                  ? undefined
+                  : geminiBaseUrl.trim() || undefined,
+                models_url: isSubscriptionProvider ? undefined : modelsUrl.trim() || undefined,
+                auth_header: isSubscriptionProvider ? undefined : advanced.authHeader || undefined,
+                fetch_models: models.fetchModels,
+                allowed_project_ids: advanced.allowedProjectIds,
+                effort_rounding:
+                  advanced.effortRounding === "inherit" ? undefined : advanced.effortRounding,
+                ...(parsedRate !== 1 ? { price_rate: parsedRate } : {}),
+                ...(advanced.countFree ? { count_free: true } : {}),
+                ...(advanced.useFirst ? { use_first: true } : {}),
+                ...(advanced.noStandIn ? { no_stand_in: true } : {}),
+                model_sync: advanced.modelSync ? "on" : "off",
+                auto_disable_missing: advanced.autoDisableMissing,
+                disable_on_empty_list: false,
+                notify_email: false,
+                accounts: accountsPayload.length > 0 ? accountsPayload : undefined,
+                models: modelsPayload.length > 0 ? modelsPayload : undefined,
               },
-              t,
             });
-          }
-          return created;
-        }
-
-        const sendPerProtocolUrls = !isLegacyUpstreamOnly || urlsTouched;
-        const changedStr = (next: string, orig: string | undefined) =>
-          next.trim() !== (orig ?? "") ? next.trim() : undefined;
-
-        const upstreamChanged =
-          editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
-        const extraDraftAccountsPayload = effectiveShowRebindDraftRows
-          ? accounts.buildCreateAccountsPayload()
-          : [];
-        const accountKeysPayload = saveRequiresRebind
-          ? Object.entries(rebindAccountKeys)
-              .map(([account_id, api_key]) => ({ account_id, api_key: api_key.trim() }))
-              .filter((item) => item.api_key !== "")
-          : [];
-        const coveredAccountIds = new Set(accountKeysPayload.map((item) => item.account_id));
-        const requiredAccountIds = Array.from(
-          new Set([...savedCredentialAccounts.map((acc) => acc.id), ...serverRequiredAccountIds]),
-        );
-        const shouldDiscardUncovered =
-          saveRequiresRebind &&
-          (hasNonApiKeySavedAccounts ||
-            requiredAccountIds.some((id) => !coveredAccountIds.has(id)));
-        const updated = await api.modelGateway
-          .updateProvider({
-            headers: { "X-OpenGent-Tenant": tenant },
-            path: { provider: initial.id },
-            body: {
-              name: trimmedName,
-              status: enabled ? "active" : "disabled",
-              upstream_provider: upstreamChanged
-                ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
-                : undefined,
-              upstream_config: isCloudProvider ? upstreamConfig : undefined,
-              upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
-              base_api:
-                sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
-                  ? effectiveBaseApi
-                  : undefined,
-              chat_base_url: sendPerProtocolUrls
-                ? changedStr(chatBaseUrl, initial.chat_base_url)
-                : undefined,
-              responses_base_url: sendPerProtocolUrls
-                ? changedStr(responsesBaseUrl, initial.responses_base_url)
-                : undefined,
-              anthropic_base_url: sendPerProtocolUrls
-                ? changedStr(anthropicBaseUrl, initial.anthropic_base_url)
-                : undefined,
-              gemini_base_url: sendPerProtocolUrls
-                ? changedStr(geminiBaseUrl, initial.gemini_base_url)
-                : undefined,
-              models_url: changedStr(modelsUrl, initial.models_url),
-              auth_header:
-                advanced.authHeader !== (initial.auth_header ?? "")
-                  ? advanced.authHeader
-                  : undefined,
-              fetch_models:
-                models.fetchModels !== (initial.fetch_models ?? true)
-                  ? models.fetchModels
-                  : undefined,
-              allowed_project_ids: advanced.allowedProjectIds,
-              effort_rounding:
-                advanced.effortRounding !== (initial.effort_rounding ?? "inherit")
-                  ? advanced.effortRounding
-                  : undefined,
-              price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
-              count_free:
-                advanced.countFree !== (initial.count_free ?? false)
-                  ? advanced.countFree
-                  : undefined,
-              use_first:
-                advanced.useFirst !== (initial.use_first ?? false) ? advanced.useFirst : undefined,
-              no_stand_in:
-                advanced.noStandIn !== (initial.no_stand_in ?? false)
-                  ? advanced.noStandIn
-                  : undefined,
-              model_sync: advanced.modelSync ? "on" : "off",
-              auto_disable_missing: advanced.autoDisableMissing,
-              account_keys:
-                saveRequiresRebind && accountKeysPayload.length > 0
-                  ? accountKeysPayload
-                  : undefined,
-              discard_credentials: shouldDiscardUncovered || undefined,
-            },
-          })
-          .catch((err: unknown) => {
-            captureRebindError(err, "save");
-            throw err;
-          });
-
-        if (extraDraftAccountsPayload.length > 0 && !saveSignal.aborted) {
-          const reservedLabels = new Set(
-            accounts.existingAccounts
-              .map((a) => a.account_label.trim().toLowerCase())
-              .filter(Boolean),
-          );
-          let nextSeq = accounts.existingAccounts.length + 1;
-          const plannedAccounts = extraDraftAccountsPayload.map((item) => {
-            let label = item.account_label.trim() || `Key ${nextSeq}`;
-            while (reservedLabels.has(label.toLowerCase())) {
-              label = `Key ${nextSeq}`;
-              nextSeq += 1;
+            committedProviderId = created.id;
+            if (saveSignal.aborted) {
+              throw saveSignal.reason ?? new DOMException("Aborted", "AbortError");
             }
-            reservedLabels.add(label.toLowerCase());
-            const idempotencyKey =
-              typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                ? crypto.randomUUID()
-                : `acc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-            return { item, label, idempotencyKey };
-          });
-          await mapWithConcurrency(
-            plannedAccounts,
-            DEFAULT_BULK_CONCURRENCY,
-            ({ item, label, idempotencyKey }) =>
-              api.modelGateway.createAccount({
-                path: { provider: initial.id },
-                headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": idempotencyKey },
-                body: { ...item, account_label: label },
+            if (skippedUnroutableCount > 0) {
+              toast.add({
+                type: "warning",
+                title: t("modelGateway:providerEditor.skippedUnroutableToast", {
+                  count: skippedUnroutableCount,
+                }),
+              });
+            }
+            if (models.autoPublishRoutes && modelsPayload.length > 0 && enabled) {
+              const targets: AutoPublishModelTarget[] = modelsPayload.map((m) => ({
+                backendModel: m.backend_model,
+                modelSlug: m.model_slug,
+                displayName: isExplicitModelAlias(m.backend_model, m.model_slug)
+                  ? undefined
+                  : m.display_name,
+                protocol: m.protocols[0]!,
+                protocols: m.protocols,
+              }));
+              await runAutoPublishRoutes({
+                tenant,
+                created,
+                targets,
                 signal: saveSignal,
-              }),
-            saveSignal,
+                onGroupMutated: (group) => {
+                  touchedGroupIdsRef.current.add(group.id);
+                  if (saveSignal.aborted) {
+                    invalidateCommittedProviderCaches(created.id, false);
+                  }
+                },
+                t,
+              });
+              if (saveSignal.aborted) {
+                throw saveSignal.reason ?? new DOMException("Aborted", "AbortError");
+              }
+            }
+            return created;
+          }
+
+          const sendPerProtocolUrls = !isLegacyUpstreamOnly || urlsTouched;
+          const changedStr = (next: string, orig: string | undefined) =>
+            next.trim() !== (orig ?? "") ? next.trim() : undefined;
+
+          const upstreamChanged =
+            editUpstreamProvider !== "" &&
+            editUpstreamProvider !== (initial.upstream_provider ?? "");
+          const extraDraftAccountsPayload = effectiveShowRebindDraftRows
+            ? accounts.buildCreateAccountsPayload()
+            : [];
+          const accountKeysPayload = saveRequiresRebind
+            ? Object.entries(rebindAccountKeys)
+                .map(([account_id, api_key]) => ({ account_id, api_key: api_key.trim() }))
+                .filter((item) => item.api_key !== "")
+            : [];
+          const coveredAccountIds = new Set(accountKeysPayload.map((item) => item.account_id));
+          const requiredAccountIds = Array.from(
+            new Set([...savedCredentialAccounts.map((acc) => acc.id), ...serverRequiredAccountIds]),
           );
-        }
-
-        if (saveSignal.aborted) return updated;
-
-        await syncProviderCatalogModels({
-          tenant,
-          providerId: initial.id,
-          mergedModels: models.mergedModels,
-          sendPerProtocolUrls,
-          routableProtos,
-          committedCatalog: committedCatalogRef.current,
-          setProtocolOverrides: models.setProtocolOverrides,
-          setSelectedOverrides: models.setSelectedOverrides,
-          fetchFreshCatalog: () =>
-            queryClient.fetchQuery({
-              ...allCatalogEntriesQuery(tenant, initial.id),
-              staleTime: 0,
-            }),
-          invalidateModels: () => {
-            void queryClient.invalidateQueries({
-              queryKey: modelGatewayKeys.models(tenant, initial.id),
+          const shouldDiscardUncovered =
+            saveRequiresRebind &&
+            (hasNonApiKeySavedAccounts ||
+              requiredAccountIds.some((id) => !coveredAccountIds.has(id)));
+          const updated = await api.modelGateway
+            .updateProvider({
+              headers: { "X-OpenGent-Tenant": tenant },
+              path: { provider: initial.id },
+              body: {
+                name: trimmedName,
+                status: enabled ? "active" : "disabled",
+                upstream_provider: upstreamChanged
+                  ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
+                  : undefined,
+                upstream_config: isCloudProvider ? upstreamConfig : undefined,
+                upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
+                base_api:
+                  sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
+                    ? effectiveBaseApi
+                    : undefined,
+                chat_base_url: sendPerProtocolUrls
+                  ? changedStr(chatBaseUrl, initial.chat_base_url)
+                  : undefined,
+                responses_base_url: sendPerProtocolUrls
+                  ? changedStr(responsesBaseUrl, initial.responses_base_url)
+                  : undefined,
+                anthropic_base_url: sendPerProtocolUrls
+                  ? changedStr(anthropicBaseUrl, initial.anthropic_base_url)
+                  : undefined,
+                gemini_base_url: sendPerProtocolUrls
+                  ? changedStr(geminiBaseUrl, initial.gemini_base_url)
+                  : undefined,
+                models_url: changedStr(modelsUrl, initial.models_url),
+                auth_header:
+                  advanced.authHeader !== (initial.auth_header ?? "")
+                    ? advanced.authHeader
+                    : undefined,
+                fetch_models:
+                  models.fetchModels !== (initial.fetch_models ?? true)
+                    ? models.fetchModels
+                    : undefined,
+                allowed_project_ids: advanced.allowedProjectIds,
+                effort_rounding:
+                  advanced.effortRounding !== (initial.effort_rounding ?? "inherit")
+                    ? advanced.effortRounding
+                    : undefined,
+                price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
+                count_free:
+                  advanced.countFree !== (initial.count_free ?? false)
+                    ? advanced.countFree
+                    : undefined,
+                use_first:
+                  advanced.useFirst !== (initial.use_first ?? false)
+                    ? advanced.useFirst
+                    : undefined,
+                no_stand_in:
+                  advanced.noStandIn !== (initial.no_stand_in ?? false)
+                    ? advanced.noStandIn
+                    : undefined,
+                model_sync: advanced.modelSync ? "on" : "off",
+                auto_disable_missing: advanced.autoDisableMissing,
+                account_keys:
+                  saveRequiresRebind && accountKeysPayload.length > 0
+                    ? accountKeysPayload
+                    : undefined,
+                discard_credentials: shouldDiscardUncovered || undefined,
+              },
+            })
+            .catch((err: unknown) => {
+              captureRebindError(err, "save");
+              throw err;
             });
-          },
-          signal: saveSignal,
-        });
+          committedProviderId = updated.id;
+          if (saveSignal.aborted) {
+            throw saveSignal.reason ?? new DOMException("Aborted", "AbortError");
+          }
 
-        if (models.autoPublishRoutes && enabled && !saveSignal.aborted) {
-          const targets = selectEditAutoPublishTargets({
-            initial,
-            updated,
-            selectedModels: models.selectedModels,
+          if (extraDraftAccountsPayload.length > 0) {
+            const reservedLabels = new Set(
+              accounts.existingAccounts
+                .map((a) => a.account_label.trim().toLowerCase())
+                .filter(Boolean),
+            );
+            let nextSeq = accounts.existingAccounts.length + 1;
+            const plannedAccounts = extraDraftAccountsPayload.map((item) => {
+              let label = item.account_label.trim() || `Key ${nextSeq}`;
+              while (reservedLabels.has(label.toLowerCase())) {
+                label = `Key ${nextSeq}`;
+                nextSeq += 1;
+              }
+              reservedLabels.add(label.toLowerCase());
+              const idempotencyKey =
+                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                  ? crypto.randomUUID()
+                  : `acc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+              return { item, label, idempotencyKey };
+            });
+            await mapWithConcurrency(
+              plannedAccounts,
+              DEFAULT_BULK_CONCURRENCY,
+              async ({ item, label, idempotencyKey }) => {
+                const res = await api.modelGateway.createAccount({
+                  path: { provider: initial.id },
+                  headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": idempotencyKey },
+                  body: { ...item, account_label: label },
+                  signal: saveSignal,
+                });
+                if (saveSignal.aborted) {
+                  invalidateCommittedProviderCaches(initial.id, true);
+                }
+                return res;
+              },
+              saveSignal,
+            );
+          }
+
+          if (saveSignal.aborted) {
+            throw saveSignal.reason ?? new DOMException("Aborted", "AbortError");
+          }
+
+          await syncProviderCatalogModels({
+            tenant,
+            providerId: initial.id,
+            mergedModels: models.mergedModels,
             sendPerProtocolUrls,
             routableProtos,
-            explicitlyEnabledAutoPublish: models.explicitlyEnabledAutoPublish,
+            committedCatalog: committedCatalogRef.current,
+            setProtocolOverrides: models.setProtocolOverrides,
+            setSelectedOverrides: models.setSelectedOverrides,
+            fetchFreshCatalog: (fetchSignal) =>
+              collect((page_token) =>
+                api.modelGateway.listModelCatalogEntries({
+                  headers: { "X-OpenGent-Tenant": tenant },
+                  path: { provider: initial.id },
+                  query: { page_size: 200, page_token },
+                  ...(fetchSignal ? { signal: fetchSignal } : {}),
+                }),
+              ),
+            onLateCommit: () => {
+              invalidateCommittedProviderCaches(initial.id, true);
+            },
+            signal: saveSignal,
           });
-          if (targets.length > 0) {
-            await runAutoPublishRoutes({
-              tenant,
-              created: updated,
-              targets,
-              signal: saveSignal,
-              knownProviderStatuses: collectKnownProviderStatuses(queryClient, tenant),
-              onGroupMutated: (group) => {
-                touchedGroupIdsRef.current.add(group.id);
-              },
-              t,
+
+          if (models.autoPublishRoutes && enabled) {
+            const targets = selectEditAutoPublishTargets({
+              initial,
+              updated,
+              selectedModels: models.selectedModels,
+              sendPerProtocolUrls,
+              routableProtos,
+              explicitlyEnabledAutoPublish: models.explicitlyEnabledAutoPublish,
             });
+            if (targets.length > 0) {
+              await runAutoPublishRoutes({
+                tenant,
+                created: updated,
+                targets,
+                signal: saveSignal,
+                onGroupMutated: (group) => {
+                  touchedGroupIdsRef.current.add(group.id);
+                  if (saveSignal.aborted) {
+                    invalidateCommittedProviderCaches(updated.id, true);
+                  }
+                },
+                t,
+              });
+              if (saveSignal.aborted) {
+                throw saveSignal.reason ?? new DOMException("Aborted", "AbortError");
+              }
+            }
           }
-        }
-        return updated;
-      });
+          return updated;
+        },
+        () => {
+          if (committedProviderId !== null) {
+            invalidateCommittedProviderCaches(committedProviderId, initial !== null);
+          }
+        },
+      );
     },
     invalidate: [
       modelGatewayKeys.providers(tenant),
@@ -1184,41 +1281,7 @@ function NativeProviderEditor({
           ]
         : []),
     ],
-    invalidateFilters: (_vars, saved) => {
-      const providerId = initial?.id ?? saved.id;
-      const filters = catalogRouteFilters(queryClient, tenant, providerId);
-      const touched = touchedGroupIdsRef.current;
-      if (touched.size === 0) return filters;
-      const extraTouchedIds = new Set<string>();
-      for (const groupId of touched) {
-        const cached = queryClient.getQueryData<{
-          managed_mode?: string;
-          members?: { provider_id?: string }[];
-          content_routing?: { decision_model?: { provider_id?: string } };
-        }>(modelGatewayKeys.routeGroup(tenant, groupId));
-        const alreadyAffected =
-          !cached ||
-          cached.managed_mode === "auto" ||
-          cached.members?.some((m) => m.provider_id === providerId) ||
-          cached.content_routing?.decision_model?.provider_id === providerId;
-        if (!alreadyAffected) {
-          extraTouchedIds.add(groupId);
-        }
-      }
-      if (extraTouchedIds.size === 0) return filters;
-      return [
-        ...filters,
-        {
-          queryKey: modelGatewayKeys.routeGroupDetails(tenant),
-          predicate: ({ queryKey }) => extraTouchedIds.has(String(queryKey[4])),
-        },
-        {
-          queryKey: modelGatewayKeys.allRevisions(tenant),
-          predicate: ({ queryKey }) =>
-            queryKey[5] === "page" && extraTouchedIds.has(String(queryKey[4])),
-        },
-      ];
-    },
+    invalidateFilters: (_vars, saved) => buildRouteInvalidationFilters(initial?.id ?? saved.id),
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
     toastError: false,
     onSuccess: (provider) => {

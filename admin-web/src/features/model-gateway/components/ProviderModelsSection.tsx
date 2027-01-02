@@ -43,9 +43,21 @@ const FAMILY_PREVIEW_LIMIT = 12;
 const FAMILY_BATCH_SIZE = 48;
 const ALIAS_VIRTUAL_THRESHOLD = 25;
 const ALIAS_ROW_HEIGHT = 40;
+const ALIAS_NARROW_ROW_HEIGHT = 84;
 const ALIAS_VIEWPORT_HEIGHT = 320;
+const ALIAS_WIDE_MEDIA_QUERY = "(min-width: 640px)";
+
+function defaultAliasRowHeight(): number {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia(ALIAS_WIDE_MEDIA_QUERY).matches
+      ? ALIAS_ROW_HEIGHT
+      : ALIAS_NARROW_ROW_HEIGHT;
+  }
+  return ALIAS_ROW_HEIGHT;
+}
 
 type AliasOption = { value: string; label: string };
+type AliasRowSlot = { key: string; modelId: string };
 const EMPTY_OPTIONS: AliasOption[] = [];
 
 function protoShortTag(p: Protocol): string {
@@ -248,8 +260,14 @@ const AliasRow = memo(function AliasRow({
   const selfOption: AliasOption = { value: modelId, label: modelId };
   const options = isPickerOpen ? [selfOption, ...unaliasedOptions] : [selfOption];
   return (
-    <div className={cn("flex flex-wrap items-center gap-2 sm:flex-nowrap", virtualized && "py-1")}>
-      <div className="min-w-44 flex-1">
+    <div
+      data-alias-row={modelId}
+      className={cn(
+        "flex flex-col gap-2 sm:flex-row sm:items-center",
+        virtualized && "py-1.5 sm:py-1",
+      )}
+    >
+      <div className="min-w-0 sm:flex-1">
         <OptionSelect
           label={t("providerEditor.modelAliasSourceLabel")}
           value={modelId}
@@ -260,29 +278,31 @@ const AliasRow = memo(function AliasRow({
         />
       </div>
       <ChevronRightIcon className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
-      <Input
-        className="h-8 min-w-40 flex-1 font-mono text-xs"
-        aria-label={t("providerEditor.modelAliasInputLabel", {
-          model: modelId,
-        })}
-        aria-invalid={isInvalid}
-        value={alias}
-        onFocus={() => actionsRef.current.onFocusRow(modelId)}
-        onBlur={() => actionsRef.current.onBlurRow(modelId)}
-        onChange={(e) => actionsRef.current.onAliasChange(modelId, e.target.value)}
-        placeholder={t("providerEditor.modelAliasPlaceholder")}
-      />
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t("providerEditor.removeModelAlias", {
-          model: modelId,
-        })}
-        onClick={() => actionsRef.current.onRemove(modelId)}
-      >
-        <XIcon className="size-3.5" />
-      </Button>
+      <div className="flex min-w-0 items-center gap-2 sm:flex-1">
+        <Input
+          className="h-8 min-w-0 flex-1 font-mono text-xs"
+          aria-label={t("providerEditor.modelAliasInputLabel", {
+            model: modelId,
+          })}
+          aria-invalid={isInvalid}
+          value={alias}
+          onFocus={() => actionsRef.current.onFocusRow(modelId)}
+          onBlur={() => actionsRef.current.onBlurRow(modelId)}
+          onChange={(e) => actionsRef.current.onAliasChange(modelId, e.target.value)}
+          placeholder={t("providerEditor.modelAliasPlaceholder")}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("providerEditor.removeModelAlias", {
+            model: modelId,
+          })}
+          onClick={() => actionsRef.current.onRemove(modelId)}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
     </div>
   );
 });
@@ -306,28 +326,66 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
 }: ModelAliasesSectionProps) {
   const { t } = useTranslation("modelGateway");
   const [draftAliasIds, setDraftAliasIds] = useState<string[]>([]);
+  const [rowSlots, setRowSlots] = useState<AliasRowSlot[]>([]);
   const [openPickerModelId, setOpenPickerModelId] = useState<string | null>(null);
   const [focusedModelId, setFocusedModelId] = useState<string | null>(null);
   const [pinnedAddedId, setPinnedAddedId] = useState<string | null>(null);
+  const [rowHeight, setRowHeight] = useState<number>(defaultAliasRowHeight);
+  const [reassignFocusRequest, setReassignFocusRequest] = useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const nextSlotSeqRef = useRef(0);
   const pendingScrollIdRef = useRef<string | null>(null);
+  const lastScrolledRowHeightRef = useRef<number>(rowHeight);
 
   const selectedById = new Map<string, ProviderDraftModel>();
-  const aliasRowIds: string[] = [];
-  const aliasRowSet = new Set<string>();
+  const aliasedInModelOrder: string[] = [];
+  const activeSet = new Set<string>();
   for (const m of selectedModels) {
     selectedById.set(m.id, m);
     const trimmedSlug = m.modelSlug?.trim() ?? "";
     if (trimmedSlug !== "" && trimmedSlug !== m.id) {
-      aliasRowIds.push(m.id);
-      aliasRowSet.add(m.id);
+      aliasedInModelOrder.push(m.id);
+      activeSet.add(m.id);
     }
   }
   for (const id of draftAliasIds) {
-    if (selectedById.has(id) && !aliasRowSet.has(id)) {
-      aliasRowIds.push(id);
-      aliasRowSet.add(id);
+    if (selectedById.has(id)) {
+      activeSet.add(id);
     }
   }
+
+  const resolvedRows: AliasRowSlot[] = [];
+  const aliasRowSet = new Set<string>();
+  const usedSlotKeys = new Set<string>();
+  for (const slot of rowSlots) {
+    if (activeSet.has(slot.modelId) && !aliasRowSet.has(slot.modelId)) {
+      resolvedRows.push(slot);
+      aliasRowSet.add(slot.modelId);
+      usedSlotKeys.add(slot.key);
+    }
+  }
+  const appendFallbackSlot = (id: string) => {
+    if (aliasRowSet.has(id)) return;
+    let key = id;
+    while (usedSlotKeys.has(key)) {
+      key = `row:${key}`;
+    }
+    resolvedRows.push({ key, modelId: id });
+    aliasRowSet.add(id);
+    usedSlotKeys.add(key);
+  };
+  for (const id of aliasedInModelOrder) {
+    appendFallbackSlot(id);
+  }
+  for (const id of draftAliasIds) {
+    if (activeSet.has(id)) {
+      appendFallbackSlot(id);
+    }
+  }
+
   const unaliasedSelected: ProviderDraftModel[] = [];
   for (const m of selectedModels) {
     if (!aliasRowSet.has(m.id)) {
@@ -348,22 +406,49 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
     enabled: virtualEnabled,
     scrollToRow,
   } = useRowWindow<HTMLDivElement>(
-    aliasRowIds.length,
-    ALIAS_ROW_HEIGHT,
+    resolvedRows.length,
+    rowHeight,
     ALIAS_VIEWPORT_HEIGHT,
     ALIAS_VIRTUAL_THRESHOLD,
   );
 
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node || !virtualEnabled) return;
+    const measure = () => {
+      const sample = node.querySelector<HTMLElement>("[data-alias-row]");
+      const measured = sample ? Math.round(sample.getBoundingClientRect().height) : 0;
+      const nextHeight = measured > 0 ? measured : defaultAliasRowHeight();
+      setRowHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+    const frame = requestAnimationFrame(measure);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
+    const media =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia(ALIAS_WIDE_MEDIA_QUERY)
+        : null;
+    media?.addEventListener("change", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      media?.removeEventListener("change", measure);
+    };
+  }, [scroller, virtualEnabled]);
+
   const handleAddAliasRow = () => {
     const next = unaliasedSelected[0];
     if (!next) return;
+    nextSlotSeqRef.current += 1;
     pendingScrollIdRef.current = next.id;
     setPinnedAddedId(next.id);
+    setRowSlots([...resolvedRows, { key: `slot:${nextSlotSeqRef.current}`, modelId: next.id }]);
     setDraftAliasIds((prev) => (prev.includes(next.id) ? prev : [...prev, next.id]));
   };
 
   const handleRemoveAliasRow = (id: string) => {
     actionsRef.current.onModelSlugChange(id, "");
+    setRowSlots(resolvedRows.filter((slot) => slot.modelId !== id));
     setDraftAliasIds((prev) => prev.filter((item) => item !== id));
     setOpenPickerModelId((prev) => (prev === id ? null : prev));
     setFocusedModelId((prev) => (prev === id ? null : prev));
@@ -375,16 +460,24 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
     const prevValue = selectedById.get(oldId)?.modelSlug ?? "";
     actionsRef.current.onModelSlugChange(oldId, "");
     actionsRef.current.onModelSlugChange(nextId, prevValue);
+    setRowSlots(
+      resolvedRows
+        .filter((slot) => slot.modelId !== nextId)
+        .map((slot) => (slot.modelId === oldId ? { key: slot.key, modelId: nextId } : slot)),
+    );
     setDraftAliasIds((prev) => [
       ...prev.filter((item) => item !== oldId && item !== nextId),
       nextId,
     ]);
     setOpenPickerModelId(null);
+    nextSlotSeqRef.current += 1;
+    setReassignFocusRequest({ id: nextId, seq: nextSlotSeqRef.current });
     setPinnedAddedId((prev) => (prev === oldId ? nextId : prev));
     setFocusedModelId((prev) => (prev === oldId ? nextId : prev));
   };
 
   const handleAliasChange = (modelId: string, value: string) => {
+    setRowSlots((prev) => (prev.some((slot) => slot.modelId === modelId) ? prev : resolvedRows));
     setDraftAliasIds((prev) => (prev.includes(modelId) ? prev : [...prev, modelId]));
     actionsRef.current.onModelSlugChange(modelId, value);
   };
@@ -423,20 +516,45 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
   });
 
   useLayoutEffect(() => {
-    const target = pendingScrollIdRef.current;
+    const heightChanged = lastScrolledRowHeightRef.current !== rowHeight;
+    lastScrolledRowHeightRef.current = rowHeight;
+    const target = pendingScrollIdRef.current ?? (heightChanged ? pinnedAddedId : null);
     if (!target) return;
-    const idx = aliasRowIds.indexOf(target);
+    const idx = resolvedRows.findIndex((slot) => slot.modelId === target);
     if (idx >= 0) {
       pendingScrollIdRef.current = null;
       if (virtualEnabled) {
         scrollToRow(idx);
       }
     }
-  }, [aliasRowIds, scrollToRow, virtualEnabled]);
+  }, [pinnedAddedId, resolvedRows, rowHeight, scrollToRow, virtualEnabled]);
+
+  useLayoutEffect(() => {
+    if (!reassignFocusRequest) return;
+    const focusRowTrigger = (onlyIfFocusLost: boolean) => {
+      const container = sectionRef.current;
+      if (!container) return;
+      if (onlyIfFocusLost) {
+        const active = document.activeElement;
+        const focusLost =
+          !active || active === document.body || active.getAttribute("role") === "dialog";
+        if (!focusLost) return;
+      }
+      for (const row of container.querySelectorAll<HTMLElement>("[data-alias-row]")) {
+        if (row.getAttribute("data-alias-row") === reassignFocusRequest.id) {
+          row.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+          break;
+        }
+      }
+    };
+    focusRowTrigger(false);
+    const frame = requestAnimationFrame(() => focusRowTrigger(true));
+    return () => cancelAnimationFrame(frame);
+  }, [reassignFocusRequest]);
 
   if (selectedModels.length === 0) return null;
 
-  if (aliasRowIds.length === 0) {
+  if (resolvedRows.length === 0) {
     return (
       <div className="flex flex-col gap-2">
         <div>
@@ -449,16 +567,16 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
     );
   }
 
-  const renderRow = (modelId: string, virtualized: boolean) => {
-    const rowModel = selectedById.get(modelId);
+  const renderRow = (slot: AliasRowSlot, virtualized: boolean) => {
+    const rowModel = selectedById.get(slot.modelId);
     if (!rowModel) return null;
-    const isPickerOpen = activeOpenPickerId === modelId;
+    const isPickerOpen = activeOpenPickerId === slot.modelId;
     return (
       <AliasRow
-        key={modelId}
-        modelId={modelId}
+        key={slot.key}
+        modelId={slot.modelId}
         alias={rowModel.modelSlug ?? ""}
-        isInvalid={Boolean(invalidAliasById[modelId])}
+        isInvalid={Boolean(invalidAliasById[slot.modelId])}
         isPickerOpen={isPickerOpen}
         unaliasedOptions={isPickerOpen ? sharedUnaliasedOptions : EMPTY_OPTIONS}
         virtualized={virtualized}
@@ -470,24 +588,26 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
   let rowsContent: ReactNode;
   if (!virtualEnabled) {
     rowsContent = (
-      <div className="flex flex-col gap-2">{aliasRowIds.map((id) => renderRow(id, false))}</div>
+      <div className="flex flex-col gap-2">
+        {resolvedRows.map((slot) => renderRow(slot, false))}
+      </div>
     );
   } else {
     const pinnedIndices: number[] = [];
-    for (let i = 0; i < aliasRowIds.length; i += 1) {
-      const id = aliasRowIds[i]!;
+    for (let i = 0; i < resolvedRows.length; i += 1) {
+      const id = resolvedRows[i]!.modelId;
       if (id === activeOpenPickerId || id === focusedModelId || id === pinnedAddedId) {
         pinnedIndices.push(i);
       }
     }
     const renderedIndices = computeWindowWithPinnedIndices(
-      aliasRowIds.length,
+      resolvedRows.length,
       range.startIndex,
       range.endIndex,
       pinnedIndices,
     );
     const lastIndex = renderedIndices[renderedIndices.length - 1] ?? -1;
-    const trailingCount = Math.max(0, aliasRowIds.length - 1 - lastIndex);
+    const trailingCount = Math.max(0, resolvedRows.length - 1 - lastIndex);
     rowsContent = (
       <div
         ref={scroller}
@@ -498,18 +618,18 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
           {renderedIndices.map((idx, pos) => {
             const prevIdx = pos === 0 ? -1 : renderedIndices[pos - 1]!;
             const gapCount = idx - prevIdx - 1;
-            const modelId = aliasRowIds[idx]!;
+            const slot = resolvedRows[idx]!;
             return (
-              <Fragment key={modelId}>
+              <Fragment key={slot.key}>
                 {gapCount > 0 ? (
-                  <div aria-hidden="true" style={{ height: gapCount * ALIAS_ROW_HEIGHT }} />
+                  <div aria-hidden="true" style={{ height: gapCount * rowHeight }} />
                 ) : null}
-                {renderRow(modelId, true)}
+                {renderRow(slot, true)}
               </Fragment>
             );
           })}
           {trailingCount > 0 ? (
-            <div aria-hidden="true" style={{ height: trailingCount * ALIAS_ROW_HEIGHT }} />
+            <div aria-hidden="true" style={{ height: trailingCount * rowHeight }} />
           ) : null}
         </div>
       </div>
@@ -517,7 +637,7 @@ const ModelAliasesSection = memo(function ModelAliasesSection({
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={sectionRef} className="flex flex-col gap-2">
       <div className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-muted-foreground">

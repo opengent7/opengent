@@ -1,4 +1,4 @@
-import { collect } from "@opengent/sdk";
+import { collect, OpenGentApiError } from "@opengent/sdk";
 
 import { api } from "~/api/client";
 import {
@@ -28,13 +28,12 @@ export type AutoPublishSummary = {
 
 export type AutoPublishOptions = {
   signal?: AbortSignal;
-  knownProviderStatuses?: ReadonlyMap<string, GatewayProvider["status"]>;
-  knownDisabledProviderIds?: ReadonlySet<string>;
   onGroupMutated?: (group: RouteGroup) => void;
 };
 
 const MODEL_GAPS_RE = /[\s_-]+/g;
 const CIRCUIT_BREAKER_THRESHOLD = 3;
+const MAX_ROUTE_MEMBERS = 20;
 
 function isDigitChar(ch: string): boolean {
   return ch >= "0" && ch <= "9";
@@ -133,15 +132,29 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 }
 
 function isTransientConnectivityError(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   if (typeof error === "object" && error !== null) {
-    const rec = error as { status?: unknown; code?: unknown };
-    if (typeof rec.status === "number" && rec.status >= 500) return true;
+    const rec = error as { status?: unknown; code?: unknown; name?: unknown };
+    if (typeof rec.status === "number") {
+      return rec.status >= 500 || rec.status === 408 || rec.status === 429;
+    }
+    if (rec.name === "AbortError") {
+      return false;
+    }
+    if (rec.name === "TimeoutError") {
+      return true;
+    }
+    if (error instanceof TypeError) {
+      return true;
+    }
     if (rec.code === "INTERNAL" || rec.code === "UNAVAILABLE" || rec.code === "DEADLINE_EXCEEDED") {
       return true;
     }
+    if (typeof rec.code === "string" && rec.code !== "") {
+      return false;
+    }
   }
+  if (error instanceof TypeError) return true;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   return false;
 }
 
@@ -241,7 +254,7 @@ function isProviderDisabled(
   tenant: string,
   providerId: string,
   cache: Map<string, Promise<boolean>>,
-  knownDisabledIds: Set<string>,
+  verifiedDisabledIds: Set<string>,
   signalOpt: { signal?: AbortSignal },
 ): Promise<boolean> {
   const cached = cache.get(providerId);
@@ -256,16 +269,17 @@ function isProviderDisabled(
       (prov) => {
         const disabled = prov.status === "disabled";
         if (disabled) {
-          knownDisabledIds.add(providerId);
+          verifiedDisabledIds.add(providerId);
         }
         return disabled;
       },
       (err: unknown) => {
-        if (isAbortError(err, signalOpt.signal)) {
+        if (cache.get(providerId) === pending) {
           cache.delete(providerId);
+        }
+        if (isAbortError(err, signalOpt.signal)) {
           throw err;
         }
-        cache.set(providerId, Promise.resolve(false));
         return false;
       },
     );
@@ -281,7 +295,7 @@ async function publishUpdatedMembers(opts: {
   targetIndices: ReadonlySet<number>;
   reviveDisabled: boolean;
   disabledProviderCache: Map<string, Promise<boolean>>;
-  knownDisabledIds: Set<string>;
+  verifiedDisabledIds: Set<string>;
   signalOpt: { signal?: AbortSignal };
 }): Promise<RouteGroup> {
   const members = opts.nextMembers.map((m) => ({ ...m }));
@@ -289,23 +303,23 @@ async function publishUpdatedMembers(opts: {
     opts.current.managed_mode === "auto" && Boolean(opts.current.auto_model_key?.trim());
   const maxRetries = opts.current.strategy === "manual" ? 0 : opts.current.members.length;
 
-  const disableKnownMembers = () => {
-    if (opts.current.strategy === "manual" || opts.knownDisabledIds.size === 0) return;
+  const disableVerifiedMembers = () => {
+    if (opts.current.strategy === "manual" || opts.verifiedDisabledIds.size === 0) return;
     for (let i = 0; i < members.length; i += 1) {
       const m = members[i]!;
       if (
         !opts.targetIndices.has(i) &&
         m.provider_id !== opts.providerId &&
         m.enabled !== false &&
-        opts.knownDisabledIds.has(m.provider_id)
+        opts.verifiedDisabledIds.has(m.provider_id)
       ) {
         members[i] = { ...m, enabled: false };
       }
     }
   };
-  disableKnownMembers();
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    disableVerifiedMembers();
     try {
       return await api.modelRouteGroups.update({
         headers: { "X-OpenGent-Tenant": opts.tenant },
@@ -333,12 +347,11 @@ async function publishUpdatedMembers(opts: {
           opts.tenant,
           members[badIdx]!.provider_id,
           opts.disabledProviderCache,
-          opts.knownDisabledIds,
+          opts.verifiedDisabledIds,
           opts.signalOpt,
         ))
       ) {
         members[badIdx] = { ...members[badIdx]!, enabled: false };
-        disableKnownMembers();
         continue;
       }
       throw error;
@@ -392,23 +405,7 @@ export async function autoPublishRouteGroupsForProvider(
   const providerProjectSet =
     provider.allowed_project_ids.length > 0 ? new Set(provider.allowed_project_ids) : undefined;
   const disabledProviderCache = new Map<string, Promise<boolean>>();
-  const knownDisabledIds = new Set<string>();
-  if (opts.knownProviderStatuses) {
-    for (const [id, status] of opts.knownProviderStatuses) {
-      if (status === "disabled") {
-        knownDisabledIds.add(id);
-        disabledProviderCache.set(id, Promise.resolve(true));
-      } else {
-        disabledProviderCache.set(id, Promise.resolve(false));
-      }
-    }
-  }
-  if (opts.knownDisabledProviderIds) {
-    for (const id of opts.knownDisabledProviderIds) {
-      knownDisabledIds.add(id);
-      disabledProviderCache.set(id, Promise.resolve(true));
-    }
-  }
+  const verifiedDisabledIds = new Set<string>();
 
   const existingGroups = await collect((page_token) =>
     api.modelRouteGroups.list({
@@ -540,6 +537,7 @@ export async function autoPublishRouteGroupsForProvider(
     }
     const targetIndices = new Set<number>();
     const pendingItems: TargetBucketItem[] = [];
+    const overflowOutcomes: Outcome[] = [];
 
     for (const item of items) {
       const { allowedProtos, chosenProtocol } = resolveTargetProtocols(item.target);
@@ -583,6 +581,19 @@ export async function autoPublishRouteGroupsForProvider(
           : chosenProtocol;
         workingMembers[reusableIdx] = { ...existing, protocol: nextProto, enabled: true };
         targetIndices.add(reusableIdx);
+      } else if (workingMembers.length >= MAX_ROUTE_MEMBERS) {
+        overflowOutcomes.push({
+          order: item.order,
+          kind: "failed",
+          model: item.slug,
+          error: new OpenGentApiError(
+            400,
+            "INVALID_ARGUMENT",
+            `members must have at most ${MAX_ROUTE_MEMBERS} members`,
+            { field: "members" },
+          ),
+        });
+        continue;
       } else {
         const newIdx = workingMembers.length;
         workingMembers.push({
@@ -600,6 +611,9 @@ export async function autoPublishRouteGroupsForProvider(
     }
 
     if (pendingItems.length === 0) {
+      if (overflowOutcomes.length > 0) {
+        return overflowOutcomes;
+      }
       return [{ order: first.order, kind: "skipped" }];
     }
 
@@ -612,12 +626,12 @@ export async function autoPublishRouteGroupsForProvider(
         targetIndices,
         reviveDisabled: isEmptyDisabled,
         disabledProviderCache,
-        knownDisabledIds,
+        verifiedDisabledIds,
         signalOpt,
       });
       recordSuccess();
       opts.onGroupMutated?.(updated);
-      return [{ order: pendingItems[0]!.order, kind: "updated" }];
+      return [{ order: pendingItems[0]!.order, kind: "updated" }, ...overflowOutcomes];
     } catch (error) {
       if (isAbortError(error, signal)) {
         throw error;
@@ -625,6 +639,7 @@ export async function autoPublishRouteGroupsForProvider(
       recordFailure(error);
       return [
         { order: pendingItems[0]!.order, kind: "failed", model: pendingItems[0]!.slug, error },
+        ...overflowOutcomes,
       ];
     }
   };

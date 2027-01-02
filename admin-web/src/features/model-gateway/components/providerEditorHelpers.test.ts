@@ -258,6 +258,58 @@ describe("syncProviderCatalogModels", () => {
     expect(started).toBe(6);
     expect(invalidateModels).toHaveBeenCalledTimes(1);
   });
+
+  it("forwards AbortSignal to catalog requests and conflict recovery, and triggers onLateCommit when an in-flight write resolves after abort", async () => {
+    const ac = new AbortController();
+    let resolveCreate: (() => void) | undefined;
+    const createSpy = vi
+      .spyOn(api.modelGateway, "createModelCatalogEntry")
+      .mockImplementation(async ({ body }) => {
+        if (body.backend_model === "model-conflict") {
+          throw { code: "CONFLICT" };
+        }
+        await new Promise<void>((resolve) => {
+          resolveCreate = resolve;
+        });
+        return makeEntry(0, { backend_model: body.backend_model, enabled: true });
+      });
+    const updateSpy = vi
+      .spyOn(api.modelGateway, "updateModelCatalogEntry")
+      .mockResolvedValue(makeEntry(1, { backend_model: "model-conflict", enabled: true }));
+    const fetchFreshCatalog = vi.fn(async () => [
+      makeEntry(1, { backend_model: "model-conflict", enabled: false, protocols: ["chat"] }),
+    ]);
+    const onLateCommit = vi.fn();
+
+    const promise = syncProviderCatalogModels({
+      tenant: "acme",
+      providerId: "mgw_1",
+      mergedModels: [
+        { id: "model-slow", protocols: ["chat"], selected: true },
+        { id: "model-conflict", protocols: ["chat"], selected: true },
+      ],
+      sendPerProtocolUrls: true,
+      routableProtos: (p) => p,
+      committedCatalog: new Set(),
+      setProtocolOverrides: () => {},
+      setSelectedOverrides: () => {},
+      fetchFreshCatalog,
+      onLateCommit,
+      signal: ac.signal,
+    });
+
+    await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ signal: ac.signal }));
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ signal: ac.signal }));
+    expect(fetchFreshCatalog).toHaveBeenCalledWith(ac.signal);
+
+    ac.abort();
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(onLateCommit).not.toHaveBeenCalled();
+
+    resolveCreate?.();
+    await vi.waitFor(() => expect(onLateCommit).toHaveBeenCalledTimes(1));
+  });
 });
 
 function makeProvider(overrides: Partial<GatewayProvider> = {}): GatewayProvider {

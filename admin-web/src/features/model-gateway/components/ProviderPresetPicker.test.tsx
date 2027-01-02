@@ -1418,14 +1418,17 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       await user.click(screen.getByRole("button", { name: "保存" }));
 
       await waitFor(() => expect(createCatalogSpy).toHaveBeenCalledTimes(1));
-      expect(createCatalogSpy).toHaveBeenCalledWith({
-        headers: { "X-OpenGent-Tenant": "acme" },
-        path: { provider: providerId },
-        body: expect.objectContaining({
-          backend_model: "gemini-2.5-pro",
-          protocols: ["chat"],
+      expect(createCatalogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          headers: { "X-OpenGent-Tenant": "acme" },
+          path: { provider: providerId },
+          body: expect.objectContaining({
+            backend_model: "gemini-2.5-pro",
+            protocols: ["chat"],
+          }),
+          signal: expect.any(AbortSignal),
         }),
-      });
+      );
     },
   );
 
