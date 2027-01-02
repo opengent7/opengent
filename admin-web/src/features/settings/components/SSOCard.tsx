@@ -501,13 +501,23 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
     );
   };
 
-  const handleUpdateMapping = (rowId: number, patch: Partial<Mapping>) =>
-    setRoleMappings((prev) => prev.map((x) => (x.rowId === rowId ? { ...x, ...patch } : x)));
+  const handleChangeGroupsClaim = (next: string) => {
+    invalidateTest();
+    setGroupsClaim(next);
+  };
 
-  const handleRemoveMapping = (rowId: number) =>
+  const handleUpdateMapping = (rowId: number, patch: Partial<Mapping>) => {
+    invalidateTest();
+    setRoleMappings((prev) => prev.map((x) => (x.rowId === rowId ? { ...x, ...patch } : x)));
+  };
+
+  const handleRemoveMapping = (rowId: number) => {
+    invalidateTest();
     setRoleMappings((prev) => prev.filter((x) => x.rowId !== rowId));
+  };
 
   const handleAddMapping = () => {
+    invalidateTest();
     setRoleMappings((prev) => {
       let maxId = nextRowId.current - 1;
       for (const row of prev) {
@@ -517,6 +527,11 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
       nextRowId.current = rowId + 1;
       return [...prev, { rowId, group: "", role: "member" }];
     });
+  };
+
+  const handleSave = () => {
+    invalidateTest();
+    save.mutate();
   };
 
   const roleOptions = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
@@ -590,7 +605,10 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
             <Switch
               id="sso-enabled"
               checked={cred.enabled}
-              onCheckedChange={(enabled) => setCred((cur) => ({ ...cur, enabled }))}
+              onCheckedChange={(enabled) => {
+                invalidateTest();
+                setCred((cur) => ({ ...cur, enabled }));
+              }}
             />
             <FieldLabel htmlFor="sso-enabled">{t("settings:sso.enabled")}</FieldLabel>
           </Field>
@@ -620,6 +638,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
                 onChange={(r) => {
                   const nextRole = (r === NONE ? "" : r) as SSOCredState["default_role"];
                   defaultRoleByProtocol.current[cred.protocol] = nextRole;
+                  invalidateTest();
                   setCred((cur) => ({ ...cur, default_role: nextRole }));
                 }}
               />
@@ -725,7 +744,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
               groupsClaim={groupsClaim}
               roleMappings={roleMappings}
               defaultOpen={hasNonDefaultMappings}
-              onChangeGroupsClaim={setGroupsClaim}
+              onChangeGroupsClaim={handleChangeGroupsClaim}
               onUpdateMapping={handleUpdateMapping}
               onRemoveMapping={handleRemoveMapping}
               onAddMapping={handleAddMapping}
@@ -754,7 +773,7 @@ function SSOForm({ tenant, config, queryKey, onDirtyChange }: SSOFormProps) {
             <span className="text-xs text-muted-foreground">{t("settings:sso.testDraftHint")}</span>
           ) : null}
         </div>
-        <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
+        <Button disabled={!dirty || !valid || save.isPending} onClick={handleSave}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
         </Button>
