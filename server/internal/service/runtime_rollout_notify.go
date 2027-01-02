@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -18,7 +19,125 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+const blockedPrefilterBatchSQL = `
+WITH req AS (
+	SELECT
+		u.ord,
+		u.tenant_id,
+		u.instance_id,
+		u.runtime_version_id,
+		u.last_rollout_id
+	FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) WITH ORDINALITY
+		AS u(tenant_id, instance_id, runtime_version_id, last_rollout_id, ord)
+)
+SELECT
+	req.ord,
+	EXISTS (
+		SELECT 1 FROM runtime_blocked_notices n
+		WHERE n.tenant_id = req.tenant_id
+		  AND n.instance_id = req.instance_id
+		  AND n.runtime_version_id = req.runtime_version_id
+	) AS has_notice,
+	EXISTS (
+		SELECT 1 FROM operations o
+		WHERE o.tenant_id = req.tenant_id
+		  AND o.instance_id = req.instance_id
+		  AND o.status IN ('pending', 'running')
+	) AS has_active_op,
+	EXISTS (
+		SELECT 1 FROM instance_recoveries ir
+		WHERE ir.tenant_id = req.tenant_id
+		  AND ir.instance_id = req.instance_id
+	) AS has_recovery,
+	(
+		req.last_rollout_id <> ''
+		AND EXISTS (
+			SELECT 1 FROM runtime_rollouts rr
+			WHERE rr.id = req.last_rollout_id
+			  AND rr.rollback_status = 'rolling_back'
+		)
+	) AS has_active_rollback
+FROM req
+ORDER BY req.ord`
+
+type blockedPrefilterMeta struct {
+	hasNotice         bool
+	hasActiveOp       bool
+	hasRecovery       bool
+	hasActiveRollback bool
+}
+
+func (s *RuntimeRolloutService) loadBlockedPrefilterPage(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	rows []sqlc.AgentInstance,
+	loadDefault bool,
+) ([]blockedPrefilterMeta, sqlc.RuntimeVersion, bool, error) {
+	n := len(rows)
+	tenantIDs := make([]string, n)
+	instanceIDs := make([]string, n)
+	runtimeIDs := make([]string, n)
+	rolloutIDs := make([]string, n)
+	for i, inst := range rows {
+		tenantIDs[i] = inst.TenantID
+		instanceIDs[i] = inst.ID
+		runtimeIDs[i] = inst.RuntimeVersionID
+		rolloutIDs[i] = inst.LastRuntimeRolloutID
+	}
+	metas := make([]blockedPrefilterMeta, n)
+	var (
+		defaultRV    sqlc.RuntimeVersion
+		hasDefaultRV bool
+	)
+	err := runPlatformBatchSQL(ctx, pool, true, func(b *pgx.Batch) {
+		if loadDefault {
+			capQ := sqlc.New(&serviceBatchCaptureDBTX{batch: b})
+			_, _ = capQ.GetDefaultRuntimeVersion(ctx)
+		}
+		b.Queue(blockedPrefilterBatchSQL, tenantIDs, instanceIDs, runtimeIDs, rolloutIDs)
+	}, func(br pgx.BatchResults) error {
+		if loadDefault {
+			repQ := sqlc.New(&serviceBatchReplayDBTX{br: br})
+			rv, derr := repQ.GetDefaultRuntimeVersion(ctx)
+			if derr != nil && !errors.Is(derr, pgx.ErrNoRows) {
+				return derr
+			}
+			if derr == nil {
+				defaultRV = rv
+				hasDefaultRV = true
+			}
+		}
+		pRows, perr := br.Query()
+		if perr != nil {
+			return perr
+		}
+		defer pRows.Close()
+		for pRows.Next() {
+			var (
+				ord int64
+				m   blockedPrefilterMeta
+			)
+			if serr := pRows.Scan(&ord, &m.hasNotice, &m.hasActiveOp, &m.hasRecovery, &m.hasActiveRollback); serr != nil {
+				return serr
+			}
+			if ord >= 1 && int(ord) <= len(metas) {
+				metas[ord-1] = m
+			}
+		}
+		return pRows.Err()
+	})
+	return metas, defaultRV, hasDefaultRV, err
+}
+
 func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time) error {
+	pool := storePool(s.store)
+	var (
+		defaultLoaded bool
+		defaultRV     sqlc.RuntimeVersion
+		hasDefaultRV  bool
+		defaultKnown  []int
+		defaultMigOK  bool
+	)
 	after := ""
 	for {
 		var rows []sqlc.AgentInstance
@@ -34,12 +153,62 @@ func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time)
 		if err != nil {
 			return fmt.Errorf("list blocked runtime instances: %w", err)
 		}
-		for _, inst := range rows {
-			if err := ctx.Err(); err != nil {
-				return err
+		if pool != nil && len(rows) > 0 {
+			metas, rv, hasRV, perr := s.loadBlockedPrefilterPage(ctx, pool, rows, !defaultLoaded)
+			if perr != nil {
+				return fmt.Errorf("prefilter blocked runtime instances: %w", perr)
 			}
-			if err := s.upgradeBlocked(ctx, inst, now); err != nil {
-				return fmt.Errorf("upgrade blocked runtime instance %s: %w", inst.ID, err)
+			if !defaultLoaded {
+				defaultLoaded = true
+				defaultRV = rv
+				hasDefaultRV = hasRV
+				if hasDefaultRV {
+					if parsed, merr := domain.ParseRuntimeT3V2Migrations(defaultRV.T3V2Migrations); merr == nil {
+						defaultKnown = parsed
+						defaultMigOK = true
+					}
+				}
+			}
+			for i, inst := range rows {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				m := metas[i]
+				blockedFromUpgrade := m.hasActiveOp || m.hasRecovery || m.hasActiveRollback ||
+					!hasDefaultRV || defaultRV.Status != domain.RuntimePublished || defaultRV.ID == inst.RuntimeVersionID
+				if !blockedFromUpgrade && defaultMigOK && effectiveInstanceRuntimeVersionID(inst) != defaultRV.ID &&
+					(inst.T3MigrationUnverifiedRuntimeID == "" || inst.T3MigrationUnverifiedRuntimeID == defaultRV.ID) {
+					if recorded, rerr := domain.ParseT3RecordedMigrations(inst.T3RecordedMigrations); rerr == nil {
+						compat := domain.EvaluateT3MigrationCompatibility(recorded, defaultKnown, inst.T3MigrationUnverifiedRuntimeID, nil, false, defaultRV.ID)
+						if !compat.Compatible {
+							blockedFromUpgrade = true
+						}
+					}
+				}
+				if m.hasNotice {
+					if blockedFromUpgrade {
+						continue
+					}
+					if inst.LastRuntimeRolloutID == "" &&
+						inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String == defaultRV.ID &&
+						!inst.CustomImageID.Valid &&
+						(!lifecycle.IdleCandidate(inst, now) || s.activity == nil) {
+						continue
+					}
+				}
+				skipPrepareIdle := blockedFromUpgrade || !lifecycle.IdleCandidate(inst, now) || s.activity == nil
+				if err := s.upgradeBlockedWithHint(ctx, inst, now, skipPrepareIdle); err != nil {
+					return fmt.Errorf("upgrade blocked runtime instance %s: %w", inst.ID, err)
+				}
+			}
+		} else {
+			for _, inst := range rows {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := s.upgradeBlocked(ctx, inst, now); err != nil {
+					return fmt.Errorf("upgrade blocked runtime instance %s: %w", inst.ID, err)
+				}
 			}
 		}
 		if len(rows) < runtimeRolloutBatch {
@@ -50,10 +219,18 @@ func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time)
 }
 
 func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sqlc.AgentInstance, now time.Time) error {
+	return s.upgradeBlockedWithHint(ctx, candidate, now, false)
+}
+
+func (s *RuntimeRolloutService) upgradeBlockedWithHint(ctx context.Context, candidate sqlc.AgentInstance, now time.Time, skipPrepareIdle bool) error {
 	var mail *pendingMail
-	permit, perr := s.prepareIdleRestart(ctx, candidate, now)
-	if perr != nil {
-		return perr
+	permit := idleRestartPermit{inUse: true}
+	if !skipPrepareIdle {
+		var perr error
+		permit, perr = s.prepareIdleRestart(ctx, candidate, now)
+		if perr != nil {
+			return perr
+		}
 	}
 	var attemptedOpID string
 	txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
