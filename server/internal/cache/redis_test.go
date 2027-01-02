@@ -146,13 +146,15 @@ type fakeCompareAndExpireHook struct {
 	now           time.Time
 	entries       map[string]fakeRedisEntry
 	scriptLoaded  bool
-	stayUnloaded  bool
-	loadErr       error
+	noScriptKeys  map[string]bool
+	evalErr       error
 	forcePipeErr  error
 	failKey       map[string]error
 	pipelineCalls int
 	pipelineSizes []int
-	loadCalls     int
+	singleCalls   int
+	evalShaCalls  int
+	evalCalls     int
 	seenTTLs      []int64
 }
 
@@ -175,27 +177,11 @@ func (h *fakeCompareAndExpireHook) ProcessHook(_ redis.ProcessHook) redis.Proces
 	return func(_ context.Context, cmd redis.Cmder) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		args := cmd.Args()
-		if cmd.Name() != "script" || len(args) != 3 || args[1] != "load" {
-			h.t.Errorf("unexpected single command: %v", args)
-			err := errors.New("unexpected command")
-			cmd.SetErr(err)
-			return err
-		}
-		h.loadCalls++
-		if h.loadErr != nil {
-			cmd.SetErr(h.loadErr)
-			return h.loadErr
-		}
-		if !h.stayUnloaded {
-			h.scriptLoaded = true
-		}
-		strCmd, ok := cmd.(*redis.StringCmd)
-		if !ok {
-			h.t.Fatalf("script load command has type %T", cmd)
-		}
-		strCmd.SetVal(compareAndExpire.Hash())
-		return nil
+		h.singleCalls++
+		err := fmt.Errorf("unexpected single command %v (SCRIPT LOAD must not be used)", cmd.Args())
+		h.t.Error(err)
+		cmd.SetErr(err)
+		return err
 	}
 }
 
@@ -215,7 +201,9 @@ func (h *fakeCompareAndExpireHook) ProcessPipelineHook(_ redis.ProcessPipelineHo
 		wantHash := compareAndExpire.Hash()
 		for _, cmder := range cmds {
 			args := cmder.Args()
-			if cmder.Name() != "evalsha" || len(args) != 6 || args[1] != wantHash || args[2] != 1 {
+			isEvalSha := cmder.Name() == "evalsha" && len(args) == 6 && args[1] == wantHash && args[2] == 1
+			isEval := cmder.Name() == "eval" && len(args) == 6 && args[2] == 1
+			if !isEvalSha && !isEval {
 				h.t.Errorf("unexpected pipeline command: %v", args)
 				err := errors.New("unexpected pipeline command")
 				cmder.SetErr(err)
@@ -223,6 +211,11 @@ func (h *fakeCompareAndExpireHook) ProcessPipelineHook(_ redis.ProcessPipelineHo
 					firstErr = err
 				}
 				continue
+			}
+			if isEvalSha {
+				h.evalShaCalls++
+			} else {
+				h.evalCalls++
 			}
 			key, _ := args[3].(string)
 			val, _ := args[4].(string)
@@ -238,12 +231,23 @@ func (h *fakeCompareAndExpireHook) ProcessPipelineHook(_ redis.ProcessPipelineHo
 				}
 				continue
 			}
-			if !h.scriptLoaded {
+			if isEvalSha && (!h.scriptLoaded || h.noScriptKeys[key]) {
 				cmder.SetErr(redis.ErrNoScript)
 				if firstErr == nil {
 					firstErr = redis.ErrNoScript
 				}
 				continue
+			}
+			if isEval {
+				if h.evalErr != nil {
+					cmder.SetErr(h.evalErr)
+					if firstErr == nil {
+						firstErr = h.evalErr
+					}
+					continue
+				}
+				h.scriptLoaded = true
+				delete(h.noScriptKeys, key)
 			}
 			cmd, ok := cmder.(*redis.Cmd)
 			if !ok {
@@ -406,7 +410,7 @@ func TestRedisCompareAndExpireBatch(t *testing.T) {
 		}
 	})
 
-	t.Run("noscript_loads_script_and_retries_once", func(t *testing.T) {
+	t.Run("noscript_falls_back_to_pipelined_eval_without_script_load", func(t *testing.T) {
 		hook := &fakeCompareAndExpireHook{
 			t:            t,
 			now:          baseNow,
@@ -424,48 +428,73 @@ func TestRedisCompareAndExpireBatch(t *testing.T) {
 		if !slices.Equal(got, []bool{true, false, false}) {
 			t.Fatalf("results = %v, want [true false false]", got)
 		}
-		if hook.loadCalls != 1 || hook.pipelineCalls != 2 {
-			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 2", hook.loadCalls, hook.pipelineCalls)
+		if hook.singleCalls != 0 {
+			t.Fatalf("singleCalls = %d, want 0 (must not issue SCRIPT LOAD)", hook.singleCalls)
+		}
+		if hook.pipelineCalls != 2 || hook.evalShaCalls != 3 || hook.evalCalls != 3 {
+			t.Fatalf("pipelines=%d evalSha=%d eval=%d, want 2, 3, 3",
+				hook.pipelineCalls, hook.evalShaCalls, hook.evalCalls)
+		}
+
+		got, err = r.CompareAndExpireBatch(t.Context(), []string{"k1", "k2", "k3"}, "hub-1", 30*time.Second)
+		if err != nil || !slices.Equal(got, []bool{true, false, false}) {
+			t.Fatalf("warm call after EVAL fallback: got=%v err=%v", got, err)
+		}
+		if hook.pipelineCalls != 3 || hook.evalCalls != 3 {
+			t.Fatalf("warm call should stay on EVALSHA: pipelines=%d eval=%d, want 3, 3",
+				hook.pipelineCalls, hook.evalCalls)
 		}
 	})
 
-	t.Run("persistent_noscript_fails_closed_after_single_retry", func(t *testing.T) {
+	t.Run("partial_noscript_retries_only_affected_keys_and_preserves_order", func(t *testing.T) {
+		hook := &fakeCompareAndExpireHook{
+			t:            t,
+			now:          baseNow,
+			scriptLoaded: true,
+			noScriptKeys: map[string]bool{"k2": true, "k4": true},
+			entries: map[string]fakeRedisEntry{
+				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+				"k2": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
+				"k3": {value: "hub-2", expiresAt: baseNow.Add(time.Minute)},
+				"k4": {value: "hub-2", expiresAt: baseNow.Add(time.Minute)},
+			},
+		}
+		r := newFakeCompareAndExpireRedis(t, hook)
+		got, err := r.CompareAndExpireBatch(t.Context(), []string{"k1", "k2", "k3", "k4", "k5"}, "hub-1", 30*time.Second)
+		if err != nil {
+			t.Fatalf("CompareAndExpireBatch partial NOSCRIPT: %v", err)
+		}
+		if !slices.Equal(got, []bool{true, true, false, false, false}) {
+			t.Fatalf("results = %v, want [true true false false false]", got)
+		}
+		if hook.singleCalls != 0 {
+			t.Fatalf("singleCalls = %d, want 0", hook.singleCalls)
+		}
+		if hook.pipelineCalls != 2 || !slices.Equal(hook.pipelineSizes, []int{5, 2}) || hook.evalCalls != 2 {
+			t.Fatalf("pipelines=%d sizes=%v eval=%d, want 2 [5 2] 2",
+				hook.pipelineCalls, hook.pipelineSizes, hook.evalCalls)
+		}
+	})
+
+	t.Run("eval_fallback_error_fails_closed_after_single_retry", func(t *testing.T) {
+		evalFailure := errors.New("NOPERM eval blocked")
 		hook := &fakeCompareAndExpireHook{
 			t:            t,
 			now:          baseNow,
 			scriptLoaded: false,
-			stayUnloaded: true,
+			evalErr:      evalFailure,
 			entries: map[string]fakeRedisEntry{
 				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
 			},
 		}
 		r := newFakeCompareAndExpireRedis(t, hook)
 		got, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", 30*time.Second)
-		if err == nil || !errors.Is(err, redis.ErrNoScript) {
-			t.Fatalf("persistent NOSCRIPT: got=%v err=%v, want redis.ErrNoScript", got, err)
+		if !errors.Is(err, evalFailure) || got != nil {
+			t.Fatalf("EVAL retry failure: got=%v err=%v, want %v", got, err, evalFailure)
 		}
-		if hook.loadCalls != 1 || hook.pipelineCalls != 2 {
-			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 2", hook.loadCalls, hook.pipelineCalls)
-		}
-	})
-
-	t.Run("script_load_failure_fails_closed", func(t *testing.T) {
-		loadFailure := errors.New("script load failed")
-		hook := &fakeCompareAndExpireHook{
-			t:            t,
-			now:          baseNow,
-			scriptLoaded: false,
-			loadErr:      loadFailure,
-			entries: map[string]fakeRedisEntry{
-				"k1": {value: "hub-1", expiresAt: baseNow.Add(time.Minute)},
-			},
-		}
-		r := newFakeCompareAndExpireRedis(t, hook)
-		if _, err := r.CompareAndExpireBatch(t.Context(), []string{"k1"}, "hub-1", 30*time.Second); !errors.Is(err, loadFailure) {
-			t.Fatalf("load failure: err=%v, want %v", err, loadFailure)
-		}
-		if hook.loadCalls != 1 || hook.pipelineCalls != 1 {
-			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 1 and 1", hook.loadCalls, hook.pipelineCalls)
+		if hook.singleCalls != 0 || hook.pipelineCalls != 2 || hook.evalCalls != 1 {
+			t.Fatalf("singleCalls=%d pipelineCalls=%d evalCalls=%d, want 0, 2, 1",
+				hook.singleCalls, hook.pipelineCalls, hook.evalCalls)
 		}
 	})
 
@@ -484,8 +513,9 @@ func TestRedisCompareAndExpireBatch(t *testing.T) {
 		if _, err := r.CompareAndExpireBatch(t.Context(), []string{"k1", "k2"}, "hub-1", 30*time.Second); !errors.Is(err, wrongType) {
 			t.Fatalf("partial non-NOSCRIPT error: err=%v, want %v", err, wrongType)
 		}
-		if hook.loadCalls != 0 || hook.pipelineCalls != 1 {
-			t.Fatalf("loadCalls=%d pipelineCalls=%d, want 0 and 1", hook.loadCalls, hook.pipelineCalls)
+		if hook.singleCalls != 0 || hook.pipelineCalls != 1 || hook.evalCalls != 0 {
+			t.Fatalf("singleCalls=%d pipelineCalls=%d evalCalls=%d, want 0, 1, 0",
+				hook.singleCalls, hook.pipelineCalls, hook.evalCalls)
 		}
 	})
 

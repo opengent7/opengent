@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -94,53 +93,72 @@ func (r *Redis) CompareAndExpireBatch(ctx context.Context, keys []string, value 
 }
 
 func (r *Redis) compareAndExpireChunk(ctx context.Context, keys []string, value string, ttlMs int64, dst []bool) error {
-	for attempt := range 2 {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("cache compare-and-expire batch: %w", err)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("cache compare-and-expire batch: %w", err)
+	}
+	cmds := make([]*redis.Cmd, len(keys))
+	_, pipeErr := r.cli.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for i, key := range keys {
+			cmds[i] = compareAndExpire.Run(ctx, pipe, []string{key}, value, ttlMs)
 		}
-		cmds := make([]*redis.Cmd, len(keys))
-		_, pipeErr := r.cli.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-			for i, key := range keys {
-				cmds[i] = compareAndExpire.Run(ctx, pipe, []string{key}, value, ttlMs)
-			}
-			return nil
-		})
-		noScript := false
-		var firstErr error
-		if pipeErr != nil {
-			if isNoScriptError(pipeErr) {
-				noScript = true
-			} else {
-				firstErr = pipeErr
-			}
+		return nil
+	})
+	pipeNoScript := false
+	var firstErr error
+	if pipeErr != nil {
+		if isNoScriptError(pipeErr) {
+			pipeNoScript = true
+		} else {
+			firstErr = pipeErr
 		}
-		for i, cmd := range cmds {
-			n, err := cmd.Int()
-			if err != nil {
-				if isNoScriptError(err) {
-					noScript = true
-					continue
-				}
-				if firstErr == nil {
-					firstErr = err
-				}
+	}
+	var noScriptIdx []int
+	for i, cmd := range cmds {
+		n, err := cmd.Int()
+		if err != nil {
+			if isNoScriptError(err) {
+				noScriptIdx = append(noScriptIdx, i)
 				continue
 			}
-			dst[i] = n == 1
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		if firstErr != nil {
-			return fmt.Errorf("cache compare-and-expire batch: %w", firstErr)
+		dst[i] = n == 1
+	}
+	if firstErr != nil {
+		return fmt.Errorf("cache compare-and-expire batch: %w", firstErr)
+	}
+	if !pipeNoScript && len(noScriptIdx) == 0 {
+		return nil
+	}
+	if len(noScriptIdx) == 0 {
+		noScriptIdx = make([]int, len(keys))
+		for i := range keys {
+			noScriptIdx[i] = i
 		}
-		if !noScript {
-			return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("cache compare-and-expire batch: %w", err)
+	}
+	// external: go-redis Script.Run does not retry NOSCRIPT inside a pipeline; replay affected keys once via EVAL without requiring SCRIPT LOAD ACL.
+	retryCmds := make([]*redis.Cmd, len(noScriptIdx))
+	_, retryPipeErr := r.cli.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		for j, idx := range noScriptIdx {
+			retryCmds[j] = compareAndExpire.Eval(ctx, pipe, []string{keys[idx]}, value, ttlMs)
 		}
-		if attempt == 1 {
-			return fmt.Errorf("cache compare-and-expire batch: %w", cmp.Or[error](pipeErr, redis.ErrNoScript))
+		return nil
+	})
+	if retryPipeErr != nil {
+		return fmt.Errorf("cache compare-and-expire batch: %w", retryPipeErr)
+	}
+	for j, cmd := range retryCmds {
+		n, err := cmd.Int()
+		if err != nil {
+			return fmt.Errorf("cache compare-and-expire batch: %w", err)
 		}
-		// external: go-redis Script.Run does not retry NOSCRIPT inside a pipeline, so load the script once and replay the chunk.
-		if err := compareAndExpire.Load(ctx, r.cli).Err(); err != nil {
-			return fmt.Errorf("cache compare-and-expire batch load script: %w", err)
-		}
+		dst[noScriptIdx[j]] = n == 1
 	}
 	return nil
 }

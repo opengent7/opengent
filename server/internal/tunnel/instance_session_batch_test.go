@@ -1971,6 +1971,122 @@ func TestHubBatchOwnerStoreChunkCompactionAndDrainEdgeCases(t *testing.T) {
 			t.Fatalf("batchCalls = %d, want 0", owners.batchCalls.Load())
 		}
 	})
+
+	t.Run("queue_drain_after_cancellation_with_all_workers_busy", func(t *testing.T) {
+		owners := newBatchTestOwners()
+		var activeWorkers atomic.Int64
+		allBusy := make(chan struct{})
+		var allBusyOnce sync.Once
+		releaseWorkers := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(releaseWorkers) }) }
+		defer unblock()
+
+		owners.mu.Lock()
+		owners.onBatch = func(_ context.Context, keys []string, _ string, _ time.Duration) ([]bool, error, bool) {
+			if activeWorkers.Add(1) == instanceWatchOwnerBatchConcurrency {
+				allBusyOnce.Do(func() { close(allBusy) })
+			}
+			<-releaseWorkers
+			res := make([]bool, len(keys))
+			for i := range res {
+				res[i] = true
+			}
+			return res, nil, true
+		}
+		owners.mu.Unlock()
+
+		h := NewHub(HubConfig{
+			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Owners:   owners,
+			Self:     "hub-1",
+			OwnerTTL: time.Minute,
+		})
+		wCtx, wCancel := context.WithCancel(t.Context())
+		pool := newOwnerCheckPool(h)
+
+		makeEntries := func(prefix string, count int) ([]*watchedInstanceSession, []chan struct{}) {
+			entries := make([]*watchedInstanceSession, count)
+			drainedChs := make([]chan struct{}, count)
+			for i := range count {
+				id := fmt.Sprintf("%s_%04d", prefix, i)
+				s := &session{
+					nodeID:        id,
+					certSerial:    "ser-1",
+					certExpiresAt: time.Now().Add(time.Hour),
+					gen:           "1",
+					instance:      true,
+					done:          make(chan struct{}),
+					cancel:        func() {},
+				}
+				h.sessions[id] = s
+				drained := make(chan struct{})
+				entry := &watchedInstanceSession{
+					session:  s,
+					ownerKey: ownerKey(id),
+					ctxDone:  t.Context().Done(),
+					active:   true,
+					inFlight: 1,
+					drained:  drained,
+				}
+				entry.ownerCheckInFlight.Store(true)
+				entries[i] = entry
+				drainedChs[i] = drained
+			}
+			return entries, drainedChs
+		}
+
+		busyCount := instanceWatchOwnerBatchConcurrency * instanceWatchBatchChunkSize
+		busyEntries, busyDrained := makeEntries("ins_qbusy", busyCount)
+		pool.enqueue(wCtx, busyEntries)
+
+		select {
+		case <-allBusy:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected %d busy workers, got %d", instanceWatchOwnerBatchConcurrency, activeWorkers.Load())
+		}
+
+		queuedEntries, queuedDrained := makeEntries("ins_qextra", 32)
+		pool.enqueue(wCtx, queuedEntries)
+
+		pool.mu.Lock()
+		queuedChunks := len(pool.batchQueue)
+		pool.mu.Unlock()
+		if queuedChunks != 1 {
+			t.Fatalf("batchQueue len = %d, want 1 while all %d workers are busy", queuedChunks, instanceWatchOwnerBatchConcurrency)
+		}
+
+		wCancel()
+		unblock()
+		pool.drainAndWait()
+		pool.waitIdle()
+
+		if got := owners.batchCalls.Load(); got != instanceWatchOwnerBatchConcurrency {
+			t.Fatalf("batchCalls = %d, want %d (queued chunk should be drained, not executed)", got, instanceWatchOwnerBatchConcurrency)
+		}
+
+		checkAllReleased := func(label string, entries []*watchedInstanceSession, drainedChs []chan struct{}) {
+			t.Helper()
+			for i, entry := range entries {
+				h.watcher.mu.Lock()
+				inFlight := entry.inFlight
+				h.watcher.mu.Unlock()
+				if inFlight != 0 {
+					t.Fatalf("%s[%d]: inFlight = %d, want 0", label, i, inFlight)
+				}
+				if entry.ownerCheckInFlight.Load() {
+					t.Fatalf("%s[%d]: ownerCheckInFlight still true", label, i)
+				}
+				select {
+				case <-drainedChs[i]:
+				default:
+					t.Fatalf("%s[%d]: drained channel was not closed", label, i)
+				}
+			}
+		}
+		checkAllReleased("busy", busyEntries, busyDrained)
+		checkAllReleased("queued", queuedEntries, queuedDrained)
+	})
 }
 
 func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing.T) {
