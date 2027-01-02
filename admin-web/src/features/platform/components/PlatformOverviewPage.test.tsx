@@ -558,4 +558,66 @@ describe("PlatformOverviewPage", () => {
     expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
     expect(retryCase.listTenants).toHaveBeenCalledTimes(1);
   });
+
+  it("evicts cached suspended tenants on 1 -> 0 so re-entering 1 within staleTime fetches fresh data", async () => {
+    const { getOverview, listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 1,
+      pendingSignups: 1,
+    });
+    const { client } = renderPlatformOverview();
+
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+    expect(screen.getByText("租户 Globex 已暂停")).toBeVisible();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    getOverview.mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: 0,
+        pendingSignups: 1,
+      }),
+    );
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect(screen.queryByText("租户 Globex 已暂停")).toBeNull();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    listTenants.mockResolvedValue({
+      items: [
+        {
+          id: "tnt_initech",
+          slug: "initech",
+          name: "Initech",
+          status: "suspended",
+          plan_id: "pln_free",
+          quota_overrides: {},
+          quotas: {},
+          default_locale: "zh-CN",
+          default_timezone: "Asia/Shanghai",
+          branding: {},
+          security_policy: { min_sandbox_level: "standard", allow_member_capabilities: false },
+          created_at: "2026-10-15T08:00:00Z",
+        },
+      ],
+      total: 1,
+    });
+    getOverview.mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: 1,
+        pendingSignups: 1,
+      }),
+    );
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+
+    expect(await screen.findByText("租户 Initech 已暂停")).toBeVisible();
+    expect(screen.queryByText("租户 Globex 已暂停")).toBeNull();
+    expect(listTenants).toHaveBeenCalledTimes(2);
+  });
 });

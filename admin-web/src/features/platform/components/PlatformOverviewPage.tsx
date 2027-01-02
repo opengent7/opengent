@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   BoxIcon,
@@ -10,7 +10,7 @@ import {
   PackageIcon,
   UsersIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { runtimeCatalogQuery } from "~/api/runtimes";
@@ -29,6 +29,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/componen
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   agentsQuery,
+  platformKeys,
   platformOverviewQuery,
   type PlatformTrendDays,
   suspendedTenantsQuery,
@@ -65,12 +66,20 @@ export function PlatformOverviewPage({
   };
   const { timeZone } = useTimeZoneFormats();
 
+  const queryClient = useQueryClient();
   const overview = useQuery(platformOverviewQuery(timeZone, days));
+  const hasOverviewData = Boolean(overview.data);
   const hasSuspendedTenants = (overview.data?.counts.tenants_suspended ?? 0) > 0;
   const suspendedTenants = useQuery({
     ...suspendedTenantsQuery(),
     enabled: hasSuspendedTenants,
   });
+
+  useEffect(() => {
+    if (hasOverviewData && !hasSuspendedTenants) {
+      queryClient.removeQueries({ queryKey: platformKeys.suspendedTenants(), exact: true });
+    }
+  }, [hasOverviewData, hasSuspendedTenants, queryClient]);
   const runtimes = useQuery(runtimeCatalogQuery());
   const agents = useQuery(agentsQuery());
   const systemSettings = useQuery(systemSettingsQuery());
