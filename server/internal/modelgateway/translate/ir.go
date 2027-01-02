@@ -520,16 +520,8 @@ func stringOrText(raw json.RawMessage) string {
 }
 
 func toolOutput(raw json.RawMessage) (string, []Part) {
-	first := firstJSONByte(raw)
-	if first == '"' {
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			return s, nil
-		}
-		return "", nil
-	}
-	if first != '[' {
-		return "", nil
+	if len(raw) == 0 || raw[0] != '[' {
+		return stringOrText(raw), nil
 	}
 	var blocks []struct {
 		Type     string `json:"type"`
@@ -593,7 +585,7 @@ func toolOutputFallback(raw json.RawMessage) (string, []Part) {
 		} `json:"source"`
 		ImageURL json.RawMessage `json:"image_url"`
 	}
-	if firstJSONByte(raw) != '[' || json.Unmarshal(raw, &blocks) != nil {
+	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &blocks) != nil {
 		return text, nil
 	}
 	var images []Part
@@ -607,10 +599,7 @@ func toolOutputFallback(raw json.RawMessage) (string, []Part) {
 			}
 		case "input_image", "image_url":
 			var u string
-			switch firstJSONByte(b.ImageURL) {
-			case '"':
-				_ = json.Unmarshal(b.ImageURL, &u)
-			case '{':
+			if json.Unmarshal(b.ImageURL, &u) != nil {
 				var o struct {
 					URL string `json:"url"`
 				}

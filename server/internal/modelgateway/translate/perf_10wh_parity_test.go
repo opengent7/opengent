@@ -499,6 +499,76 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 	})
 
 	t.Run("toolOutput_single_pass_parity", func(t *testing.T) {
+		baseStringOrText := func(raw json.RawMessage) string {
+			if len(raw) == 0 {
+				return ""
+			}
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				return s
+			}
+			var blocks []struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				ToolName string `json:"tool_name"`
+			}
+			if json.Unmarshal(raw, &blocks) == nil {
+				var b strings.Builder
+				for _, x := range blocks {
+					switch x.Type {
+					case "text", "input_text", "output_text":
+						b.WriteString(x.Text)
+					case "tool_reference":
+						if b.Len() > 0 {
+							b.WriteString("\n")
+						}
+						b.WriteString("Tool " + x.ToolName + " is loaded and can be called now.")
+					}
+				}
+				return b.String()
+			}
+			return ""
+		}
+		baseToolOutput := func(raw json.RawMessage) (string, []Part) {
+			text := baseStringOrText(raw)
+			var blocks []struct {
+				Type   string `json:"type"`
+				Source *struct {
+					MediaType string `json:"media_type"`
+					Data      string `json:"data"`
+					URL       string `json:"url"`
+				} `json:"source"`
+				ImageURL json.RawMessage `json:"image_url"`
+			}
+			if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &blocks) != nil {
+				return text, nil
+			}
+			var images []Part
+			for _, b := range blocks {
+				switch b.Type {
+				case "image":
+					if s := b.Source; s != nil && s.Data != "" {
+						images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
+					} else if s != nil && s.URL != "" {
+						images = append(images, Part{Kind: Image, URL: s.URL})
+					}
+				case "input_image", "image_url":
+					var u string
+					if json.Unmarshal(b.ImageURL, &u) != nil {
+						var o struct {
+							URL string `json:"url"`
+						}
+						_ = json.Unmarshal(b.ImageURL, &o)
+						u = o.URL
+					}
+					if u != "" {
+						images = append(images, imagePart(u))
+					}
+				}
+			}
+			return text, images
+		}
+
 		cases := []struct {
 			name       string
 			raw        string
@@ -507,8 +577,12 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 		}{
 			{"plain_string", `"hello world"`, "hello world", 0},
 			{"leading_space_string", `  "spaced"`, "spaced", 0},
+			{"leading_space_array_matches_base_raw0_check", `  [{"type":"text","text":"spaced"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}}]`, "spaced", 0},
 			{"null_input", `null`, "", 0},
+			{"leading_space_null", `  null`, "", 0},
 			{"empty_input", ``, "", 0},
+			{"object_input", `{"type":"text","text":"ignored"}`, "", 0},
+			{"number_input", `42`, "", 0},
 			{
 				name:       "mixed_text_ref_and_images",
 				raw:        `[{"type":"text","text":"part1"},{"type":"tool_reference","tool_name":"grep"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}},{"type":"input_image","image_url":"data:image/jpeg;base64,BB=="}]`,
@@ -533,15 +607,147 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 				wantText:   "",
 				wantImages: 1,
 			},
+			{
+				name:       "valid_text_and_image_before_malformed_text_block",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"text","text":999}]`,
+				wantText:   "",
+				wantImages: 1,
+			},
+			{
+				name:       "valid_text_and_image_before_malformed_source_block",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"image","source":999}]`,
+				wantText:   "first",
+				wantImages: 0,
+			},
+			{
+				name:       "valid_text_and_image_before_non_object_element",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},"not-an-object"]`,
+				wantText:   "",
+				wantImages: 0,
+			},
+			{
+				name:       "valid_text_and_image_before_wrong_type_field",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":123}]`,
+				wantText:   "",
+				wantImages: 0,
+			},
+			{
+				name:       "valid_text_and_image_before_both_fields_malformed",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"image","text":1,"source":2}]`,
+				wantText:   "",
+				wantImages: 0,
+			},
+			{
+				name:       "valid_text_and_image_before_truncated_trailing_element",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"text"`,
+				wantText:   "",
+				wantImages: 0,
+			},
+			{
+				name:       "valid_text_and_image_before_corrupt_json_tail",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},broken]`,
+				wantText:   "",
+				wantImages: 0,
+			},
+			{
+				name:       "malformed_image_url_object_still_preserves_valid_blocks",
+				raw:        `[{"type":"text","text":"ok"},{"type":"image_url","image_url":{"url":123}},{"type":"image_url","image_url":null},{"type":"image","source":{"url":"https://example.com/b.png"}}]`,
+				wantText:   "ok",
+				wantImages: 1,
+			},
+			{
+				name:       "valid_text_and_image_before_malformed_nested_source_field",
+				raw:        `[{"type":"text","text":"first"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"image","source":{"media_type":123}}]`,
+				wantText:   "first",
+				wantImages: 0,
+			},
+			{
+				name:       "image_url_duplicate_url_partial_object_error",
+				raw:        `[{"type":"text","text":"ok"},{"type":"image","source":{"media_type":"image/png","data":"AA=="}},{"type":"image_url","image_url":{"url":"https://example.com/kept.png","url":123}}]`,
+				wantText:   "ok",
+				wantImages: 2,
+			},
+			{
+				name:       "folded_uppercase_keys_parity",
+				raw:        `[{"TYPE":"text","TEXT":"upper"},{"TYPE":"image","SOURCE":{"MEDIA_TYPE":"image/png","DATA":"AA=="}},{"TYPE":"image_url","IMAGE_URL":"https://example.com/u.png"}]`,
+				wantText:   "upper",
+				wantImages: 2,
+			},
+			{
+				name:       "whitespace_padded_image_url_and_non_object_image_url",
+				raw:        `[{"type":"text","text":"ok"},{"type":"image_url","image_url":  "https://example.com/s.png"},{"type":"image_url","image_url":  {"url":"https://example.com/o.png"}},{"type":"image_url","image_url":123}]`,
+				wantText:   "ok",
+				wantImages: 2,
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				txt, imgs := toolOutput(json.RawMessage(tc.raw))
-				if txt != tc.wantText || len(imgs) != tc.wantImages {
-					t.Fatalf("toolOutput(%s) = (%q, %d imgs), want (%q, %d imgs)", tc.raw, txt, len(imgs), tc.wantText, tc.wantImages)
+				raw := json.RawMessage(tc.raw)
+				gotText, gotImgs := toolOutput(raw)
+				wantText, wantImgs := baseToolOutput(raw)
+				if gotText != wantText || !reflect.DeepEqual(gotImgs, wantImgs) {
+					t.Fatalf("base parity mismatch for %s:\n got:  (%q, %+v)\n want: (%q, %+v)", tc.raw, gotText, gotImgs, wantText, wantImgs)
+				}
+				if gotText != tc.wantText || len(gotImgs) != tc.wantImages {
+					t.Fatalf("toolOutput(%s) = (%q, %d imgs), want (%q, %d imgs)", tc.raw, gotText, len(gotImgs), tc.wantText, tc.wantImages)
+				}
+				if gotStr := stringOrText(raw); gotStr != baseStringOrText(raw) {
+					t.Fatalf("stringOrText(%s) = %q, want %q", tc.raw, gotStr, baseStringOrText(raw))
 				}
 			})
 		}
+
+		t.Run("combinatorial_partial_decode_matrix", func(t *testing.T) {
+			elems := []string{
+				`{"type":"text","text":"alpha"}`,
+				`{"type":"tool_reference","tool_name":"search"}`,
+				`{"type":"image","source":{"media_type":"image/png","data":"AA=="}}`,
+				`{"type":"image_url","image_url":{"url":"https://example.com/x.png"}}`,
+				`{"type":"input_image","image_url":"data:image/png;base64,CC=="}`,
+				`{"type":"text","text":123}`,
+				`{"type":"tool_reference","tool_name":456}`,
+				`{"type":"image","source":789}`,
+				`{"type":"image","source":{"media_type":1,"data":"AA=="}}`,
+				`{"type":"image_url","image_url":{"url":123}}`,
+				`{"type":42,"text":"x"}`,
+				`"non-object"`,
+				`null`,
+				`123`,
+			}
+			for i, a := range elems {
+				for j, b := range elems {
+					for _, prefix := range []string{"", " ", "\t\n"} {
+						raw := json.RawMessage(prefix + "[" + a + "," + b + "]")
+						gotText, gotImgs := toolOutput(raw)
+						wantText, wantImgs := baseToolOutput(raw)
+						if gotText != wantText || !reflect.DeepEqual(gotImgs, wantImgs) {
+							t.Fatalf("pair(%d,%d,prefix=%q) mismatch for %s:\n got:  (%q, %+v)\n want: (%q, %+v)", i, j, prefix, raw, gotText, gotImgs, wantText, wantImgs)
+						}
+						if gotStr := stringOrText(raw); gotStr != baseStringOrText(raw) {
+							t.Fatalf("pair(%d,%d,prefix=%q) stringOrText mismatch: got %q want %q", i, j, prefix, gotStr, baseStringOrText(raw))
+						}
+					}
+				}
+			}
+			triples := []string{
+				`[` + elems[0] + `,` + elems[2] + `,` + elems[5] + `]`,
+				`[` + elems[0] + `,` + elems[2] + `,` + elems[7] + `]`,
+				`[` + elems[0] + `,` + elems[2] + `,` + elems[10] + `]`,
+				`[` + elems[0] + `,` + elems[2] + `,` + elems[11] + `]`,
+				`[` + elems[5] + `,` + elems[2] + `,` + elems[0] + `]`,
+				`[` + elems[7] + `,` + elems[0] + `,` + elems[2] + `]`,
+				`[` + elems[0] + `,` + elems[2] + `,{"type":"text"`,
+				`[` + elems[0] + `,` + elems[2] + `,invalid]`,
+			}
+			for _, s := range triples {
+				raw := json.RawMessage(s)
+				gotText, gotImgs := toolOutput(raw)
+				wantText, wantImgs := baseToolOutput(raw)
+				if gotText != wantText || !reflect.DeepEqual(gotImgs, wantImgs) {
+					t.Fatalf("triple mismatch for %s:\n got:  (%q, %+v)\n want: (%q, %+v)", s, gotText, gotImgs, wantText, wantImgs)
+				}
+			}
+		})
 	})
 
 	t.Run("parseAnthropic_rejects_malformed_cache_control", func(t *testing.T) {
