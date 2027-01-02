@@ -41,14 +41,26 @@ type Client struct {
 	ReuseConnections     bool
 
 	once   sync.Once
-	tr     *http.Transport
+	tr     atomic.Pointer[http.Transport]
 	client *http.Client
+	closed atomic.Bool
+}
+
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if tr := c.tr.Load(); tr != nil {
+		tr.CloseIdleConnections()
+	}
 }
 
 func (c *Client) Close() {
-	if c.tr != nil {
-		c.tr.CloseIdleConnections()
+	if c == nil {
+		return
 	}
+	c.closed.Store(true)
+	c.CloseIdleConnections()
 }
 
 type Pairing struct {
@@ -101,7 +113,7 @@ func (p *runtimePeer) trustAnchor(chain []*x509.Certificate) (*x509.Certificate,
 func (c *Client) http() *http.Client {
 	c.once.Do(func() {
 		var peer runtimePeer
-		c.tr = &http.Transport{
+		tr := &http.Transport{
 			DisableKeepAlives:   !c.ReuseConnections,
 			MaxIdleConns:        8,
 			MaxIdleConnsPerHost: 4,
@@ -133,15 +145,21 @@ func (c *Client) http() *http.Client {
 				return tc, nil
 			},
 		}
+		c.tr.Store(tr)
 		c.client = &http.Client{
-			Transport: c.tr,
+			Transport: tr,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 		}
+		if c.closed.Load() {
+			tr.CloseIdleConnections()
+		}
 	})
 	return c.client
 }
+
+const maxResponseDrainBytes = 4096
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any, want int) error {
 	var r io.Reader
@@ -159,11 +177,26 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if c.closed.Load() {
+		req.Close = true
+	}
 	resp, err := c.http().Do(req)
 	if err != nil {
+		if c.closed.Load() || (ctx.Err() == nil && c.ReuseConnections) {
+			c.CloseIdleConnections()
+		}
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	drain := true
+	defer func() {
+		if drain {
+			_, _ = io.CopyN(io.Discard, resp.Body, maxResponseDrainBytes)
+		}
+		_ = resp.Body.Close()
+		if c.closed.Load() {
+			c.CloseIdleConnections()
+		}
+	}()
 	if path == "/v1/config" && resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
@@ -176,7 +209,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		if _, ok := out.(*SyncResult); ok {
 			limit = 1 << 20
 		}
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+		msg, rerr := io.ReadAll(io.LimitReader(resp.Body, limit))
+		if rerr != nil {
+			drain = false
+		}
 		if result, ok := out.(*SyncResult); ok {
 			var partial SyncResult
 			if json.Unmarshal(msg, &partial) == nil {
@@ -200,6 +236,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 	if out != nil {
 		const maxReply = 1 << 20
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+		drain = false
 		if err != nil {
 			return err
 		}
@@ -424,16 +461,32 @@ func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if c.closed.Load() {
+		req.Close = true
+	}
 	resp, err := c.http().Do(req)
 	if err != nil {
+		if c.closed.Load() || (ctx.Err() == nil && c.ReuseConnections) {
+			c.CloseIdleConnections()
+		}
 		return "", &DescriptorError{Category: "transport", err: err}
 	}
-	defer func() { _ = resp.Body.Close() }()
+	drain := true
+	defer func() {
+		if drain {
+			_, _ = io.CopyN(io.Discard, resp.Body, maxResponseDrainBytes)
+		}
+		_ = resp.Body.Close()
+		if c.closed.Load() {
+			c.CloseIdleConnections()
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return "", &DescriptorError{Category: "status", Status: resp.StatusCode}
 	}
 	const limit = 64 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	drain = false
 	if err != nil {
 		return "", &DescriptorError{Category: "transport", Status: resp.StatusCode, err: err}
 	}

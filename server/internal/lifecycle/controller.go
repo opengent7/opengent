@@ -254,6 +254,14 @@ type Controller struct {
 	pendingScrubAudit        map[string]pendingScrubAuditEvent
 	committedOpAudits        map[string]committedOpAudit
 	ephemeralPurgeFinalizer  func(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error
+	agentClients             agentClientPool
+}
+
+func (c *Controller) Close() {
+	if c == nil {
+		return
+	}
+	c.agentClients.closeAll()
 }
 
 type committedOpAudit struct {

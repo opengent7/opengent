@@ -1,13 +1,19 @@
 package lifecycle
 
 import (
+	"bytes"
+	"container/list"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -224,6 +230,7 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
+	c.evictAgentClient(inst.ID)
 	c.observePhaseCompleted(ctx, op, inst, awaitPhase)
 	if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
 		return waitFor(c.startupPollInterval(sqlc.Operation{})), nil
@@ -558,6 +565,7 @@ func runtimeKnownInactive(actualState string) bool {
 
 func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if !c.placed(ctx, inst) {
+		c.evictAgentClient(inst.ID)
 		return c.stopped(ctx, op, inst)
 	}
 	if inst.SessionRevokeVersion > 0 && effectiveWithdrawReason(op, inst) == "" {
@@ -695,6 +703,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, "could not verify Kubernetes resource removal")
 			}
 		}
+		c.evictAgentClient(inst.ID)
 		return onOK(ctx, op, inst)
 	case "error":
 		if retryPhase == phaseEnsure && nodeErrorCode(op.NodeError) == ReasonHostFirewallUnhealthy {
@@ -733,11 +742,13 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				stopAttemptDetailMatchesOp(inst.ActualDetail, op) {
 				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
 					"instance_id", inst.ID, "operation_id", op.ID, "op_type", op.Type, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
+				c.evictAgentClient(inst.ID)
 				return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, reconcileNodeStopErrorCode(op.NodeError))
 			} else if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && !isDefinitiveRejection {
 				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
+					c.evictAgentClient(inst.ID)
 					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, reconcileNodeStopErrorCode(op.NodeError))
 				}
 			}
@@ -787,6 +798,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
 			c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag",
 				"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
+			c.evictAgentClient(inst.ID)
 			return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionStop, audit.OutcomeSucceeded, "")
 		}
 	}
@@ -1082,6 +1094,7 @@ func (c *Controller) hasUnackedAutoStop(ctx context.Context, op sqlc.Operation, 
 }
 
 func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	c.evictAgentClient(inst.ID)
 	if err := c.claimSandboxImage(ctx, inst); err != nil {
 		return next{}, err
 	}
@@ -1139,8 +1152,279 @@ func (c *Controller) claimSandboxImage(ctx context.Context, inst sqlc.AgentInsta
 	return nil
 }
 
+const (
+	agentClientPoolMaxEntries = 2048
+	agentClientPoolIdleTTL    = 30 * time.Second
+)
+
+type cachedPlatformCert struct {
+	leaf []byte
+	fp   [32]byte
+}
+
+type agentClientKey struct {
+	tenantID           string
+	instanceID         string
+	projectID          string
+	targetID           string
+	hasTarget          bool
+	nodeID             string
+	hasNode            bool
+	dataClass          string
+	lastEnsureOpID     string
+	hasLastEnsureOp    bool
+	runtimeRunOpID     string
+	hasRuntimeRunOp    bool
+	tunnelCertSerial   string
+	tunnelCertV1Serial string
+	dataGeneration     int32
+	bootEpoch          string
+	sandboxImage       string
+	hasSandboxImage    bool
+	sandboxRuntime     string
+	certFP             [32]byte
+	hasGetClientCert   bool
+	hasProviderFor     bool
+	hasPlatformCA      bool
+}
+
+type agentClientEntry struct {
+	key      agentClientKey
+	client   *runtimeagent.Client
+	lastUsed time.Time
+	elem     *list.Element
+}
+
+type agentClientPool struct {
+	mu         sync.Mutex
+	byKey      map[agentClientKey]*agentClientEntry
+	byInst     map[string]*agentClientEntry
+	lru        list.List
+	maxEntries int
+	idleTTL    time.Duration
+	certCache  atomic.Pointer[cachedPlatformCert]
+}
+
+var emptyAgentCertReqInfo tls.CertificateRequestInfo
+
+func (p *agentClientPool) certFingerprint(getCert func(*tls.CertificateRequestInfo) (*tls.Certificate, error), staticCert tls.Certificate) ([32]byte, bool) {
+	var leaf []byte
+	if getCert != nil {
+		cert, err := getCert(&emptyAgentCertReqInfo)
+		if err != nil || cert == nil || len(cert.Certificate) == 0 || len(cert.Certificate[0]) == 0 {
+			return [32]byte{}, false
+		}
+		leaf = cert.Certificate[0]
+	} else if len(staticCert.Certificate) > 0 && len(staticCert.Certificate[0]) > 0 {
+		leaf = staticCert.Certificate[0]
+	} else {
+		return [32]byte{}, true
+	}
+	if cached := p.certCache.Load(); cached != nil && bytes.Equal(leaf, cached.leaf) {
+		return cached.fp, true
+	}
+	sum := sha256.Sum256(leaf)
+	p.certCache.Store(&cachedPlatformCert{
+		leaf: bytes.Clone(leaf),
+		fp:   sum,
+	})
+	return sum, true
+}
+
+func (p *agentClientPool) removeLocked(entry *agentClientEntry) {
+	if entry == nil {
+		return
+	}
+	if p.byKey[entry.key] == entry {
+		delete(p.byKey, entry.key)
+	}
+	if p.byInst[entry.key.instanceID] == entry {
+		delete(p.byInst, entry.key.instanceID)
+	}
+	if entry.elem != nil {
+		p.lru.Remove(entry.elem)
+		entry.elem = nil
+	}
+}
+
+func (p *agentClientPool) getOrCreate(key agentClientKey, create func() *runtimeagent.Client) *runtimeagent.Client {
+	now := timeNow()
+	var toClose []*runtimeagent.Client
+
+	p.mu.Lock()
+	maxEntries := p.maxEntries
+	if maxEntries <= 0 {
+		maxEntries = agentClientPoolMaxEntries
+	}
+	idleTTL := p.idleTTL
+	if idleTTL <= 0 {
+		idleTTL = agentClientPoolIdleTTL
+	}
+	if p.byKey == nil {
+		p.byKey = make(map[agentClientKey]*agentClientEntry)
+		p.byInst = make(map[string]*agentClientEntry)
+	}
+	if entry, ok := p.byKey[key]; ok {
+		if now.Sub(entry.lastUsed) < idleTTL {
+			entry.lastUsed = now
+			p.lru.MoveToFront(entry.elem)
+			client := entry.client
+			for len(toClose) < 4 {
+				back := p.lru.Back()
+				if back == nil || back == entry.elem {
+					break
+				}
+				old := back.Value.(*agentClientEntry)
+				if now.Sub(old.lastUsed) < idleTTL {
+					break
+				}
+				p.removeLocked(old)
+				toClose = append(toClose, old.client)
+			}
+			p.mu.Unlock()
+			for _, stale := range toClose {
+				stale.Close()
+			}
+			return client
+		}
+		p.removeLocked(entry)
+		toClose = append(toClose, entry.client)
+	}
+	for back := p.lru.Back(); back != nil; back = p.lru.Back() {
+		old := back.Value.(*agentClientEntry)
+		if now.Sub(old.lastUsed) < idleTTL {
+			break
+		}
+		p.removeLocked(old)
+		toClose = append(toClose, old.client)
+	}
+	if prev, ok := p.byInst[key.instanceID]; ok {
+		p.removeLocked(prev)
+		toClose = append(toClose, prev.client)
+	}
+	for p.lru.Len() >= maxEntries {
+		back := p.lru.Back()
+		if back == nil {
+			break
+		}
+		old := back.Value.(*agentClientEntry)
+		p.removeLocked(old)
+		toClose = append(toClose, old.client)
+	}
+	client := create()
+	entry := &agentClientEntry{
+		key:      key,
+		client:   client,
+		lastUsed: now,
+	}
+	entry.elem = p.lru.PushFront(entry)
+	p.byKey[key] = entry
+	p.byInst[key.instanceID] = entry
+	p.mu.Unlock()
+
+	for _, stale := range toClose {
+		stale.Close()
+	}
+	return client
+}
+
+func (p *agentClientPool) evictInstance(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	p.mu.Lock()
+	entry := p.byInst[instanceID]
+	if entry != nil {
+		p.removeLocked(entry)
+	}
+	p.mu.Unlock()
+	if entry != nil {
+		entry.client.Close()
+	}
+}
+
+func (p *agentClientPool) closeAll() {
+	p.mu.Lock()
+	if len(p.byKey) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	toClose := make([]*runtimeagent.Client, 0, len(p.byKey))
+	for _, entry := range p.byKey {
+		entry.elem = nil
+		toClose = append(toClose, entry.client)
+	}
+	clear(p.byKey)
+	clear(p.byInst)
+	p.lru.Init()
+	p.mu.Unlock()
+
+	for _, client := range toClose {
+		client.Close()
+	}
+}
+
+func (c *Controller) evictAgentClient(instanceID string) {
+	if c == nil {
+		return
+	}
+	c.agentClients.evictInstance(instanceID)
+}
+
 func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
-	return &runtimeagent.Client{Cert: c.o.PlatformCert, GetClientCertificate: c.o.GetPlatformClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
-		return c.providerFor(ctx, inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
-	}}
+	dialInst := sqlc.AgentInstance{
+		ID:        inst.ID,
+		TenantID:  inst.TenantID,
+		ProjectID: inst.ProjectID,
+		TargetID:  inst.TargetID,
+		NodeID:    inst.NodeID,
+		DataClass: inst.DataClass,
+	}
+	ref := instanceRef(dialInst)
+	newClient := func(reuse bool) *runtimeagent.Client {
+		return &runtimeagent.Client{
+			Cert:                 c.o.PlatformCert,
+			GetClientCertificate: c.o.GetPlatformClientCert,
+			ReuseConnections:     reuse,
+			Dial: func(ctx context.Context) (net.Conn, error) {
+				return c.providerFor(ctx, dialInst).Dial(ctx, ref, runtimeagent.ControlPort)
+			},
+		}
+	}
+	if inst.ID == "" {
+		return newClient(false)
+	}
+	certFP, certOK := c.agentClients.certFingerprint(c.o.GetPlatformClientCert, c.o.PlatformCert)
+	if !certOK {
+		c.evictAgentClient(inst.ID)
+		return newClient(false)
+	}
+	key := agentClientKey{
+		tenantID:           inst.TenantID,
+		instanceID:         inst.ID,
+		projectID:          inst.ProjectID,
+		targetID:           inst.TargetID.String,
+		hasTarget:          inst.TargetID.Valid,
+		nodeID:             inst.NodeID.String,
+		hasNode:            inst.NodeID.Valid,
+		dataClass:          inst.DataClass,
+		lastEnsureOpID:     inst.LastEnsureOpID.String,
+		hasLastEnsureOp:    inst.LastEnsureOpID.Valid,
+		runtimeRunOpID:     inst.RuntimeRunOpID.String,
+		hasRuntimeRunOp:    inst.RuntimeRunOpID.Valid,
+		tunnelCertSerial:   inst.TunnelCertSerial,
+		tunnelCertV1Serial: inst.TunnelCertV1Serial,
+		dataGeneration:     inst.DataGeneration,
+		bootEpoch:          inst.T3MigrationBootEpoch,
+		sandboxImage:       inst.SandboxImage.String,
+		hasSandboxImage:    inst.SandboxImage.Valid,
+		sandboxRuntime:     inst.SandboxRuntime,
+		certFP:             certFP,
+		hasGetClientCert:   c.o.GetPlatformClientCert != nil,
+		hasProviderFor:     c.o.ProviderFor != nil,
+		hasPlatformCA:      c.o.PlatformCAPEM != "",
+	}
+	return c.agentClients.getOrCreate(key, func() *runtimeagent.Client {
+		return newClient(true)
+	})
 }

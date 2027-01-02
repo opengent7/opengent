@@ -137,7 +137,8 @@ type Hub struct {
 	renewMu   sync.Mutex
 	lastRenew map[string]renewalWindow
 
-	watcher instanceWatcher
+	watcher     instanceWatcher
+	nodeWatcher nodeOwnerWatcher
 }
 
 type renewalWindow struct {
@@ -424,7 +425,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		ownerDone = h.watchInstance(ctx, s)
 	} else {
 		h.install(s)
-		ownerDone = h.claim(ctx, nodeID, log)
+		ownerDone = h.claimSession(ctx, s, log)
 	}
 	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
 	var (
@@ -640,52 +641,577 @@ func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 	return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
 }
 
+const (
+	nodeWatchBatchChunkSize        = 256
+	nodeWatchOwnerBatchConcurrency = 8
+	nodeWatchOwnerConcurrency      = 32
+)
+
+type watchedNodeOwner struct {
+	nodeID        string
+	session       *session
+	ownerKey      string
+	ctxDone       <-chan struct{}
+	log           *slog.Logger
+	active        bool
+	inFlight      int
+	drained       chan struct{}
+	singleCancel  context.CancelFunc
+	renewInFlight atomic.Bool
+}
+
+func (e *watchedNodeOwner) canceled() bool {
+	select {
+	case <-e.ctxDone:
+		return true
+	default:
+		return false
+	}
+}
+
+type nodeOwnerWatcher struct {
+	mu          sync.Mutex
+	entries     map[*watchedNodeOwner]struct{}
+	stopCancel  context.CancelFunc
+	watcherDone chan struct{}
+}
+
+func (h *Hub) nodeOwnerTTL() time.Duration {
+	if h.cfg.OwnerTTL <= 0 {
+		return 45 * time.Second
+	}
+	return h.cfg.OwnerTTL
+}
+
+func (h *Hub) nodeWatchInterval() time.Duration {
+	return max(time.Millisecond, h.nodeOwnerTTL()/3)
+}
+
+func (h *Hub) setNodeOwner(ctx context.Context, key string, ttl time.Duration, log *slog.Logger) {
+	octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+	defer cancel()
+	if err := h.cfg.Owners.Set(octx, key, h.cfg.Self, ttl); err != nil && log != nil {
+		log.WarnContext(ctx, "record tunnel owner", "error", err)
+	}
+}
+
+func (h *Hub) releaseNodeOwner(ctx context.Context, nodeID string, s *session, key string, log *slog.Logger) {
+	h.mu.RLock()
+	cur := h.sessions[nodeID]
+	h.mu.RUnlock()
+	if cur != nil && cur != s {
+		return
+	}
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerOpTimeout)
+	defer cancel()
+	if _, err := h.cfg.Owners.CompareAndDelete(dctx, key, h.cfg.Self); err != nil && log != nil {
+		log.Warn("release tunnel owner", "error", err)
+	}
+}
+
+func (h *Hub) isNodeOwnerCurrent(entry *watchedNodeOwner) bool {
+	if entry.canceled() {
+		return false
+	}
+	h.mu.RLock()
+	cur := h.sessions[entry.nodeID]
+	h.mu.RUnlock()
+	if entry.session != nil {
+		return cur == entry.session
+	}
+	return cur == nil
+}
+
+func (h *Hub) recoverNodeOwner(wCtx context.Context, entry *watchedNodeOwner) {
+	if !h.isNodeOwnerCurrent(entry) {
+		return
+	}
+	octx, cancel := context.WithTimeout(wCtx, ownerOpTimeout)
+	h.nodeWatcher.mu.Lock()
+	if !entry.active {
+		h.nodeWatcher.mu.Unlock()
+		cancel()
+		return
+	}
+	entry.singleCancel = cancel
+	h.nodeWatcher.mu.Unlock()
+	defer func() {
+		h.nodeWatcher.mu.Lock()
+		entry.singleCancel = nil
+		h.nodeWatcher.mu.Unlock()
+		cancel()
+	}()
+	_, found, gerr := h.cfg.Owners.Get(octx, entry.ownerKey)
+	if gerr == nil && !found && h.isNodeOwnerCurrent(entry) {
+		h.setNodeOwner(octx, entry.ownerKey, h.nodeOwnerTTL(), entry.log)
+	}
+}
+
+func (h *Hub) registerNodeOwner(ctx context.Context, nodeID string, s *session, key string, log *slog.Logger) *watchedNodeOwner {
+	entry := &watchedNodeOwner{
+		nodeID:   nodeID,
+		session:  s,
+		ownerKey: key,
+		ctxDone:  ctx.Done(),
+		log:      log,
+		active:   true,
+	}
+	h.nodeWatcher.mu.Lock()
+	if h.nodeWatcher.entries == nil {
+		h.nodeWatcher.entries = make(map[*watchedNodeOwner]struct{})
+	}
+	h.nodeWatcher.entries[entry] = struct{}{}
+	if h.nodeWatcher.stopCancel == nil {
+		wCtx, wCancel := context.WithCancel(context.Background())
+		watcherDone := make(chan struct{})
+		h.nodeWatcher.stopCancel = wCancel
+		h.nodeWatcher.watcherDone = watcherDone
+		go h.runNodeOwnerWatcher(wCtx, watcherDone)
+	}
+	h.nodeWatcher.mu.Unlock()
+	return entry
+}
+
+func (h *Hub) unregisterNodeOwner(entry *watchedNodeOwner) {
+	var (
+		drained      chan struct{}
+		singleCancel context.CancelFunc
+		stopCancel   context.CancelFunc
+		watcherDone  chan struct{}
+	)
+	h.nodeWatcher.mu.Lock()
+	if entry.active {
+		entry.active = false
+		delete(h.nodeWatcher.entries, entry)
+	}
+	singleCancel = entry.singleCancel
+	if entry.inFlight > 0 {
+		if entry.drained == nil {
+			entry.drained = make(chan struct{})
+		}
+		drained = entry.drained
+	}
+	if len(h.nodeWatcher.entries) == 0 && h.nodeWatcher.stopCancel != nil {
+		stopCancel = h.nodeWatcher.stopCancel
+		watcherDone = h.nodeWatcher.watcherDone
+		h.nodeWatcher.stopCancel = nil
+		h.nodeWatcher.watcherDone = nil
+	}
+	h.nodeWatcher.mu.Unlock()
+
+	if singleCancel != nil {
+		singleCancel()
+	}
+	if stopCancel != nil {
+		stopCancel()
+	}
+	if drained != nil {
+		<-drained
+	}
+	if watcherDone != nil {
+		<-watcherDone
+	}
+}
+
+func (h *Hub) releaseNodeOwnerEntry(entry *watchedNodeOwner) {
+	entry.renewInFlight.Store(false)
+	h.nodeWatcher.mu.Lock()
+	entry.inFlight--
+	if entry.inFlight == 0 && entry.drained != nil {
+		close(entry.drained)
+		entry.drained = nil
+	}
+	h.nodeWatcher.mu.Unlock()
+}
+
+func (h *Hub) releaseNodeOwnerEntriesBatch(entries []*watchedNodeOwner) {
+	if len(entries) == 0 {
+		return
+	}
+	h.nodeWatcher.mu.Lock()
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		entry.renewInFlight.Store(false)
+		entry.inFlight--
+		if entry.inFlight == 0 && entry.drained != nil {
+			close(entry.drained)
+			entry.drained = nil
+		}
+	}
+	h.nodeWatcher.mu.Unlock()
+}
+
+func (h *Hub) runNodeOwnerWatcher(wCtx context.Context, watcherDone chan struct{}) {
+	pool := newNodeOwnerPool(h)
+	defer func() {
+		pool.drainAndWait()
+		close(watcherDone)
+	}()
+	tick := time.NewTicker(h.nodeWatchInterval())
+	defer tick.Stop()
+	for {
+		select {
+		case <-wCtx.Done():
+			return
+		default:
+		}
+		select {
+		case <-wCtx.Done():
+			return
+		case <-tick.C:
+			if wCtx.Err() != nil {
+				return
+			}
+			h.runNodeOwnerTick(wCtx, pool)
+		}
+	}
+}
+
+func (h *Hub) runNodeOwnerTick(wCtx context.Context, pool *nodeOwnerPool) {
+	var toRenew []*watchedNodeOwner
+	h.nodeWatcher.mu.Lock()
+	if len(h.nodeWatcher.entries) > 0 {
+		toRenew = make([]*watchedNodeOwner, 0, len(h.nodeWatcher.entries))
+	}
+	for entry := range h.nodeWatcher.entries {
+		if !entry.active || entry.canceled() {
+			continue
+		}
+		if entry.renewInFlight.CompareAndSwap(false, true) {
+			entry.inFlight++
+			toRenew = append(toRenew, entry)
+		}
+	}
+	h.nodeWatcher.mu.Unlock()
+
+	if len(toRenew) > 0 {
+		pool.enqueue(wCtx, toRenew)
+	}
+}
+
+type nodeOwnerPool struct {
+	hub         *Hub
+	batchOwners BatchOwnerStore
+	maxWorkers  int
+	mu          sync.Mutex
+	queue       []*watchedNodeOwner
+	batchQueue  [][]*watchedNodeOwner
+	workers     int
+	busy        int
+	wake        chan struct{}
+	wg          sync.WaitGroup
+}
+
+func newNodeOwnerPool(hub *Hub) *nodeOwnerPool {
+	batchOwners, _ := hub.cfg.Owners.(BatchOwnerStore)
+	maxWorkers := nodeWatchOwnerConcurrency
+	if batchOwners != nil {
+		maxWorkers = nodeWatchOwnerBatchConcurrency
+	}
+	return &nodeOwnerPool{
+		hub:         hub,
+		batchOwners: batchOwners,
+		maxWorkers:  maxWorkers,
+		wake:        make(chan struct{}, maxWorkers),
+	}
+}
+
+func (p *nodeOwnerPool) signal(n int) {
+	for range min(n, p.maxWorkers) {
+		select {
+		case p.wake <- struct{}{}:
+		default:
+			return
+		}
+	}
+}
+
+func (p *nodeOwnerPool) enqueue(ctx context.Context, entries []*watchedNodeOwner) {
+	if len(entries) == 0 {
+		return
+	}
+	if ctx.Err() != nil {
+		p.hub.releaseNodeOwnerEntriesBatch(entries)
+		return
+	}
+	if p.batchOwners != nil {
+		p.mu.Lock()
+		for start := 0; start < len(entries); start += nodeWatchBatchChunkSize {
+			end := min(start+nodeWatchBatchChunkSize, len(entries))
+			p.batchQueue = append(p.batchQueue, entries[start:end])
+		}
+		queued := len(p.batchQueue)
+		want := min(p.maxWorkers, p.busy+queued)
+		for p.workers < want {
+			p.workers++
+			p.wg.Add(1)
+			go p.worker(ctx)
+		}
+		wakeCount := min(queued, p.workers)
+		p.mu.Unlock()
+		p.signal(wakeCount)
+		return
+	}
+	p.mu.Lock()
+	p.queue = append(p.queue, entries...)
+	queued := len(p.queue)
+	want := min(p.maxWorkers, p.busy+queued)
+	for p.workers < want {
+		p.workers++
+		p.wg.Add(1)
+		go p.worker(ctx)
+	}
+	wakeCount := min(queued, p.workers)
+	p.mu.Unlock()
+	p.signal(wakeCount)
+}
+
+func (p *nodeOwnerPool) pop() *watchedNodeOwner {
+	p.mu.Lock()
+	if len(p.queue) == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	entry := p.queue[0]
+	p.queue[0] = nil
+	p.queue = p.queue[1:]
+	if len(p.queue) == 0 {
+		p.queue = p.queue[:0]
+	}
+	p.busy++
+	more := len(p.queue)
+	p.mu.Unlock()
+	if more > 0 {
+		p.signal(1)
+	}
+	return entry
+}
+
+func (p *nodeOwnerPool) popBatch() []*watchedNodeOwner {
+	p.mu.Lock()
+	if len(p.batchQueue) == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	chunk := p.batchQueue[0]
+	p.batchQueue[0] = nil
+	p.batchQueue = p.batchQueue[1:]
+	if len(p.batchQueue) == 0 {
+		p.batchQueue = p.batchQueue[:0]
+	}
+	p.busy++
+	more := len(p.batchQueue)
+	p.mu.Unlock()
+	if more > 0 {
+		p.signal(1)
+	}
+	return chunk
+}
+
+func (p *nodeOwnerPool) worker(ctx context.Context) {
+	defer p.wg.Done()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if p.batchOwners != nil {
+			chunk := p.popBatch()
+			if chunk == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-p.wake:
+					continue
+				}
+			}
+			p.runBatchRenew(ctx, chunk)
+			continue
+		}
+		entry := p.pop()
+		if entry == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.wake:
+				continue
+			}
+		}
+		p.runSingleRenew(ctx, entry)
+	}
+}
+
+func (p *nodeOwnerPool) runBatchRenew(ctx context.Context, chunk []*watchedNodeOwner) {
+	released := false
+	defer func() {
+		p.mu.Lock()
+		p.busy--
+		p.mu.Unlock()
+		if !released {
+			p.hub.releaseNodeOwnerEntriesBatch(chunk)
+		}
+	}()
+	if ctx.Err() != nil {
+		return
+	}
+	active := chunk
+	keys := make([]string, 0, len(chunk))
+	for i, entry := range chunk {
+		if entry.canceled() {
+			if len(keys) == i {
+				active = make([]*watchedNodeOwner, i, len(chunk)-1)
+				copy(active, chunk[:i])
+			}
+			continue
+		}
+		if len(keys) != i {
+			active = append(active, entry)
+		}
+		keys = append(keys, entry.ownerKey)
+	}
+	if len(keys) == 0 {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+	results, err := p.batchOwners.CompareAndExpireBatch(checkCtx, keys, p.hub.cfg.Self, p.hub.nodeOwnerTTL())
+	cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil || len(results) != len(active) {
+		if p.hub.cfg.Logger != nil {
+			p.hub.cfg.Logger.WarnContext(ctx, "renew tunnel owner", "error", err, "batch_size", len(keys))
+		}
+		return
+	}
+	var toRecover []*watchedNodeOwner
+	for i, entry := range active {
+		if !results[i] && !entry.canceled() {
+			toRecover = append(toRecover, entry)
+		}
+	}
+	if len(toRecover) == 0 {
+		return
+	}
+	recoverSet := make(map[*watchedNodeOwner]struct{}, len(toRecover))
+	for _, entry := range toRecover {
+		recoverSet[entry] = struct{}{}
+	}
+	doneNow := make([]*watchedNodeOwner, 0, len(chunk)-len(toRecover))
+	for _, entry := range chunk {
+		if _, keep := recoverSet[entry]; !keep {
+			doneNow = append(doneNow, entry)
+		}
+	}
+	released = true
+	p.hub.releaseNodeOwnerEntriesBatch(doneNow)
+	defer func() {
+		p.hub.releaseNodeOwnerEntriesBatch(toRecover)
+	}()
+	for i, entry := range toRecover {
+		if ctx.Err() != nil {
+			return
+		}
+		if !entry.canceled() {
+			p.hub.recoverNodeOwner(ctx, entry)
+		}
+		p.hub.releaseNodeOwnerEntry(entry)
+		toRecover[i] = nil
+	}
+}
+
+func (p *nodeOwnerPool) runSingleRenew(ctx context.Context, entry *watchedNodeOwner) {
+	defer func() {
+		p.mu.Lock()
+		p.busy--
+		p.mu.Unlock()
+		p.hub.releaseNodeOwnerEntry(entry)
+	}()
+	if ctx.Err() != nil || entry.canceled() {
+		return
+	}
+	ok, err, active := func() (bool, error, bool) {
+		checkCtx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+		p.hub.nodeWatcher.mu.Lock()
+		if !entry.active {
+			p.hub.nodeWatcher.mu.Unlock()
+			cancel()
+			return false, nil, false
+		}
+		entry.singleCancel = cancel
+		p.hub.nodeWatcher.mu.Unlock()
+		defer func() {
+			p.hub.nodeWatcher.mu.Lock()
+			entry.singleCancel = nil
+			p.hub.nodeWatcher.mu.Unlock()
+			cancel()
+		}()
+		ok, err := p.hub.cfg.Owners.CompareAndExpire(checkCtx, entry.ownerKey, p.hub.cfg.Self, p.hub.nodeOwnerTTL())
+		return ok, err, true
+	}()
+	if !active || ctx.Err() != nil || entry.canceled() {
+		return
+	}
+	switch {
+	case err != nil:
+		if entry.log != nil {
+			entry.log.WarnContext(ctx, "renew tunnel owner", "error", err)
+		}
+	case !ok:
+		p.hub.recoverNodeOwner(ctx, entry)
+	}
+}
+
+func (p *nodeOwnerPool) drainAndWait() {
+	p.wg.Wait()
+	p.mu.Lock()
+	remaining := p.queue
+	p.queue = nil
+	remainingBatches := p.batchQueue
+	p.batchQueue = nil
+	p.mu.Unlock()
+	if len(remaining) > 0 {
+		p.hub.releaseNodeOwnerEntriesBatch(remaining)
+	}
+	for _, chunk := range remainingBatches {
+		p.hub.releaseNodeOwnerEntriesBatch(chunk)
+	}
+}
+
 func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan struct{} {
+	h.mu.RLock()
+	s := h.sessions[nodeID]
+	h.mu.RUnlock()
+	return h.claimForSession(ctx, nodeID, s, log)
+}
+
+func (h *Hub) claimSession(ctx context.Context, s *session, log *slog.Logger) <-chan struct{} {
+	return h.claimForSession(ctx, s.nodeID, s, log)
+}
+
+func (h *Hub) claimForSession(ctx context.Context, nodeID string, s *session, log *slog.Logger) <-chan struct{} {
 	done := make(chan struct{})
 	if h.cfg.Owners == nil || h.cfg.Self == "" {
 		close(done)
 		return done
 	}
-	key, ttl := ownerKey(nodeID), h.cfg.OwnerTTL
-	set := func() {
-		octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
-		defer cancel()
-		if err := h.cfg.Owners.Set(octx, key, h.cfg.Self, ttl); err != nil {
-			log.WarnContext(ctx, "record tunnel owner", "error", err)
-		}
+	if log == nil {
+		log = h.cfg.Logger
 	}
-	set()
-	go func() {
+	key, ttl := ownerKey(nodeID), h.nodeOwnerTTL()
+	h.setNodeOwner(ctx, key, ttl, log)
+	if ctx.Err() != nil {
+		h.releaseNodeOwner(ctx, nodeID, s, key, log)
+		close(done)
+		return done
+	}
+	entry := h.registerNodeOwner(ctx, nodeID, s, key, log)
+	context.AfterFunc(ctx, func() {
 		defer close(done)
-		t := time.NewTicker(ttl / 3)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				if h.Connected(nodeID) {
-					return
-				}
-				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerOpTimeout)
-				if _, err := h.cfg.Owners.CompareAndDelete(dctx, key, h.cfg.Self); err != nil {
-					log.Warn("release tunnel owner", "error", err)
-				}
-				cancel()
-				return
-			case <-t.C:
-				octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
-				ok, err := h.cfg.Owners.CompareAndExpire(octx, key, h.cfg.Self, ttl)
-				switch {
-				case err != nil:
-					log.WarnContext(ctx, "renew tunnel owner", "error", err)
-				case !ok:
-					if _, found, gerr := h.cfg.Owners.Get(octx, key); gerr == nil && !found {
-						set()
-					}
-				}
-				cancel()
-			}
-		}
-	}()
+		h.unregisterNodeOwner(entry)
+		h.releaseNodeOwner(ctx, nodeID, s, key, log)
+	})
 	return done
 }
 
