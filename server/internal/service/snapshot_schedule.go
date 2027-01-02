@@ -169,7 +169,14 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 		if len(enabled) > 0 {
 			statsByInst, hasStats, err = s.loadBatchSnapshotStats(ctx, enabled)
 			if err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if s.logger != nil {
+					s.logger.WarnContext(ctx, "batch snapshot stats pre-filter failed; falling back to per-instance checks", "count", len(enabled), "error", err)
+				}
+				statsByInst = nil
+				hasStats = false
 			}
 		}
 		var g errgroup.Group

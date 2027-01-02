@@ -122,11 +122,156 @@ func TestSweepSnapshotsB5PreFilterMatrix(t *testing.T) {
 			t.Fatalf("removedSnaps = %v, want [s8]", removedSnaps)
 		}
 	})
+
+	t.Run("batch_stats_error_falls_back_to_per_instance_checks", func(t *testing.T) {
+		cases := []struct {
+			name         string
+			failScopeTx  bool
+			failQueryErr bool
+		}{
+			{name: "stats_query_error", failQueryErr: true},
+			{name: "stats_scope_tx_error", failScopeTx: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				instNonDue := sqlc.AgentInstance{
+					ID: "ins_1_nondue", TenantID: "tnt_1", ProjectID: "prj_1", InstanceClass: "standard",
+					DataClass: domain.DataClassDurable, State: string(domain.StateRunning), CreatedAt: createdOld, LastActiveAt: active1h,
+				}
+				instDue := sqlc.AgentInstance{
+					ID: "ins_2_due", TenantID: "tnt_1", ProjectID: "prj_1", InstanceClass: "standard",
+					DataClass: domain.DataClassDurable, State: string(domain.StateStopped), CreatedAt: createdOld, LastActiveAt: active1h,
+				}
+				instOverRetain := sqlc.AgentInstance{
+					ID: "ins_3_over", TenantID: "tnt_1", ProjectID: "prj_1", InstanceClass: "standard",
+					DataClass: domain.DataClassDurable, State: string(domain.StateRunning), CreatedAt: createdOld, LastActiveAt: active1h,
+				}
+				cands := []sqlc.AgentInstance{instNonDue, instDue, instOverRetain}
+				byID := map[string]sqlc.AgentInstance{
+					instNonDue.ID:     instNonDue,
+					instDue.ID:        instDue,
+					instOverRetain.ID: instOverRetain,
+				}
+				var (
+					mu         sync.Mutex
+					checkedIDs []string
+					writeTxIDs []string
+				)
+				remStore := &snapRemoveRecorderStore{}
+				base := &snapBenchLatencyStore{
+					candidates: cands,
+					byID:       byID,
+					classesByTen: map[string][]sqlc.InstanceClass{
+						"tnt_1": {{ID: "cls_1", TenantID: "tnt_1", Key: "standard"}},
+					},
+					policiesByTen: map[string][]sqlc.LifecyclePolicy{
+						"tnt_1": {{
+							ID: "lp_1", TenantID: "tnt_1", Level: string(domain.PolicyTenant), ScopeID: "tnt_1",
+							Settings: mustLifecycleJSON(t, domain.LifecycleSettings{
+								SnapshotIntervalHours: int64Ptr(24),
+								SnapshotRetain:        int64Ptr(3),
+							}),
+						}},
+					},
+					statsByInst: map[string]snapStatsBenchRow{
+						"tnt_1/ins_1_nondue": {tenantID: "tnt_1", instanceID: "ins_1_nondue", lastCompletedAt: snap2h, scheduledCount: 2},
+						"tnt_1/ins_2_due":    {tenantID: "tnt_1", instanceID: "ins_2_due", lastCompletedAt: snap26h, scheduledCount: 2},
+						"tnt_1/ins_3_over":   {tenantID: "tnt_1", instanceID: "ins_3_over", lastCompletedAt: snap2h, scheduledCount: 4},
+					},
+					snapIDsByInst: map[string][]string{
+						"ins_1_nondue": {"s1", "s2"},
+						"ins_2_due":    {"s3", "s4"},
+						"ins_3_over":   {"s5", "s6", "s7", "s8"},
+					},
+				}
+				trackingStore := &snapTrackingStore{
+					snapBenchLatencyStore: base,
+					failBatchStatsTx:      tc.failScopeTx,
+					failBatchStatsQuery:   tc.failQueryErr,
+					onGetInstance: func(id string) {
+						mu.Lock()
+						checkedIDs = append(checkedIDs, id)
+						mu.Unlock()
+					},
+					onWriteTx: func(tid string) {
+						mu.Lock()
+						writeTxIDs = append(writeTxIDs, tid)
+						mu.Unlock()
+					},
+				}
+				svc := NewSnapshotScheduleService(trackingStore, nil, &SnapshotService{store: remStore}, audit.NewRecorder(clocktest.New(now)), slog.New(slog.DiscardHandler))
+				if err := svc.SweepSnapshots(t.Context(), now); err != nil {
+					t.Fatalf("SweepSnapshots must fall back on batch stats error, got: %v", err)
+				}
+				slices.Sort(checkedIDs)
+				wantChecked := []string{"ins_1_nondue", "ins_2_due", "ins_3_over"}
+				if !slices.Equal(checkedIDs, wantChecked) {
+					t.Fatalf("fallback checkedIDs = %v, want %v", checkedIDs, wantChecked)
+				}
+				if got := remStore.snapshotDeleted(); !slices.Equal(got, []string{"s8"}) {
+					t.Fatalf("fallback removedSnaps = %v, want [s8]", got)
+				}
+				if len(writeTxIDs) != 1 || writeTxIDs[0] != "tnt_1" {
+					t.Fatalf("due instance must still enter write TX on fallback, got writeTxIDs=%v", writeTxIDs)
+				}
+			})
+		}
+	})
+
+	t.Run("batch_stats_context_cancel_propagates_without_fallback", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		instDue := sqlc.AgentInstance{
+			ID: "ins_due_cancel", TenantID: "tnt_1", ProjectID: "prj_1", InstanceClass: "standard",
+			DataClass: domain.DataClassDurable, State: string(domain.StateStopped), CreatedAt: createdOld, LastActiveAt: active1h,
+		}
+		var checked atomic.Int64
+		base := &snapBenchLatencyStore{
+			candidates: []sqlc.AgentInstance{instDue},
+			byID:       map[string]sqlc.AgentInstance{instDue.ID: instDue},
+			classesByTen: map[string][]sqlc.InstanceClass{
+				"tnt_1": {{ID: "cls_1", TenantID: "tnt_1", Key: "standard"}},
+			},
+			policiesByTen: map[string][]sqlc.LifecyclePolicy{
+				"tnt_1": {{
+					ID: "lp_1", TenantID: "tnt_1", Level: string(domain.PolicyTenant), ScopeID: "tnt_1",
+					Settings: mustLifecycleJSON(t, domain.LifecycleSettings{SnapshotIntervalHours: int64Ptr(24)}),
+				}},
+			},
+		}
+		trackingStore := &snapTrackingStore{
+			snapBenchLatencyStore: base,
+			onBatchStatsTx: func() error {
+				cancel()
+				return context.Canceled
+			},
+			onGetInstance: func(string) { checked.Add(1) },
+		}
+		svc := NewSnapshotScheduleService(trackingStore, nil, &SnapshotService{store: &snapRemoveRecorderStore{}}, audit.NewRecorder(clocktest.New(now)), slog.New(slog.DiscardHandler))
+		if err := svc.SweepSnapshots(ctx, now); !errors.Is(err, context.Canceled) {
+			t.Fatalf("SweepSnapshots(canceled) = %v, want context.Canceled", err)
+		}
+		if checked.Load() != 0 {
+			t.Fatalf("canceled batch stats must not fall back to per-instance checks, got %d", checked.Load())
+		}
+	})
 }
 
 type snapTrackingStore struct {
 	*snapBenchLatencyStore
-	onGetInstance func(id string)
+	failBatchStatsTx    bool
+	failBatchStatsQuery bool
+	onBatchStatsTx      func() error
+	onGetInstance       func(id string)
+	onWriteTx           func(tenantID string)
+}
+
+type snapErrBatchStatsTx struct {
+	pgx.Tx
+	err error
+}
+
+func (t *snapErrBatchStatsTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, t.err
 }
 
 func (s *snapTrackingStore) WithScopeReadBatch(_ context.Context, _ store.Scope, steps ...func(*sqlc.Queries) error) error {
@@ -141,7 +286,20 @@ func (s *snapTrackingStore) WithScopeReadBatch(_ context.Context, _ store.Scope,
 
 func (s *snapTrackingStore) WithScopeTx(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
 	if !sc.ReadOnly {
+		if s.onWriteTx != nil {
+			s.onWriteTx(sc.TenantID)
+		}
 		return nil
+	}
+	if s.onBatchStatsTx != nil {
+		return s.onBatchStatsTx()
+	}
+	if s.failBatchStatsTx {
+		return errors.New("simulated batch stats scope tx failure")
+	}
+	if s.failBatchStatsQuery {
+		s.txCount.Add(1)
+		return fn(sqlc.New(s), &snapErrBatchStatsTx{err: errors.New("simulated batch stats query failure")})
 	}
 	return s.snapBenchLatencyStore.WithScopeTx(ctx, sc, fn)
 }

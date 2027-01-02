@@ -38,7 +38,7 @@ func (q *Queue) EnqueueCapabilityDrainReleaseMany(ctx context.Context, items []C
 }
 
 func (q *Queue) EnqueueTargetMigrations(ctx context.Context, items []TargetMigrationArgs) error {
-	if q == nil || q.client == nil || len(items) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
 	params := make([]river.InsertManyParams, len(items))
