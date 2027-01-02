@@ -108,13 +108,13 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		res, err := load(ctx, false, 0, 0)
 		return res.route, err
 	}
-	genGlobal, genTenant := s.epochs(caller.TenantID)
+	genGlobal, genTenant := s.routeEpochs(caller.TenantID)
 	sfKey := routeSingleflightKey(caller.TenantID, caller.ProjectID, model, genGlobal, genTenant)
 	ch := s.routeSF.DoChan(sfKey, func() (any, error) {
 		if !s.cacheActive() {
 			return nil, errCacheBypassed
 		}
-		if curG, curT := s.epochs(caller.TenantID); curG != genGlobal || curT != genTenant {
+		if curG, curT := s.routeEpochs(caller.TenantID); curG != genGlobal || curT != genTenant {
 			return nil, errCacheEpochChanged
 		}
 		if cached, exp, ok := s.getCachedRoute(cacheKey, s.now()); ok {
@@ -128,7 +128,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	case <-ctx.Done():
 		return gateway.ModelRoute{}, ctx.Err()
 	case r := <-ch:
-		curG, curT := s.epochs(caller.TenantID)
+		curG, curT := s.routeEpochs(caller.TenantID)
 		stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
 		if r.Err != nil {
 			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
@@ -1460,6 +1460,57 @@ func (s *CredentialService) MarkSubscriptionAccountRevoked(ctx context.Context, 
 	return err
 }
 
+func cloneSubscriptionQuotaSnapshot(in *domain.SubscriptionQuotaSnapshot) *domain.SubscriptionQuotaSnapshot {
+	if in == nil {
+		return nil
+	}
+	out := &domain.SubscriptionQuotaSnapshot{
+		PlanType:   in.PlanType,
+		HasCredits: in.HasCredits,
+		ObservedAt: in.ObservedAt,
+	}
+	if in.Windows != nil {
+		out.Windows = make([]domain.SubscriptionQuotaWindow, len(in.Windows))
+		for i, w := range in.Windows {
+			w.Remaining = clonePtr(w.Remaining)
+			w.Entitlement = clonePtr(w.Entitlement)
+			out.Windows[i] = w
+		}
+	}
+	return out
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func subscriptionQuotaSnapshotsEqual(a, b *domain.SubscriptionQuotaSnapshot) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.PlanType != b.PlanType || a.HasCredits != b.HasCredits || len(a.Windows) != len(b.Windows) {
+		return false
+	}
+	for i := range a.Windows {
+		wa, wb := a.Windows[i], b.Windows[i]
+		if wa.Name != wb.Name ||
+			wa.UsedPercent != wb.UsedPercent ||
+			wa.WindowSeconds != wb.WindowSeconds ||
+			wa.ResetsAt != wb.ResetsAt ||
+			wa.Unlimited != wb.Unlimited ||
+			wa.HasCredits != wb.HasCredits ||
+			wa.Aside != wb.Aside ||
+			!equalInt64Ptr(wa.Remaining, wb.Remaining) ||
+			!equalInt64Ptr(wa.Entitlement, wb.Entitlement) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *CredentialService) MergeSubscriptionObservedQuota(
 	ctx context.Context,
 	tenantID, _ string,
@@ -1471,16 +1522,20 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 	if tenantID == "" || accountID == "" || len(windows) == 0 {
 		return nil
 	}
+	updated := false
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		row, err := q.GetSubscriptionAccountForUpdate(ctx, sqlc.GetSubscriptionAccountForUpdateParams{
+		row, err := q.GetSubscriptionAccountQuotaForUpdate(ctx, sqlc.GetSubscriptionAccountQuotaForUpdateParams{
 			TenantID: tenantID, ID: accountID,
 		})
 		if err != nil {
 			return err
 		}
-		snap := domain.ParseSubscriptionQuotaSnapshot(row.QuotaSnapshot)
-		if snap == nil {
+		prev := domain.ParseSubscriptionQuotaSnapshot(row.QuotaSnapshot)
+		var snap *domain.SubscriptionQuotaSnapshot
+		if prev == nil {
 			snap = &domain.SubscriptionQuotaSnapshot{PlanType: row.PlanType}
+		} else {
+			snap = cloneSubscriptionQuotaSnapshot(prev)
 		}
 		if creditsActive != nil {
 			snap.HasCredits = *creditsActive
@@ -1507,12 +1562,17 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 				snap.Windows = append(snap.Windows, obs)
 			}
 		}
+		if prev != nil &&
+			subscriptionQuotaSnapshotsEqual(prev, snap) &&
+			(snap.PlanType == "" || snap.PlanType == row.PlanType) {
+			return nil
+		}
 		snap.ObservedAt = observedAt.UTC().Format(time.RFC3339)
 		raw, err := json.Marshal(snap)
 		if err != nil {
 			return err
 		}
-		if _, err = q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
+		if err = q.UpdateSubscriptionAccountQuotaExec(ctx, sqlc.UpdateSubscriptionAccountQuotaExecParams{
 			TenantID:      tenantID,
 			ID:            accountID,
 			QuotaSnapshot: raw,
@@ -1521,11 +1581,15 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 		}); err != nil {
 			return err
 		}
-		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
+		if err := notifyModelGatewayRouteChangedTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		updated = true
+		return nil
 	})
-	if err == nil {
-		s.InvalidateTenant(tenantID)
-		invalidateModelGatewayCache(tenantID)
+	if err == nil && updated {
+		s.InvalidateTenantRoutes(tenantID)
+		invalidateModelGatewayRouteCache(tenantID)
 	}
 	return err
 }

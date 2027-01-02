@@ -42,7 +42,9 @@ type CredentialService struct {
 	pubsubAttached     atomic.Bool
 	pubsubLive         atomic.Bool
 	globalEpoch        atomic.Uint64
+	globalRouteEpoch   atomic.Uint64
 	tenantEpochs       sync.Map
+	routeTenantEpochs  sync.Map
 
 	pubsubMu          sync.Mutex
 	pubsubCancel      context.CancelFunc

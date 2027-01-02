@@ -26,12 +26,20 @@ import (
 
 const (
 	ModelGatewayCacheChannel              = "og_model_gateway_cache"
+	modelGatewayCacheRoutePrefix          = "route:"
 	defaultModelGatewayCacheTTL           = 5 * time.Second
 	defaultModelGatewayCacheMaxEntries    = 2048
 	defaultModelGatewayCacheSweepInterval = time.Second
 	modelGatewayCacheFetchTimeout         = 15 * time.Second
 	modelGatewayCacheNotifyTimeout        = 3 * time.Second
 	maxExpiredPrunePerPut                 = 8
+)
+
+type modelGatewayCacheInvalidationScope uint8
+
+const (
+	modelGatewayCacheScopeAll modelGatewayCacheInvalidationScope = iota
+	modelGatewayCacheScopeRoute
 )
 
 var (
@@ -149,6 +157,25 @@ func (b *modelGatewayCacheBus) notifyLocal(tenantID string) {
 	}
 }
 
+func (b *modelGatewayCacheBus) notifyLocalRoutes(tenantID string) {
+	b.regMu.Lock()
+	live := b.registered[:0]
+	var targets []*CredentialService
+	for _, wp := range b.registered {
+		if svc := wp.Value(); svc != nil {
+			live = append(live, wp)
+			targets = append(targets, svc)
+		}
+	}
+	clear(b.registered[len(live):])
+	b.registered = live
+	b.regMu.Unlock()
+
+	for _, svc := range targets {
+		svc.InvalidateTenantRoutes(tenantID)
+	}
+}
+
 func SetModelGatewayCachePublisher(pub pubsub.Publisher) {
 	gatewayCacheBus.setPublisher(pub)
 }
@@ -160,8 +187,29 @@ func modelGatewayCachePayload(tenantID string) string {
 	return tenantID
 }
 
-func notifyModelGatewayConfigChangedTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	payload := modelGatewayCachePayload(tenantID)
+func modelGatewayCacheRoutePayload(tenantID string) string {
+	if tenantID == "" {
+		return modelGatewayCacheRoutePrefix + "*"
+	}
+	return modelGatewayCacheRoutePrefix + tenantID
+}
+
+func parseModelGatewayCachePayload(payload []byte) (modelGatewayCacheInvalidationScope, string) {
+	msg := strings.TrimSpace(string(payload))
+	if msg == "" || msg == "*" {
+		return modelGatewayCacheScopeAll, ""
+	}
+	if rest, ok := strings.CutPrefix(msg, modelGatewayCacheRoutePrefix); ok {
+		tid := strings.TrimSpace(rest)
+		if tid == "" || tid == "*" {
+			return modelGatewayCacheScopeRoute, ""
+		}
+		return modelGatewayCacheScopeRoute, tid
+	}
+	return modelGatewayCacheScopeAll, msg
+}
+
+func notifyModelGatewayPayloadTx(ctx context.Context, tx pgx.Tx, payload string) error {
 	if tx != nil {
 		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", ModelGatewayCacheChannel, payload); err != nil {
 			return fmt.Errorf("notify model gateway cache (%s): %w", ModelGatewayCacheChannel, err)
@@ -182,8 +230,20 @@ func notifyModelGatewayConfigChangedTx(ctx context.Context, tx pgx.Tx, tenantID 
 	return nil
 }
 
+func notifyModelGatewayConfigChangedTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	return notifyModelGatewayPayloadTx(ctx, tx, modelGatewayCachePayload(tenantID))
+}
+
+func notifyModelGatewayRouteChangedTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	return notifyModelGatewayPayloadTx(ctx, tx, modelGatewayCacheRoutePayload(tenantID))
+}
+
 func invalidateModelGatewayCache(tenantID string) {
 	gatewayCacheBus.notifyLocal(tenantID)
+}
+
+func invalidateModelGatewayRouteCache(tenantID string) {
+	gatewayCacheBus.notifyLocalRoutes(tenantID)
 }
 
 func notifyModelGatewayConfigChanged(ctx context.Context, st Store, tenantID string) {
@@ -571,6 +631,15 @@ func (s *CredentialService) tenantCounter(tenantID string) *atomic.Uint64 {
 	return actual.(*atomic.Uint64)
 }
 
+func (s *CredentialService) routeTenantCounter(tenantID string) *atomic.Uint64 {
+	if v, ok := s.routeTenantEpochs.Load(tenantID); ok {
+		return v.(*atomic.Uint64)
+	}
+	c := &atomic.Uint64{}
+	actual, _ := s.routeTenantEpochs.LoadOrStore(tenantID, c)
+	return actual.(*atomic.Uint64)
+}
+
 func (s *CredentialService) epochs(tenantID string) (uint64, uint64) {
 	g := s.globalEpoch.Load()
 	if tenantID == "" {
@@ -582,8 +651,27 @@ func (s *CredentialService) epochs(tenantID string) (uint64, uint64) {
 	return g, 0
 }
 
+func (s *CredentialService) routeEpochs(tenantID string) (uint64, uint64) {
+	g := s.globalEpoch.Load() + s.globalRouteEpoch.Load()
+	if tenantID == "" {
+		return g, 0
+	}
+	var t uint64
+	if v, ok := s.tenantEpochs.Load(tenantID); ok {
+		t += v.(*atomic.Uint64).Load()
+	}
+	if v, ok := s.routeTenantEpochs.Load(tenantID); ok {
+		t += v.(*atomic.Uint64).Load()
+	}
+	return g, t
+}
+
 func (s *CredentialService) bumpGlobalEpoch() {
 	s.globalEpoch.Add(1)
+}
+
+func (s *CredentialService) bumpGlobalRouteEpoch() {
+	s.globalRouteEpoch.Add(1)
 }
 
 func (s *CredentialService) bumpTenantEpoch(tenantID string) {
@@ -592,6 +680,14 @@ func (s *CredentialService) bumpTenantEpoch(tenantID string) {
 		return
 	}
 	s.tenantCounter(tenantID).Add(1)
+}
+
+func (s *CredentialService) bumpRouteTenantEpoch(tenantID string) {
+	if tenantID == "" {
+		s.bumpGlobalRouteEpoch()
+		return
+	}
+	s.routeTenantCounter(tenantID).Add(1)
 }
 
 func (s *CredentialService) effectiveCacheTTL() time.Duration {
@@ -745,12 +841,16 @@ func (s *CredentialService) markPubSubDown() {
 }
 
 func (s *CredentialService) handlePubSubNotification(payload []byte) {
-	msg := strings.TrimSpace(string(payload))
-	if msg == "" || msg == "*" {
+	scope, tenantID := parseModelGatewayCachePayload(payload)
+	if scope == modelGatewayCacheScopeRoute {
+		s.InvalidateTenantRoutes(tenantID)
+		return
+	}
+	if tenantID == "" {
 		s.InvalidateAll()
 		return
 	}
-	s.InvalidateTenant(msg)
+	s.InvalidateTenant(tenantID)
 }
 
 func (s *CredentialService) runPubSubLoop(ctx context.Context, bus pubsub.Bus, logger *slog.Logger, done chan struct{}) {
@@ -1208,6 +1308,47 @@ func (s *CredentialService) InvalidateTenant(tenantID string) {
 	s.provCredMu.Unlock()
 }
 
+func (s *CredentialService) InvalidateAllRoutes() {
+	if s == nil {
+		return
+	}
+	s.bumpGlobalRouteEpoch()
+
+	s.routeMu.Lock()
+	if len(s.routeCache) > 0 || len(s.routeHeap) > 0 || len(s.routeByTenant) > 0 {
+		for _, n := range s.routeHeap {
+			n.entry.heapIdx = -1
+			n.entry.tenantPrev = nil
+			n.entry.tenantNext = nil
+		}
+		clear(s.routeCache)
+		clear(s.routeByTenant)
+		clear(s.routeHeap)
+		s.routeHeap = s.routeHeap[:0]
+		s.routeBaseTime = time.Time{}
+	}
+	s.routeMu.Unlock()
+}
+
+func (s *CredentialService) InvalidateTenantRoutes(tenantID string) {
+	if s == nil {
+		return
+	}
+	if tenantID == "" {
+		s.InvalidateAllRoutes()
+		return
+	}
+	s.bumpRouteTenantEpoch(tenantID)
+
+	s.routeMu.Lock()
+	for e := s.routeByTenant[tenantID]; e != nil; {
+		next := e.tenantNext
+		s.removeRouteLocked(e)
+		e = next
+	}
+	s.routeMu.Unlock()
+}
+
 func (s *CredentialService) InvalidateCredential(tenantID, providerID, accountID string) {
 	if s == nil {
 		return
@@ -1269,12 +1410,12 @@ func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time
 		s.routeMu.RUnlock()
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
-	curGlobal, curTenant := s.epochs(key.tenantID)
+	curGlobal, curTenant := s.routeEpochs(key.tenantID)
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
 		s.routeMu.RUnlock()
 		s.routeMu.Lock()
 		if cur, exists := s.routeCache[key]; exists && cur == e {
-			gNow, tNow := s.epochs(key.tenantID)
+			gNow, tNow := s.routeEpochs(key.tenantID)
 			if !now.Before(cur.expiresAt) || cur.globalEpoch != gNow || cur.tenantEpoch != tNow {
 				s.removeRouteLocked(cur)
 			}
@@ -1292,7 +1433,7 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 	if !s.cacheActive() || !now.Before(expiresAt) {
 		return
 	}
-	curGlobal, curTenant := s.epochs(key.tenantID)
+	curGlobal, curTenant := s.routeEpochs(key.tenantID)
 	if curGlobal != genGlobal || curTenant != genTenant {
 		return
 	}
@@ -1304,7 +1445,7 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 		s.routeMu.Unlock()
 		return
 	}
-	if gNow, tNow := s.epochs(key.tenantID); gNow != genGlobal || tNow != genTenant {
+	if gNow, tNow := s.routeEpochs(key.tenantID); gNow != genGlobal || tNow != genTenant {
 		s.routeMu.Unlock()
 		return
 	}
