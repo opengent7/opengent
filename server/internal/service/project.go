@@ -245,7 +245,7 @@ func (s *ProjectService) withProjectReadBatch(
 		})
 	}
 
-	stage1Steps := make([]func(q *sqlc.Queries) error, 0, 2+len(dependentSteps))
+	stage1Steps := make([]func(q *sqlc.Queries) error, 0, 2)
 	stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
 		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
 		if err != nil {
@@ -274,20 +274,6 @@ func (s *ProjectService) withProjectReadBatch(
 		})
 	}
 
-	if preAuthorized || len(dependentSteps) == 0 {
-		stage1Steps = append(stage1Steps, dependentSteps...)
-		scope := store.Scope{
-			TenantID:       sc.TenantID,
-			UserID:         principal.UserID,
-			ReadOnly:       true,
-			RepeatableRead: len(stage1Steps) > 1,
-		}
-		if err := withScopeReadBatch(ctx, s.store, scope, stage1Steps...); err != nil {
-			return fmt.Errorf("project %s: %w", projectID, err)
-		}
-		return nil
-	}
-
 	stage1Scope := store.Scope{
 		TenantID:       sc.TenantID,
 		UserID:         principal.UserID,
@@ -296,6 +282,9 @@ func (s *ProjectService) withProjectReadBatch(
 	}
 	if err := withScopeReadBatch(ctx, s.store, stage1Scope, stage1Steps...); err != nil {
 		return fmt.Errorf("project %s: %w", projectID, err)
+	}
+	if len(dependentSteps) == 0 {
+		return nil
 	}
 
 	stage2Scope := store.Scope{

@@ -927,14 +927,12 @@ func TestProjectServiceGetWithStatsAndParityWithGetPlusStats(t *testing.T) {
 			require.NoError(t, gotErr)
 			require.NoError(t, oldErr)
 			require.Equal(t, int64(0), oldSt.withScopeTxCalls.Load(), "batched Get+Stats must not open RW WithScopeTx")
-			wantOldBatches := int64(3)
 			wantOldQueries := int64(5)
 			if tc.superAdmin || tc.tenantRole == authz.TenantAdmin {
-				wantOldBatches = 2
 				wantOldQueries = 4
 			}
-			require.Equal(t, wantOldBatches, oldSt.batchCalls.Load(), "batched Get+Stats RO read-batch count")
-			require.Equal(t, wantOldBatches, oldSt.rtts.Load(), "batched Get+Stats RO RTT count (down from 12 RW RTTs)")
+			require.Equal(t, int64(3), oldSt.batchCalls.Load(), "batched Get+Stats RO read-batch count")
+			require.Equal(t, int64(3), oldSt.rtts.Load(), "batched Get+Stats RO RTT count (down from 12 RW RTTs)")
 			require.Equal(t, wantOldQueries, oldDB.queries.Load(), "batched Get+Stats query count")
 			require.Equal(t, wantOldQueries, oldSt.dispatchedQueries.Load(), "batched Get+Stats dispatched query count")
 			require.Equal(t, int64(3), newDB.queries.Load(), "GetWithStats runs 3 queries")
@@ -1131,7 +1129,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			projectID:              "prj_1",
 			wantMembers:            4,
 			wantInstances:          7,
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedBatch:    []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedFallback: []string{"GetProject", "GetProjectCounts"},
@@ -1143,7 +1141,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			projectID:              "prj_2",
 			wantMembers:            2,
 			wantInstances:          0,
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedBatch:    []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedFallback: []string{"GetProject", "GetProjectCounts"},
@@ -1155,7 +1153,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			projectID:              "prj_1",
 			wantMembers:            4,
 			wantInstances:          7,
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedBatch:    []string{"GetProject", "GetProjectCounts"},
 			wantDispatchedFallback: []string{"GetProject", "GetProjectCounts"},
@@ -1246,9 +1244,9 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			tenantRole:             authz.TenantAdmin,
 			projectID:              "prj_missing",
 			wantCode:               errs.CodeNotFound,
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1},
 			wantQueryNames:         []string{"GetProject"},
-			wantDispatchedBatch:    []string{"GetProject", "GetProjectCounts"},
+			wantDispatchedBatch:    []string{"GetProject"},
 			wantDispatchedFallback: []string{"GetProject"},
 		},
 		{
@@ -1268,12 +1266,12 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, tc.superAdmin)
-			wantStage1Scope := store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true, RepeatableRead: true}
+			isAdmin := tc.superAdmin || tc.tenantRole == authz.TenantAdmin
+			wantStage1Scope := store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true, RepeatableRead: !isAdmin}
 			wantScopes := []store.Scope{wantStage1Scope}
 			if len(tc.wantStepCounts) == 2 {
 				wantScopes = append(wantScopes, store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true})
 			}
-			isAdmin := tc.superAdmin || tc.tenantRole == authz.TenantAdmin
 
 			legacyDB := sampleProjectsDB(base)
 			legacySt := &projectBatchStore{db: legacyDB}
@@ -1319,7 +1317,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 					if isAdmin {
 						require.Equal(t, 0, baseSt.dispatchedCount("GetProjectMemberRole"))
 					}
-					if !isAdmin && tc.wantCode != "" {
+					if tc.wantCode != "" {
 						require.Equal(t, 0, baseSt.dispatchedCount("GetProjectCounts"))
 					}
 
@@ -1388,7 +1386,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 				tenantRole:           authz.TenantAdmin,
 				projectID:            "prj_1",
 				failByQuery:          map[string]error{"GetProjectMemberRole": roleErr},
-				wantBatchRTTs:        1,
+				wantBatchRTTs:        2,
 				wantDispatchedCounts: 1,
 				wantQueryNames:       []string{"GetProject", "GetProjectCounts"},
 			},
@@ -1454,7 +1452,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 				projectID:            "prj_1",
 				failByQuery:          map[string]error{"GetProjectCounts": countsErr},
 				wantErr:              countsErr,
-				wantBatchRTTs:        1,
+				wantBatchRTTs:        2,
 				wantDispatchedCounts: 1,
 				wantQueryNames:       []string{"GetProject", "GetProjectCounts"},
 			},
@@ -1515,7 +1513,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 		}
 	})
 
-	t.Run("stage2_dispatch_error_precedence_for_non_admins", func(t *testing.T) {
+	t.Run("stage2_dispatch_error_precedence", func(t *testing.T) {
 		t.Parallel()
 		stage2DispatchErr := errors.New("stage2 prepare GetProjectCounts failed")
 		getProjErr := errors.New("stage1 GetProject failed")
@@ -1525,6 +1523,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			name                 string
 			userID               string
 			tenantRole           string
+			superAdmin           bool
 			projectID            string
 			failByQuery          map[string]error
 			wantErr              error
@@ -1532,6 +1531,61 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 			wantBatchRTTs        int64
 			wantDispatchedCounts int
 		}{
+			{
+				name:                 "tenant_admin_missing_project_skips_stage2_dispatch",
+				userID:               "usr_admin",
+				tenantRole:           authz.TenantAdmin,
+				projectID:            "prj_missing",
+				wantCode:             errs.CodeNotFound,
+				wantBatchRTTs:        1,
+				wantDispatchedCounts: 0,
+			},
+			{
+				name:                 "super_admin_missing_project_skips_stage2_dispatch",
+				userID:               "usr_root",
+				superAdmin:           true,
+				projectID:            "prj_missing",
+				wantCode:             errs.CodeNotFound,
+				wantBatchRTTs:        1,
+				wantDispatchedCounts: 0,
+			},
+			{
+				name:                 "tenant_admin_cross_tenant_project_skips_stage2_dispatch",
+				userID:               "usr_admin",
+				tenantRole:           authz.TenantAdmin,
+				projectID:            "prj_other_tenant",
+				wantCode:             errs.CodeNotFound,
+				wantBatchRTTs:        1,
+				wantDispatchedCounts: 0,
+			},
+			{
+				name:                 "tenant_admin_stage1_get_project_error_skips_stage2_dispatch",
+				userID:               "usr_admin",
+				tenantRole:           authz.TenantAdmin,
+				projectID:            "prj_1",
+				failByQuery:          map[string]error{"GetProject": getProjErr},
+				wantErr:              getProjErr,
+				wantBatchRTTs:        1,
+				wantDispatchedCounts: 0,
+			},
+			{
+				name:                 "authorized_tenant_admin_propagates_stage2_dispatch_error",
+				userID:               "usr_admin",
+				tenantRole:           authz.TenantAdmin,
+				projectID:            "prj_1",
+				wantErr:              stage2DispatchErr,
+				wantBatchRTTs:        2,
+				wantDispatchedCounts: 1,
+			},
+			{
+				name:                 "authorized_super_admin_propagates_stage2_dispatch_error",
+				userID:               "usr_root",
+				superAdmin:           true,
+				projectID:            "prj_1",
+				wantErr:              stage2DispatchErr,
+				wantBatchRTTs:        2,
+				wantDispatchedCounts: 1,
+			},
 			{
 				name:                 "missing_project_skips_stage2_dispatch",
 				userID:               "usr_member",
@@ -1602,7 +1656,7 @@ func TestProjectServiceStatsReadBatch(t *testing.T) {
 		for _, tc := range dispatchCases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, false)
+				ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, tc.superAdmin)
 				errTexts := make(map[string]string, 2)
 				for _, mode := range projectStoreModes() {
 					t.Run(mode.name, func(t *testing.T) {
@@ -1990,7 +2044,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			superAdmin:             true,
 			projectID:              "prj_1",
 			wantUserIDs:            []string{"usr_admin", "usr_member", "usr_pct", "usr_zeta"},
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedBatch:    []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedFallback: []string{"GetProject", "ListProjectMembers"},
@@ -2001,7 +2055,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			tenantRole:             authz.TenantAdmin,
 			projectID:              "prj_2",
 			wantUserIDs:            []string{"usr_auditor"},
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedBatch:    []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedFallback: []string{"GetProject", "ListProjectMembers"},
@@ -2012,7 +2066,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			tenantRole:             authz.TenantAdmin,
 			projectID:              "prj_1",
 			wantUserIDs:            []string{"usr_admin", "usr_member", "usr_pct", "usr_zeta"},
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1, 1},
 			wantQueryNames:         []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedBatch:    []string{"GetProject", "ListProjectMembers"},
 			wantDispatchedFallback: []string{"GetProject", "ListProjectMembers"},
@@ -2100,9 +2154,9 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			tenantRole:             authz.TenantAdmin,
 			projectID:              "prj_missing",
 			wantCode:               errs.CodeNotFound,
-			wantStepCounts:         []int{2},
+			wantStepCounts:         []int{1},
 			wantQueryNames:         []string{"GetProject"},
-			wantDispatchedBatch:    []string{"GetProject", "ListProjectMembers"},
+			wantDispatchedBatch:    []string{"GetProject"},
 			wantDispatchedFallback: []string{"GetProject"},
 		},
 		{
@@ -2122,12 +2176,12 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, tc.superAdmin)
-			wantStage1Scope := store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true, RepeatableRead: true}
+			isAdmin := tc.superAdmin || tc.tenantRole == authz.TenantAdmin
+			wantStage1Scope := store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true, RepeatableRead: !isAdmin}
 			wantScopes := []store.Scope{wantStage1Scope}
 			if len(tc.wantStepCounts) == 2 {
 				wantScopes = append(wantScopes, store.Scope{TenantID: "tnt_1", UserID: tc.userID, ReadOnly: true})
 			}
-			isAdmin := tc.superAdmin || tc.tenantRole == authz.TenantAdmin
 
 			legacyDB := sampleProjectsDB(base)
 			legacySt := &projectBatchStore{db: legacyDB}
@@ -2172,7 +2226,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 					if isAdmin {
 						require.Equal(t, 0, baseSt.dispatchedCount("GetProjectMemberRole"))
 					}
-					if !isAdmin && tc.wantCode != "" {
+					if tc.wantCode != "" {
 						require.Equal(t, 0, baseSt.dispatchedCount("ListProjectMembers"))
 					}
 
@@ -2301,7 +2355,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 				tenantRole:         authz.TenantAdmin,
 				projectID:          "prj_1",
 				failByQuery:        map[string]error{"GetProjectMemberRole": roleErr},
-				wantBatchRTTs:      1,
+				wantBatchRTTs:      2,
 				wantDispatchedList: 1,
 				wantQueryNames:     []string{"GetProject", "ListProjectMembers"},
 			},
@@ -2367,7 +2421,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 				projectID:          "prj_1",
 				failByQuery:        map[string]error{"ListProjectMembers": listErr},
 				wantErr:            listErr,
-				wantBatchRTTs:      1,
+				wantBatchRTTs:      2,
 				wantDispatchedList: 1,
 				wantQueryNames:     []string{"GetProject", "ListProjectMembers"},
 			},
@@ -2427,7 +2481,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 		}
 	})
 
-	t.Run("stage2_dispatch_error_precedence_for_non_admins", func(t *testing.T) {
+	t.Run("stage2_dispatch_error_precedence", func(t *testing.T) {
 		t.Parallel()
 		stage2DispatchErr := errors.New("stage2 prepare ListProjectMembers failed")
 		getProjErr := errors.New("stage1 GetProject failed")
@@ -2437,6 +2491,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			name               string
 			userID             string
 			tenantRole         string
+			superAdmin         bool
 			projectID          string
 			failByQuery        map[string]error
 			wantErr            error
@@ -2444,6 +2499,61 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 			wantBatchRTTs      int64
 			wantDispatchedList int
 		}{
+			{
+				name:               "tenant_admin_missing_project_skips_stage2_dispatch",
+				userID:             "usr_admin",
+				tenantRole:         authz.TenantAdmin,
+				projectID:          "prj_missing",
+				wantCode:           errs.CodeNotFound,
+				wantBatchRTTs:      1,
+				wantDispatchedList: 0,
+			},
+			{
+				name:               "super_admin_missing_project_skips_stage2_dispatch",
+				userID:             "usr_root",
+				superAdmin:         true,
+				projectID:          "prj_missing",
+				wantCode:           errs.CodeNotFound,
+				wantBatchRTTs:      1,
+				wantDispatchedList: 0,
+			},
+			{
+				name:               "tenant_admin_cross_tenant_project_skips_stage2_dispatch",
+				userID:             "usr_admin",
+				tenantRole:         authz.TenantAdmin,
+				projectID:          "prj_other_tenant",
+				wantCode:           errs.CodeNotFound,
+				wantBatchRTTs:      1,
+				wantDispatchedList: 0,
+			},
+			{
+				name:               "tenant_admin_stage1_get_project_error_skips_stage2_dispatch",
+				userID:             "usr_admin",
+				tenantRole:         authz.TenantAdmin,
+				projectID:          "prj_1",
+				failByQuery:        map[string]error{"GetProject": getProjErr},
+				wantErr:            getProjErr,
+				wantBatchRTTs:      1,
+				wantDispatchedList: 0,
+			},
+			{
+				name:               "authorized_tenant_admin_propagates_stage2_dispatch_error",
+				userID:             "usr_admin",
+				tenantRole:         authz.TenantAdmin,
+				projectID:          "prj_1",
+				wantErr:            stage2DispatchErr,
+				wantBatchRTTs:      2,
+				wantDispatchedList: 1,
+			},
+			{
+				name:               "authorized_super_admin_propagates_stage2_dispatch_error",
+				userID:             "usr_root",
+				superAdmin:         true,
+				projectID:          "prj_1",
+				wantErr:            stage2DispatchErr,
+				wantBatchRTTs:      2,
+				wantDispatchedList: 1,
+			},
 			{
 				name:               "missing_project_skips_stage2_dispatch",
 				userID:             "usr_member",
@@ -2514,7 +2624,7 @@ func TestProjectServiceListMembersReadBatch(t *testing.T) {
 		for _, tc := range dispatchCases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, false)
+				ctx := projectTestCtx("tnt_1", tc.userID, tc.tenantRole, tc.superAdmin)
 				errTexts := make(map[string]string, 2)
 				for _, mode := range projectStoreModes() {
 					t.Run(mode.name, func(t *testing.T) {
@@ -2599,7 +2709,7 @@ func BenchmarkProjectServiceReadsBatch(b *testing.B) {
 			statsAfterLabel string
 			listAfterLabel  string
 		}{
-			{name: "TenantAdmin", ctx: adminCtx, statsAfterLabel: "after-RO-1rtt-", listAfterLabel: "after-RO-1rtt-"},
+			{name: "TenantAdmin", ctx: adminCtx, statsAfterLabel: "after-RO-2rtt-", listAfterLabel: "after-RO-2rtt-"},
 			{name: "ProjectMember", ctx: memberCtx, statsAfterLabel: "after-RO-2rtt-", listAfterLabel: "after-RO-2rtt-"},
 		} {
 			b.Run("Stats/"+actor.name+"/before-RW-6rtt-"+suffix, func(b *testing.B) {
