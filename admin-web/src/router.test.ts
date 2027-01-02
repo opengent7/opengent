@@ -1,14 +1,32 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
 import { QueryObserver } from "@tanstack/react-query";
-import { lazyRouteComponent } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+} from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createQueryClient } from "~/api/queryClient";
+import { modelGatewayKeys } from "~/features/model-gateway/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { llmUsageKeys, usageKeys } from "~/features/usage/api";
-import { createAppRouter, evictPreviousTenantCache, wrapOfflineSafeLazyComponent } from "~/router";
+import {
+  createAppRouter,
+  evictPreviousTenantCache,
+  type RouterContext,
+  wrapOfflineSafeLazyComponent,
+} from "~/router";
 import { extractTenantSlugFromPath } from "~/routes/_app";
+import { Route as ProviderDetailRoute } from "~/routes/_app/t/$tenantSlug/config/model-gateway/$providerId";
+import { Route as ProjectDetailRoute } from "~/routes/_app/t/$tenantSlug/projects/$projectId";
+import { Route as UsersRoute } from "~/routes/_app/t/$tenantSlug/users";
 
 afterEach(() => {
   Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
@@ -288,5 +306,225 @@ describe("extractTenantSlugFromPath", () => {
     ["/", undefined],
   ])("extractTenantSlugFromPath(%s) -> %s", (pathname, expected) => {
     expect(extractTenantSlugFromPath(pathname)).toBe(expected);
+  });
+});
+
+function collectRouteFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectRouteFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith(".tsx")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+type RouteOptionsAdapter = {
+  validateSearch?: (raw: Record<string, unknown>) => Record<string, unknown>;
+  preloadStaleTime?: number;
+  loaderDeps?: (opts: { search: Record<string, unknown> }) => Record<string, unknown>;
+  loader?: (opts: unknown) => unknown;
+};
+
+function adaptRouteOptions(route: { options: unknown }): RouteOptionsAdapter {
+  const opts = route.options as RouteOptionsAdapter;
+  return {
+    validateSearch: opts.validateSearch,
+    preloadStaleTime: opts.preloadStaleTime,
+    loaderDeps: opts.loaderDeps,
+    loader: opts.loader,
+  };
+}
+
+function createPreloadTestRouter(queryClient: ReturnType<typeof createQueryClient>) {
+  const rootRoute = createRootRouteWithContext<RouterContext>()({
+    component: () => createElement("div", null, "root"),
+  });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => createElement("div", null, "home"),
+  });
+  const usersOpts = adaptRouteOptions(UsersRoute);
+  const usersRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/users",
+    validateSearch: usersOpts.validateSearch,
+    preloadStaleTime: usersOpts.preloadStaleTime,
+    loaderDeps: usersOpts.loaderDeps,
+    loader: (args) => usersOpts.loader?.(args),
+    component: () => createElement("div", null, "users"),
+  });
+  const providerOpts = adaptRouteOptions(ProviderDetailRoute);
+  const providerRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/config/model-gateway/$providerId",
+    validateSearch: providerOpts.validateSearch,
+    preloadStaleTime: providerOpts.preloadStaleTime,
+    loaderDeps: providerOpts.loaderDeps,
+    loader: (args) => providerOpts.loader?.(args),
+    component: () => createElement("div", null, "provider"),
+  });
+  const projectOpts = adaptRouteOptions(ProjectDetailRoute);
+  const projectRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/projects/$projectId",
+    validateSearch: projectOpts.validateSearch,
+    preloadStaleTime: projectOpts.preloadStaleTime,
+    loaderDeps: projectOpts.loaderDeps,
+    loader: (args) => projectOpts.loader?.(args),
+    component: () => createElement("div", null, "project"),
+  });
+
+  return createRouter({
+    routeTree: rootRoute.addChildren([indexRoute, usersRoute, providerRoute, projectRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    context: { queryClient },
+    defaultPreload: "intent",
+    defaultPreloadDelay: 150,
+  });
+}
+
+describe("route hover preload and navigation-time prefetch", () => {
+  it("sets preloadStaleTime: 0 on every route file with an if (preload) return guard", () => {
+    const routesDir = join(process.cwd(), "src", "routes");
+    const routeFiles = collectRouteFiles(routesDir);
+    const missingPreloadStaleTime: string[] = [];
+
+    for (const file of routeFiles) {
+      const source = readFileSync(file, "utf8");
+      if (/if\s*\(\s*preload\s*\)\s*return\s*;/.test(source)) {
+        if (!/preloadStaleTime\s*:\s*0\b/.test(source)) {
+          missingPreloadStaleTime.push(relative(routesDir, file));
+        }
+      }
+    }
+
+    expect(missingPreloadStaleTime).toEqual([]);
+  });
+
+  it("emits 0 data prefetches on hover preload and runs navigation-time prefetch on click", async () => {
+    const qc = createQueryClient();
+    const prefetchedKeys: Array<readonly unknown[]> = [];
+    vi.spyOn(qc, "prefetchQuery").mockImplementation(async (options) => {
+      prefetchedKeys.push(options.queryKey as readonly unknown[]);
+    });
+
+    const router = createPreloadTestRouter(qc);
+    await router.load();
+
+    await router.preloadRoute({
+      to: "/t/$tenantSlug/users",
+      params: { tenantSlug: "acme" },
+    });
+    expect(prefetchedKeys).toHaveLength(0);
+
+    await router.navigate({
+      to: "/t/$tenantSlug/users",
+      params: { tenantSlug: "acme" },
+    });
+    expect(prefetchedKeys).toHaveLength(1);
+    expect(prefetchedKeys[0]).toEqual(expect.arrayContaining(["tenant", "acme", "members"]));
+  });
+
+  it("prefetches tenant projects on $providerId navigation only when allowed_project_ids is non-empty", async () => {
+    const qc = createQueryClient();
+    const prefetchedKeys: Array<readonly unknown[]> = [];
+    vi.spyOn(qc, "prefetchQuery").mockImplementation(async (options) => {
+      const key = options.queryKey as readonly unknown[];
+      prefetchedKeys.push(key);
+      if (JSON.stringify(key) === JSON.stringify(modelGatewayKeys.provider("acme", "prov_open"))) {
+        qc.setQueryData(key, {
+          id: "prov_open",
+          provider_kind: "openai_compatible",
+          allowed_project_ids: [],
+        });
+      } else if (
+        JSON.stringify(key) === JSON.stringify(modelGatewayKeys.provider("acme", "prov_scoped"))
+      ) {
+        qc.setQueryData(key, {
+          id: "prov_scoped",
+          provider_kind: "openai_compatible",
+          allowed_project_ids: ["prj_1"],
+        });
+      }
+    });
+
+    const router = createPreloadTestRouter(qc);
+    await router.load();
+
+    await router.preloadRoute({
+      to: "/t/$tenantSlug/config/model-gateway/$providerId",
+      params: { tenantSlug: "acme", providerId: "prov_open" },
+    });
+    expect(prefetchedKeys).toHaveLength(0);
+
+    await router.navigate({
+      to: "/t/$tenantSlug/config/model-gateway/$providerId",
+      params: { tenantSlug: "acme", providerId: "prov_open" },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      prefetchedKeys.some(
+        (k) => JSON.stringify(k) === JSON.stringify(modelGatewayKeys.provider("acme", "prov_open")),
+      ),
+    ).toBe(true);
+    expect(
+      prefetchedKeys.some((k) => JSON.stringify(k) === JSON.stringify(tenantKeys.projects("acme"))),
+    ).toBe(false);
+
+    prefetchedKeys.length = 0;
+
+    await router.preloadRoute({
+      to: "/t/$tenantSlug/config/model-gateway/$providerId",
+      params: { tenantSlug: "acme", providerId: "prov_scoped" },
+    });
+    expect(prefetchedKeys).toHaveLength(0);
+
+    await router.navigate({
+      to: "/t/$tenantSlug/config/model-gateway/$providerId",
+      params: { tenantSlug: "acme", providerId: "prov_scoped" },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      prefetchedKeys.some(
+        (k) =>
+          JSON.stringify(k) === JSON.stringify(modelGatewayKeys.provider("acme", "prov_scoped")),
+      ),
+    ).toBe(true);
+    expect(
+      prefetchedKeys.some((k) => JSON.stringify(k) === JSON.stringify(tenantKeys.projects("acme"))),
+    ).toBe(true);
+  });
+
+  it("never prefetches dead allRouteGroupsQuery on $projectId hover or navigation", async () => {
+    const qc = createQueryClient();
+    const prefetchedKeys: Array<readonly unknown[]> = [];
+    vi.spyOn(qc, "prefetchQuery").mockImplementation(async (options) => {
+      prefetchedKeys.push(options.queryKey as readonly unknown[]);
+    });
+
+    const router = createPreloadTestRouter(qc);
+    await router.load();
+
+    await router.preloadRoute({
+      to: "/t/$tenantSlug/projects/$projectId",
+      params: { tenantSlug: "acme", projectId: "prj_1" },
+    });
+    expect(prefetchedKeys).toHaveLength(0);
+
+    await router.navigate({
+      to: "/t/$tenantSlug/projects/$projectId",
+      params: { tenantSlug: "acme", projectId: "prj_1" },
+    });
+    expect(prefetchedKeys).toHaveLength(1);
+    expect(prefetchedKeys.some((k) => JSON.stringify(k).includes("route-groups"))).toBe(false);
   });
 });

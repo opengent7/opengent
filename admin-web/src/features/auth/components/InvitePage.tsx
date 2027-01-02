@@ -23,10 +23,12 @@ type InvitationPreview = components["schemas"]["InvitationPreview"];
 
 export function InvitePage() {
   const { t } = useTranslation("auth");
-  const [token] = useState(() => tokenFromHash(window.location.hash));
+  const [previewRequest, setPreviewRequest] = useState(() => ({
+    token: tokenFromHash(window.location.hash),
+  }));
+  const { token } = previewRequest;
   const [preview, setPreview] = useState<InvitationPreview>();
   const [acceptedTenant, setAcceptedTenant] = useState<string>();
-  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [loading, setLoading] = useState(Boolean(token));
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
@@ -34,10 +36,10 @@ export function InvitePage() {
   useStripLocationHash();
 
   useEffect(() => {
-    if (!token || previewAttempt < 0) return;
+    if (!previewRequest.token) return;
     const ac = new AbortController();
     void api.invitations
-      .preview({ body: { token }, signal: ac.signal })
+      .preview({ body: { token: previewRequest.token }, signal: ac.signal })
       .then((value) => {
         if (!ac.signal.aborted) setPreview(value);
       })
@@ -50,7 +52,7 @@ export function InvitePage() {
     return () => {
       ac.abort();
     };
-  }, [token, previewAttempt]);
+  }, [previewRequest]);
 
   return (
     <AuthLayout>
@@ -80,7 +82,7 @@ export function InvitePage() {
                 onClick={() => {
                   setLoading(true);
                   setPreviewError(null);
-                  setPreviewAttempt((attempt) => attempt + 1);
+                  setPreviewRequest((prev) => ({ token: prev.token }));
                 }}
               >
                 {loading ? <Spinner data-icon="inline-start" /> : null}

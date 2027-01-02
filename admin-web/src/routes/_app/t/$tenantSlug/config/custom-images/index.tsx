@@ -15,6 +15,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/"
       }),
     ],
   },
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({ project: search.project }),
   loader: ({ context, params, deps, preload }) => {
     if (preload) return;

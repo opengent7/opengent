@@ -27,6 +27,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
   })),
   search: { middlewares: [stripSearchParams({ range: "7d" as const })] },
   beforeLoad: requireCan("audit.view"),
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context, params, deps, preload }) => {
     if (preload) return;

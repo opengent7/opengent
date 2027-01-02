@@ -966,6 +966,75 @@ describe("Runtime upgrade responses", () => {
     bulk.unmount();
   });
 
+  it("persists per-op 429 Retry-After deadlines across multiple bulk batches and offline/online transitions", async () => {
+    vi.useFakeTimers();
+    const startTime = Date.now();
+    const targets = Array.from({ length: BULK_POLL_BATCH_SIZE + 1 }, (_, i) => ({
+      id: `ins_${i + 1}`,
+      name: `Inst ${i + 1}`,
+    }));
+    mocks.stop.mockImplementation(async (args: { path: { instance: string } }) => ({
+      operation: { id: `op_${args.path.instance}`, status: "running" },
+    }));
+
+    const op2PollTimes: number[] = [];
+    const seenByOp = new Map<string, number>();
+    mocks.getOperation.mockImplementation(async (args: { path: { operation: string } }) => {
+      const opId = args.path.operation;
+      const count = (seenByOp.get(opId) ?? 0) + 1;
+      seenByOp.set(opId, count);
+      if (opId === "op_ins_1") {
+        return { id: opId, status: "succeeded" };
+      }
+      if (opId === "op_ins_2") {
+        op2PollTimes.push(Date.now() - startTime);
+        if (count === 1) {
+          throw new OpenGentApiError(429, "RATE_LIMITED", "slow down", {
+            retry_after_seconds: 90,
+          });
+        }
+        return { id: opId, status: "succeeded" };
+      }
+      return { id: opId, status: count >= 2 ? "succeeded" : "running" };
+    });
+
+    const { result, unmount } = renderHook(() => useBulkInstanceAction("acme"));
+    let bulkPromise!: Promise<void>;
+    act(() => {
+      bulkPromise = result.current("stop", targets);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(seenByOp.get("op_ins_7")).toBeGreaterThanOrEqual(1);
+    expect(op2PollTimes).toHaveLength(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(40_000);
+    });
+    expect(op2PollTimes).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      await bulkPromise;
+    });
+    expect(op2PollTimes).toHaveLength(2);
+    expect(op2PollTimes[1]! - op2PollTimes[0]!).toBeGreaterThanOrEqual(90_000);
+    expect(mocks.toastUpdate).toHaveBeenLastCalledWith(
+      "toast",
+      expect.objectContaining({ type: "success" }),
+    );
+    unmount();
+  });
+
   it("does not start polling when a late 202 response resolves after unmount or session expiry", async () => {
     let resolveRestore: ((v: unknown) => void) | undefined;
     mocks.restore.mockImplementationOnce(

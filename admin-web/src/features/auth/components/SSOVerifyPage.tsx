@@ -48,11 +48,13 @@ async function runSSOVerify(args: {
 export function SSOVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
-  const [token] = useState(() => tokenFromHash(window.location.hash));
+  const [infoRequest, setInfoRequest] = useState(() => ({
+    token: tokenFromHash(window.location.hash),
+  }));
+  const { token } = infoRequest;
   const [tenantName, setTenantName] = useState<string>();
   const [initiatorNonceMismatch, setInitiatorNonceMismatch] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState(Boolean(token));
-  const [infoAttempt, setInfoAttempt] = useState(0);
   const [infoError, setInfoError] = useState<unknown>(null);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -63,13 +65,13 @@ export function SSOVerifyPage() {
     if (!token) return;
     setLoadingInfo(true);
     setInfoError(null);
-    setInfoAttempt((attempt) => attempt + 1);
+    setInfoRequest((prev) => ({ token: prev.token }));
   }
 
   useEffect(() => {
-    if (!token || infoAttempt < 0) return;
+    if (!infoRequest.token) return;
     const ac = new AbortController();
-    void getOIDCVerificationInfo(token, ac.signal)
+    void getOIDCVerificationInfo(infoRequest.token, ac.signal)
       .then((info) => {
         if (ac.signal.aborted) return;
         setTenantName(info.tenantName);
@@ -88,7 +90,7 @@ export function SSOVerifyPage() {
     return () => {
       ac.abort();
     };
-  }, [token, infoAttempt]);
+  }, [infoRequest]);
 
   async function verify() {
     if (!token) return;

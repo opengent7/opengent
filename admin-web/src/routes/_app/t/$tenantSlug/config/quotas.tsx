@@ -11,6 +11,7 @@ const QUOTA_PAGE_SIZE = 10;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/quotas")({
   beforeLoad: requireCan("config.view"),
+  preloadStaleTime: 0,
   loader: ({ context, params, preload }) => {
     if (preload) return;
     const { queryClient, tenant, access } = context;

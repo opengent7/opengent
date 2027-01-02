@@ -3,7 +3,7 @@ import { fillInput } from "~/test/render";
 
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -313,5 +313,89 @@ describe("TenantExportCard", () => {
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(revokeObjectURL).not.toHaveBeenCalled();
     second.unmount();
+  });
+
+  it("blocks tenant-A export from downloading under tenant-B after rerender and drops superseded requests", async () => {
+    type DeferredExport = {
+      tenant: string;
+      signal: AbortSignal | undefined;
+      resolve: (value: { data: Blob; error: undefined; response: Response }) => void;
+    };
+    const pending: DeferredExport[] = [];
+    vi.spyOn(api.raw, "GET").mockImplementation(((
+      _path: unknown,
+      opts?: { params?: { path?: { tenant?: string } }; signal?: AbortSignal },
+    ) => {
+      return new Promise((resolve) => {
+        pending.push({
+          tenant: opts?.params?.path?.tenant ?? "",
+          signal: opts?.signal,
+          resolve,
+        });
+      });
+    }) as never);
+    const createdBlobs: Blob[] = [];
+    const createObjectURL = vi
+      .spyOn(URL, "createObjectURL")
+      .mockImplementation((blob: Blob | MediaSource) => {
+        createdBlobs.push(blob as Blob);
+        return `blob:test-${createdBlobs.length}`;
+      });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const user = userEvent.setup();
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <TenantExportCard tenant="acme" />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:export.download") }));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]?.tenant).toBe("acme");
+
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <TenantExportCard tenant="globex" />
+      </QueryClientProvider>,
+    );
+    expect(pending[0]?.signal?.aborted).toBe(true);
+
+    pending[0]?.resolve({
+      data: new Blob(["acme-secret-zip"]),
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createObjectURL).not.toHaveBeenCalled();
+
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <TenantExportCard tenant="acme" />
+      </QueryClientProvider>,
+    );
+    const acmeBtn = screen.getByRole("button", { name: i18n.t("settings:export.download") });
+    fireEvent.click(acmeBtn);
+    fireEvent.click(acmeBtn);
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    expect(pending[2]?.signal?.aborted).toBe(false);
+
+    pending[1]?.resolve({
+      data: new Blob(["stale-acme-v1"]),
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createObjectURL).not.toHaveBeenCalled();
+
+    pending[2]?.resolve({
+      data: new Blob(["latest-acme-v2"]),
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    expect(await createdBlobs[0]?.text()).toBe("latest-acme-v2");
+    view.unmount();
   });
 });

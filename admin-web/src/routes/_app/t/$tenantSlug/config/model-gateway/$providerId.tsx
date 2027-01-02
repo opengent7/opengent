@@ -38,6 +38,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway/$
   validateSearch: defineSearchSchema((raw) => ({
     tab: parseEnum(PROVIDER_TABS, raw.tab),
   })),
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({ tab: search.tab }),
   loader: ({ context, params, deps, abortController, preload }) => {
     if (preload) return;

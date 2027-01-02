@@ -24,6 +24,7 @@ import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/a
 import {
   createQueryClient,
   ensureRouteQueryData,
+  isConnectivityError,
   isPinnedSingletonKey,
   isPinnedTenantKey,
   keepPreviousPage,
@@ -436,6 +437,130 @@ describe("eviction bypass & timeout boundary matrix", () => {
 
     expect(staticCalls).toBe(0);
     expect(pollerCalls).toBe(1);
+
+    unsubs.forEach((u) => u());
+    qc.unmount();
+    qc.clear();
+  });
+
+  it("classifies connectivity errors accurately and recovers only connectivity-dropped static queries on reconnect", async () => {
+    const errorMatrix: Array<[string, unknown, boolean]> = [
+      ["Chrome TypeError", new TypeError("Failed to fetch"), true],
+      ["Safari TypeError", new TypeError("Load failed"), true],
+      ["TimeoutError", new DOMException("Request timed out", "TimeoutError"), true],
+      ["AbortError", new DOMException("Aborted", "AbortError"), true],
+      ["network message Error", new Error("network offline"), true],
+      ["403 OpenGentApiError", new OpenGentApiError(403, "PERMISSION_DENIED", "denied"), false],
+      ["404 OpenGentApiError", new OpenGentApiError(404, "NOT_FOUND", "missing"), false],
+      ["500 OpenGentApiError", new OpenGentApiError(500, "INTERNAL", "boom"), false],
+      ["503 OpenGentApiError", new OpenGentApiError(503, "UNAVAILABLE", "down"), false],
+      ["generic app Error", new Error("Unexpected payload schema"), false],
+      ["null", null, false],
+      ["undefined", undefined, false],
+    ];
+    for (const [label, err, expected] of errorMatrix) {
+      expect(isConnectivityError(err), label).toBe(expected);
+    }
+
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+
+    let healthyCalls = 0;
+    const healthyObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "healthy-static"],
+      queryFn: async () => {
+        healthyCalls += 1;
+        return "ok";
+      },
+      staleTime: 15_000,
+    });
+
+    let droppedCalls = 0;
+    let rejectDropped!: (err: unknown) => void;
+    const droppedObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "dropped-static"],
+      queryFn: () => {
+        droppedCalls += 1;
+        if (droppedCalls === 1) {
+          return new Promise<string>((_resolve, reject) => {
+            rejectDropped = reject;
+          });
+        }
+        return Promise.resolve("recovered");
+      },
+      staleTime: 60_000,
+    });
+
+    let forbiddenCalls = 0;
+    const forbiddenObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "forbidden-static"],
+      queryFn: async () => {
+        forbiddenCalls += 1;
+        throw new OpenGentApiError(403, "PERMISSION_DENIED", "denied");
+      },
+    });
+
+    let notFoundCalls = 0;
+    const notFoundObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "not-found-static"],
+      queryFn: async () => {
+        notFoundCalls += 1;
+        throw new OpenGentApiError(404, "NOT_FOUND", "missing");
+      },
+    });
+
+    let pollerCalls = 0;
+    const pollerObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "reconnect-poller"],
+      queryFn: async () => {
+        pollerCalls += 1;
+        return pollerCalls;
+      },
+      staleTime: 15_000,
+      refetchInterval: (q) => backoffPollInterval(10_000, q),
+    });
+
+    const unsubs = [
+      healthyObs.subscribe(() => undefined),
+      droppedObs.subscribe(() => undefined),
+      forbiddenObs.subscribe(() => undefined),
+      notFoundObs.subscribe(() => undefined),
+      pollerObs.subscribe(() => undefined),
+    ];
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(healthyCalls).toBe(1);
+    expect(droppedCalls).toBe(1);
+    expect(forbiddenCalls).toBe(1);
+    expect(notFoundCalls).toBe(1);
+    expect(pollerCalls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    rejectDropped(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(17_000);
+
+    expect(droppedObs.getCurrentResult().status).toBe("error");
+    expect(droppedObs.getCurrentResult().fetchStatus).toBe("idle");
+    expect(pollerObs.getCurrentResult().fetchStatus).toBe("paused");
+
+    healthyCalls = 0;
+    forbiddenCalls = 0;
+    notFoundCalls = 0;
+    pollerCalls = 0;
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(healthyCalls).toBe(0);
+    expect(forbiddenCalls).toBe(0);
+    expect(notFoundCalls).toBe(0);
+    expect(pollerCalls).toBe(1);
+    expect(droppedCalls).toBe(2);
+    expect(droppedObs.getCurrentResult().status).toBe("success");
+    expect(droppedObs.getCurrentResult().data).toBe("recovered");
 
     unsubs.forEach((u) => u());
     qc.unmount();

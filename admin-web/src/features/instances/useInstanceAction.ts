@@ -635,6 +635,7 @@ type PendingBulkOp = {
   inst: Target;
   opId: string;
   consecutiveErrors: number;
+  retryAfterUntil: number;
 };
 
 async function executeBulkInstanceAction(args: {
@@ -681,7 +682,13 @@ async function executeBulkInstanceAction(args: {
             if (ac.signal.aborted) return;
             const op = result?.operation;
             if (op && op.status !== "succeeded") {
-              pendingOps.push({ idx, inst, opId: op.id, consecutiveErrors: 0 });
+              pendingOps.push({
+                idx,
+                inst,
+                opId: op.id,
+                consecutiveErrors: 0,
+                retryAfterUntil: 0,
+              });
             } else {
               outcomes[idx] = { kind: "succeeded" };
             }
@@ -711,19 +718,57 @@ async function executeBulkInstanceAction(args: {
       }
       if (ac.signal.aborted) break;
 
-      const batchCount = Math.min(BULK_POLL_BATCH_SIZE, pendingOps.length);
+      const now = Date.now();
+      const scanBudget = Math.min(pendingOps.length, Math.max(1, unpolledInSweep));
       const batch: PendingBulkOp[] = [];
-      for (let i = 0; i < batchCount; i += 1) {
-        batch.push(pendingOps[(cursor + i) % pendingOps.length]!);
+      let scanned = 0;
+      while (scanned < scanBudget && batch.length < BULK_POLL_BATCH_SIZE) {
+        const candidate = pendingOps[(cursor + scanned) % pendingOps.length]!;
+        scanned += 1;
+        if (candidate.retryAfterUntil <= now) {
+          batch.push(candidate);
+        }
+      }
+
+      if (batch.length === 0) {
+        let earliestReadyAt = Infinity;
+        for (const item of pendingOps) {
+          if (item.retryAfterUntil < earliestReadyAt) {
+            earliestReadyAt = item.retryAfterUntil;
+          }
+        }
+        if (earliestReadyAt <= now) {
+          cursor = (cursor + scanned) % pendingOps.length;
+          unpolledInSweep = pendingOps.length;
+          continue;
+        }
+        const waitMs = Math.max(0, earliestReadyAt - now);
+        if (now + waitMs > deadline) {
+          for (const item of pendingOps) {
+            outcomes[item.idx] = {
+              kind: "unknown",
+              detail: errorMessage(new Error(`timed out waiting for operation ${item.opId}`)),
+            };
+          }
+          pendingOps.length = 0;
+          break;
+        }
+        try {
+          await sleepVisibilityAware(waitMs, ac.signal);
+        } catch {
+          break;
+        }
+        unpolledInSweep = pendingOps.length;
+        continue;
       }
 
       const resolvedIds = new Set<string>();
-      let maxRetryAfterMs = 0;
       await Promise.all(
         batch.map(async (item) => {
           try {
             const status = await pollOperationOnce(tenant, item.opId, ac.signal);
             item.consecutiveErrors = 0;
+            item.retryAfterUntil = 0;
             if (status === "succeeded") {
               outcomes[item.idx] = { kind: "succeeded" };
               resolvedIds.add(item.opId);
@@ -738,7 +783,10 @@ async function executeBulkInstanceAction(args: {
               resolvedIds.add(item.opId);
             } else {
               item.consecutiveErrors += 1;
-              maxRetryAfterMs = Math.max(maxRetryAfterMs, retryAfterMs(pollErr));
+              const hintMs = retryAfterMs(pollErr);
+              if (hintMs > 0) {
+                item.retryAfterUntil = Math.max(item.retryAfterUntil, Date.now() + hintMs);
+              }
               if (item.consecutiveErrors > MAX_CONSECUTIVE_POLL_ERRORS) {
                 outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
                 resolvedIds.add(item.opId);
@@ -750,7 +798,7 @@ async function executeBulkInstanceAction(args: {
 
       if (ac.signal.aborted) break;
 
-      unpolledInSweep -= batchCount;
+      unpolledInSweep -= scanned;
 
       if (resolvedIds.size > 0) {
         let writeIdx = 0;
@@ -767,21 +815,30 @@ async function executeBulkInstanceAction(args: {
         pendingOps.length = writeIdx;
         cursor =
           pendingOps.length > 0
-            ? (cursor - removedBeforeCursor + (batchCount - resolvedIds.size)) % pendingOps.length
+            ? (cursor - removedBeforeCursor + Math.max(0, scanned - resolvedIds.size)) %
+              pendingOps.length
             : 0;
         idleStep = 0;
         if (pendingOps.length === 0) break;
         if (unpolledInSweep > 0) continue;
       } else {
-        cursor = (cursor + batchCount) % pendingOps.length;
+        cursor = (cursor + scanned) % pendingOps.length;
       }
 
       if (unpolledInSweep <= 0) {
         unpolledInSweep = pendingOps.length;
       }
 
-      const delay = Math.max(nextPollDelayMs(idleStep), maxRetryAfterMs);
-      if (Date.now() + delay > deadline) {
+      const nowAfter = Date.now();
+      let earliestReadyAt = Infinity;
+      for (const item of pendingOps) {
+        if (item.retryAfterUntil < earliestReadyAt) {
+          earliestReadyAt = item.retryAfterUntil;
+        }
+      }
+      const retryWaitMs = earliestReadyAt > nowAfter ? earliestReadyAt - nowAfter : 0;
+      const delay = Math.max(nextPollDelayMs(idleStep), retryWaitMs);
+      if (nowAfter + delay > deadline) {
         for (const item of pendingOps) {
           outcomes[item.idx] = {
             kind: "unknown",

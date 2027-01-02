@@ -14,6 +14,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/")({
   })),
   search: { middlewares: [stripSearchParams({ q: "", status: "all" as const })] },
   beforeLoad: requireCan("projects.view"),
+  preloadStaleTime: 0,
   loader: ({ context, params, preload }) => {
     if (preload) return;
     void context.queryClient.prefetchQuery(tenantProjectsQuery(params.tenantSlug));

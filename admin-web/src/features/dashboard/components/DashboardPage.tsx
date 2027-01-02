@@ -13,10 +13,11 @@ import {
   NetworkIcon,
   ServerIcon,
 } from "~/components/icons";
-import { lazy, type ReactNode, Suspense, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary, type LazyPanelLoader } from "~/components/LazyPanelBoundary";
 import {
   buildInstanceStateItems,
   OverviewMetric,
@@ -87,10 +88,41 @@ const ALERT_VIRTUAL_THRESHOLD = 20;
 
 type DashboardAlertItem = Alert & { id: string };
 
-const loadDashboardCharts = () => import("~/features/dashboard/components/DashboardCharts");
-const LazyDashboardCapacityChart = lazy(() =>
-  loadDashboardCharts().then((m) => ({ default: m.DashboardCapacityChart })),
-);
+type DashboardCapacityChartProps = {
+  data: { name: string; cpu: number; memory: number }[];
+  config: ChartConfig;
+  ariaLabel: string;
+};
+
+const failedChartLoaders = new WeakMap<object, boolean>();
+const trackedChartLoaders = new WeakMap<object, LazyPanelLoader<DashboardCapacityChartProps>>();
+
+function trackCapacityChartLoader(
+  raw: LazyPanelLoader<DashboardCapacityChartProps>,
+): LazyPanelLoader<DashboardCapacityChartProps> {
+  const existing = trackedChartLoaders.get(raw);
+  if (existing) return existing;
+  const wrapped: LazyPanelLoader<DashboardCapacityChartProps> = () =>
+    Promise.resolve()
+      .then(() => raw())
+      .then(
+        (mod) => {
+          failedChartLoaders.set(wrapped, false);
+          return mod;
+        },
+        (err: unknown) => {
+          failedChartLoaders.set(wrapped, true);
+          throw err;
+        },
+      );
+  trackedChartLoaders.set(raw, wrapped);
+  return wrapped;
+}
+
+const loadDashboardCapacityChart: LazyPanelLoader<DashboardCapacityChartProps> = () =>
+  import("~/features/dashboard/components/DashboardCharts").then((m) => ({
+    default: m.DashboardCapacityChart,
+  }));
 export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: DashboardPageProps) {
   const { t } = useTranslation(["dashboard", "nav"]);
   const access = useCurrentAccess();
@@ -436,13 +468,11 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
             ) : capacity.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("dashboard:capacity.empty")}</p>
             ) : (
-              <Suspense fallback={<Skeleton className="h-48 w-full" />}>
-                <LazyDashboardCapacityChart
-                  data={capacity}
-                  config={capacityConfig}
-                  ariaLabel={t("dashboard:capacity.title")}
-                />
-              </Suspense>
+              <DashboardCapacityChartPanel
+                data={capacity}
+                config={capacityConfig}
+                ariaLabel={t("dashboard:capacity.title")}
+              />
             )}
           </CardContent>
         </Card>
@@ -713,7 +743,7 @@ function DashboardAlertsCard({
             className={alertsVirtualized ? "max-h-60 overflow-y-auto" : undefined}
           >
             <ul
-              className="flex flex-col gap-2"
+              className={alertsVirtualized ? "flex flex-col" : "flex flex-col gap-2"}
               aria-label={t("dashboard:alerts.title")}
               style={
                 alertsVirtualized
@@ -724,8 +754,12 @@ function DashboardAlertsCard({
                   : undefined
               }
             >
-              {visibleAlerts.map((a) => {
+              {visibleAlerts.map((a, offset) => {
                 const text = t(`dashboard:alerts.${a.kind}`, { ...a });
+                const linkClass = cn(
+                  "min-w-0 flex-1 hover:underline",
+                  alertsVirtualized && "truncate",
+                );
                 const targetMatch =
                   a.kind === "nodeOffline" || a.kind === "capacity"
                     ? targetByName.get(a.target)
@@ -736,7 +770,8 @@ function DashboardAlertsCard({
                       <Link
                         to="/t/$tenantSlug/targets/$targetId"
                         params={{ tenantSlug: tenant, targetId: targetMatch.id }}
-                        className="hover:underline"
+                        title={text}
+                        className={linkClass}
                       >
                         {text}
                       </Link>
@@ -744,7 +779,8 @@ function DashboardAlertsCard({
                       <Link
                         to="/t/$tenantSlug/nodes"
                         params={{ tenantSlug: tenant }}
-                        className="hover:underline"
+                        title={text}
+                        className={linkClass}
                       >
                         {text}
                       </Link>
@@ -754,7 +790,8 @@ function DashboardAlertsCard({
                       <Link
                         to="/t/$tenantSlug/targets/$targetId"
                         params={{ tenantSlug: tenant, targetId: targetMatch.id }}
-                        className="hover:underline"
+                        title={text}
+                        className={linkClass}
                       >
                         {text}
                       </Link>
@@ -762,7 +799,8 @@ function DashboardAlertsCard({
                       <Link
                         to="/t/$tenantSlug/targets"
                         params={{ tenantSlug: tenant }}
-                        className="hover:underline"
+                        title={text}
+                        className={linkClass}
                       >
                         {text}
                       </Link>
@@ -772,7 +810,8 @@ function DashboardAlertsCard({
                       to="/t/$tenantSlug/instances"
                       params={{ tenantSlug: tenant }}
                       search={{ state: ["failed", "unavailable"] }}
-                      className="hover:underline"
+                      title={text}
+                      className={linkClass}
                     >
                       {text}
                     </Link>
@@ -781,14 +820,31 @@ function DashboardAlertsCard({
                       to="/t/$tenantSlug/instances"
                       params={{ tenantSlug: tenant }}
                       search={{ state: ["delete_pending"] }}
-                      className="hover:underline"
+                      title={text}
+                      className={linkClass}
                     >
                       {text}
                     </Link>
                   );
                 return (
-                  <li key={a.id} className="flex items-start gap-2 text-xs">
-                    <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+                  <li
+                    key={a.id}
+                    aria-posinset={
+                      alertsVirtualized ? alertsRange.startIndex + offset + 1 : undefined
+                    }
+                    aria-setsize={alertsVirtualized ? alertCount : undefined}
+                    className={
+                      alertsVirtualized
+                        ? "flex h-7 items-center gap-2 text-xs leading-7"
+                        : "flex items-start gap-2 text-xs"
+                    }
+                  >
+                    <CircleAlertIcon
+                      className={cn(
+                        "size-4 shrink-0 text-warning-foreground",
+                        !alertsVirtualized && "mt-0.5",
+                      )}
+                    />
                     {content}
                   </li>
                 );
@@ -798,6 +854,40 @@ function DashboardAlertsCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+type DashboardCapacityChartPanelProps = DashboardCapacityChartProps & {
+  load?: LazyPanelLoader<DashboardCapacityChartProps>;
+};
+
+export function DashboardCapacityChartPanel({
+  data,
+  config,
+  ariaLabel,
+  load = loadDashboardCapacityChart,
+}: DashboardCapacityChartPanelProps) {
+  const [reconnectGeneration, setReconnectGeneration] = useState(0);
+  const trackedLoad = trackCapacityChartLoader(load);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (failedChartLoaders.get(trackedLoad)) {
+        failedChartLoaders.set(trackedLoad, false);
+        setReconnectGeneration((g) => g + 1);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [trackedLoad]);
+
+  return (
+    <LazyPanelBoundary
+      key={reconnectGeneration}
+      load={trackedLoad}
+      componentProps={{ data, config, ariaLabel }}
+      fallback={<Skeleton className="h-48 w-full" />}
+    />
   );
 }
 
