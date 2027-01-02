@@ -10,6 +10,7 @@ import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
 import type { InstanceAction } from "~/features/instances/actions";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
+import { i18n } from "~/i18n";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -364,6 +365,131 @@ describe("useInstanceActionUI rebuild and restore target selector", () => {
     await user.click(within(dialog3).getByRole("button", { name: "恢复归档" }));
     await waitFor(() =>
       expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, { targetId: "tgt_2" }),
+    );
+  });
+
+  it("caps and filters large target lists via OptionSelect SearchableSelect when >60 targets exist", async () => {
+    const manyTargets = Array.from({ length: 120 }, (_, i) => ({
+      id: `tgt_${String(i).padStart(3, "0")}`,
+      name: `host-${String(i).padStart(3, "0")}`,
+      type: "docker" as const,
+      access_mode: "agent" as const,
+      visibility: "tenant" as const,
+      project_ids: [],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "ready" as const,
+      nodes_total: 1,
+      nodes_ready: 1,
+      pool: false,
+      created_at: "2026-10-18T08:00:00Z",
+    }));
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: manyTargets });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: "打开重建" }));
+    const dialog = screen.getByRole("alertdialog", { name: "重建实例？" });
+    const combo = await within(dialog).findByRole("combobox", { name: "机器" });
+    await user.click(combo);
+
+    const listbox = await screen.findByRole("listbox", { name: "机器" });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(60);
+
+    const search = screen.getByPlaceholderText("输入关键词搜索…");
+    await fillInput(user, search, "host-115");
+    await user.click(await within(listbox).findByRole("option", { name: /host-115/ }));
+    await user.click(within(dialog).getByRole("button", { name: "重建" }));
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("rebuild", INSTANCE, { targetId: "tgt_115" }),
+    );
+  });
+
+  it("blocks rebuild and restore confirm with an inline error when a selected machine disappears or becomes unready on refresh", async () => {
+    const makeManyTargets = (override115?: "remove" | "not_ready") =>
+      Array.from({ length: 120 }, (_, i) => ({
+        id: `tgt_${String(i).padStart(3, "0")}`,
+        name: `host-${String(i).padStart(3, "0")}`,
+        type: "docker" as const,
+        access_mode: "agent" as const,
+        visibility: "tenant" as const,
+        project_ids: [],
+        min_sandbox_level: "standard" as const,
+        labels: {},
+        status: (i === 115 && override115 === "not_ready" ? "not_ready" : "ready") as
+          | "ready"
+          | "not_ready",
+        nodes_total: 1,
+        nodes_ready: i === 115 && override115 === "not_ready" ? 0 : 1,
+        pool: false,
+        created_at: "2026-10-18T08:00:00Z",
+      })).filter((t) => !(override115 === "remove" && t.id === "tgt_115"));
+
+    const listTargets = vi
+      .spyOn(api.targets, "list")
+      .mockResolvedValue({ items: makeManyTargets() });
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "打开重建" }));
+    const dialog = screen.getByRole("alertdialog", { name: "重建实例？" });
+    const combo = await within(dialog).findByRole("combobox", { name: "机器" });
+    await user.click(combo);
+    const listbox = await screen.findByRole("listbox", { name: "机器" });
+    await fillInput(user, screen.getByPlaceholderText("输入关键词搜索…"), "host-115");
+    await user.click(await within(listbox).findByRole("option", { name: /host-115/ }));
+
+    const confirmBtn = within(dialog).getByRole("button", { name: "重建" });
+    expect(confirmBtn).toBeEnabled();
+
+    listTargets.mockResolvedValue({ items: makeManyTargets("remove") });
+    await client.invalidateQueries();
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(i18n.t("instances:create.selectionUnavailable"));
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.click(confirmBtn);
+    expect(mocks.run).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "保持当前机器" }));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
+    await waitFor(() => expect(mocks.run).toHaveBeenCalledWith("rebuild", INSTANCE, {}));
+
+    listTargets.mockResolvedValue({ items: makeManyTargets() });
+    await client.invalidateQueries();
+
+    await user.click(screen.getByRole("button", { name: "打开恢复" }));
+    const restoreDialog = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
+    await user.click(await within(restoreDialog).findByRole("combobox", { name: "机器" }));
+    const restoreList = await screen.findByRole("listbox", { name: "机器" });
+    await fillInput(user, screen.getByPlaceholderText("输入关键词搜索…"), "host-115");
+    await user.click(await within(restoreList).findByRole("option", { name: /host-115/ }));
+
+    listTargets.mockResolvedValue({ items: makeManyTargets("not_ready") });
+    await client.invalidateQueries();
+
+    const restoreConfirm = within(restoreDialog).getByRole("button", { name: "恢复归档" });
+    expect(await within(restoreDialog).findByRole("alert")).toHaveTextContent(
+      i18n.t("instances:create.selectionUnavailable"),
+    );
+    expect(restoreConfirm).toBeDisabled();
+
+    await user.click(within(restoreDialog).getByRole("combobox", { name: "机器" }));
+    const restoreList2 = await screen.findByRole("listbox", { name: "机器" });
+    await fillInput(user, screen.getByPlaceholderText("输入关键词搜索…"), "host-002");
+    await user.click(await within(restoreList2).findByRole("option", { name: /host-002/ }));
+    expect(within(restoreDialog).queryByRole("alert")).toBeNull();
+    expect(restoreConfirm).toBeEnabled();
+    await user.click(restoreConfirm);
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, { targetId: "tgt_002" }),
     );
   });
 });

@@ -45,7 +45,7 @@ import {
   type LifecycleSettings,
   PLATFORM_LIFECYCLE_DEFAULTS,
 } from "~/features/config/lifecycle";
-import { targetsQuery } from "~/features/machines/api";
+import { normalizeTarget, targetsQuery } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -69,14 +69,79 @@ export function LifecyclePage({ tenant }: TenantScopedProps) {
   );
 }
 
+type ScopeOption = { value: string; label: string };
+type ClassScopeOption = ScopeOption & { key: string };
+type ScopeIndex<T extends ScopeOption> = {
+  options: T[];
+  byId: Map<string, string>;
+};
+
+const EMPTY_SCOPE_INDEX: ScopeIndex<ScopeOption> = { options: [], byId: new Map() };
+const EMPTY_CLASS_INDEX: ScopeIndex<ClassScopeOption> = { options: [], byId: new Map() };
+
+const scopeIndexCache = new WeakMap<
+  readonly { id: string; name: string }[],
+  ScopeIndex<ScopeOption>
+>();
+const classIndexCache = new WeakMap<
+  readonly { id: string; name: string; key: string }[],
+  ScopeIndex<ClassScopeOption>
+>();
+
+function getScopeIndex(
+  list: readonly { id: string; name: string }[] | undefined,
+): ScopeIndex<ScopeOption> {
+  if (!list || list.length === 0) return EMPTY_SCOPE_INDEX;
+  let cached = scopeIndexCache.get(list);
+  if (!cached) {
+    const options: ScopeOption[] = [];
+    const byId = new Map<string, string>();
+    for (const item of list) {
+      options.push({ value: item.id, label: item.name });
+      byId.set(item.id, item.name);
+    }
+    cached = { options, byId };
+    scopeIndexCache.set(list, cached);
+  }
+  return cached;
+}
+
+function getClassScopeIndex(
+  list: readonly { id: string; name: string; key: string }[] | undefined,
+): ScopeIndex<ClassScopeOption> {
+  if (!list || list.length === 0) return EMPTY_CLASS_INDEX;
+  let cached = classIndexCache.get(list);
+  if (!cached) {
+    const options: ClassScopeOption[] = [];
+    const byId = new Map<string, string>();
+    for (const item of list) {
+      options.push({ value: item.id, label: item.name, key: item.key });
+      byId.set(item.id, item.name);
+    }
+    cached = { options, byId };
+    classIndexCache.set(list, cached);
+  }
+  return cached;
+}
+
+function selectNormalizedTargets<T extends { items: components["schemas"]["Target"][] }>(data: T) {
+  return { ...data, items: data.items.map(normalizeTarget) };
+}
+
 function useScopeNames(tenant: string) {
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const targets = useQuery(targetsQuery(tenant));
+  const targets = useQuery({ ...targetsQuery(tenant), select: selectNormalizedTargets });
   const classes = useQuery(instanceClassesQuery(tenant));
+  const projectIndex = getScopeIndex(projects.data);
+  const targetIndex = getScopeIndex(targets.data?.items);
+  const classIndex = getClassScopeIndex(classes.data?.items);
   return {
-    projects: (projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
-    targets: (targets.data?.items ?? []).map((x) => ({ value: x.id, label: x.name })),
-    classes: (classes.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, key: c.key })),
+    projects: projectIndex.options,
+    targets: targetIndex.options,
+    classes: classIndex.options,
+    projectById: projectIndex.byId,
+    targetById: targetIndex.byId,
+    classById: classIndex.byId,
   };
 }
 
@@ -166,9 +231,13 @@ function OverridesCard({ tenant }: TenantScopedProps) {
     success: t("config:lifecycle.removed"),
   });
   const scopeName = (p: Policy) => {
-    const list =
-      p.level === "project" ? names.projects : p.level === "target" ? names.targets : names.classes;
-    return list.find((x) => x.value === p.scope_id)?.label ?? p.scope_id;
+    const byId =
+      p.level === "project"
+        ? names.projectById
+        : p.level === "target"
+          ? names.targetById
+          : names.classById;
+    return byId.get(p.scope_id) ?? p.scope_id;
   };
   const tenantSettings = query.data?.items.find((p) => p.level === "tenant")?.settings;
   const rows = query.data?.items.filter((p) => LEVELS.includes(p.level as Level));

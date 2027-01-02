@@ -41,9 +41,10 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
   const access = useCurrentAccess();
   const canAllInstances = useCan("instances.view");
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const visibleProjects = (projects.data ?? []).filter(
-    (p) => canAllInstances || (access?.managedProjectIds.includes(p.id) ?? false),
-  );
+  const managedProjectIds = canAllInstances ? null : new Set(access?.managedProjectIds ?? []);
+  const visibleProjects = canAllInstances
+    ? (projects.data ?? [])
+    : (projects.data ?? []).filter((p) => managedProjectIds!.has(p.id));
   const filters = {
     status: search.status,
     project: search.project,

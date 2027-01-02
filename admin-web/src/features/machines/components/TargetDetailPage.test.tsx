@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
-import { POOL_TENANT } from "~/features/machines/api";
+import { machineKeys, POOL_TENANT } from "~/features/machines/api";
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
 import type { AnyTargetTab } from "~/features/machines/search";
 import { i18n } from "~/i18n";
@@ -140,7 +140,8 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      void client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+      await Promise.resolve();
     });
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
 
@@ -169,7 +170,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(4));
   });
 
-  it("immediately refetches on quick (<15s) tab switch back to nodes despite global 15s staleTime", async () => {
+  it("reuses cached nodes on quick (<15s) tab switch back to nodes and refetches once stale (>15s)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const listNodes = vi
       .spyOn(api.targets, "listNodes")
@@ -198,8 +199,23 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000);
     });
+    rerender(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="nodes" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("worker-1")).toBeVisible();
     expect(listNodes).toHaveBeenCalledTimes(1);
 
+    rerender(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="reclaimable" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
     rerender(
       <QueryClientProvider client={client}>
         <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="nodes" onTabChange={vi.fn()} />
@@ -210,14 +226,15 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(await screen.findByText("worker-2")).toBeVisible();
   });
 
-  it("immediately refetches on quick (<15s) switch back to settings and fails closed while fetching or after error", async () => {
+  it("refetches stale (>15s) nodes when returning to settings and fails closed while fetching or after error", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
     const deferredRefetch = createDeferred<{ items: Node[] }>();
     const listNodes = vi
       .spyOn(api.targets, "listNodes")
       .mockResolvedValueOnce({ items: [] })
-      .mockImplementationOnce(() => deferredRefetch.promise);
+      .mockImplementationOnce(() => deferredRefetch.promise)
+      .mockResolvedValueOnce({ items: [] });
     const client = createPollingTestClient();
 
     const { rerender } = render(
@@ -228,9 +245,6 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
 
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
-    });
     rerender(
       <QueryClientProvider client={client}>
         <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="reclaimable" onTabChange={vi.fn()} />
@@ -238,7 +252,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     );
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(16_000);
     });
     expect(listNodes).toHaveBeenCalledTimes(1);
 
@@ -260,9 +274,16 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     });
 
     await waitFor(() => expect(deleteButton).toBeDisabled());
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+    });
+
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(deleteButton).toBeEnabled());
   });
 
-  it("keeps nodesQuery enabled and polling on settings tab so hasNodes delete guard stays accurate", async () => {
+  it("enables nodesQuery once on settings tab for hasNodes delete guard without 30s background polling", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
     const listNodes = vi
@@ -285,7 +306,13 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(screen.getByText(i18n.t("machines:delete.hasNodes"))).toBeVisible();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      await vi.advanceTimersByTimeAsync(95_000);
+    });
+
+    expect(listNodes).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
     });
 
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
@@ -341,6 +368,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
       .mockResolvedValueOnce({ items: [] })
       .mockImplementationOnce(() => inFlightPoll.promise)
       .mockResolvedValueOnce({ items: [makeNode()] })
+      .mockResolvedValueOnce({ items: [] })
       .mockResolvedValueOnce({ items: [] });
     const client = createPollingTestClient();
 
@@ -366,7 +394,8 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(confirmButton).toBeEnabled();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      void client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+      await Promise.resolve();
     });
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(confirmButton).toBeDisabled());
@@ -395,7 +424,94 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(confirmButton).toBeEnabled());
     fireEvent.click(confirmButton);
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(5));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("refetches nodes immediately on direct Nodes -> Settings switch within staleTime, blocks Delete when a node enrolled, and runs 0 background polls on Settings", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
+    const deferredFresh = createDeferred<{ items: Node[] }>();
+    const listNodes = vi
+      .spyOn(api.targets, "listNodes")
+      .mockResolvedValueOnce({ items: [] })
+      .mockImplementationOnce(() => deferredFresh.promise);
+    const client = createPollingTestClient();
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="nodes" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="settings" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const deleteButton = await screen.findByRole("button", {
+      name: i18n.t("machines:delete.action"),
+    });
+    expect(deleteButton).toBeDisabled();
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
+    expect(deleteButton).toBeDisabled();
+
+    await act(async () => {
+      deferredFresh.resolve({ items: [makeNode("nod_enrolled", "worker-enrolled")] });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByText(i18n.t("machines:delete.hasNodes"))).toBeVisible());
+    expect(deleteButton).toBeDisabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(95_000);
+    });
+    expect(listNodes).toHaveBeenCalledTimes(2);
+  });
+
+  it("blocks deletion during ConfirmDialog submit if a node enrolls after Settings loaded", async () => {
+    vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
+    const deleteSpy = vi.spyOn(api.targets, "delete").mockResolvedValue(undefined as never);
+    const listNodes = vi
+      .spyOn(api.targets, "listNodes")
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [makeNode("nod_race", "worker-race")] });
+    const client = createPollingTestClient();
+
+    render(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="settings" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
+    const openDeleteButton = await screen.findByRole("button", {
+      name: i18n.t("machines:delete.action"),
+    });
+    await waitFor(() => expect(openDeleteButton).toBeEnabled());
+
+    fireEvent.click(openDeleteButton);
+    const dialog = await screen.findByRole("alertdialog");
+    const confirmInput = within(dialog).getByRole("textbox");
+    fireEvent.change(confirmInput, { target: { value: "docker-1" } });
+    const confirmButton = within(dialog).getByRole("button", {
+      name: i18n.t("machines:delete.action"),
+    });
+    expect(confirmButton).toBeEnabled();
+
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(confirmButton).toBeDisabled());
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(screen.getByText(i18n.t("machines:delete.hasNodes"))).toBeVisible();
   });
 
   it("preserves sandbox target delete protection without requiring nodesQuery", async () => {

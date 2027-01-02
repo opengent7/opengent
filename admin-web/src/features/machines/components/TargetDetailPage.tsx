@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { LayersIcon, PlusIcon } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -126,12 +126,14 @@ type SettingsCardProps = {
 
 export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetDetailPageProps) {
   const { t, i18n } = useTranslation(["machines", "nav"]);
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const canViewInstances = useCan("instances.view");
   const managePool = isPoolTenant(tenant);
   const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
   const current = tabs.includes(tab) ? tab : "nodes";
-  const isNodesTab = current === "nodes" || current === "settings";
+  const isNodesTab = current === "nodes";
+  const needsNodes = current === "nodes" || current === "settings";
   const query = useQuery(targetQuery(tenant, targetId));
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
   const driversQuery = useQuery({
@@ -142,10 +144,65 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const baseNodesQuery = nodesQuery(tenant, targetId);
   const nodes = useQuery({
     ...baseNodesQuery,
-    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && isNodesTab,
+    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && needsNodes,
     refetchInterval: isNodesTab ? baseNodesQuery.refetchInterval : false,
-    staleTime: 0,
   });
+  const settingsScopeKey =
+    current === "settings" && query.data !== undefined && !readOnly && query.data.type !== "sandbox"
+      ? `${tenant}\0${targetId}`
+      : null;
+  const currentNodesUpdateCount =
+    queryClient.getQueryState(baseNodesQuery.queryKey)?.dataUpdateCount ?? 0;
+  const [settingsVisit, setSettingsVisit] = useState<{
+    scopeKey: string | null;
+    seq: number;
+    needsRefetch: boolean;
+    enteredUpdateCount: number;
+  }>({ scopeKey: null, seq: 0, needsRefetch: false, enteredUpdateCount: 0 });
+  const [verifiedSettingsSeq, setVerifiedSettingsSeq] = useState(0);
+  let activeSettingsVisit = settingsVisit;
+  if (settingsScopeKey !== settingsVisit.scopeKey) {
+    const hadPriorResult = nodes.dataUpdatedAt > 0 || nodes.errorUpdatedAt > 0;
+    activeSettingsVisit = {
+      scopeKey: settingsScopeKey,
+      seq: settingsScopeKey ? settingsVisit.seq + 1 : settingsVisit.seq,
+      needsRefetch: Boolean(settingsScopeKey && hadPriorResult),
+      enteredUpdateCount: currentNodesUpdateCount,
+    };
+    setSettingsVisit(activeSettingsVisit);
+  }
+  useEffect(() => {
+    if (!settingsScopeKey || !activeSettingsVisit.needsRefetch) return;
+    let cancelled = false;
+    const seq = activeSettingsVisit.seq;
+    void queryClient
+      .fetchQuery({
+        ...nodesQuery(tenant, targetId),
+        staleTime: 0,
+      })
+      .then(
+        () => {
+          if (!cancelled) setVerifiedSettingsSeq(seq);
+        },
+        () => {},
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    settingsScopeKey,
+    activeSettingsVisit.needsRefetch,
+    activeSettingsVisit.seq,
+    queryClient,
+    tenant,
+    targetId,
+  ]);
+  const recoveredDuringVisit =
+    nodes.isSuccess && currentNodesUpdateCount > activeSettingsVisit.enteredUpdateCount;
+  const settingsNodesUnverified =
+    activeSettingsVisit.needsRefetch &&
+    verifiedSettingsSeq !== activeSettingsVisit.seq &&
+    !recoveredDuringVisit;
   const hasNodes =
     query.data !== undefined &&
     query.data.type !== "sandbox" &&
@@ -153,7 +210,12 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const nodesDeleteBlocked =
     query.data !== undefined &&
     query.data.type !== "sandbox" &&
-    (!nodes.isSuccess || nodes.isFetching || hasNodes);
+    (settingsNodesUnverified ||
+      !nodes.isSuccess ||
+      nodes.isError ||
+      nodes.isRefetchError ||
+      nodes.isFetching ||
+      hasNodes);
   const reclaimable = useQuery({
     ...reclaimablePlacementsQuery(tenant, targetId),
     enabled: query.data !== undefined && !readOnly,
@@ -688,9 +750,9 @@ function SettingsCard({
         confirmDisabled={deleteDisabled}
         destructive
         typeToConfirm={target.name}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (deleteDisabled) {
-            return Promise.reject(new Error("Target deletion is currently blocked"));
+            throw new Error("Target deletion is currently blocked");
           }
           if (target.type !== "sandbox") {
             const state = queryClient.getQueryState<{ items: unknown[] }>(
@@ -699,10 +761,18 @@ function SettingsCard({
             if (
               !state ||
               state.status !== "success" ||
+              state.error != null ||
               state.fetchStatus === "fetching" ||
               (state.data?.items.length ?? 0) > 0
             ) {
-              return Promise.reject(new Error("Target deletion requires confirmed empty nodes"));
+              throw new Error("Target deletion requires confirmed empty nodes");
+            }
+            const fresh = await queryClient.fetchQuery({
+              ...nodesQuery(tenant, target.id),
+              staleTime: 0,
+            });
+            if (fresh.items.length > 0) {
+              throw new Error("Target deletion requires confirmed empty nodes");
             }
           }
           return remove.mutateAsync();
