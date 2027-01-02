@@ -40,10 +40,9 @@ func TestCredentialRevocationSharesOnlyActiveIdentity(t *testing.T) {
 			synctest.Wait()
 			mu.Lock()
 			defer mu.Unlock()
-			p.watchMu.Lock()
-			defer p.watchMu.Unlock()
-			if calls[old] != round || calls[next] != round || calls[other] != round || len(p.watches) != active {
-				t.Fatalf("round %d expected %d active watches, got %d, checks %v", round, active, len(p.watches), calls)
+			gotActive := p.watchCount()
+			if calls[old] != round || calls[next] != round || calls[other] != round || gotActive != active {
+				t.Fatalf("round %d expected %d active watches, got %d, checks %v", round, active, gotActive, calls)
 			}
 		}
 		expires := time.Now().Add(time.Hour)
@@ -102,7 +101,7 @@ func TestCredentialRevocationRecheckFailure(t *testing.T) {
 				defer release()
 				time.Sleep(3 * credentialRecheckInterval)
 				synctest.Wait()
-				if ctx.Err() != context.Canceled || len(p.watches) != 0 {
+				if ctx.Err() != context.Canceled || p.watchCount() != 0 {
 					t.Fatal("failed recheck left the stream active")
 				}
 			})
@@ -126,7 +125,7 @@ func TestCredentialRevocationLastRequestCancelsLookup(t *testing.T) {
 		query := <-started
 		disconnect()
 		synctest.Wait()
-		if query.Err() != context.Canceled || len(p.watches) != 0 {
+		if query.Err() != context.Canceled || p.watchCount() != 0 {
 			t.Fatal("disconnected request retained a lookup")
 		}
 		fresh, stop := p.watchCredential(t.Context(), id, time.Now().Add(credentialRecheckInterval/2))
@@ -138,7 +137,7 @@ func TestCredentialRevocationLastRequestCancelsLookup(t *testing.T) {
 		}
 		time.Sleep(credentialRecheckInterval)
 		synctest.Wait()
-		if fresh.Err() != context.DeadlineExceeded || len(p.watches) != 0 || len(started) != 0 {
+		if fresh.Err() != context.DeadlineExceeded || p.watchCount() != 0 || len(started) != 0 {
 			t.Fatal("expired certificate retained a watch")
 		}
 	})
@@ -154,7 +153,7 @@ func TestCredentialRevocationShutdownAndCancellation(t *testing.T) {
 		cancel()
 		_, release := p.watchCredential(cancelled, id, expiry)
 		defer release()
-		if len(p.watches) != 0 {
+		if p.watchCount() != 0 {
 			t.Fatal("registered a cancelled request")
 		}
 		active, stop := p.watchCredential(t.Context(), id, expiry)

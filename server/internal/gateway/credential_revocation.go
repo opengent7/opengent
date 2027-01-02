@@ -11,54 +11,293 @@ const (
 	credentialRecheckInterval       = time.Second
 	credentialRecheckMaxConcurrency = 16
 	credentialRecheckBatchSize      = 256
+	credentialWatchShards           = 64
+	credentialRecheckPhases         = 4
 )
+
+var canceledCredentialContext = func() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}()
 
 type credentialIdentity struct {
 	instanceID string
 	serial     string
 }
 
+func (id credentialIdentity) shardIndex() uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for i := range len(id.instanceID) {
+		h ^= uint64(id.instanceID[i])
+		h *= prime64
+	}
+	h ^= 0
+	h *= prime64
+	for i := range len(id.serial) {
+		h ^= uint64(id.serial[i])
+		h *= prime64
+	}
+	return (h ^ (h >> 32)) & (credentialWatchShards - 1)
+}
+
+type credentialWatchShard struct {
+	mu      sync.RWMutex
+	closed  bool
+	watches map[credentialIdentity]*credentialWatch
+	_       [64]byte
+}
+
+type credentialRevocationState struct {
+	shards       [credentialWatchShards]credentialWatchShard
+	activeShards atomic.Int64
+	closed       atomic.Bool
+	loopMu       sync.Mutex
+	loopActive   bool
+	loopGen      uint64
+	timer        *time.Timer
+	nextSlot     int
+	initialRound bool
+	loopCtx      func() context.Context
+	loopCancel   context.CancelFunc
+}
+
 type credentialWatch struct {
-	mu       sync.Mutex
-	stopped  bool
-	ctx      func() context.Context
-	cancel   context.CancelFunc
-	inFlight atomic.Bool
-	requests map[context.Context]context.CancelFunc
+	mu             sync.Mutex
+	stopped        bool
+	lifetimeCtx    func() context.Context
+	lifetimeCancel context.CancelFunc
+	inFlight       atomic.Bool
+	nextReqID      uint64
+	firstID        uint64
+	firstCancel    context.CancelFunc
+	requests       map[uint64]context.CancelFunc
+}
+
+func (watch *credentialWatch) ctx() context.Context {
+	watch.mu.Lock()
+	if watch.stopped {
+		watch.mu.Unlock()
+		return canceledCredentialContext
+	}
+	if watch.lifetimeCtx == nil {
+		lifetime, stop := context.WithCancel(context.Background()) //nolint:gosec // canceled in watch.stop()
+		watch.lifetimeCtx = func() context.Context { return lifetime }
+		watch.lifetimeCancel = stop
+	}
+	c := watch.lifetimeCtx()
+	watch.mu.Unlock()
+	return c
+}
+
+func (watch *credentialWatch) addRequestLocked(cancel context.CancelFunc) uint64 {
+	watch.nextReqID++
+	reqID := watch.nextReqID
+	if watch.firstID == 0 {
+		watch.firstID = reqID
+		watch.firstCancel = cancel
+		return reqID
+	}
+	if watch.requests == nil {
+		watch.requests = make(map[uint64]context.CancelFunc, 2)
+	}
+	watch.requests[reqID] = cancel
+	return reqID
+}
+
+func (watch *credentialWatch) removeRequestLocked(reqID uint64) bool {
+	if watch.firstID == reqID {
+		watch.firstID = 0
+		watch.firstCancel = nil
+		for k, v := range watch.requests {
+			watch.firstID = k
+			watch.firstCancel = v
+			delete(watch.requests, k)
+			break
+		}
+	} else if watch.requests != nil {
+		delete(watch.requests, reqID)
+	}
+	return watch.firstID == 0 && len(watch.requests) == 0
 }
 
 func (watch *credentialWatch) stop() {
 	watch.mu.Lock()
 	watch.stopped = true
+	firstCancel := watch.firstCancel
+	watch.firstID = 0
+	watch.firstCancel = nil
 	reqs := watch.requests
 	watch.requests = nil
+	lifetimeCancel := watch.lifetimeCancel
+	watch.lifetimeCancel = nil
 	watch.mu.Unlock()
-	watch.cancel()
+	if lifetimeCancel != nil {
+		lifetimeCancel()
+	}
+	if firstCancel != nil {
+		firstCancel()
+	}
 	for _, cancel := range reqs {
 		cancel()
 	}
 }
 
-func (p *CredentialProxy) startRevocationLoopLocked() {
-	if p.revocationStop != nil {
+func (p *CredentialProxy) closeWatches() {
+	p.rev.closed.Store(true)
+	p.rev.loopMu.Lock()
+	p.stopRevocationLoopLocked()
+	p.rev.timer = nil
+	p.rev.loopMu.Unlock()
+
+	var all []*credentialWatch
+	for i := range p.rev.shards {
+		shard := &p.rev.shards[i]
+		shard.mu.Lock()
+		shard.closed = true
+		if len(shard.watches) > 0 {
+			for _, w := range shard.watches {
+				all = append(all, w)
+			}
+			shard.watches = nil
+		}
+		shard.mu.Unlock()
+	}
+	p.rev.activeShards.Store(0)
+	for _, watch := range all {
+		watch.stop()
+	}
+}
+
+func (p *CredentialProxy) watchCount() int {
+	total := 0
+	for i := range p.rev.shards {
+		shard := &p.rev.shards[i]
+		shard.mu.RLock()
+		total += len(shard.watches)
+		shard.mu.RUnlock()
+	}
+	return total
+}
+
+func (p *CredentialProxy) lookupWatch(id credentialIdentity) *credentialWatch {
+	shard := &p.rev.shards[id.shardIndex()]
+	shard.mu.RLock()
+	w := shard.watches[id]
+	shard.mu.RUnlock()
+	return w
+}
+
+func (p *CredentialProxy) revocationLoopRunning() bool {
+	p.rev.loopMu.Lock()
+	running := p.rev.loopActive
+	p.rev.loopMu.Unlock()
+	return running
+}
+
+func (p *CredentialProxy) firstPhaseDelay() time.Duration {
+	interval := p.effectiveRecheckInterval()
+	d := interval/2 + interval/(credentialRecheckPhases*2)
+	if d <= 0 {
+		return time.Nanosecond
+	}
+	return d
+}
+
+func (p *CredentialProxy) nextPhaseDelayLocked(firedSlot int) time.Duration {
+	interval := p.effectiveRecheckInterval()
+	if p.rev.initialRound {
+		if firedSlot < credentialRecheckPhases-1 {
+			d := interval / (credentialRecheckPhases * 2)
+			if d <= 0 {
+				return time.Nanosecond
+			}
+			return d
+		}
+		p.rev.initialRound = false
+	}
+	d := interval / credentialRecheckPhases
+	if d <= 0 {
+		return time.Nanosecond
+	}
+	return d
+}
+
+func (p *CredentialProxy) armTimerLocked(delay time.Duration) {
+	if p.rev.timer != nil {
+		p.rev.timer.Reset(delay)
 		return
 	}
-	stopCh := make(chan struct{})
-	loopCtx, loopCancel := context.WithCancel(context.Background())
-	p.revocationStop = stopCh
-	p.revocationCancel = loopCancel
-	go p.runRevocationLoop(loopCtx, stopCh)
+	gen := p.rev.loopGen
+	p.rev.timer = time.AfterFunc(delay, func() {
+		p.onRevocationTimer(gen)
+	})
+}
+
+func (p *CredentialProxy) startRevocationLoopLocked() {
+	if p.rev.loopActive || p.rev.closed.Load() {
+		return
+	}
+	p.rev.loopActive = true
+	p.rev.nextSlot = 0
+	p.rev.initialRound = true
+	p.armTimerLocked(p.firstPhaseDelay())
 }
 
 func (p *CredentialProxy) stopRevocationLoopLocked() {
-	if p.revocationStop != nil {
-		close(p.revocationStop)
-		p.revocationStop = nil
+	p.rev.loopActive = false
+	if p.rev.timer != nil {
+		if !p.rev.timer.Stop() {
+			p.rev.loopGen++
+			p.rev.timer = nil
+		}
 	}
-	if p.revocationCancel != nil {
-		p.revocationCancel()
-		p.revocationCancel = nil
+	if p.rev.loopCancel != nil {
+		p.rev.loopCancel()
+		p.rev.loopCancel = nil
+		p.rev.loopCtx = nil
 	}
+}
+
+func (p *CredentialProxy) ensureRevocationLoop() {
+	p.rev.loopMu.Lock()
+	if !p.rev.closed.Load() && p.rev.activeShards.Load() > 0 {
+		p.startRevocationLoopLocked()
+	}
+	p.rev.loopMu.Unlock()
+}
+
+func (p *CredentialProxy) maybeStopRevocationLoop() {
+	p.rev.loopMu.Lock()
+	if p.rev.activeShards.Load() == 0 {
+		p.stopRevocationLoopLocked()
+	}
+	p.rev.loopMu.Unlock()
+}
+
+func (p *CredentialProxy) onRevocationTimer(gen uint64) {
+	p.rev.loopMu.Lock()
+	if !p.rev.loopActive || p.rev.loopGen != gen || p.rev.closed.Load() || p.rev.activeShards.Load() == 0 {
+		p.rev.loopMu.Unlock()
+		return
+	}
+	if p.rev.loopCtx == nil {
+		loopCtx, loopCancel := context.WithCancel(context.Background()) //nolint:gosec // canceled in stopRevocationLoopLocked()
+		p.rev.loopCtx = func() context.Context { return loopCtx }
+		p.rev.loopCancel = loopCancel
+	}
+	loopCtx := p.rev.loopCtx()
+	slot := p.rev.nextSlot
+	p.rev.nextSlot = (slot + 1) & (credentialRecheckPhases - 1)
+	delay := p.nextPhaseDelayLocked(slot)
+	p.armTimerLocked(delay)
+	p.rev.loopMu.Unlock()
+
+	p.dispatchRevocationSlot(loopCtx, slot)
 }
 
 func (p *CredentialProxy) watchCredential(parent context.Context, id credentialIdentity, expires time.Time) (context.Context, context.CancelFunc) {
@@ -66,81 +305,102 @@ func (p *CredentialProxy) watchCredential(parent context.Context, id credentialI
 	if p.Resolver == nil || ctx.Err() != nil {
 		return ctx, cancel
 	}
-
-	var watch *credentialWatch
-	p.watchMu.RLock()
-	if p.closed {
-		p.watchMu.RUnlock()
+	if p.rev.closed.Load() {
 		cancel()
 		return ctx, cancel
 	}
-	if cur := p.watches[id]; cur != nil {
+
+	shard := &p.rev.shards[id.shardIndex()]
+	var (
+		watch *credentialWatch
+		reqID uint64
+	)
+	shard.mu.RLock()
+	if shard.closed {
+		shard.mu.RUnlock()
+		cancel()
+		return ctx, cancel
+	}
+	if cur := shard.watches[id]; cur != nil {
 		cur.mu.Lock()
 		if !cur.stopped {
-			cur.requests[ctx] = cancel
+			reqID = cur.addRequestLocked(cancel)
 			watch = cur
 		}
 		cur.mu.Unlock()
 	}
-	p.watchMu.RUnlock()
+	shard.mu.RUnlock()
 
 	if watch == nil {
-		p.watchMu.Lock()
-		if p.closed {
-			p.watchMu.Unlock()
+		startedFirst := false
+		shard.mu.Lock()
+		if shard.closed {
+			shard.mu.Unlock()
 			cancel()
 			return ctx, cancel
 		}
-		if p.watches == nil {
-			p.watches = make(map[credentialIdentity]*credentialWatch)
+		if shard.watches == nil {
+			shard.watches = make(map[credentialIdentity]*credentialWatch)
 		}
-		watch = p.watches[id]
+		watch = shard.watches[id]
 		if watch == nil {
-			lifetime, stop := context.WithCancel(context.Background())
 			watch = &credentialWatch{
-				ctx:      func() context.Context { return lifetime },
-				cancel:   stop,
-				requests: make(map[context.Context]context.CancelFunc),
+				nextReqID:   1,
+				firstID:     1,
+				firstCancel: cancel,
 			}
-			p.watches[id] = watch
-			p.startRevocationLoopLocked()
+			reqID = 1
+			wasEmpty := len(shard.watches) == 0
+			shard.watches[id] = watch
+			if wasEmpty {
+				startedFirst = p.rev.activeShards.Add(1) == 1
+			}
+		} else {
+			watch.mu.Lock()
+			reqID = watch.addRequestLocked(cancel)
+			watch.mu.Unlock()
 		}
-		watch.mu.Lock()
-		watch.requests[ctx] = cancel
-		watch.mu.Unlock()
-		p.watchMu.Unlock()
+		shard.mu.Unlock()
+		if startedFirst {
+			p.ensureRevocationLoop()
+		}
 	}
 
 	release := func() {
-		p.watchMu.RLock()
-		if p.watches[id] != watch {
-			p.watchMu.RUnlock()
+		shard.mu.RLock()
+		if shard.watches[id] != watch {
+			shard.mu.RUnlock()
 			return
 		}
 		watch.mu.Lock()
-		delete(watch.requests, ctx)
-		empty := len(watch.requests) == 0
+		empty := watch.removeRequestLocked(reqID)
 		watch.mu.Unlock()
-		p.watchMu.RUnlock()
+		shard.mu.RUnlock()
 		if !empty {
 			return
 		}
 
-		var toStop *credentialWatch
-		p.watchMu.Lock()
-		if p.watches[id] == watch {
+		var (
+			toStop        *credentialWatch
+			droppedToZero bool
+		)
+		shard.mu.Lock()
+		if shard.watches[id] == watch {
 			watch.mu.Lock()
-			if len(watch.requests) == 0 {
+			if watch.firstID == 0 && len(watch.requests) == 0 {
 				watch.stopped = true
-				delete(p.watches, id)
+				delete(shard.watches, id)
 				toStop = watch
-				if len(p.watches) == 0 {
-					p.stopRevocationLoopLocked()
+				if len(shard.watches) == 0 {
+					droppedToZero = p.rev.activeShards.Add(-1) == 0
 				}
 			}
 			watch.mu.Unlock()
 		}
-		p.watchMu.Unlock()
+		shard.mu.Unlock()
+		if droppedToZero {
+			p.maybeStopRevocationLoop()
+		}
 		if toStop != nil {
 			toStop.stop()
 		}
@@ -164,19 +424,6 @@ func (p *CredentialProxy) effectiveRecheckInterval() time.Duration {
 		return p.recheckInterval
 	}
 	return credentialRecheckInterval
-}
-
-func (p *CredentialProxy) runRevocationLoop(loopCtx context.Context, stopCh <-chan struct{}) {
-	ticker := time.NewTicker(p.effectiveRecheckInterval())
-	defer ticker.Stop()
-	for {
-		select {
-		case <-stopCh:
-			return
-		case <-ticker.C:
-			p.dispatchRevocationTick(loopCtx)
-		}
-	}
 }
 
 func (p *CredentialProxy) recheckSemaphore() chan struct{} {
@@ -271,20 +518,24 @@ func (p *CredentialProxy) dispatchRecheckUnits(
 	}
 }
 
-func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
-	deadline := time.Now().Add(p.effectiveRecheckInterval())
-	p.watchMu.RLock()
-	if p.closed || len(p.watches) == 0 || loopCtx.Err() != nil {
-		p.watchMu.RUnlock()
+func (p *CredentialProxy) dispatchRevocationSlot(loopCtx context.Context, slot int) {
+	if p.rev.closed.Load() || loopCtx.Err() != nil {
 		return
 	}
-	due := make([]dueCredentialWatch, 0, len(p.watches))
-	for id, watch := range p.watches {
-		if watch.inFlight.CompareAndSwap(false, true) {
-			due = append(due, dueCredentialWatch{id: id, watch: watch})
+	deadline := time.Now().Add(p.effectiveRecheckInterval())
+	var due []dueCredentialWatch
+	for s := slot; s < credentialWatchShards; s += credentialRecheckPhases {
+		shard := &p.rev.shards[s]
+		shard.mu.RLock()
+		if !shard.closed && len(shard.watches) > 0 && loopCtx.Err() == nil {
+			for id, watch := range shard.watches {
+				if watch.inFlight.CompareAndSwap(false, true) {
+					due = append(due, dueCredentialWatch{id: id, watch: watch})
+				}
+			}
 		}
+		shard.mu.RUnlock()
 	}
-	p.watchMu.RUnlock()
 	if len(due) == 0 {
 		return
 	}
@@ -444,16 +695,23 @@ func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolv
 }
 
 func (p *CredentialProxy) revokeWatch(id credentialIdentity, watch *credentialWatch) {
-	var toStop *credentialWatch
-	p.watchMu.Lock()
-	if p.watches[id] == watch {
-		delete(p.watches, id)
+	shard := &p.rev.shards[id.shardIndex()]
+	var (
+		toStop        *credentialWatch
+		droppedToZero bool
+	)
+	shard.mu.Lock()
+	if shard.watches[id] == watch {
+		delete(shard.watches, id)
 		toStop = watch
-		if len(p.watches) == 0 {
-			p.stopRevocationLoopLocked()
+		if len(shard.watches) == 0 {
+			droppedToZero = p.rev.activeShards.Add(-1) == 0
 		}
 	}
-	p.watchMu.Unlock()
+	shard.mu.Unlock()
+	if droppedToZero {
+		p.maybeStopRevocationLoop()
+	}
 	if toStop != nil {
 		toStop.stop()
 	}

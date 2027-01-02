@@ -22,6 +22,29 @@ type VirtualKeyAuthenticator interface {
 	TouchVirtualKey(ctx context.Context, tenantID, keyID string, at time.Time) error
 }
 
+const (
+	modelKeyTouchShardCount          = 256
+	modelKeyTouchShardEvictThreshold = 40
+	modelKeyTouchShardHardMax        = 512
+	modelKeyTouchShardSweepInterval  = 5 * time.Second
+	modelKeyTouchShardSweepBudget    = 32
+	modelKeyTouchMaxWorkers          = 64
+	modelKeyTouchQueueLimit          = 4096
+)
+
+type modelKeyTouchShard struct {
+	mu        sync.Mutex
+	entries   map[string]time.Time
+	lastSweep time.Time
+	_         [88]byte
+}
+
+type modelKeyTouchJob struct {
+	tenantID string
+	keyID    string
+	at       time.Time
+}
+
 type ModelKeyEntry struct {
 	Proxy          *CredentialProxy
 	Keys           VirtualKeyAuthenticator
@@ -30,8 +53,13 @@ type ModelKeyEntry struct {
 	Failures       FailureLimiter
 	TrustedProxies []*net.IPNet
 
-	mu      sync.Mutex
-	touched map[string]time.Time
+	touched      [modelKeyTouchShardCount]modelKeyTouchShard
+	touchQMu     sync.Mutex
+	touchQ       []modelKeyTouchJob
+	touchQHead   int
+	touchQCount  int
+	touchWorkers int
+	touchBusy    int
 }
 
 var modelKeyStripHeaders = []string{
@@ -211,27 +239,164 @@ func stripModelKeyHeaders(h http.Header) {
 	}
 }
 
-func (e *ModelKeyEntry) touch(ctx context.Context, tenantID, keyID string) {
+func modelKeyTouchShardIndex(keyID string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for i := range len(keyID) {
+		h ^= uint64(keyID[i])
+		h *= prime64
+	}
+	return (h ^ (h >> 32)) & (modelKeyTouchShardCount - 1)
+}
+
+func (s *modelKeyTouchShard) record(keyID string, now time.Time, every time.Duration) bool {
+	s.mu.Lock()
+	if s.entries == nil {
+		s.entries = make(map[string]time.Time)
+	}
+	if last, ok := s.entries[keyID]; ok && now.Sub(last) < every {
+		s.mu.Unlock()
+		return false
+	}
+	s.entries[keyID] = now
+	if len(s.entries) > modelKeyTouchShardEvictThreshold {
+		elapsed := now.Sub(s.lastSweep)
+		if s.lastSweep.IsZero() || elapsed >= modelKeyTouchShardSweepInterval || elapsed < 0 {
+			checked := 0
+			deleted := 0
+			for k, v := range s.entries {
+				if now.Sub(v) >= every {
+					delete(s.entries, k)
+					deleted++
+				}
+				checked++
+				if checked >= modelKeyTouchShardSweepBudget {
+					break
+				}
+			}
+			if deleted == 0 || len(s.entries) <= modelKeyTouchShardEvictThreshold {
+				s.lastSweep = now
+			}
+		}
+		if len(s.entries) > modelKeyTouchShardHardMax {
+			evicted := 0
+			for k := range s.entries {
+				if k == keyID {
+					continue
+				}
+				delete(s.entries, k)
+				evicted++
+				if evicted >= 2 {
+					break
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	return true
+}
+
+func (e *ModelKeyEntry) touch(_ context.Context, tenantID, keyID string) {
+	if e.Keys == nil {
+		return
+	}
 	every := e.TouchEvery
 	if every <= 0 {
 		every = time.Minute
 	}
-	now := e.Proxy.now()
-	e.mu.Lock()
-	if e.touched == nil || len(e.touched) > 100_000 {
-		e.touched = map[string]time.Time{}
+	var now time.Time
+	if e.Proxy != nil {
+		now = e.Proxy.now()
+	} else {
+		now = time.Now()
 	}
-	if last, ok := e.touched[keyID]; ok && now.Sub(last) < every {
-		e.mu.Unlock()
+	shard := &e.touched[modelKeyTouchShardIndex(keyID)]
+	if !shard.record(keyID, now, every) {
 		return
 	}
-	e.touched[keyID] = now
-	e.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	go func() {
-		defer cancel()
-		if err := e.Keys.TouchVirtualKey(ctx, tenantID, keyID, now.UTC()); err != nil {
-			e.Proxy.Logger.DebugContext(ctx, "touch model virtual key", "tenant_id", tenantID, "virtual_key_id", keyID, "error", err)
+	e.enqueueTouch(modelKeyTouchJob{
+		tenantID: tenantID,
+		keyID:    keyID,
+		at:       now.UTC(),
+	})
+}
+
+func (e *ModelKeyEntry) enqueueTouch(job modelKeyTouchJob) {
+	e.touchQMu.Lock()
+	if e.touchQCount >= modelKeyTouchQueueLimit {
+		e.touchQMu.Unlock()
+		return
+	}
+	if e.touchQ == nil {
+		e.touchQ = make([]modelKeyTouchJob, modelKeyTouchQueueLimit)
+	}
+	tail := (e.touchQHead + e.touchQCount) & (modelKeyTouchQueueLimit - 1)
+	e.touchQ[tail] = job
+	e.touchQCount++
+	spawn := false
+	if e.touchWorkers == 0 || (e.touchWorkers < modelKeyTouchMaxWorkers && e.touchBusy == e.touchWorkers) {
+		e.touchWorkers++
+		spawn = true
+	}
+	e.touchQMu.Unlock()
+	if spawn {
+		go e.runTouchWorker()
+	}
+}
+
+func (e *ModelKeyEntry) runTouchWorker() {
+	busy := false
+	exited := false
+	defer func() {
+		if exited {
+			return
 		}
+		e.touchQMu.Lock()
+		if busy {
+			e.touchBusy--
+		}
+		e.touchWorkers--
+		e.touchQMu.Unlock()
 	}()
+	for {
+		e.touchQMu.Lock()
+		if busy {
+			e.touchBusy--
+			busy = false
+		}
+		if e.touchQCount == 0 {
+			e.touchWorkers--
+			exited = true
+			e.touchQMu.Unlock()
+			return
+		}
+		job := e.touchQ[e.touchQHead]
+		e.touchQ[e.touchQHead] = modelKeyTouchJob{}
+		e.touchQHead = (e.touchQHead + 1) & (modelKeyTouchQueueLimit - 1)
+		e.touchQCount--
+		e.touchBusy++
+		busy = true
+		spawn := false
+		if e.touchQCount > 0 && e.touchWorkers < modelKeyTouchMaxWorkers && e.touchBusy == e.touchWorkers {
+			e.touchWorkers++
+			spawn = true
+		}
+		e.touchQMu.Unlock()
+		if spawn {
+			go e.runTouchWorker()
+		}
+
+		e.execTouch(job)
+	}
+}
+
+func (e *ModelKeyEntry) execTouch(job modelKeyTouchJob) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.Keys.TouchVirtualKey(ctx, job.tenantID, job.keyID, job.at); err != nil && e.Proxy != nil && e.Proxy.Logger != nil {
+		e.Proxy.Logger.DebugContext(ctx, "touch model virtual key", "tenant_id", job.tenantID, "virtual_key_id", job.keyID, "error", err)
+	}
 }

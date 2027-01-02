@@ -154,11 +154,7 @@ type CredentialProxy struct {
 	mcpRLAuditMu sync.Mutex
 	mcpRLAudit   map[string]time.Time
 
-	watchMu            sync.RWMutex
-	watches            map[credentialIdentity]*credentialWatch
-	revocationStop     chan struct{}
-	revocationCancel   context.CancelFunc
-	closed             bool
+	rev                credentialRevocationState
 	recheckSemOnce     sync.Once
 	recheckSem         chan struct{}
 	recheckInterval    time.Duration
@@ -209,15 +205,7 @@ func (p *CredentialProxy) Close(ctx context.Context) error {
 	if p == nil {
 		return nil
 	}
-	p.watchMu.Lock()
-	p.closed = true
-	watches := p.watches
-	p.watches = nil
-	p.stopRevocationLoopLocked()
-	p.watchMu.Unlock()
-	for _, watch := range watches {
-		watch.stop()
-	}
+	p.closeWatches()
 	var errsList []error
 	if closer, ok := p.Resolver.(interface{ Close() error }); ok {
 		if err := closer.Close(); err != nil {

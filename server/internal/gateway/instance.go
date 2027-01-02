@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -10,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/bits"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -171,14 +174,18 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	if o.WebSocketReauthorizeInterval <= 0 {
 		o.WebSocketReauthorizeInterval = activityInterval
 	}
+	now := time.Now()
 	p := &instanceProxy{
-		o:           o,
-		ws:          map[string]int{},
-		pools:       map[transportGenKey]*instanceTransportPool{},
-		poolsByInst: map[string]map[transportGenKey]*instanceTransportPool{},
-		cookies:     cookieCodec{key: o.CookieKey},
+		o:             o,
+		ws:            map[string]int{},
+		epoch:         now,
+		epochUnixNano: now.UnixNano(),
+		pools:         map[transportGenKey]*instanceTransportPool{},
+		poolsByInst:   map[string]map[transportGenKey]*instanceTransportPool{},
+		maxGlobal:     instancePoolMaxGlobal,
+		cookies:       cookieCodec{key: o.CookieKey},
 	}
-	p.lastSweepNano.Store(time.Now().UnixNano())
+	p.lastSweepNano.Store(p.epochUnixNano)
 	p.monitor = streamMonitor{
 		interval:   o.WebSocketReauthorizeInterval,
 		authorizer: o.Authorizer,
@@ -252,6 +259,15 @@ type cachedClientCert struct {
 	fp   string
 }
 
+const (
+	instancePoolMaxGlobal         = 16384
+	instancePoolReadShards        = 1024
+	instancePoolAccessGranularity = 250 * time.Microsecond
+
+	poolDialStateEvicted    int32 = -1
+	poolDialStateEverDialed int32 = 1 << 30
+)
+
 type transportGenKey struct {
 	run                RunGeneration
 	instanceID         string
@@ -262,6 +278,24 @@ type transportGenKey struct {
 	disableKeepAlives  bool
 }
 
+func (k transportGenKey) readHash() uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(k.instanceID); i++ {
+		h ^= uint64(k.instanceID[i])
+		h *= 1099511628211
+	}
+	return h ^ (h >> 32)
+}
+
+func (k transportGenKey) readShardIndex() uint64 {
+	return k.readHash() & (instancePoolReadShards - 1)
+}
+
+type instanceReadEntry struct {
+	hash uint64
+	pool *instanceTransportPool
+}
+
 type instanceTransportPool struct {
 	key          transportGenKey
 	serverName   string
@@ -269,7 +303,51 @@ type instanceTransportPool struct {
 	cert         *tls.Certificate
 	transport    *http.Transport
 	invalidated  atomic.Bool
+	dialState    atomic.Int32
 	lastUsedNano atomic.Int64
+	accessedNano atomic.Int64
+	globalElem   *list.Element
+}
+
+func (pool *instanceTransportPool) isEverDialed() bool {
+	return pool.dialState.Load() == poolDialStateEverDialed
+}
+
+func (pool *instanceTransportPool) beginDial() (tracked, ok bool) {
+	for {
+		cur := pool.dialState.Load()
+		if cur == poolDialStateEverDialed {
+			return false, true
+		}
+		if cur == poolDialStateEvicted || cur >= poolDialStateEverDialed-1 {
+			return false, false
+		}
+		if pool.dialState.CompareAndSwap(cur, cur+1) {
+			return true, true
+		}
+	}
+}
+
+func (pool *instanceTransportPool) markDialSucceeded() {
+	pool.dialState.Store(poolDialStateEverDialed)
+}
+
+func (pool *instanceTransportPool) endDialFailed() bool {
+	for {
+		cur := pool.dialState.Load()
+		if cur == poolDialStateEverDialed || cur == poolDialStateEvicted {
+			return false
+		}
+		if cur <= 1 {
+			if pool.dialState.CompareAndSwap(cur, poolDialStateEvicted) {
+				return true
+			}
+			continue
+		}
+		if pool.dialState.CompareAndSwap(cur, cur-1) {
+			return false
+		}
+	}
 }
 
 const (
@@ -300,24 +378,33 @@ type touchJob struct {
 }
 
 type instanceProxy struct {
-	o             InstanceOptions
-	proxy         *httputil.ReverseProxy
-	cookies       cookieCodec
-	wsMu          sync.Mutex
-	ws            map[string]int
-	touched       [touchShardCount]touchShard
-	touchQMu      sync.Mutex
-	touchQ        []touchJob
-	touchQHead    int
-	touchQCount   int
-	touchWorkers  int
-	touchBusy     int
-	poolMu        sync.RWMutex
-	pools         map[transportGenKey]*instanceTransportPool
-	poolsByInst   map[string]map[transportGenKey]*instanceTransportPool
-	lastSweepNano atomic.Int64
-	certCache     atomic.Pointer[cachedClientCert]
-	monitor       streamMonitor
+	o                     InstanceOptions
+	proxy                 *httputil.ReverseProxy
+	cookies               cookieCodec
+	wsMu                  sync.Mutex
+	ws                    map[string]int
+	touched               [touchShardCount]touchShard
+	touchQMu              sync.Mutex
+	touchQ                []touchJob
+	touchQHead            int
+	touchQCount           int
+	touchWorkers          int
+	touchBusy             int
+	epoch                 time.Time
+	epochUnixNano         int64
+	readShards            [instancePoolReadShards]atomic.Pointer[[]instanceReadEntry]
+	poolMu                sync.RWMutex
+	pools                 map[transportGenKey]*instanceTransportPool
+	shardPools            [instancePoolReadShards][]instanceReadEntry
+	dirtyReadShards       [instancePoolReadShards / 64]uint64
+	poolsByInst           map[string]map[transportGenKey]*instanceTransportPool
+	globalLRU             list.List
+	lastLRUTouchNano      int64
+	maxGlobal             int
+	lastSweepNano         atomic.Int64
+	hasPendingInvalidated atomic.Bool
+	certCache             atomic.Pointer[cachedClientCert]
+	monitor               streamMonitor
 }
 
 const sessionPath = "/_og/session"
@@ -933,6 +1020,79 @@ func stripCookie(h http.Header, name string) {
 	}
 }
 
+func (p *instanceProxy) markReadShardDirtyLocked(shard uint64) {
+	p.dirtyReadShards[shard>>6] |= uint64(1) << (shard & 63)
+}
+
+func (p *instanceProxy) removePoolLocked(pool *instanceTransportPool) {
+	if pool == nil {
+		return
+	}
+	pool.invalidated.Store(true)
+	if p.pools[pool.key] == pool {
+		delete(p.pools, pool.key)
+		shard := pool.key.readShardIndex()
+		bucket := p.shardPools[shard]
+		for i, item := range bucket {
+			if item.pool == pool {
+				last := len(bucket) - 1
+				bucket[i] = bucket[last]
+				bucket[last] = instanceReadEntry{}
+				p.shardPools[shard] = bucket[:last]
+				p.markReadShardDirtyLocked(shard)
+				break
+			}
+		}
+	}
+	if pool.globalElem != nil {
+		p.globalLRU.Remove(pool.globalElem)
+		pool.globalElem = nil
+	}
+	if instPools := p.poolsByInst[pool.key.instanceID]; instPools != nil {
+		if instPools[pool.key] == pool {
+			delete(instPools, pool.key)
+		}
+		if len(instPools) == 0 {
+			delete(p.poolsByInst, pool.key.instanceID)
+		}
+	}
+}
+
+func (p *instanceProxy) publishDirtyShardsLocked() {
+	for wordIdx := range p.dirtyReadShards {
+		mask := p.dirtyReadShards[wordIdx]
+		if mask == 0 {
+			continue
+		}
+		p.dirtyReadShards[wordIdx] = 0
+		base := wordIdx * 64
+		for mask != 0 {
+			bit := bits.TrailingZeros64(mask)
+			mask &= mask - 1
+			idx := base + bit
+			src := p.shardPools[idx]
+			if len(src) == 0 {
+				p.shardPools[idx] = nil
+				p.readShards[idx].Store(nil)
+				continue
+			}
+			cloned := slices.Clone(src)
+			p.readShards[idx].Store(&cloned)
+		}
+	}
+}
+
+func (p *instanceProxy) evictPool(pool *instanceTransportPool) {
+	if pool == nil {
+		return
+	}
+	p.poolMu.Lock()
+	p.removePoolLocked(pool)
+	p.publishDirtyShardsLocked()
+	p.poolMu.Unlock()
+	pool.transport.CloseIdleConnections()
+}
+
 func (p *instanceProxy) InvalidateInstance(instanceID string) {
 	if instanceID == "" {
 		return
@@ -941,12 +1101,14 @@ func (p *instanceProxy) InvalidateInstance(instanceID string) {
 	p.poolMu.Lock()
 	if instPools := p.poolsByInst[instanceID]; len(instPools) > 0 {
 		stale = make([]*instanceTransportPool, 0, len(instPools))
-		for key, pool := range instPools {
-			pool.invalidated.Store(true)
+		for _, pool := range instPools {
 			stale = append(stale, pool)
-			delete(p.pools, key)
+		}
+		for _, pool := range stale {
+			p.removePoolLocked(pool)
 		}
 		delete(p.poolsByInst, instanceID)
+		p.publishDirtyShardsLocked()
 	}
 	p.poolMu.Unlock()
 	for _, pool := range stale {
@@ -1032,23 +1194,212 @@ const (
 	instancePoolTouchInterval  = time.Second
 )
 
-func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProvider bool) *instanceTransportPool {
-	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
-	nowNano := time.Now().UnixNano()
+func (p *instanceProxy) monotonicNowNano() int64 {
+	if p.epoch.IsZero() {
+		return time.Now().UnixNano()
+	}
+	return p.epochUnixNano + int64(time.Since(p.epoch))
+}
 
-	p.poolMu.RLock()
-	if cur := p.pools[key]; cur != nil && !cur.invalidated.Load() {
-		last := cur.lastUsedNano.Load()
-		if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
-			if nowNano-last >= int64(instancePoolTouchInterval) {
-				cur.lastUsedNano.Store(nowNano)
-			}
-			p.poolMu.RUnlock()
-			p.maybeSweepIdlePools(nowNano)
-			return cur
+func (p *instanceProxy) monotonicLRUTouchNanoLocked() int64 {
+	now := p.monotonicNowNano()
+	if now < p.lastLRUTouchNano {
+		now = p.lastLRUTouchNano
+	}
+	p.lastLRUTouchNano = now
+	return now
+}
+
+func (p *instanceProxy) markPoolInvalidated(pool *instanceTransportPool) {
+	pool.invalidated.Store(true)
+	p.hasPendingInvalidated.Store(true)
+}
+
+func recordInstanceAccessedNanoFast(pool *instanceTransportPool, nowNano int64) {
+	for {
+		prev := pool.accessedNano.Load()
+		if nowNano-prev < int64(instancePoolAccessGranularity) {
+			return
+		}
+		if pool.accessedNano.CompareAndSwap(prev, nowNano) {
+			return
 		}
 	}
-	p.poolMu.RUnlock()
+}
+
+func recordInstanceAccessedNano(pool *instanceTransportPool, nowNano int64) {
+	for {
+		prev := pool.accessedNano.Load()
+		if nowNano <= prev {
+			return
+		}
+		if pool.accessedNano.CompareAndSwap(prev, nowNano) {
+			return
+		}
+	}
+}
+
+func effectiveInstanceLastUsedNano(pool *instanceTransportPool) int64 {
+	return max(pool.lastUsedNano.Load(), pool.accessedNano.Load())
+}
+
+func (p *instanceProxy) touchPoolFrontLocked(pool *instanceTransportPool, touchNano int64) {
+	eff := max(touchNano, pool.accessedNano.Load())
+	if eff < p.lastLRUTouchNano {
+		eff = p.lastLRUTouchNano
+	}
+	p.lastLRUTouchNano = eff
+	pool.lastUsedNano.Store(eff)
+	recordInstanceAccessedNano(pool, eff)
+	if pool.globalElem != nil {
+		p.globalLRU.MoveToFront(pool.globalElem)
+	}
+}
+
+type instanceLRUSortEntry struct {
+	pool  *instanceTransportPool
+	ts    int64
+	order int
+}
+
+func moveInstanceElemByTimestamp(l *list.List, elem *list.Element, ts int64) int {
+	if elem == nil {
+		return 0
+	}
+	if front := l.Front(); front != nil && front != elem {
+		if ts >= front.Value.(*instanceTransportPool).lastUsedNano.Load() {
+			l.MoveToFront(elem)
+			return 0
+		}
+	}
+	steps := 0
+	cursor := elem.Prev()
+	for cursor != nil && cursor.Value.(*instanceTransportPool).lastUsedNano.Load() <= ts {
+		cursor = cursor.Prev()
+		steps++
+	}
+	if cursor == nil {
+		l.MoveToFront(elem)
+	} else if cursor != elem.Prev() {
+		l.MoveAfter(elem, cursor)
+	}
+	return steps
+}
+
+func (p *instanceProxy) promotePoolToTimestampLocked(pool *instanceTransportPool, ts int64) int {
+	if ts > p.lastLRUTouchNano {
+		p.lastLRUTouchNano = ts
+	}
+	pool.lastUsedNano.Store(ts)
+	recordInstanceAccessedNano(pool, ts)
+	return moveInstanceElemByTimestamp(&p.globalLRU, pool.globalElem, ts)
+}
+
+func (p *instanceProxy) rebuildGlobalLRULocked(clampMax int64) {
+	n := p.globalLRU.Len()
+	if n == 0 {
+		return
+	}
+	entries := make([]instanceLRUSortEntry, 0, n)
+	maxTS := p.lastLRUTouchNano
+	for elem := p.globalLRU.Front(); elem != nil; elem = elem.Next() {
+		pool := elem.Value.(*instanceTransportPool)
+		last := pool.lastUsedNano.Load()
+		ts := max(last, pool.accessedNano.Load())
+		if clampMax > 0 && ts > clampMax {
+			ts = clampMax
+		}
+		if ts < last {
+			ts = last
+		}
+		pool.lastUsedNano.Store(ts)
+		recordInstanceAccessedNano(pool, ts)
+		if ts > maxTS {
+			maxTS = ts
+		}
+		entries = append(entries, instanceLRUSortEntry{pool: pool, ts: ts, order: len(entries)})
+	}
+	p.lastLRUTouchNano = maxTS
+
+	slices.SortFunc(entries, func(a, b instanceLRUSortEntry) int {
+		if c := cmp.Compare(b.ts, a.ts); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.order, b.order)
+	})
+
+	p.globalLRU.Init()
+	for _, entry := range entries {
+		pool := entry.pool
+		pool.globalElem = p.globalLRU.PushBack(pool)
+	}
+}
+
+func (p *instanceProxy) evictLRUVictimLocked(touchNano int64) *instanceTransportPool {
+	maxPromotions := p.globalLRU.Len()
+	walkBudget := maxPromotions
+	walkSteps := 0
+	for range maxPromotions {
+		back := p.globalLRU.Back()
+		if back == nil {
+			return nil
+		}
+		victim := back.Value.(*instanceTransportPool)
+		if victim.invalidated.Load() {
+			p.removePoolLocked(victim)
+			return victim
+		}
+		last := victim.lastUsedNano.Load()
+		acc := victim.accessedNano.Load()
+		if acc > touchNano {
+			acc = touchNano
+		}
+		if acc > last {
+			if prev := back.Prev(); prev != nil && acc >= prev.Value.(*instanceTransportPool).lastUsedNano.Load() {
+				walkSteps += p.promotePoolToTimestampLocked(victim, acc)
+				if walkSteps > walkBudget {
+					p.rebuildGlobalLRULocked(touchNano)
+					break
+				}
+				continue
+			}
+		}
+		p.removePoolLocked(victim)
+		return victim
+	}
+	back := p.globalLRU.Back()
+	if back == nil {
+		return nil
+	}
+	victim := back.Value.(*instanceTransportPool)
+	p.removePoolLocked(victim)
+	return victim
+}
+
+func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProvider bool) *instanceTransportPool {
+	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
+	nowNano := p.monotonicNowNano()
+	keyHash := key.readHash()
+	shard := keyHash & (instancePoolReadShards - 1)
+
+	if bucket := p.readShards[shard].Load(); bucket != nil {
+		for _, entry := range *bucket {
+			if entry.hash == keyHash {
+				cur := entry.pool
+				if cur.key == key {
+					if !cur.invalidated.Load() {
+						last := cur.lastUsedNano.Load()
+						if nowNano-last < int64(instancePoolTouchInterval) {
+							recordInstanceAccessedNanoFast(cur, nowNano)
+							p.maybeSweepIdlePools(nowNano)
+							return cur
+						}
+					}
+					break
+				}
+			}
+		}
+	}
 
 	var stale []*instanceTransportPool
 	p.poolMu.Lock()
@@ -1058,28 +1409,47 @@ func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProv
 	if p.poolsByInst == nil {
 		p.poolsByInst = map[string]map[transportGenKey]*instanceTransportPool{}
 	}
-	if instPools := p.poolsByInst[key.instanceID]; len(instPools) > 0 {
-		for id, candidate := range instPools {
-			rotated := id.certFP != key.certFP || id.tunnelGen != key.tunnelGen || id.tunnelKey != key.tunnelKey || id.disableKeepAlives != key.disableKeepAlives
-			if rotated || candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
-				candidate.invalidated.Store(true)
-				stale = append(stale, candidate)
-				delete(p.pools, id)
-				delete(instPools, id)
+	touchNano := p.monotonicLRUTouchNanoLocked()
+	if cur := p.pools[key]; cur != nil {
+		if !cur.invalidated.Load() {
+			effLast := effectiveInstanceLastUsedNano(cur)
+			if time.Duration(touchNano-effLast) <= instancePoolIdleEvictAfter {
+				if touchNano-cur.lastUsedNano.Load() >= int64(instancePoolTouchInterval) {
+					p.touchPoolFrontLocked(cur, touchNano)
+				} else {
+					recordInstanceAccessedNano(cur, touchNano)
+				}
+				p.poolMu.Unlock()
+				p.maybeSweepIdlePools(touchNano)
+				return cur
 			}
 		}
-		if len(instPools) == 0 {
-			delete(p.poolsByInst, key.instanceID)
+		p.removePoolLocked(cur)
+		stale = append(stale, cur)
+	}
+	if instPools := p.poolsByInst[key.instanceID]; len(instPools) > 0 {
+		var instStale []*instanceTransportPool
+		for id, candidate := range instPools {
+			rotated := id.certFP != key.certFP || id.tunnelGen != key.tunnelGen || id.tunnelKey != key.tunnelKey || id.disableKeepAlives != key.disableKeepAlives
+			if rotated || candidate.invalidated.Load() || time.Duration(touchNano-effectiveInstanceLastUsedNano(candidate)) > instancePoolIdleEvictAfter {
+				instStale = append(instStale, candidate)
+			}
+		}
+		for _, candidate := range instStale {
+			p.removePoolLocked(candidate)
+			stale = append(stale, candidate)
 		}
 	}
-	if cur := p.pools[key]; cur != nil {
-		cur.lastUsedNano.Store(nowNano)
-		p.poolMu.Unlock()
-		for _, old := range stale {
-			old.transport.CloseIdleConnections()
+	maxGlobal := p.maxGlobal
+	if maxGlobal <= 0 {
+		maxGlobal = instancePoolMaxGlobal
+	}
+	for len(p.pools) >= maxGlobal {
+		victim := p.evictLRUVictimLocked(touchNano)
+		if victim == nil {
+			break
 		}
-		p.maybeSweepIdlePools(nowNano)
-		return cur
+		stale = append(stale, victim)
 	}
 	var cache tls.ClientSessionCache
 	if key.enableSessionCache {
@@ -1091,7 +1461,7 @@ func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProv
 		sessionCache: cache,
 		cert:         cert,
 	}
-	pool.lastUsedNano.Store(nowNano)
+	pool.lastUsedNano.Store(touchNano)
 	pool.transport = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return p.dialWithPool(ctx, pool, network, addr)
@@ -1104,17 +1474,21 @@ func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProv
 		ResponseHeaderTimeout: 300 * time.Second,
 	}
 	p.pools[key] = pool
+	p.shardPools[shard] = append(p.shardPools[shard], instanceReadEntry{hash: keyHash, pool: pool})
+	p.markReadShardDirtyLocked(shard)
 	instPools := p.poolsByInst[key.instanceID]
 	if instPools == nil {
 		instPools = map[transportGenKey]*instanceTransportPool{}
 		p.poolsByInst[key.instanceID] = instPools
 	}
 	instPools[key] = pool
+	pool.globalElem = p.globalLRU.PushFront(pool)
+	p.publishDirtyShardsLocked()
 	p.poolMu.Unlock()
 	for _, old := range stale {
 		old.transport.CloseIdleConnections()
 	}
-	p.maybeSweepIdlePools(nowNano)
+	p.maybeSweepIdlePools(touchNano)
 	return pool
 }
 
@@ -1130,21 +1504,99 @@ func (p *instanceProxy) maybeSweepIdlePools(nowNano int64) {
 	if !p.lastSweepNano.CompareAndSwap(last, nowNano) {
 		return
 	}
+	if !p.hasPendingInvalidated.Load() {
+		p.poolMu.RLock()
+		back := p.globalLRU.Back()
+		needsSweep := p.hasPendingInvalidated.Load()
+		if !needsSweep && back != nil {
+			tail := back.Value.(*instanceTransportPool)
+			needsSweep = tail.invalidated.Load() ||
+				time.Duration(nowNano-tail.lastUsedNano.Load()) > instancePoolIdleEvictAfter
+		}
+		p.poolMu.RUnlock()
+		if !needsSweep {
+			return
+		}
+	}
 	var stale []*instanceTransportPool
 	p.poolMu.Lock()
-	for id, candidate := range p.pools {
-		if candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
-			candidate.invalidated.Store(true)
-			stale = append(stale, candidate)
-			delete(p.pools, id)
-			if instPools := p.poolsByInst[id.instanceID]; instPools != nil {
-				delete(instPools, id)
-				if len(instPools) == 0 {
-					delete(p.poolsByInst, id.instanceID)
+	if p.hasPendingInvalidated.Swap(false) {
+		walkBudget := p.globalLRU.Len()
+		walkSteps := 0
+		needsRebuild := false
+		for _, candidate := range p.pools {
+			if candidate.invalidated.Load() {
+				if stale == nil {
+					stale = make([]*instanceTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+				continue
+			}
+			eff := effectiveInstanceLastUsedNano(candidate)
+			if time.Duration(nowNano-eff) > instancePoolIdleEvictAfter {
+				if stale == nil {
+					stale = make([]*instanceTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+			} else if time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+				if !needsRebuild {
+					walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+					if walkSteps > walkBudget {
+						needsRebuild = true
+					}
 				}
 			}
 		}
+		if needsRebuild {
+			p.rebuildGlobalLRULocked(0)
+		}
+	} else {
+		maxPromotions := p.globalLRU.Len()
+		walkBudget := maxPromotions
+		walkSteps := 0
+		promotions := 0
+		rebuilt := false
+		for {
+			elem := p.globalLRU.Back()
+			if elem == nil {
+				break
+			}
+			candidate := elem.Value.(*instanceTransportPool)
+			if candidate.invalidated.Load() {
+				if stale == nil {
+					stale = make([]*instanceTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+				continue
+			}
+			last := candidate.lastUsedNano.Load()
+			if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
+				break
+			}
+			eff := max(last, candidate.accessedNano.Load())
+			if time.Duration(nowNano-eff) <= instancePoolIdleEvictAfter {
+				if rebuilt || promotions >= maxPromotions {
+					break
+				}
+				promotions++
+				walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+				if walkSteps > walkBudget {
+					p.rebuildGlobalLRULocked(0)
+					rebuilt = true
+				}
+				continue
+			}
+			if stale == nil {
+				stale = make([]*instanceTransportPool, 0, min(len(p.pools), 16))
+			}
+			p.removePoolLocked(candidate)
+			stale = append(stale, candidate)
+		}
 	}
+	p.publishDirtyShardsLocked()
 	p.poolMu.Unlock()
 	for _, old := range stale {
 		old.transport.CloseIdleConnections()
@@ -1159,13 +1611,13 @@ func (p *instanceProxy) verifyPoolGeneration(pool *instanceTransportPool, route 
 		return false
 	}
 	if _, curFP := loadClientCertSnapshot(p.o.GetClientCertificate, &p.o.ClientCert, &p.certCache); curFP != pool.key.certFP {
-		pool.invalidated.Store(true)
+		p.markPoolInvalidated(pool)
 		return false
 	}
 	if gp, ok := p.o.Streams.(StreamGenerationProvider); ok && !pool.key.disableKeepAlives {
 		tKey := route.tunnelKey()
 		if tKey != pool.key.tunnelKey || gp.StreamGeneration(tKey) != pool.key.tunnelGen {
-			pool.invalidated.Store(true)
+			p.markPoolInvalidated(pool)
 			return false
 		}
 	}
@@ -1188,10 +1640,13 @@ func (p *instanceProxy) roundTrip(req *http.Request) (*http.Response, error) {
 	pool := p.poolForWithGen(route, gen, hasStreamGen)
 	resp, err := pool.transport.RoundTrip(req)
 	if err != nil {
+		if pool.invalidated.Load() {
+			p.evictPool(pool)
+		}
 		return nil, err
 	}
 	if pool.invalidated.Load() {
-		pool.transport.CloseIdleConnections()
+		p.evictPool(pool)
 	}
 	return resp, nil
 }
@@ -1199,6 +1654,20 @@ func (p *instanceProxy) roundTrip(req *http.Request) (*http.Response, error) {
 var errTransportGenerationInvalidated = errors.New("instance transport generation invalidated")
 
 func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTransportPool, _, _ string) (net.Conn, error) {
+	tracked := false
+	succeeded := false
+	if pool != nil {
+		var ok bool
+		tracked, ok = pool.beginDial()
+		if !ok {
+			return nil, errTransportGenerationInvalidated
+		}
+		defer func() {
+			if tracked && !succeeded && pool.endDialFailed() {
+				p.evictPool(pool)
+			}
+		}()
+	}
 	route, ok := ctx.Value(routeKey{}).(Route)
 	if !ok {
 		return nil, fmt.Errorf("missing instance route")
@@ -1239,6 +1708,10 @@ func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTranspor
 			_ = tc.Close()
 			return nil, err
 		}
+	}
+	if pool != nil {
+		pool.markDialSucceeded()
+		succeeded = true
 	}
 	return tc, nil
 }
