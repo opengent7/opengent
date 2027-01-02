@@ -94,13 +94,17 @@ func (c *capZipLRU) Get(key capZipCacheKey) ([]byte, bool) {
 		return nil, false
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	elem, ok := c.entries[key]
 	if !ok {
+		c.mu.Unlock()
 		return nil, false
 	}
 	c.order.MoveToFront(elem)
-	return elem.Value.(*capZipCacheEntry).zip, true
+	stored := elem.Value.(*capZipCacheEntry).zip
+	c.mu.Unlock()
+	out := make([]byte, len(stored))
+	copy(out, stored)
+	return out[:len(out):len(out)], true
 }
 
 func (c *capZipLRU) Put(key capZipCacheKey, zip []byte) {

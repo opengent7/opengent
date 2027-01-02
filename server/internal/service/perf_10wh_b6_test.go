@@ -424,6 +424,14 @@ func Test10WHB6_CapZipLRUBoundsIsolationAndConcurrency(t *testing.T) {
 	if cap(got) != len(got) {
 		t.Fatalf("expected cap==len for cached slice, got cap=%d len=%d", cap(got), len(got))
 	}
+	got[0] = 'Z'
+	gotAgain, ok := cache.Get(k1)
+	if !ok || string(gotAgain) != "123456" {
+		t.Fatalf("mutating returned slice must not corrupt cache: got %q (ok=%v)", string(gotAgain), ok)
+	}
+	if cap(gotAgain) != len(gotAgain) {
+		t.Fatalf("expected cap==len on subsequent get, got cap=%d len=%d", cap(gotAgain), len(gotAgain))
+	}
 	if _, ok := cache.Get(k1OtherTenant); ok {
 		t.Fatal("cross-tenant lookup must miss")
 	}
