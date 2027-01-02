@@ -162,6 +162,73 @@ func TestEgressWriterSkipsUnchangedAndHealsTamperedDisk(t *testing.T) {
 		t.Fatalf("inode-swapped policy.json was not restored: err=%v", err)
 	}
 
+	infoBeforeInPlace, err := os.Lstat(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPlaceBytes := append([]byte(nil), origBytes...)
+	if inPlaceBytes[0] == '{' {
+		inPlaceBytes[0] = '['
+	} else {
+		inPlaceBytes[0] = '{'
+	}
+	fInPlace, err := os.OpenFile(policyPath, os.O_WRONLY, 0) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fInPlace.WriteAt(inPlaceBytes, 0); err != nil {
+		_ = fInPlace.Close()
+		t.Fatal(err)
+	}
+	if err := fInPlace.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(policyPath, time.Now(), infoBeforeInPlace.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	tamperedInfo, err := os.Lstat(policyPath)
+	if err != nil || !os.SameFile(infoBeforeInPlace, tamperedInfo) || tamperedInfo.Size() != infoBeforeInPlace.Size() || !tamperedInfo.ModTime().Equal(infoBeforeInPlace.ModTime()) {
+		t.Fatalf("same-inode in-place tamper setup failed: info=%v orig=%v err=%v", tamperedInfo, infoBeforeInPlace, err)
+	}
+	if _, err := w.Render(ctx, policy); err != nil {
+		t.Fatalf("render after same-inode same-size same-mtime tamper: %v", err)
+	}
+	afterInPlace, err := os.ReadFile(policyPath) //nolint:gosec // test temp dir
+	if err != nil || string(afterInPlace) != string(origBytes) {
+		t.Fatalf("in-place tampered policy.json was not repaired: err=%v", err)
+	}
+
+	if err := os.Chmod(policyPath, os.ModeSetgid|0o644); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+	specialInfo, err := os.Lstat(policyPath)
+	if err != nil || specialInfo.Mode() == 0o644 {
+		t.Fatalf("expected special mode bit to be applied before repair: mode=%v err=%v", specialInfo, err)
+	}
+	if _, err := w.Render(ctx, policy); err != nil {
+		t.Fatalf("render after special mode bit: %v", err)
+	}
+	repairedSpecialInfo, err := os.Lstat(policyPath)
+	if err != nil || repairedSpecialInfo.Mode() != 0o644 {
+		t.Fatalf("special mode bit was not cleared: mode=%v err=%v", repairedSpecialInfo, err)
+	}
+
+	hardlink := filepath.Join(dir, "policy.hardlink")
+	if err := os.Link(policyPath, hardlink); err != nil {
+		t.Fatal(err)
+	}
+	infoBeforeHardlink, err := os.Lstat(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Render(ctx, policy); err != nil {
+		t.Fatalf("render after hardlink: %v", err)
+	}
+	infoAfterHardlink, err := os.Lstat(policyPath)
+	if err != nil || os.SameFile(infoBeforeHardlink, infoAfterHardlink) {
+		t.Fatalf("hard-linked policy.json was not atomically replaced: err=%v", err)
+	}
+
 	if err := os.Chmod(policyPath, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -700,3 +700,198 @@ func TestHostFirewallHealthAndSingleReadApplyAndIPv6Counters(t *testing.T) {
 		t.Fatalf("pending delta collected during changed Apply: %+v %v", lines, err)
 	}
 }
+
+func TestHostFirewallMalformedCounterInHealthyTableDoesNotRestore(t *testing.T) {
+	p1 := Pair{Instance: netip.MustParseAddr("10.213.1.2"), Proxy: netip.MustParseAddr("10.213.1.3"), InstanceID: "ins_1", TenantID: "tnt_1"}
+	p2 := Pair{Instance: netip.MustParseAddr("10.213.1.6"), Proxy: netip.MustParseAddr("10.213.1.7"), InstanceID: "ins_2", TenantID: "tnt_2"}
+	c1 := counterName(p1.Instance)
+
+	var (
+		runCalls   int
+		counterRaw []byte
+	)
+	f := &HostFirewall{
+		Pool: netip.MustParsePrefix("10.213.0.0/16"),
+		Run: func(context.Context, string) error {
+			runCalls++
+			return nil
+		},
+		ReadCounters: func(context.Context) ([]byte, error) {
+			return counterRaw, nil
+		},
+	}
+
+	ctx := context.Background()
+	if err := f.Apply(ctx, []Pair{p1}); err != nil {
+		t.Fatal(err)
+	}
+	counterRaw = healthyNftJSON(c1, &nftTestElement{Addr: "1.1.1.1", Port: 443, Packets: 4})
+	if err := f.Apply(ctx, []Pair{p1, p2}); err != nil {
+		t.Fatal(err)
+	}
+	if runCalls != 2 {
+		t.Fatalf("setup runs = %d, want 2", runCalls)
+	}
+
+	c2 := counterName(p2.Instance)
+	buildMalformed := func(includeInputChain bool) []byte {
+		items := []any{
+			map[string]any{"set": map[string]any{"name": "instance_proxy"}},
+			map[string]any{"set": map[string]any{"name": c1, "elem": []any{
+				map[string]any{"elem": map[string]any{
+					"val":     map[string]any{"concat": []any{"1.1.1.1", 443}},
+					"counter": map[string]any{"packets": "not-a-number"},
+				}},
+			}}},
+			map[string]any{"set": map[string]any{"name": c2}},
+			map[string]any{"chain": map[string]any{"name": "forward"}},
+		}
+		if includeInputChain {
+			items = append(items, map[string]any{"chain": map[string]any{"name": "input"}})
+		}
+		for range 8 {
+			items = append(items, map[string]any{"rule": map[string]any{"chain": "forward"}})
+		}
+		for range 6 {
+			items = append(items, map[string]any{"rule": map[string]any{"chain": "input"}})
+		}
+		raw, _ := json.Marshal(map[string]any{"nftables": items})
+		return raw
+	}
+
+	counterRaw = buildMalformed(true)
+	lines, err := f.blocked(ctx)
+	if err == nil || !strings.Contains(err.Error(), "decode nftables counters") {
+		t.Fatalf("healthy table with malformed counter err = %v, want decode nftables counters", err)
+	}
+	if lines != nil {
+		t.Fatalf("expected nil lines on decode error, got %+v", lines)
+	}
+	if runCalls != 2 {
+		t.Fatalf("healthy table with malformed counter must not trigger restoreLocked: runCalls=%d, want 2", runCalls)
+	}
+
+	counterRaw = makeHealthDoc([]string{"instance_proxy", c1, c2}, []string{"forward", "input"}, 8, 6)
+	lines, err = f.blocked(ctx)
+	if err != nil || len(lines) != 1 || lines[0].Addr != "1.1.1.1" || lines[0].Count != 4 {
+		t.Fatalf("pending counts must be retained after counter decode error: lines=%+v err=%v", lines, err)
+	}
+
+	counterRaw = buildMalformed(false)
+	lines, err = f.blocked(ctx)
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("unhealthy table with malformed counter must trigger restore: lines=%+v err=%v", lines, err)
+	}
+	if runCalls != 3 {
+		t.Fatalf("unhealthy table must invoke restoreLocked once: runCalls=%d, want 3", runCalls)
+	}
+}
+
+func TestHostFirewallTableTransitionReadsLastTableAndHandlesFailure(t *testing.T) {
+	p1 := Pair{Instance: netip.MustParseAddr("10.213.1.2"), Proxy: netip.MustParseAddr("10.213.1.3"), InstanceID: "ins_1", TenantID: "tnt_1"}
+	c1 := counterName(p1.Instance)
+
+	type readCall struct {
+		table string
+		terse bool
+	}
+	var (
+		scripts   []string
+		reads     []readCall
+		failRun   bool
+		tableJSON = map[string][]byte{}
+	)
+	f := &HostFirewall{
+		Pool:  netip.MustParsePrefix("10.213.0.0/16"),
+		Table: "og_old",
+		Run: func(_ context.Context, script string) error {
+			scripts = append(scripts, script)
+			if failRun {
+				return errors.New("nft transaction failed")
+			}
+			return nil
+		},
+		readNftTable: func(_ context.Context, table string, terse bool) ([]byte, error) {
+			reads = append(reads, readCall{table: table, terse: terse})
+			raw, ok := tableJSON[table]
+			if !ok {
+				return nil, fmt.Errorf("table %s does not exist", table)
+			}
+			return raw, nil
+		},
+	}
+
+	ctx := context.Background()
+	if err := f.Apply(ctx, []Pair{p1}); err != nil {
+		t.Fatal(err)
+	}
+	tableJSON["og_old"] = healthyNftJSON(c1, &nftTestElement{Addr: "1.1.1.1", Port: 443, Packets: 5})
+
+	f.Table = "og_new"
+	failRun = true
+	if err := f.Apply(ctx, []Pair{p1}); err == nil {
+		t.Fatal("expected transition Apply failure")
+	}
+	if len(reads) != 1 || reads[0] != (readCall{table: "og_old", terse: false}) {
+		t.Fatalf("transition must read counters from lastTable og_old, got %+v", reads)
+	}
+	transitionScript := scripts[len(scripts)-1]
+	if !strings.Contains(transitionScript, "add table inet og_old\ndelete table inet og_old\n") ||
+		!strings.Contains(transitionScript, "table inet og_new {") {
+		t.Fatalf("transition script missing atomic old-table delete or new table:\n%s", transitionScript)
+	}
+
+	reads = nil
+	if err := f.Ensure(ctx); err != nil {
+		t.Fatalf("Ensure after failed transition must still check og_old: %v", err)
+	}
+	if len(reads) != 1 || reads[0] != (readCall{table: "og_old", terse: true}) {
+		t.Fatalf("Ensure after failed transition reads = %+v, want og_old terse", reads)
+	}
+
+	reads = nil
+	tableJSON["og_old"] = healthyNftJSON(c1, &nftTestElement{Addr: "1.1.1.1", Port: 443, Packets: 8})
+	failRun = false
+	if err := f.Apply(ctx, []Pair{p1}); err != nil {
+		t.Fatalf("retry transition Apply: %v", err)
+	}
+	if len(reads) != 1 || reads[0] != (readCall{table: "og_old", terse: false}) {
+		t.Fatalf("retry transition reads = %+v, want og_old full", reads)
+	}
+	if strings.Contains(f.last, "og_old") {
+		t.Fatalf("f.last must only keep new table script after transition:\n%s", f.last)
+	}
+
+	delete(tableJSON, "og_old")
+	tableJSON["og_new"] = healthyNftJSON(c1, &nftTestElement{Addr: "8.8.8.8", Port: 53, Packets: 2})
+	reads = nil
+	lines, err := f.blocked(ctx)
+	if err != nil {
+		t.Fatalf("blocked after transition: %v", err)
+	}
+	if len(reads) != 1 || reads[0] != (readCall{table: "og_new", terse: false}) {
+		t.Fatalf("blocked after transition reads = %+v, want og_new full", reads)
+	}
+	var totalOld uint32
+	var totalNew uint32
+	for _, l := range lines {
+		switch l.Addr {
+		case "1.1.1.1":
+			totalOld += l.Count
+		case "8.8.8.8":
+			totalNew += l.Count
+		}
+	}
+	if totalOld != 8 || totalNew != 2 {
+		t.Fatalf("pending + new deltas after transition = old:%d new:%d (lines=%+v), want old:8 new:2", totalOld, totalNew, lines)
+	}
+
+	f.Table = "og_third"
+	if err := f.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	removeScript := scripts[len(scripts)-1]
+	if !strings.Contains(removeScript, "delete table inet og_new\n") || !strings.Contains(removeScript, "delete table inet og_third\n") {
+		t.Fatalf("Remove after table change must clean up both old and configured table:\n%s", removeScript)
+	}
+}

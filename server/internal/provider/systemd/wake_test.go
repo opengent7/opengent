@@ -21,81 +21,187 @@ func TestParseEnsureUnitStateAndNeedsDaemonReloadMatrix(t *testing.T) {
 		out              string
 		changed          bool
 		queryErr         error
+		wantStructured   bool
+		wantMalformed    bool
 		wantLoad         string
 		wantActive       string
-		wantNeedReload   bool
+		wantNeedReload   string
 		wantDaemonReload bool
 	}{
 		{
 			name:             "loaded_inactive_no_reload",
 			out:              "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: false,
 		},
 		{
 			name:             "loaded_failed_no_reload",
 			out:              "LoadState=loaded\nActiveState=failed\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "failed",
+			wantNeedReload:   "no",
 			wantDaemonReload: false,
 		},
 		{
 			name:             "loaded_active_no_reload",
 			out:              "LoadState=loaded\nActiveState=active\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "active",
+			wantNeedReload:   "no",
 			wantDaemonReload: false,
 		},
 		{
 			name:             "loaded_inactive_changed_unit",
 			out:              "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n",
 			changed:          true,
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: true,
 		},
 		{
 			name:             "loaded_inactive_query_err",
 			out:              "",
 			queryErr:         errors.New("dbus unavailable"),
+			wantMalformed:    true,
 			wantDaemonReload: true,
 		},
 		{
 			name:             "loaded_need_daemon_reload_yes",
 			out:              "ActiveState=inactive\nNeedDaemonReload=yes\nLoadState=loaded\n",
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "inactive",
-			wantNeedReload:   true,
+			wantNeedReload:   "yes",
 			wantDaemonReload: true,
 		},
 		{
 			name:             "loaded_active_need_daemon_reload_yes",
 			out:              "LoadState=loaded\nActiveState=active\nNeedDaemonReload=yes\n",
+			wantStructured:   true,
 			wantLoad:         "loaded",
 			wantActive:       "active",
-			wantNeedReload:   true,
+			wantNeedReload:   "yes",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "missing_need_daemon_reload_fails_closed",
+			out:              "LoadState=loaded\nActiveState=inactive\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantActive:       "inactive",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "empty_need_daemon_reload_fails_closed",
+			out:              "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantActive:       "inactive",
+			wantNeedReload:   "",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "unrecognized_need_daemon_reload_fails_closed",
+			out:              "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=maybe\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantActive:       "inactive",
+			wantNeedReload:   "maybe",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "missing_load_state_fails_closed",
+			out:              "ActiveState=active\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantActive:       "active",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "empty_load_state_fails_closed",
+			out:              "LoadState=\nActiveState=active\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantActive:       "active",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "missing_active_state_fails_closed",
+			out:              "LoadState=loaded\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "empty_active_state_fails_closed",
+			out:              "LoadState=loaded\nActiveState=\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "unrecognized_active_state_fails_closed",
+			out:              "LoadState=loaded\nActiveState=bogus\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantLoad:         "loaded",
+			wantActive:       "bogus",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "mixed_structured_and_garbage_fails_closed",
+			out:              "LoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\ngarbage\n",
+			wantStructured:   true,
+			wantMalformed:    true,
+			wantLoad:         "loaded",
+			wantActive:       "inactive",
+			wantNeedReload:   "no",
+			wantDaemonReload: true,
+		},
+		{
+			name:             "leading_garbage_before_structured_fails_closed",
+			out:              "garbage\nLoadState=loaded\nActiveState=inactive\nNeedDaemonReload=no\n",
+			wantStructured:   true,
+			wantMalformed:    true,
+			wantLoad:         "loaded",
+			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: true,
 		},
 		{
 			name:             "not_found_requires_reload",
 			out:              "LoadState=not-found\nActiveState=inactive\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "not-found",
 			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: true,
 		},
 		{
 			name:             "error_requires_reload",
 			out:              "LoadState=error\nActiveState=inactive\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "error",
 			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: true,
 		},
 		{
 			name:             "bad_setting_requires_reload",
-			out:              "LoadState=bad-setting\nActiveState=inactive\n",
+			out:              "LoadState=bad-setting\nActiveState=inactive\nNeedDaemonReload=no\n",
+			wantStructured:   true,
 			wantLoad:         "bad-setting",
 			wantActive:       "inactive",
+			wantNeedReload:   "no",
 			wantDaemonReload: true,
 		},
 		{
@@ -111,13 +217,21 @@ func TestParseEnsureUnitStateAndNeedsDaemonReloadMatrix(t *testing.T) {
 			wantDaemonReload: false,
 		},
 		{
+			name:             "legacy_mock_activating_no_reload",
+			out:              "activating\n",
+			wantActive:       "activating",
+			wantDaemonReload: false,
+		},
+		{
 			name:             "empty_output_requires_reload",
 			out:              "\n",
+			wantMalformed:    true,
 			wantDaemonReload: true,
 		},
 		{
 			name:             "garbage_multiline_requires_reload",
 			out:              "loaded\ninactive\n",
+			wantMalformed:    true,
 			wantDaemonReload: true,
 		},
 	}
@@ -125,8 +239,10 @@ func TestParseEnsureUnitStateAndNeedsDaemonReloadMatrix(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := parseEnsureUnitState([]byte(tt.out))
-			if got.loadState != tt.wantLoad || got.activeState != tt.wantActive || got.needDaemonReload != tt.wantNeedReload {
-				t.Fatalf("parseEnsureUnitState() = %+v, want load=%q active=%q needReload=%v", got, tt.wantLoad, tt.wantActive, tt.wantNeedReload)
+			if got.structured != tt.wantStructured || got.malformed != tt.wantMalformed ||
+				got.loadState != tt.wantLoad || got.activeState != tt.wantActive || got.needDaemonReload != tt.wantNeedReload {
+				t.Fatalf("parseEnsureUnitState() = %+v, want structured=%v malformed=%v load=%q active=%q needReload=%q",
+					got, tt.wantStructured, tt.wantMalformed, tt.wantLoad, tt.wantActive, tt.wantNeedReload)
 			}
 			if reload := needsDaemonReload(tt.changed, tt.queryErr, got); reload != tt.wantDaemonReload {
 				t.Fatalf("needsDaemonReload() = %v, want %v", reload, tt.wantDaemonReload)
@@ -470,6 +586,41 @@ func TestSystemdEnsureWakeFastPathAndBadConditions(t *testing.T) {
 		}
 		if useradds != 1 {
 			t.Fatalf("mismatched username at UID must invoke useradd once, got %d", useradds)
+		}
+		origLookup := p.lookupUser
+		p.lookupUser = func(uidStr string) (*user.User, error) {
+			if uidStr == strconv.Itoa(id.AgentUID) {
+				return &user.User{Uid: "999999", Gid: uidStr, Username: shortName(spec.InstanceID)}, nil
+			}
+			return origLookup(uidStr)
+		}
+		defer func() { p.lookupUser = origLookup }()
+		active = false
+		useradds = 0
+		if err := p.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if useradds != 1 {
+			t.Fatalf("mismatched UID with matching username must invoke useradd once, got %d", useradds)
+		}
+	})
+
+	t.Run("incomplete_structured_show_output_triggers_reload", func(t *testing.T) {
+		origRun := p.o.Run
+		defer func() { p.o.Run = origRun }()
+		p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if name == "systemctl" && len(args) > 1 && args[0] == "show" && strings.Contains(args[1], "LoadState") {
+				return []byte("LoadState=loaded\nActiveState=inactive\n"), nil
+			}
+			return origRun(ctx, name, args...)
+		}
+		active = false
+		reloads, starts = 0, 0
+		if err := p.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if reloads != 1 || starts != 1 {
+			t.Fatalf("incomplete structured show output must reload: reloads=%d starts=%d, want 1/1", reloads, starts)
 		}
 	})
 

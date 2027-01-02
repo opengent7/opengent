@@ -515,7 +515,7 @@ func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identi
 		uid  int
 	}{{n, id.AgentUID}, {n + "-rt", id.RuntimeUID}} {
 		uidStr := strconv.Itoa(u.uid)
-		if existing, err := lookup(uidStr); err == nil && existing != nil && existing.Username == u.name {
+		if existing, err := lookup(uidStr); err == nil && existing != nil && existing.Uid == uidStr && existing.Username == u.name {
 			continue
 		}
 		_, _ = p.o.Run(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
@@ -554,20 +554,37 @@ func internActiveState(v []byte) string {
 		return "failed"
 	case "dead":
 		return "dead"
+	case "maintenance":
+		return "maintenance"
+	case "refreshing":
+		return "refreshing"
 	default:
 		return string(v)
 	}
 }
 
+func isRecognizedActiveState(s string) bool {
+	switch s {
+	case "active", "inactive", "activating", "deactivating", "reloading", "failed", "dead", "maintenance", "refreshing":
+		return true
+	default:
+		return false
+	}
+}
+
 type ensureUnitState struct {
-	loadState        string
-	activeState      string
-	needDaemonReload bool
+	structured          bool
+	loadState           string
+	hasLoadState        bool
+	activeState         string
+	hasActiveState      bool
+	needDaemonReload    string
+	hasNeedDaemonReload bool
+	malformed           bool
 }
 
 func parseEnsureUnitState(out []byte) ensureUnitState {
 	var state ensureUnitState
-	hasKV := false
 	var single string
 	nonEmptyLines := 0
 	for raw := range bytes.Lines(out) {
@@ -577,34 +594,49 @@ func parseEnsureUnitState(out []byte) ensureUnitState {
 		}
 		nonEmptyLines++
 		if idx := bytes.IndexByte(line, '='); idx >= 0 {
-			hasKV = true
+			state.structured = true
 			k, v := line[:idx], line[idx+1:]
 			switch string(k) {
 			case "LoadState":
 				state.loadState = string(v)
+				state.hasLoadState = true
 			case "ActiveState":
 				state.activeState = internActiveState(v)
+				state.hasActiveState = true
 			case "NeedDaemonReload":
-				state.needDaemonReload = string(v) == "yes"
+				state.needDaemonReload = string(v)
+				state.hasNeedDaemonReload = true
 			}
 			continue
 		}
-		if nonEmptyLines == 1 {
-			single = internActiveState(line)
+		if state.structured || nonEmptyLines > 1 {
+			state.malformed = true
+			continue
 		}
+		single = internActiveState(line)
 	}
-	if !hasKV && nonEmptyLines == 1 {
+	if state.structured {
+		if single != "" {
+			state.malformed = true
+		}
+		return state
+	}
+	if nonEmptyLines == 1 {
 		state.activeState = single
+		return state
 	}
+	state.malformed = true
 	return state
 }
 
 func needsDaemonReload(changed bool, queryErr error, state ensureUnitState) bool {
-	if changed || queryErr != nil || state.needDaemonReload {
+	if changed || queryErr != nil || state.malformed {
 		return true
 	}
-	if state.loadState != "" {
-		return state.loadState != "loaded"
+	if state.structured {
+		return !state.hasLoadState || state.loadState != "loaded" ||
+			!state.hasActiveState || !isRecognizedActiveState(state.activeState) ||
+			!state.hasNeedDaemonReload || state.needDaemonReload != "no"
 	}
 	return state.activeState != "active" && state.activeState != "activating"
 }

@@ -29,6 +29,7 @@ type HostFirewall struct {
 	ReadCounters func(ctx context.Context) ([]byte, error)
 	ReadHealth   func(ctx context.Context) ([]byte, error)
 	Check        func(ctx context.Context) error
+	readNftTable func(ctx context.Context, table string, terse bool) ([]byte, error)
 
 	mu         sync.Mutex
 	last       string
@@ -62,16 +63,20 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 		return f.ensureHealthyLocked(ctx)
 	}
 	if f.last != "" && len(f.counters) > 0 {
-		if lines, err := f.collectBeforeApplyLocked(ctx); err == nil {
+		if lines, err := f.collectBeforeApplyLocked(ctx, f.lastTable); err == nil {
 			f.pending = append(f.pending, lines...)
 		}
 	}
 	script := renderNftablesPools(pools, valid, table)
+	applyScript := script
+	if f.lastTable != "" && f.lastTable != table {
+		applyScript = fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n", f.lastTable) + script
+	}
 	run := f.Run
 	if run == nil {
 		run = runNft
 	}
-	if err := run(ctx, script); err != nil {
+	if err := run(ctx, applyScript); err != nil {
 		return err
 	}
 	f.last = script
@@ -84,12 +89,12 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 	return nil
 }
 
-func (f *HostFirewall) collectBeforeApplyLocked(ctx context.Context) ([]blockLine, error) {
+func (f *HostFirewall) collectBeforeApplyLocked(ctx context.Context, table string) ([]blockLine, error) {
 	if f.Check != nil {
 		if err := f.Check(ctx); err != nil {
 			return nil, err
 		}
-		raw, err := f.readCounters(ctx)
+		raw, err := f.readCountersLocked(ctx, table)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +104,7 @@ func (f *HostFirewall) collectBeforeApplyLocked(ctx context.Context) ([]blockLin
 		}
 		return f.extractBlockedLocked(&doc), nil
 	}
-	raw, err := f.readCounters(ctx)
+	raw, err := f.readCountersLocked(ctx, table)
 	if err != nil {
 		return nil, err
 	}
@@ -127,11 +132,19 @@ func (f *HostFirewall) Remove(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	f.mu.Lock()
+	prevTable := f.lastTable
+	f.mu.Unlock()
+	var script strings.Builder
+	if prevTable != "" && prevTable != table {
+		fmt.Fprintf(&script, "add table inet %[1]s\ndelete table inet %[1]s\n", prevTable)
+	}
+	fmt.Fprintf(&script, "add table inet %[1]s\ndelete table inet %[1]s\n", table)
 	run := f.Run
 	if run == nil {
 		run = runNft
 	}
-	if err := run(ctx, fmt.Sprintf("add table inet %s\ndelete table inet %s\n", table, table)); err != nil {
+	if err := run(ctx, script.String()); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -308,7 +321,7 @@ func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 	defer f.mu.Unlock()
 	out := f.pending
 	f.pending = nil
-	raw, err := f.readCounters(ctx)
+	raw, err := f.readCountersLocked(ctx, "")
 	var doc nftTableDump
 	if err == nil {
 		if f.Check != nil {
@@ -319,9 +332,16 @@ func (f *HostFirewall) blocked(ctx context.Context) ([]blockLine, error) {
 					return nil, fmt.Errorf("decode nftables counters: %w", decodeErr)
 				}
 			}
+		} else if len(f.counters) == 0 {
+			err = validateNftHealth(raw, f.counters)
 		} else {
 			if decodeErr := json.Unmarshal(raw, &doc); decodeErr != nil {
-				err = fmt.Errorf("decode nftables health: %w", decodeErr)
+				if healthErr := validateNftHealth(raw, f.counters); healthErr != nil {
+					err = healthErr
+				} else {
+					f.pending = out
+					return nil, fmt.Errorf("decode nftables counters: %w", decodeErr)
+				}
 			} else {
 				err = validateNftTableDump(&doc, f.counters)
 			}
@@ -369,7 +389,7 @@ func (f *HostFirewall) healthLocked(ctx context.Context) error {
 	if f.Check != nil {
 		return f.Check(ctx)
 	}
-	raw, err := f.readHealth(ctx)
+	raw, err := f.readHealthLocked(ctx)
 	if err != nil {
 		return err
 	}
@@ -838,27 +858,43 @@ func (f *HostFirewall) extractBlockedLocked(doc *nftTableDump) []blockLine {
 	return out
 }
 
-func (f *HostFirewall) readHealth(ctx context.Context) ([]byte, error) {
+func (f *HostFirewall) activeTableLocked() (string, error) {
+	if f.lastTable != "" {
+		return f.lastTable, nil
+	}
+	return f.tableName()
+}
+
+func (f *HostFirewall) readHealthLocked(ctx context.Context) ([]byte, error) {
 	if f.ReadHealth != nil {
 		return f.ReadHealth(ctx)
 	}
 	if f.ReadCounters != nil {
 		return f.ReadCounters(ctx)
 	}
-	table, err := f.tableName()
+	table, err := f.activeTableLocked()
 	if err != nil {
 		return nil, err
+	}
+	if f.readNftTable != nil {
+		return f.readNftTable(ctx, table, true)
 	}
 	return readNftHealth(ctx, table)
 }
 
-func (f *HostFirewall) readCounters(ctx context.Context) ([]byte, error) {
+func (f *HostFirewall) readCountersLocked(ctx context.Context, table string) ([]byte, error) {
 	if f.ReadCounters != nil {
 		return f.ReadCounters(ctx)
 	}
-	table, err := f.tableName()
-	if err != nil {
-		return nil, err
+	if table == "" {
+		var err error
+		table, err = f.activeTableLocked()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.readNftTable != nil {
+		return f.readNftTable(ctx, table, false)
 	}
 	return readNftCounters(ctx, table)
 }

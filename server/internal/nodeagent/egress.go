@@ -1,14 +1,16 @@
 package nodeagent
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -28,12 +30,11 @@ type EgressWriter struct {
 	Addr     AddrResolver
 	Firewall *HostFirewall
 
-	mu        sync.Mutex
-	lastPath  string
-	lastHash  [32]byte
-	lastInfo  os.FileInfo
-	lastValid bool
+	mu      sync.Mutex
+	readBuf []byte
 }
+
+const maxPolicyCheckBytes = 32 << 20
 
 func (w *EgressWriter) policyFile() string { return filepath.Join(w.Dir, "policy.json") }
 
@@ -41,19 +42,43 @@ func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (in
 	return w.RenderWith(ctx, p, nil)
 }
 
-func (w *EgressWriter) matchesOnDiskLocked(path string, sum [32]byte, size int64) bool {
-	if !w.lastValid || w.lastPath != path || w.lastHash != sum || w.lastInfo == nil {
+func (w *EgressWriter) policyMatchesOnDiskLocked(dir, name string, raw []byte) bool {
+	if len(raw) > maxPolicyCheckBytes {
 		return false
 	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return false
 	}
-	return info.Mode().IsRegular() &&
-		info.Mode().Perm() == 0o644 &&
-		info.Size() == size &&
-		os.SameFile(w.lastInfo, info) &&
-		info.ModTime().Equal(w.lastInfo.ModTime())
+	defer func() { _ = root.Close() }()
+	entry, err := root.Lstat(name)
+	if err != nil || entry.Mode() != 0o644 || entry.Size() != int64(len(raw)) {
+		return false
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(entry, info) || info.Mode() != 0o644 || info.Size() != int64(len(raw)) {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink != 1 || int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	readSize := len(raw) + 1
+	if cap(w.readBuf) < readSize {
+		w.readBuf = make([]byte, readSize)
+	} else {
+		w.readBuf = w.readBuf[:readSize]
+	}
+	n, err := io.ReadFull(f, w.readBuf)
+	if err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	return n == len(raw) && bytes.Equal(w.readBuf[:n], raw)
 }
 
 func writePolicyFile(dir, path string, raw []byte) error {
@@ -132,23 +157,12 @@ func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy,
 	if err != nil {
 		return 0, err
 	}
-	sum := sha256.Sum256(raw)
 	path := w.policyFile()
 	w.mu.Lock()
-	if !w.matchesOnDiskLocked(path, sum, int64(len(raw))) {
+	if !w.policyMatchesOnDiskLocked(w.Dir, filepath.Base(path), raw) {
 		if err := writePolicyFile(w.Dir, path, raw); err != nil {
-			w.lastValid = false
 			w.mu.Unlock()
 			return 0, err
-		}
-		info, err := os.Lstat(path)
-		if err == nil {
-			w.lastPath = path
-			w.lastHash = sum
-			w.lastInfo = info
-			w.lastValid = true
-		} else {
-			w.lastValid = false
 		}
 	}
 	w.mu.Unlock()
