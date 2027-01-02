@@ -204,8 +204,9 @@ func parseResponses(body []byte) (*Request, error) {
 		r.ThinkOff = strings.EqualFold(strings.TrimSpace(q.Reasoning.Effort), "none")
 	}
 	var found []rTool
+	inputFirst := firstJSONByte(q.Input)
 	var s string
-	if json.Unmarshal(q.Input, &s) == nil {
+	if inputFirst != '[' && json.Unmarshal(q.Input, &s) == nil {
 		r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: Text, Text: s}}})
 	} else {
 		var items []rItem
@@ -325,10 +326,13 @@ func parseResponses(body []byte) (*Request, error) {
 			}
 		}
 	}
-	var tc string
-	if json.Unmarshal(q.ToolChoice, &tc) == nil {
-		r.ToolChoice = tc
-	} else {
+	switch firstJSONByte(q.ToolChoice) {
+	case '"':
+		var tc string
+		if json.Unmarshal(q.ToolChoice, &tc) == nil {
+			r.ToolChoice = tc
+		}
+	case '{':
 		var o struct {
 			Type  string `json:"type"`
 			Name  string `json:"name"`
@@ -395,26 +399,38 @@ func extractImageURL(raw json.RawMessage) string {
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
 		return ""
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	if raw[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			return s
+		}
+		return ""
 	}
-	var obj struct {
-		URL string `json:"url"`
-	}
-	if json.Unmarshal(raw, &obj) == nil {
-		return obj.URL
+	if raw[0] == '{' {
+		var obj struct {
+			URL string `json:"url"`
+		}
+		if json.Unmarshal(raw, &obj) == nil {
+			return obj.URL
+		}
 	}
 	return ""
 }
 
 func responsesParts(raw json.RawMessage) []Part {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		if s == "" {
-			return nil
+	first := firstJSONByte(raw)
+	if first == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) == nil {
+			if s == "" {
+				return nil
+			}
+			return []Part{{Kind: Text, Text: s}}
 		}
-		return []Part{{Kind: Text, Text: s}}
+		return nil
+	}
+	if first != '[' {
+		return nil
 	}
 	var items []struct {
 		Type     string          `json:"type"`

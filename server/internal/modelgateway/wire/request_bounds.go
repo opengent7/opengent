@@ -58,53 +58,75 @@ func (l Limits) withDefaults() Limits {
 
 type idleBody struct {
 	io.ReadCloser
-	controller    *http.ResponseController
-	idle          time.Duration
-	totalDeadline time.Time
-	useTimer      bool
-	timedOut      *atomic.Bool
-	timerMu       sync.Mutex
-	timer         *time.Timer
-	stopped       bool
+	controller       *http.ResponseController
+	start            time.Time
+	idle             time.Duration
+	totalDeadline    time.Time
+	useTimer         bool
+	timedOut         *atomic.Bool
+	lastActivityNano atomic.Int64
+	timerMu          sync.Mutex
+	timer            *time.Timer
+	stopped          bool
+	extendCount      int
 }
 
-func (b *idleBody) nextDeadline(now time.Time) time.Time {
-	d := now.Add(b.idle)
+func (b *idleBody) deadlineFor(offsetNano int64) time.Time {
+	if offsetNano < 0 {
+		offsetNano = 0
+	}
+	d := b.start.Add(time.Duration(offsetNano) + b.idle)
 	if !b.totalDeadline.IsZero() && d.After(b.totalDeadline) {
 		return b.totalDeadline
 	}
 	return d
 }
 
-func (b *idleBody) armTimer(now time.Time) {
-	if !b.useTimer {
-		return
-	}
-	wait := time.Until(b.nextDeadline(now))
-	if wait <= 0 {
+func (b *idleBody) fireTimeoutLocked() {
+	b.stopped = true
+	if b.timedOut != nil {
 		b.timedOut.Store(true)
+	}
+	if b.useTimer {
 		_ = b.Close()
 		return
 	}
+	if b.controller != nil {
+		_ = b.controller.SetReadDeadline(time.Now())
+	}
+}
+
+func (b *idleBody) onTimer() {
 	b.timerMu.Lock()
 	defer b.timerMu.Unlock()
 	if b.stopped {
 		return
 	}
-	if b.timer == nil {
-		b.timer = time.AfterFunc(wait, func() {
-			b.timedOut.Store(true)
-			_ = b.Close()
-		})
+	deadline := b.deadlineFor(b.lastActivityNano.Load())
+	if rem := time.Until(deadline); rem > 0 {
+		b.extendCount++
+		b.timer.Reset(rem)
 		return
 	}
-	b.timer.Reset(wait)
+	b.fireTimeoutLocked()
+}
+
+func (b *idleBody) armTimer() {
+	b.timerMu.Lock()
+	defer b.timerMu.Unlock()
+	if b.stopped {
+		return
+	}
+	deadline := b.deadlineFor(b.lastActivityNano.Load())
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		b.fireTimeoutLocked()
+		return
+	}
+	b.timer = time.AfterFunc(wait, b.onTimer)
 }
 
 func (b *idleBody) stopTimer() {
-	if !b.useTimer {
-		return
-	}
 	b.timerMu.Lock()
 	b.stopped = true
 	t := b.timer
@@ -131,11 +153,7 @@ func (b *idleBody) Read(p []byte) (int, error) {
 			}
 			return n, ErrBodyTimeout
 		}
-		if b.useTimer {
-			b.armTimer(now)
-		} else if e := b.controller.SetReadDeadline(b.nextDeadline(now)); e != nil && !errors.Is(e, http.ErrNotSupported) {
-			return n, e
-		}
+		b.lastActivityNano.Store(int64(now.Sub(b.start)))
 	}
 	return n, err
 }
@@ -313,7 +331,11 @@ func readAllLimited(r io.Reader, limit int64, sizeHint int64) ([]byte, error) {
 func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]byte, int, error) {
 	limits = limits.withDefaults()
 	controller := http.NewResponseController(w)
+	var ib *idleBody
 	reject := func(status int, err error) ([]byte, int, error) {
+		if ib != nil {
+			ib.stopTimer()
+		}
 		// external: Prevent Go net/http from draining a rejected request body from a stalled client.
 		w.Header().Set("Connection", "close")
 		_ = controller.SetReadDeadline(time.Now())
@@ -328,12 +350,8 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	}
 	start := time.Now()
 	totalDeadline := start.Add(limits.MaxReadDuration)
-	firstDeadline := start.Add(limits.ReadTimeout)
-	if firstDeadline.After(totalDeadline) {
-		firstDeadline = totalDeadline
-	}
 	useTimer := false
-	if err := controller.SetReadDeadline(firstDeadline); err != nil {
+	if err := controller.SetReadDeadline(totalDeadline); err != nil {
 		if errors.Is(err, http.ErrNotSupported) {
 			useTimer = true
 		} else {
@@ -353,15 +371,16 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 		return reject(http.StatusBadRequest, ErrBodyRead)
 	}
 	original := r.Body
-	ib := &idleBody{
+	ib = &idleBody{
 		ReadCloser:    original,
 		controller:    controller,
+		start:         start,
 		idle:          limits.ReadTimeout,
 		totalDeadline: totalDeadline,
 		useTimer:      useTimer,
 		timedOut:      &timedOut,
 	}
-	ib.armTimer(start)
+	ib.armTimer()
 	defer ib.stopTimer()
 	r.Body = ib
 	defer func() { r.Body = original }()

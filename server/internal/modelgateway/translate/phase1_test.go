@@ -11,11 +11,12 @@ import (
 )
 
 func TestPhase1BlocksCallsLastAnthropic(t *testing.T) {
+	plan := "plan"
 	msgs := []aMessage{
 		{
 			Role: "assistant",
 			Content: []aBlock{
-				{Type: "thinking", Thinking: "plan", Signature: "sig_1"},
+				{Type: "thinking", Thinking: &plan, Signature: "sig_1"},
 				{Type: "tool_use", ID: "call_1", Name: "read", Input: json.RawMessage(`{}`)},
 				{Type: "text", Text: "trailing note"},
 				{Type: "text", Text: "   "},

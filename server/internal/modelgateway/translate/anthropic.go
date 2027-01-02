@@ -29,22 +29,26 @@ type aBlock struct {
 	Name         string            `json:"name,omitempty"`
 	Input        json.RawMessage   `json:"input,omitempty"`
 	ToolUseID    string            `json:"tool_use_id,omitempty"`
+	Content      any               `json:"content,omitempty"`
+	IsError      bool              `json:"is_error,omitempty"`
+	Thinking     *string           `json:"thinking,omitempty"`
+	Signature    string            `json:"signature,omitempty"`
+	CacheControl map[string]string `json:"cache_control,omitempty"`
+}
+
+type aInBlock struct {
+	Type         string            `json:"type"`
+	Text         string            `json:"text,omitempty"`
+	Source       *aSource          `json:"source,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Input        json.RawMessage   `json:"input,omitempty"`
+	ToolUseID    string            `json:"tool_use_id,omitempty"`
 	Content      json.RawMessage   `json:"content,omitempty"`
 	IsError      bool              `json:"is_error,omitempty"`
 	Thinking     string            `json:"thinking,omitempty"`
 	Signature    string            `json:"signature,omitempty"`
 	CacheControl map[string]string `json:"cache_control,omitempty"`
-}
-
-func (b aBlock) MarshalJSON() ([]byte, error) {
-	type plain aBlock
-	if b.Type != "thinking" {
-		return json.Marshal(plain(b))
-	}
-	return json.Marshal(struct {
-		plain
-		Thinking string `json:"thinking"`
-	}{plain(b), b.Thinking})
 }
 
 func ephemeral() map[string]string { return map[string]string{"type": "ephemeral"} }
@@ -108,42 +112,45 @@ func parseAnthropic(body []byte) (*Request, error) {
 	}
 	for _, m := range a.Messages {
 		msg := Message{Role: m.Role}
-		var s string
-		if json.Unmarshal(m.Content, &s) == nil {
-			if s != "" {
-				msg.Parts = append(msg.Parts, Part{Kind: Text, Text: s})
-			}
-		} else {
-			var blocks []aBlock
-			if json.Unmarshal(m.Content, &blocks) != nil {
-				return nil, ErrInvalidRequest
-			}
-			for _, b := range blocks {
-				switch b.Type {
-				case "text":
-					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Text})
-				case "image":
-					if b.Source != nil {
-						msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL})
-					}
-				case "document":
-					switch {
-					case b.Source == nil:
-					case b.Source.Type == "text":
-						msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Source.Data})
-					case b.Source.Type == "base64" && b.Source.Data != "":
-						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, Data: b.Source.Data})
-					case b.Source.URL != "":
-						msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, URL: b.Source.URL})
-					}
-				case "tool_use":
-					msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: anthropicInID(b.ID), Name: b.Name, Args: b.Input})
-				case "tool_result":
-					out, images := toolOutput(b.Content)
-					msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, IsError: b.IsError})
-				case "thinking":
-					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature})
+		if firstJSONByte(m.Content) == '"' {
+			var s string
+			if json.Unmarshal(m.Content, &s) == nil {
+				if s != "" {
+					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: s})
 				}
+				r.Messages = append(r.Messages, msg)
+				continue
+			}
+		}
+		var blocks []aInBlock
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			return nil, ErrInvalidRequest
+		}
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Text})
+			case "image":
+				if b.Source != nil {
+					msg.Parts = append(msg.Parts, Part{Kind: Image, MediaType: b.Source.MediaType, Data: b.Source.Data, URL: b.Source.URL})
+				}
+			case "document":
+				switch {
+				case b.Source == nil:
+				case b.Source.Type == "text":
+					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: b.Source.Data})
+				case b.Source.Type == "base64" && b.Source.Data != "":
+					msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, Data: b.Source.Data})
+				case b.Source.URL != "":
+					msg.Parts = append(msg.Parts, Part{Kind: File, MediaType: b.Source.MediaType, URL: b.Source.URL})
+				}
+			case "tool_use":
+				msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: anthropicInID(b.ID), Name: b.Name, Args: b.Input})
+			case "tool_result":
+				out, images := toolOutput(b.Content)
+				msg.Parts = append(msg.Parts, Part{Kind: ToolResult, CallID: anthropicInID(b.ToolUseID), Text: out, Images: images, IsError: b.IsError})
+			case "thinking":
+				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature})
 			}
 		}
 		r.Messages = append(r.Messages, msg)
@@ -259,22 +266,23 @@ func buildAnthropic(r *Request, model string) []byte {
 			case ToolCall:
 				rest = append(rest, aBlock{Type: "tool_use", ID: anthropicOutID(p.ID), Name: p.Name, Input: argsOf(p)})
 			case ToolResult:
-				c, _ := json.Marshal(p.Text)
+				var c any = p.Text
 				if len(p.Images) > 0 {
-					var blocks []aBlock
+					blocks := make([]aBlock, 0, len(p.Images))
 					if strings.TrimSpace(p.Text) != "" {
 						blocks = append(blocks, aBlock{Type: "text", Text: p.Text})
 					}
 					for _, im := range p.Images {
 						blocks = append(blocks, imageBlock(im))
 					}
-					c, _ = json.Marshal(blocks)
+					c = blocks
 				}
 				results = append(results, aBlock{Type: "tool_result", ToolUseID: anthropicOutID(p.CallID), Content: c, IsError: p.IsError})
 			case Thinking:
 				// external: Anthropic only accepts signed Anthropic thinking blocks and rejects foreign reasoning text.
 				if p.Signature != "" {
-					rest = append(rest, aBlock{Type: "thinking", Thinking: p.Text, Signature: p.Signature})
+					th := p.Text
+					rest = append(rest, aBlock{Type: "thinking", Thinking: &th, Signature: p.Signature})
 				}
 			}
 		}
@@ -1133,8 +1141,7 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 		var missing []aBlock
 		for _, id := range pending {
 			if !answered[id] {
-				b, _ := json.Marshal(interruptedToolResult)
-				missing = append(missing, aBlock{Type: "tool_result", ToolUseID: id, Content: b, IsError: true})
+				missing = append(missing, aBlock{Type: "tool_result", ToolUseID: id, Content: interruptedToolResult, IsError: true})
 			}
 		}
 		if len(missing) > 0 {
@@ -1190,8 +1197,7 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 		}
 		for _, id := range pending {
 			if !answered[id] {
-				b, _ := json.Marshal(interruptedToolResult)
-				kept = append(kept, aBlock{Type: "tool_result", ToolUseID: id, Content: b, IsError: true})
+				kept = append(kept, aBlock{Type: "tool_result", ToolUseID: id, Content: interruptedToolResult, IsError: true})
 			}
 		}
 		out = append(out, aMessage{Role: "user", Content: append(kept, rest...)})
@@ -1204,12 +1210,20 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 }
 
 func toolResultText(b aBlock) string {
-	var text string
-	if len(b.Content) > 0 && json.Unmarshal(b.Content, &text) == nil {
-		if strings.TrimSpace(text) == "" {
+	switch c := b.Content.(type) {
+	case string:
+		if strings.TrimSpace(c) == "" {
 			return "Tool result received."
 		}
-		return text
+		return c
+	case json.RawMessage:
+		var text string
+		if firstJSONByte(c) == '"' && json.Unmarshal(c, &text) == nil {
+			if strings.TrimSpace(text) == "" {
+				return "Tool result received."
+			}
+			return text
+		}
 	}
 	return "Tool result received."
 }

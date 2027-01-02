@@ -365,6 +365,181 @@ func (p *Plugin) sendBedrockConverse(ctx context.Context, up modelgateway.Upstre
 	return res, nil
 }
 
+const bedrockMaxFastDepth = 64
+
+var (
+	emptyJSONObjectRaw   = json.RawMessage(`{}`)
+	defaultToolSchemaRaw = json.RawMessage(`{"properties":{},"type":"object"}`)
+	jsonNullBytes        = []byte("null")
+)
+
+func isBedrockSafeFloat64JSONNumber(num []byte) bool {
+	if len(num) == 0 {
+		return false
+	}
+	digits := num
+	neg := false
+	if digits[0] == '-' {
+		neg = true
+		digits = digits[1:]
+		if len(digits) == 0 {
+			return false
+		}
+	}
+	hasDot := false
+	for _, c := range digits {
+		if c == 'e' || c == 'E' {
+			return false
+		}
+		if c == '.' {
+			hasDot = true
+		}
+	}
+	if !hasDot {
+		if neg && len(digits) == 1 && digits[0] == '0' {
+			return false
+		}
+		return len(digits) <= 15
+	}
+	if len(digits) > 15 {
+		return false
+	}
+	f, err := strconv.ParseFloat(string(num), 64)
+	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func bedrockHasDuplicateKeySpans(b []byte, spans []wire.Span) bool {
+	m := len(spans)
+	if m <= 1 {
+		return false
+	}
+	if m <= 32 {
+		for i := range m {
+			ki := b[spans[i].Start:spans[i].End]
+			for j := i + 1; j < m; j++ {
+				if bytes.Equal(ki, b[spans[j].Start:spans[j].End]) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	seen := make(map[string]struct{}, m)
+	for _, sp := range spans {
+		k := string(b[sp.Start:sp.End])
+		if _, dup := seen[k]; dup {
+			return true
+		}
+		seen[k] = struct{}{}
+	}
+	return false
+}
+
+func scanBedrockSafeJSONValue(b []byte, pos int, depth int, keys []wire.Span) (int, bool) {
+	n := len(b)
+	if depth > bedrockMaxFastDepth || pos >= n {
+		return 0, false
+	}
+	switch b[pos] {
+	case '{':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false
+		}
+		if b[pos] == '}' {
+			return pos + 1, true
+		}
+		keyBase := len(keys)
+		for {
+			keyStart := pos
+			keyEnd, hasEsc, _, ok := wire.ScanJSONStringMeta(b, pos)
+			if !ok || hasEsc {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, keyEnd)
+			if pos >= n || b[pos] != ':' {
+				return 0, false
+			}
+			valStart := wire.SkipJSONSpace(b, pos+1)
+			if valStart >= n {
+				return 0, false
+			}
+			keys = append(keys, wire.Span{Start: keyStart + 1, End: keyEnd - 1})
+			valEnd, ok := scanBedrockSafeJSONValue(b, valStart, depth+1, keys)
+			if !ok {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, valEnd)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
+				continue
+			}
+			if b[pos] == '}' {
+				if bedrockHasDuplicateKeySpans(b, keys[keyBase:]) {
+					return 0, false
+				}
+				return pos + 1, true
+			}
+			return 0, false
+		}
+	case '[':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false
+		}
+		if b[pos] == ']' {
+			return pos + 1, true
+		}
+		for {
+			next, ok := scanBedrockSafeJSONValue(b, pos, depth+1, keys)
+			if !ok {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, next)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
+				continue
+			}
+			if b[pos] == ']' {
+				return pos + 1, true
+			}
+			return 0, false
+		}
+	case '"':
+		end, _, _, ok := wire.ScanJSONStringMeta(b, pos)
+		return end, ok
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		end, ok := wire.SkipJSONValue(b, pos)
+		if !ok || !isBedrockSafeFloat64JSONNumber(b[pos:end]) {
+			return 0, false
+		}
+		return end, true
+	default:
+		return wire.SkipJSONValue(b, pos)
+	}
+}
+
+func isBedrockRawJSONSafe(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var keyBacking [64]wire.Span
+	end, ok := scanBedrockSafeJSONValue(raw, 0, 0, keyBacking[:0])
+	return ok && end == len(raw)
+}
+
 type converseRequest struct {
 	Messages        []converseMessage `json:"messages"`
 	System          []map[string]any  `json:"system,omitempty"`
@@ -444,12 +619,17 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 		case "assistant":
 			blocks := chatContentToConverseBlocks(m.Content)
 			for _, tc := range m.ToolCalls {
-				var input any = map[string]any{}
-				if strings.TrimSpace(tc.Function.Arguments) != "" {
-					var parsed any
-					if json.Unmarshal([]byte(tc.Function.Arguments), &parsed) == nil {
-						if obj, ok := parsed.(map[string]any); ok {
-							input = obj
+				var input any = emptyJSONObjectRaw
+				if trimmed := strings.TrimSpace(tc.Function.Arguments); len(trimmed) > 0 && trimmed[0] == '{' {
+					raw := []byte(trimmed)
+					if isBedrockRawJSONSafe(raw) {
+						input = json.RawMessage(raw)
+					} else {
+						var parsed any
+						if json.Unmarshal(raw, &parsed) == nil {
+							if obj, ok := parsed.(map[string]any); ok {
+								input = obj
+							}
 						}
 					}
 				}
@@ -483,13 +663,18 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 	if in.TopP != nil {
 		inf["topP"] = *in.TopP
 	}
-	if len(in.Stop) > 0 && !bytes.Equal(bytes.TrimSpace(in.Stop), []byte("null")) {
-		var single string
-		var list []string
-		if json.Unmarshal(in.Stop, &single) == nil && single != "" {
-			inf["stopSequences"] = []string{single}
-		} else if json.Unmarshal(in.Stop, &list) == nil && len(list) > 0 {
-			inf["stopSequences"] = list
+	if stopRaw := bytes.TrimSpace(in.Stop); len(stopRaw) > 0 && !bytes.Equal(stopRaw, jsonNullBytes) {
+		switch stopRaw[0] {
+		case '"':
+			var single string
+			if json.Unmarshal(stopRaw, &single) == nil && single != "" {
+				inf["stopSequences"] = []string{single}
+			}
+		case '[':
+			var list []string
+			if json.Unmarshal(stopRaw, &list) == nil && len(list) > 0 {
+				inf["stopSequences"] = list
+			}
 		}
 	}
 	if len(inf) > 0 {
@@ -497,16 +682,20 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 	}
 
 	if len(in.Tools) > 0 {
-		var tools []map[string]any
+		tools := make([]map[string]any, 0, len(in.Tools))
 		for _, t := range in.Tools {
 			if t.Function.Name == "" {
 				continue
 			}
-			var schema any = map[string]any{"type": "object", "properties": map[string]any{}}
-			if len(t.Function.Parameters) > 0 {
-				var parsed any
-				if json.Unmarshal(t.Function.Parameters, &parsed) == nil && parsed != nil {
-					schema = parsed
+			var schema any = defaultToolSchemaRaw
+			if raw := bytes.TrimSpace(t.Function.Parameters); len(raw) > 0 && !bytes.Equal(raw, jsonNullBytes) {
+				if isBedrockRawJSONSafe(raw) {
+					schema = json.RawMessage(raw)
+				} else {
+					var parsed any
+					if json.Unmarshal(raw, &parsed) == nil && parsed != nil {
+						schema = parsed
+					}
 				}
 			}
 			spec := map[string]any{
@@ -532,12 +721,18 @@ func transformChatToBedrockConverse(body []byte) ([]byte, error) {
 
 func extractChatTextContent(raw json.RawMessage) string {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return ""
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		return s
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			return s
+		}
+		return ""
+	}
+	if b[0] != '[' {
+		return ""
 	}
 	var parts []struct {
 		Type string `json:"type"`
@@ -557,15 +752,21 @@ func extractChatTextContent(raw json.RawMessage) string {
 
 func chatContentToConverseBlocks(raw json.RawMessage) []map[string]any {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return nil
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		if s == "" {
-			return nil
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			if s == "" {
+				return nil
+			}
+			return []map[string]any{{"text": s}}
 		}
-		return []map[string]any{{"text": s}}
+		return nil
+	}
+	if b[0] != '[' {
+		return nil
 	}
 	var parts []struct {
 		Type     string `json:"type"`
@@ -626,26 +827,30 @@ func parseDataURIImage(uri string) (format, b64 string, ok bool) {
 
 func mapConverseToolChoice(raw json.RawMessage) map[string]any {
 	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return nil
 	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		switch s {
-		case "auto":
-			return map[string]any{"auto": map[string]any{}}
-		case "required":
-			return map[string]any{"any": map[string]any{}}
+	if b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			switch s {
+			case "auto":
+				return map[string]any{"auto": map[string]any{}}
+			case "required":
+				return map[string]any{"any": map[string]any{}}
+			}
 		}
 		return nil
 	}
-	var obj struct {
-		Function struct {
-			Name string `json:"name"`
-		} `json:"function"`
-	}
-	if json.Unmarshal(b, &obj) == nil && obj.Function.Name != "" {
-		return map[string]any{"tool": map[string]any{"name": obj.Function.Name}}
+	if b[0] == '{' {
+		var obj struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		}
+		if json.Unmarshal(b, &obj) == nil && obj.Function.Name != "" {
+			return map[string]any{"tool": map[string]any{"name": obj.Function.Name}}
+		}
 	}
 	return nil
 }
