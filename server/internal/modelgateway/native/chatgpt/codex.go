@@ -346,8 +346,24 @@ var (
 	codexRawDefaultInstrJSON  = wire.AppendJSONString(nil, DefaultInstructions)
 )
 
+const maxCodexPreallocBytes = 64 << 20
+
+func addBoundedCodexCap(acc, delta int) int {
+	if delta <= 0 {
+		return acc
+	}
+	if acc >= maxCodexPreallocBytes || delta >= maxCodexPreallocBytes-acc {
+		return maxCodexPreallocBytes
+	}
+	return acc + delta
+}
+
 func buildRawDeveloperMessage(text string) []byte {
-	buf := make([]byte, 0, len(text)+80)
+	capHint := len(text)
+	if capHint > maxCodexPreallocBytes {
+		capHint = maxCodexPreallocBytes
+	}
+	buf := make([]byte, 0, capHint+80)
 	buf = append(buf, `{"type":"message","role":"developer","content":[{"type":"input_text","text":`...)
 	buf = wire.AppendJSONString(buf, text)
 	buf = append(buf, `}]}`...)
@@ -355,7 +371,11 @@ func buildRawDeveloperMessage(text string) []byte {
 }
 
 func buildRawUserMessageFromRawString(rawText []byte) []byte {
-	buf := make([]byte, 0, len(rawText)+72)
+	capHint := len(rawText)
+	if capHint > maxCodexPreallocBytes {
+		capHint = maxCodexPreallocBytes
+	}
+	buf := make([]byte, 0, capHint+72)
 	buf = append(buf, `{"type":"message","role":"user","content":[{"type":"input_text","text":`...)
 	buf = append(buf, rawText...)
 	buf = append(buf, `}]}`...)
@@ -641,10 +661,11 @@ func appendBuiltInputJSON(out []byte, inputRaw []byte, inputWasArray, allItemsUn
 func estimateBuiltInputLen(inputRaw []byte, inputWasArray, allItemsUntouched bool, pre [3][]byte, outItems [][]byte) int {
 	if allItemsUntouched && inputWasArray && len(outItems) > 0 {
 		innerStart := wire.SkipJSONSpace(inputRaw, 1)
-		total := len(inputRaw) - innerStart + 4
+		total := addBoundedCodexCap(4, len(inputRaw)-innerStart)
 		for _, p := range pre {
 			if p != nil {
-				total += len(p) + 1
+				total = addBoundedCodexCap(total, len(p))
+				total = addBoundedCodexCap(total, 1)
 			}
 		}
 		return total
@@ -652,11 +673,13 @@ func estimateBuiltInputLen(inputRaw []byte, inputWasArray, allItemsUntouched boo
 	total := 2
 	for _, p := range pre {
 		if p != nil {
-			total += len(p) + 1
+			total = addBoundedCodexCap(total, len(p))
+			total = addBoundedCodexCap(total, 1)
 		}
 	}
 	for _, it := range outItems {
-		total += len(it) + 1
+		total = addBoundedCodexCap(total, len(it))
+		total = addBoundedCodexCap(total, 1)
 	}
 	return total
 }
@@ -698,11 +721,13 @@ func spliceCodexTopLevel(
 	for idx := range obj.Fields {
 		f := &obj.Fields[idx]
 		if idx == inputIdx && needInputRewrite {
-			outCap += len(`"input":`) + estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems) + 1
+			outCap = addBoundedCodexCap(outCap, len(`"input":`)+1)
+			outCap = addBoundedCodexCap(outCap, estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems))
 			continue
 		}
 		if idx == toolsIdx && useToolsEdits {
-			outCap += len(`"tools":`) + estimateCodexEditsLen(len(toolsRaw), toolsEdits) + 1
+			outCap = addBoundedCodexCap(outCap, len(`"tools":`)+1)
+			outCap = addBoundedCodexCap(outCap, estimateCodexEditsLen(len(toolsRaw), toolsEdits))
 			continue
 		}
 		matched := -1
@@ -724,30 +749,41 @@ func spliceCodexTopLevel(
 		}
 		fieldOpSlice[idx] = matched
 		if matched < 0 {
-			outCap += (f.ValEnd - f.KeyStart) + 1
+			outCap = addBoundedCodexCap(outCap, f.ValEnd-f.KeyStart)
+			outCap = addBoundedCodexCap(outCap, 1)
 			continue
 		}
 		op := &ops[matched]
 		if op.Kind == wire.SpliceSetExact || op.Kind == wire.SpliceReplaceIndex {
 			if !opEmittedSlice[matched] {
-				outCap += len(op.Key) + len(op.RawValue) + 4
+				outCap = addBoundedCodexCap(outCap, len(op.Key))
+				outCap = addBoundedCodexCap(outCap, len(op.RawValue))
+				outCap = addBoundedCodexCap(outCap, 4)
 				opEmittedSlice[matched] = true
 			}
 		}
 	}
 	if needInputRewrite && inputIdx < 0 {
-		outCap += len(`"input":`) + estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems) + 1
+		outCap = addBoundedCodexCap(outCap, len(`"input":`)+1)
+		outCap = addBoundedCodexCap(outCap, estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems))
 	}
 	for oi := range ops {
 		if opEmittedSlice[oi] {
 			continue
 		}
 		if ops[oi].Kind == wire.SpliceSetExact {
-			outCap += len(ops[oi].Key) + len(ops[oi].RawValue) + 4
+			outCap = addBoundedCodexCap(outCap, len(ops[oi].Key))
+			outCap = addBoundedCodexCap(outCap, len(ops[oi].RawValue))
+			outCap = addBoundedCodexCap(outCap, 4)
 		}
 	}
 
 	clear(opEmittedSlice)
+	if outCap < 0 {
+		outCap = 0
+	} else if outCap > maxCodexPreallocBytes {
+		outCap = maxCodexPreallocBytes
+	}
 	out := make([]byte, 0, outCap)
 	out = append(out, '{')
 	wrote := false
@@ -1515,8 +1551,12 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 }
 
 func appendRawJSONArrayElem(arrRaw []byte, elemRaw []byte) []byte {
+	elemCap := len(elemRaw)
+	if elemCap > maxCodexPreallocBytes {
+		elemCap = maxCodexPreallocBytes
+	}
 	if len(arrRaw) == 0 || arrRaw[0] != '[' || arrRaw[len(arrRaw)-1] != ']' {
-		out := make([]byte, 0, len(elemRaw)+2)
+		out := make([]byte, 0, elemCap+2)
 		out = append(out, '[')
 		out = append(out, elemRaw...)
 		out = append(out, ']')
@@ -1524,13 +1564,17 @@ func appendRawJSONArrayElem(arrRaw []byte, elemRaw []byte) []byte {
 	}
 	inner := bytes.TrimSpace(arrRaw[1 : len(arrRaw)-1])
 	if len(inner) == 0 {
-		out := make([]byte, 0, len(elemRaw)+2)
+		out := make([]byte, 0, elemCap+2)
 		out = append(out, '[')
 		out = append(out, elemRaw...)
 		out = append(out, ']')
 		return out
 	}
-	out := make([]byte, 0, len(inner)+len(elemRaw)+3)
+	innerCap := len(inner)
+	if innerCap > maxCodexPreallocBytes {
+		innerCap = maxCodexPreallocBytes
+	}
+	out := make([]byte, 0, innerCap+elemCap+3)
 	out = append(out, '[')
 	out = append(out, inner...)
 	out = append(out, ',')
@@ -1758,11 +1802,24 @@ func codexRawEditRepl(kind codexRawEditKind) []byte {
 
 func estimateCodexEditsLen(srcLen int, edits []codexRawEdit) int {
 	total := srcLen
-	for _, e := range edits {
-		total += len(codexRawEditRepl(e.kind)) - (e.end - e.start)
-	}
 	if total < 0 {
-		return 0
+		total = 0
+	} else if total > maxCodexPreallocBytes {
+		total = maxCodexPreallocBytes
+	}
+	for _, e := range edits {
+		span := e.end - e.start
+		replLen := len(codexRawEditRepl(e.kind))
+		if replLen >= span {
+			total = addBoundedCodexCap(total, replLen-span)
+		} else {
+			shrink := span - replLen
+			if shrink >= total {
+				total = 0
+			} else {
+				total -= shrink
+			}
+		}
 	}
 	return total
 }
@@ -2493,9 +2550,12 @@ func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, edits []codexRawEdi
 		return nil, arrayEdits, true, count, hasSearch, true
 	}
 
-	totalLen := 2 + count
+	totalLen := addBoundedCodexCap(2, count)
 	for _, b := range rewritten {
-		totalLen += len(b)
+		totalLen = addBoundedCodexCap(totalLen, len(b))
+	}
+	if totalLen > maxCodexPreallocBytes {
+		totalLen = maxCodexPreallocBytes
 	}
 	buf := make([]byte, 0, totalLen)
 	buf = append(buf, '[')
@@ -2905,16 +2965,20 @@ func CodexToolName(name string) string {
 		return name
 	}
 	b := []byte(name)
-	out := make([]byte, 0, len(b)+9)
+	capHint := len(b)
+	if capHint > 55 {
+		capHint = 55
+	}
+	out := make([]byte, 0, capHint)
 	for _, c := range b {
+		if len(out) == 55 {
+			break
+		}
 		if c == '_' || c == '.' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
 			out = append(out, c)
 		} else {
 			out = append(out, '_')
 		}
-	}
-	if len(out) > 55 {
-		out = out[:55]
 	}
 	sum := sha256.Sum256(b)
 	return string(out) + "_" + hex.EncodeToString(sum[:4])

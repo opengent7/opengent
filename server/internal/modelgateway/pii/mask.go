@@ -910,7 +910,11 @@ func (r *piiReplacer) onMatch(start, end int) {
 		return
 	}
 	if r.count == 0 {
-		r.b.Grow(len(r.s) + 32)
+		growCap := len(r.s)
+		if growCap > maxMaskPreallocBytes {
+			growCap = maxMaskPreallocBytes
+		}
+		r.b.Grow(growCap + 32)
 	}
 	r.b.WriteString(r.s[r.last:start])
 	r.b.WriteString(tok)
@@ -969,7 +973,11 @@ func (r *piiCardReplacer) onMatch(start, end int) {
 		return
 	}
 	if r.count == 0 {
-		r.b.Grow(len(r.s) + 32)
+		growCap := len(r.s)
+		if growCap > maxMaskPreallocBytes {
+			growCap = maxMaskPreallocBytes
+		}
+		r.b.Grow(growCap + 32)
 	}
 	r.b.WriteString(r.s[r.last:start])
 	r.b.WriteString(rep)
@@ -1193,7 +1201,11 @@ func decodeMaskEncodeCanonical(raw []byte, fn func(v any, sess *Session) (any, b
 	}
 	nv, _ := fn(v, sess)
 	var buf bytes.Buffer
-	buf.Grow(len(raw) + 64)
+	growCap := len(raw)
+	if growCap > maxMaskPreallocBytes {
+		growCap = maxMaskPreallocBytes
+	}
+	buf.Grow(growCap + 64)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(nv); err != nil {
@@ -1549,6 +1561,8 @@ func (c *rawMaskCtx) fallbackDecodeMaskEncodeCanonical(start, end int, fn func(v
 	}
 }
 
+const maxMaskPreallocBytes = 64 << 20
+
 func (c *rawMaskCtx) maskRawString(start, end int) {
 	raw := c.body[start:end]
 	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
@@ -1564,7 +1578,11 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 			if !changed {
 				return
 			}
-			repl := make([]byte, 0, len(masked)+16)
+			capHint := len(masked)
+			if capHint > maxMaskPreallocBytes {
+				capHint = maxMaskPreallocBytes
+			}
+			repl := make([]byte, 0, capHint+16)
 			repl = appendJSONStringFast(repl, masked)
 			c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 			return
@@ -1577,7 +1595,11 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 		if !changed {
 			return
 		}
-		repl := make([]byte, 0, len(masked)+16)
+		capHint := len(masked)
+		if capHint > maxMaskPreallocBytes {
+			capHint = maxMaskPreallocBytes
+		}
+		repl := make([]byte, 0, capHint+16)
 		repl = appendJSONStringFast(repl, masked)
 		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 		return
@@ -1593,7 +1615,11 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 	if !changed {
 		return
 	}
-	repl := make([]byte, 0, len(masked)+32)
+	capHint := len(masked)
+	if capHint > maxMaskPreallocBytes {
+		capHint = maxMaskPreallocBytes
+	}
+	repl := make([]byte, 0, capHint+32)
 	repl = appendJSONStringFast(repl, masked)
 	c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 }
@@ -2408,11 +2434,27 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 
 func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	newLen := len(body)
-	for _, e := range edits {
-		newLen += len(e.repl) - (e.end - e.start)
+	if newLen > maxMaskPreallocBytes {
+		newLen = maxMaskPreallocBytes
 	}
-	if newLen < 0 {
-		newLen = 0
+	for _, e := range edits {
+		span := e.end - e.start
+		replLen := len(e.repl)
+		if replLen >= span {
+			delta := replLen - span
+			if delta >= maxMaskPreallocBytes-newLen {
+				newLen = maxMaskPreallocBytes
+			} else {
+				newLen += delta
+			}
+		} else {
+			shrink := span - replLen
+			if shrink >= newLen {
+				newLen = 0
+			} else {
+				newLen -= shrink
+			}
+		}
 	}
 	out := make([]byte, 0, newLen)
 	pos := 0

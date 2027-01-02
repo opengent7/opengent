@@ -2543,13 +2543,31 @@ func collectJSONStringRestoreEdits(
 
 func applyJSONRestoreEdits(body []byte, fixed []jsonRestoreEdit, extra []jsonRestoreEdit) []byte {
 	newLen := len(body)
+	if newLen > maxMaskPreallocBytes {
+		newLen = maxMaskPreallocBytes
+	}
 	for i := range fixed {
 		e := &fixed[i]
 		replLen := len(e.replStr)
 		if e.replEsc != nil {
 			replLen = len(e.replEsc)
 		}
-		newLen += replLen - (e.end - e.start)
+		span := e.end - e.start
+		if replLen >= span {
+			delta := replLen - span
+			if delta >= maxMaskPreallocBytes-newLen {
+				newLen = maxMaskPreallocBytes
+			} else {
+				newLen += delta
+			}
+		} else {
+			shrink := span - replLen
+			if shrink >= newLen {
+				newLen = 0
+			} else {
+				newLen -= shrink
+			}
+		}
 	}
 	for i := range extra {
 		e := &extra[i]
@@ -2557,10 +2575,22 @@ func applyJSONRestoreEdits(body []byte, fixed []jsonRestoreEdit, extra []jsonRes
 		if e.replEsc != nil {
 			replLen = len(e.replEsc)
 		}
-		newLen += replLen - (e.end - e.start)
-	}
-	if newLen < 0 {
-		newLen = 0
+		span := e.end - e.start
+		if replLen >= span {
+			delta := replLen - span
+			if delta >= maxMaskPreallocBytes-newLen {
+				newLen = maxMaskPreallocBytes
+			} else {
+				newLen += delta
+			}
+		} else {
+			shrink := span - replLen
+			if shrink >= newLen {
+				newLen = 0
+			} else {
+				newLen -= shrink
+			}
+		}
 	}
 	out := make([]byte, 0, newLen)
 	pos := 0
