@@ -125,14 +125,23 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 
 func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, int64, error) {
 	var counts sqlc.GetProjectCountsRow
-	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		var err error
-		counts, err = q.GetProjectCounts(ctx, sqlc.GetProjectCountsParams{
-			MemberTenantID: p.TenantID, MemberProjectID: p.ID, InstanceTenantID: p.TenantID, InstanceProjectID: p.ID,
+	err := s.withProjectReadBatch(ctx, projectID, false, nil, nil, func(q *sqlc.Queries, tenantID string) error {
+		c, err := q.GetProjectCounts(ctx, sqlc.GetProjectCountsParams{
+			MemberTenantID:    tenantID,
+			MemberProjectID:   projectID,
+			InstanceTenantID:  tenantID,
+			InstanceProjectID: projectID,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		counts = c
+		return nil
 	})
-	return counts.MemberCount, counts.InstanceCount, err
+	if err != nil {
+		return 0, 0, err
+	}
+	return counts.MemberCount, counts.InstanceCount, nil
 }
 
 type ProjectWithStats struct {
@@ -200,15 +209,94 @@ func (s *ProjectService) GetWithStats(ctx context.Context, projectID string) (Pr
 }
 
 func (s *ProjectService) Get(ctx context.Context, projectID string) (ProjectView, string, error) {
-	var out ProjectView
-	var role string
-	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		out = newProjectView(p)
-		var err error
-		role, err = projectRole(ctx, q, p.TenantID, p.ID, currentUserID(ctx))
+	var (
+		project sqlc.Project
+		role    string
+	)
+	if err := s.withProjectReadBatch(ctx, projectID, true, &project, &role); err != nil {
+		return ProjectView{}, "", err
+	}
+	return newProjectView(project), role, nil
+}
+
+func (s *ProjectService) withProjectReadBatch(
+	ctx context.Context,
+	projectID string,
+	needRole bool,
+	projectOut *sqlc.Project,
+	roleOut *string,
+	extraSteps ...func(q *sqlc.Queries, tenantID string) error,
+) error {
+	sc, principal, err := scopeAndPrincipal(ctx)
+	if err != nil {
 		return err
+	}
+	preAuthorized := authz.CanProject(principal, "", authz.ProjectRead) == nil
+	includeRole := needRole || !preAuthorized
+
+	dependentSteps := make([]func(q *sqlc.Queries) error, 0, len(extraSteps))
+	for _, step := range extraSteps {
+		if step == nil {
+			continue
+		}
+		fn := step
+		dependentSteps = append(dependentSteps, func(q *sqlc.Queries) error {
+			return fn(q, sc.TenantID)
+		})
+	}
+
+	stage1Steps := make([]func(q *sqlc.Queries) error, 0, 2)
+	stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
+		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+		if err != nil {
+			return notFoundOr(err, "project")
+		}
+		if projectOut != nil {
+			*projectOut = p
+		}
+		return nil
 	})
-	return out, role, err
+	if includeRole {
+		stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
+			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: projectID, UserID: principal.UserID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err := authz.CanProject(principal, r, authz.ProjectRead); err != nil {
+				return err
+			}
+			if roleOut != nil {
+				*roleOut = r
+			}
+			return nil
+		})
+	}
+
+	stage1Scope := store.Scope{
+		TenantID:       sc.TenantID,
+		UserID:         principal.UserID,
+		ReadOnly:       true,
+		RepeatableRead: len(stage1Steps) > 1,
+	}
+	if err := withScopeReadBatch(ctx, s.store, stage1Scope, stage1Steps...); err != nil {
+		return fmt.Errorf("project %s: %w", projectID, err)
+	}
+	if len(dependentSteps) == 0 {
+		return nil
+	}
+
+	stage2Scope := store.Scope{
+		TenantID:       sc.TenantID,
+		UserID:         principal.UserID,
+		ReadOnly:       true,
+		RepeatableRead: len(dependentSteps) > 1,
+	}
+	if err := withScopeReadBatch(ctx, s.store, stage2Scope, dependentSteps...); err != nil {
+		return fmt.Errorf("project %s: %w", projectID, err)
+	}
+	return nil
 }
 
 type ProjectUpdate struct {
@@ -572,26 +660,29 @@ func (s *ProjectService) ListMembers(ctx context.Context, projectID, query strin
 	if userIDs == nil {
 		userIDs = []string{}
 	}
-	var page ProjectMemberPage
-	err = s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		rows, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{
-			TenantID: p.TenantID, ProjectID: p.ID, UserIds: userIDs, Q: optText(likeEscape(query)),
-			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
+	escapedQuery := optText(likeEscape(query))
+	limit := pageLimit(size)
+	var rows []sqlc.ListProjectMembersRow
+	err = s.withProjectReadBatch(ctx, projectID, false, nil, nil, func(q *sqlc.Queries, tenantID string) error {
+		r, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{
+			TenantID: tenantID, ProjectID: projectID, UserIds: userIDs, Q: escapedQuery,
+			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
 		})
 		if err != nil {
 			return err
 		}
-		page = buildPage(rows, size,
-			func(r sqlc.ListProjectMembersRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
-			func(r sqlc.ListProjectMembersRow) ProjectMember {
-				return ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time}
-			},
-		)
+		rows = r
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	page := buildPage(rows, size,
+		func(r sqlc.ListProjectMembersRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
+		func(r sqlc.ListProjectMembersRow) ProjectMember {
+			return ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time}
+		},
+	)
 	return &page, nil
 }
 
