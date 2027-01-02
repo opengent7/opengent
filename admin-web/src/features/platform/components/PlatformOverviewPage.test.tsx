@@ -8,11 +8,12 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { platformKeys } from "~/features/platform/api";
 import { PlatformOverviewPage } from "~/features/platform/components/PlatformOverviewPage";
 
 beforeAll(() => {
@@ -36,95 +37,112 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setupPlatformOverviewMocks() {
+function buildOverviewPayload(options?: {
+  days?: number;
+  tenantsSuspended?: number;
+  pendingSignups?: number;
+}) {
+  const days = options?.days ?? 7;
+  const tenantsSuspended = options?.tenantsSuspended ?? 1;
+  const pendingSignups = options?.pendingSignups ?? 1;
+  return {
+    counts: {
+      tenants_total: 2,
+      tenants_active: 2 - tenantsSuspended,
+      tenants_suspended: tenantsSuspended,
+      tenants_deleting: 0,
+      signup_requests_pending: pendingSignups,
+      projects_total: 4,
+      projects_active: 3,
+      users_total: 12,
+      users_active: 10,
+    },
+    instances: {
+      total: 6,
+      by_state: { running: 3, hibernated: 2, stopped: 1 },
+      running_cpu_millis: 6000,
+      running_memory_bytes: 12 * 1024 ** 3,
+    },
+    targets: {
+      tenant_targets_total: 2,
+      tenant_targets_ready: 2,
+      tenant_nodes_total: 3,
+      tenant_nodes_ready: 3,
+      pool_targets_total: 1,
+      pool_targets_ready: 1,
+      pool_nodes_total: 2,
+      pool_nodes_ready: 2,
+    },
+    image_builds: { active: 1, failed_24h: 0 },
+    daily: Array.from({ length: days }, (_, idx) => ({
+      date: `2026-12-${String((idx % 28) + 1).padStart(2, "0")}`,
+      instance_running_seconds: 10800,
+      vcpu_seconds: 21600,
+      memory_gib_seconds: 43200,
+      storage_gib_hours: 100,
+      wake_count: 5,
+      wake_duration_ms: 8000,
+      wake_duration_count: 4,
+      wake_failed_count: 1,
+    })),
+    top_tenants: [
+      {
+        id: "tnt_acme",
+        slug: "acme",
+        name: "Acme",
+        status: "active" as const,
+        projects_count: 3,
+        instances_total: 5,
+        running_instances: 3,
+        running_cpu_millis: 6000,
+        running_memory_bytes: 12 * 1024 ** 3,
+        created_at: "2026-10-10T08:00:00Z",
+      },
+      {
+        id: "tnt_globex",
+        slug: "globex",
+        name: "Globex",
+        status: (tenantsSuspended > 0 ? "suspended" : "active") as "suspended" | "active",
+        projects_count: 1,
+        instances_total: 1,
+        running_instances: 0,
+        running_cpu_millis: 0,
+        running_memory_bytes: 0,
+        created_at: "2026-10-12T08:00:00Z",
+      },
+    ],
+    system_status: {
+      status: "ok" as const,
+      checked_at: "2026-12-02T08:00:00Z",
+      items: [
+        { key: "database" as const, status: "ok" as const },
+        { key: "queue" as const, status: "ok" as const },
+        { key: "tunnel" as const, status: "ok" as const },
+        { key: "model_gateway" as const, status: "ok" as const },
+        { key: "object_store" as const, status: "ok" as const },
+        { key: "registry" as const, status: "ok" as const },
+        { key: "image_build" as const, status: "disabled" as const },
+        { key: "pool_targets" as const, status: "ok" as const, ready_count: 1, total_count: 1 },
+      ],
+    },
+  };
+}
+
+function setupPlatformOverviewMocks(options?: {
+  tenantsSuspended?: number;
+  pendingSignups?: number;
+}) {
   const getOverview = vi
     .spyOn(api.platform, "getOverview")
-    .mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) => {
-      const days = args?.query?.days ?? 7;
-      return {
-        counts: {
-          tenants_total: 2,
-          tenants_active: 1,
-          tenants_suspended: 1,
-          tenants_deleting: 0,
-          signup_requests_pending: 1,
-          projects_total: 4,
-          projects_active: 3,
-          users_total: 12,
-          users_active: 10,
-        },
-        instances: {
-          total: 6,
-          by_state: { running: 3, hibernated: 2, stopped: 1 },
-          running_cpu_millis: 6000,
-          running_memory_bytes: 12 * 1024 ** 3,
-        },
-        targets: {
-          tenant_targets_total: 2,
-          tenant_targets_ready: 2,
-          tenant_nodes_total: 3,
-          tenant_nodes_ready: 3,
-          pool_targets_total: 1,
-          pool_targets_ready: 1,
-          pool_nodes_total: 2,
-          pool_nodes_ready: 2,
-        },
-        image_builds: { active: 1, failed_24h: 0 },
-        daily: Array.from({ length: days }, (_, idx) => ({
-          date: `2026-12-${String((idx % 28) + 1).padStart(2, "0")}`,
-          instance_running_seconds: 10800,
-          vcpu_seconds: 21600,
-          memory_gib_seconds: 43200,
-          storage_gib_hours: 100,
-          wake_count: 5,
-          wake_duration_ms: 8000,
-          wake_duration_count: 4,
-          wake_failed_count: 1,
-        })),
-        top_tenants: [
-          {
-            id: "tnt_acme",
-            slug: "acme",
-            name: "Acme",
-            status: "active" as const,
-            projects_count: 3,
-            instances_total: 5,
-            running_instances: 3,
-            running_cpu_millis: 6000,
-            running_memory_bytes: 12 * 1024 ** 3,
-            created_at: "2026-10-10T08:00:00Z",
-          },
-          {
-            id: "tnt_globex",
-            slug: "globex",
-            name: "Globex",
-            status: "suspended" as const,
-            projects_count: 1,
-            instances_total: 1,
-            running_instances: 0,
-            running_cpu_millis: 0,
-            running_memory_bytes: 0,
-            created_at: "2026-10-12T08:00:00Z",
-          },
-        ],
-        system_status: {
-          status: "ok" as const,
-          checked_at: "2026-12-02T08:00:00Z",
-          items: [
-            { key: "database" as const, status: "ok" as const },
-            { key: "queue" as const, status: "ok" as const },
-            { key: "tunnel" as const, status: "ok" as const },
-            { key: "model_gateway" as const, status: "ok" as const },
-            { key: "object_store" as const, status: "ok" as const },
-            { key: "registry" as const, status: "ok" as const },
-            { key: "image_build" as const, status: "disabled" as const },
-            { key: "pool_targets" as const, status: "ok" as const, ready_count: 1, total_count: 1 },
-          ],
-        },
-      };
-    });
+    .mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: options?.tenantsSuspended ?? 1,
+        pendingSignups: options?.pendingSignups ?? 1,
+      }),
+    );
 
-  vi.spyOn(api.tenants, "list").mockResolvedValue({
+  const listTenants = vi.spyOn(api.tenants, "list").mockResolvedValue({
     items: [
       {
         id: "tnt_globex",
@@ -144,7 +162,7 @@ function setupPlatformOverviewMocks() {
     total: 1,
   });
 
-  vi.spyOn(api.runtimes, "list").mockResolvedValue({
+  const listRuntimes = vi.spyOn(api.runtimes, "list").mockResolvedValue({
     items: [
       {
         id: "rt_1",
@@ -163,7 +181,7 @@ function setupPlatformOverviewMocks() {
     ],
   });
 
-  vi.spyOn(api.agents, "list").mockResolvedValue({
+  const listAgents = vi.spyOn(api.agents, "list").mockResolvedValue({
     items: [
       {
         id: "agt_1",
@@ -197,7 +215,14 @@ function setupPlatformOverviewMocks() {
   const listPlatformProjects = vi.spyOn(api.platform, "listProjects");
   const listPlatformUsers = vi.spyOn(api.platform, "listUsers");
 
-  return { getOverview, listPlatformProjects, listPlatformUsers };
+  return {
+    getOverview,
+    listTenants,
+    listRuntimes,
+    listAgents,
+    listPlatformProjects,
+    listPlatformUsers,
+  };
 }
 
 function renderPlatformOverview() {
@@ -217,6 +242,7 @@ function renderPlatformOverview() {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return { client };
 }
 
 describe("PlatformOverviewPage", () => {
@@ -327,5 +353,209 @@ describe("PlatformOverviewPage", () => {
     expect(await screen.findByText("Agent 00")).toBeVisible();
     expect(screen.getByText("Agent 04")).toBeVisible();
     expect(screen.queryByText("Agent 05")).toBeNull();
+  });
+
+  it("skips suspended tenants fetch on cold mount when tenants_suspended is 0 and renders alerts immediately", async () => {
+    const { listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 0,
+      pendingSignups: 0,
+    });
+    vi.spyOn(api.platform, "listSignupRequests").mockResolvedValue({ items: [] });
+
+    renderPlatformOverview();
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect((await screen.findAllByText("一切正常")).length).toBeGreaterThanOrEqual(1);
+    expect(listTenants).not.toHaveBeenCalled();
+
+    cleanup();
+    vi.restoreAllMocks();
+
+    const second = setupPlatformOverviewMocks({
+      tenantsSuspended: 0,
+      pendingSignups: 1,
+    });
+    renderPlatformOverview();
+
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+    expect(second.listTenants).not.toHaveBeenCalled();
+  });
+
+  it("does not fetch suspended tenants on manual retry when tenants_suspended is 0", async () => {
+    const user = userEvent.setup();
+    const { getOverview, listRuntimes, listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 0,
+      pendingSignups: 1,
+    });
+    listRuntimes.mockRejectedValueOnce(new Error("runtimes failed"));
+
+    renderPlatformOverview();
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect((await screen.findAllByRole("alert")).length).toBeGreaterThanOrEqual(1);
+    expect(listTenants).not.toHaveBeenCalled();
+
+    const retryButtons = screen.getAllByRole("button", { name: "重试" });
+    await user.click(retryButtons[0]!);
+
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+    await waitFor(() => {
+      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    });
+    expect(getOverview).toHaveBeenCalledTimes(2);
+    expect(listRuntimes).toHaveBeenCalledTimes(2);
+    expect(listTenants).not.toHaveBeenCalled();
+
+    cleanup();
+    vi.restoreAllMocks();
+
+    const second = setupPlatformOverviewMocks({
+      tenantsSuspended: 0,
+      pendingSignups: 1,
+    });
+    second.getOverview.mockRejectedValueOnce(new Error("overview cold failure"));
+
+    renderPlatformOverview();
+
+    expect((await screen.findAllByRole("alert")).length).toBeGreaterThanOrEqual(1);
+    expect(second.listTenants).not.toHaveBeenCalled();
+
+    const coldRetryButtons = screen.getAllByRole("button", { name: "重试" });
+    await user.click(coldRetryButtons[0]!);
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+    await waitFor(() => {
+      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    });
+    expect(second.listTenants).not.toHaveBeenCalled();
+  });
+
+  it("fetches suspended tenants and retries on failure when tenants_suspended > 0", async () => {
+    const user = userEvent.setup();
+    const { listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 1,
+      pendingSignups: 0,
+    });
+    listTenants.mockRejectedValueOnce(new Error("suspended fetch failed"));
+
+    renderPlatformOverview();
+
+    expect((await screen.findAllByRole("alert")).length).toBe(2);
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    const retryButtons = screen.getAllByRole("button", { name: "重试" });
+    await user.click(retryButtons[0]!);
+
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(listTenants).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    });
+  });
+
+  it("clears stale suspended rows and skips refetch when tenants_suspended transitions from 1 to 0", async () => {
+    const { getOverview, listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 1,
+      pendingSignups: 1,
+    });
+    const { client } = renderPlatformOverview();
+
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    getOverview.mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: 0,
+        pendingSignups: 1,
+      }),
+    );
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect(screen.getByText("1 条新租户注册申请待审批")).toBeVisible();
+    expect(screen.queryByText("租户 Globex 已暂停")).toBeNull();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses stale suspended tenant error when tenants_suspended transitions from 1 to 0", async () => {
+    const { getOverview, listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 1,
+      pendingSignups: 1,
+    });
+    listTenants.mockRejectedValue(new Error("suspended fetch failed"));
+
+    const { client } = renderPlatformOverview();
+
+    expect((await screen.findAllByRole("alert")).length).toBe(2);
+    expect(listTenants).toHaveBeenCalledTimes(1);
+
+    getOverview.mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: 0,
+        pendingSignups: 1,
+      }),
+    );
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    expect(listTenants).toHaveBeenCalledTimes(1);
+  });
+
+  it("automatically fetches suspended tenants when tenants_suspended transitions from 0 to 1 on overview refetch", async () => {
+    const user = userEvent.setup();
+    const { getOverview, listTenants } = setupPlatformOverviewMocks({
+      tenantsSuspended: 0,
+      pendingSignups: 1,
+    });
+    const { client } = renderPlatformOverview();
+
+    expect(await screen.findByText("2 个正常，0 个已暂停")).toBeVisible();
+    expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
+    expect(listTenants).not.toHaveBeenCalled();
+
+    getOverview.mockImplementation(async (args?: { query?: { days?: number; tz?: string } }) =>
+      buildOverviewPayload({
+        days: args?.query?.days ?? 7,
+        tenantsSuspended: 1,
+        pendingSignups: 1,
+      }),
+    );
+
+    await client.refetchQueries({ queryKey: platformKeys.overviewAll() });
+
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(listTenants).toHaveBeenCalledTimes(1);
+    expect(listTenants).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: { page_size: 20, status: "suspended", include_total: true },
+      }),
+    );
+
+    cleanup();
+    vi.restoreAllMocks();
+
+    const retryCase = setupPlatformOverviewMocks({
+      tenantsSuspended: 1,
+      pendingSignups: 0,
+    });
+    retryCase.getOverview.mockRejectedValueOnce(new Error("overview cold failure"));
+
+    renderPlatformOverview();
+
+    expect((await screen.findAllByRole("alert")).length).toBeGreaterThanOrEqual(1);
+    expect(retryCase.listTenants).not.toHaveBeenCalled();
+
+    const retryButtons = screen.getAllByRole("button", { name: "重试" });
+    await user.click(retryButtons[0]!);
+
+    expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
+    expect(retryCase.listTenants).toHaveBeenCalledTimes(1);
   });
 });
