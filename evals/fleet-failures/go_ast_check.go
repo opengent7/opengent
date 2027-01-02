@@ -5540,7 +5540,6 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 	}
 	alterWebhookTableRE := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)(?:\s*\*)?([^;]*)`)
 	rlsActionRE := regexp.MustCompile(`(?is)^\s*(ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\s*$`)
-	rlsRestrictiveRE := regexp.MustCompile(`(?is)\bAS\s+RESTRICTIVE\b`)
 	rlsEnabledEffective := false
 	rlsForcedEffective := false
 	for _, m := range alterWebhookTableRE.FindAllStringSubmatch(upCode, -1) {
@@ -5577,8 +5576,53 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 		return strings.ToLower(s)
 	}
 
-	policyRenameRE := regexp.MustCompile(`(?is)\bRENAME\s+TO\s+("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`)
-	policyForCmdRE := regexp.MustCompile(`(?is)\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b`)
+	// Tokenizing clause scanner for `tail` (immediately after `ON [public.]webhook_endpoints`) so quoted identifiers
+	// (policy names, role names in `TO "..."`, rename targets) can NEVER be mistaken for SQL clause keywords.
+	type sqlClauseTok struct {
+		raw    string
+		upper  string
+		quoted bool
+		start  int
+		end    int
+	}
+	nextSQLClauseTok := func(s string, pos int) (sqlClauseTok, int, bool) {
+		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r') {
+			pos++
+		}
+		if pos >= len(s) {
+			return sqlClauseTok{}, pos, false
+		}
+		start := pos
+		if s[pos] == '"' {
+			pos++
+			for pos < len(s) {
+				if s[pos] == '"' {
+					if pos+1 < len(s) && s[pos+1] == '"' {
+						pos += 2
+						continue
+					}
+					pos++
+					break
+				}
+				pos++
+			}
+			raw := s[start:pos]
+			return sqlClauseTok{raw: raw, upper: strings.ToUpper(raw), quoted: true, start: start, end: pos}, pos, true
+		}
+		if s[pos] == '(' || s[pos] == ')' || s[pos] == ',' {
+			raw := s[pos : pos+1]
+			return sqlClauseTok{raw: raw, upper: raw, start: start, end: pos + 1}, pos + 1, true
+		}
+		for pos < len(s) && evalIsSQLIdentByte(s[pos]) {
+			pos++
+		}
+		if pos == start {
+			raw := s[pos : pos+1]
+			return sqlClauseTok{raw: raw, upper: strings.ToUpper(raw), start: start, end: pos + 1}, pos + 1, true
+		}
+		raw := s[start:pos]
+		return sqlClauseTok{raw: raw, upper: strings.ToUpper(raw), start: start, end: pos}, pos, true
+	}
 
 	policies := evalPgPolicyStmtRE.FindAllString(upCode, -1)
 	if len(policies) == 0 {
@@ -5597,52 +5641,137 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 			if evalHasUnwrappedScopeHelper(stmt) {
 				failures = append(failures, "RLS policy calls scope helper without single scalar InitPlan wrapper (SELECT ...())")
 			}
-			if evalPgPolicyPermissiveRE.MatchString(stmt) {
-				failures = append(failures, "RLS policy contains permissive bypass predicate (OR TRUE / 1=1 / USING (TRUE))")
-			}
-			pm := evalPgPolicyTargetTableRE.FindStringSubmatch(stmt)
-			if len(pm) < 3 {
+			idx := evalPgPolicyTargetTableRE.FindStringSubmatchIndex(stmt)
+			if len(idx) < 6 {
+				if evalPgPolicyPermissiveRE.MatchString(stmt) {
+					failures = append(failures, "RLS policy contains permissive bypass predicate (OR TRUE / 1=1 / USING (TRUE))")
+				}
 				continue
 			}
-			verb := strings.ToUpper(pm[1])
-			pKey := normalizeSQLIdent(pm[2])
+			verb := strings.ToUpper(stmt[idx[2]:idx[3]])
+			pKey := normalizeSQLIdent(stmt[idx[4]:idx[5]])
+			tail := stmt[idx[1]:]
+
 			if verb == "DROP" {
 				delete(activeTargetPolicies, pKey)
 				continue
 			}
-			if verb == "ALTER" {
-				if rm := policyRenameRE.FindStringSubmatch(stmt); len(rm) == 2 {
-					newKey := normalizeSQLIdent(rm[1])
-					if oldSt, exists := activeTargetPolicies[pKey]; exists {
-						delete(activeTargetPolicies, pKey)
-						activeTargetPolicies[newKey] = oldSt
-					}
+
+			// Walk grammatical clauses in `tail` strictly after `ON [public.]webhook_endpoints`.
+			pos := 0
+			isRename := false
+			renameTarget := ""
+			parsedRestrictive := false
+			parsedCmd := "ALL"
+			hasUsing := false
+			usingBody := ""
+			hasWC := false
+			wcBody := ""
+
+			for {
+				tok, nextPos, ok := nextSQLClauseTok(tail, pos)
+				if !ok {
+					break
+				}
+				pos = nextPos
+				if tok.quoted {
 					continue
 				}
+				switch tok.upper {
+				case "RENAME":
+					t2, p2, ok2 := nextSQLClauseTok(tail, pos)
+					if ok2 && !t2.quoted && t2.upper == "TO" {
+						t3, p3, ok3 := nextSQLClauseTok(tail, p2)
+						if ok3 && (t3.quoted || evalIsSQLIdentByte(t3.raw[0])) {
+							isRename = true
+							renameTarget = normalizeSQLIdent(t3.raw)
+							pos = p3
+						}
+					}
+				case "AS":
+					t2, p2, ok2 := nextSQLClauseTok(tail, pos)
+					if ok2 && !t2.quoted && (t2.upper == "RESTRICTIVE" || t2.upper == "PERMISSIVE") {
+						parsedRestrictive = t2.upper == "RESTRICTIVE"
+						pos = p2
+					}
+				case "FOR":
+					t2, p2, ok2 := nextSQLClauseTok(tail, pos)
+					if ok2 && !t2.quoted {
+						switch t2.upper {
+						case "ALL", "SELECT", "INSERT", "UPDATE", "DELETE":
+							parsedCmd = t2.upper
+							pos = p2
+						}
+					}
+				case "TO":
+					for {
+						tRole, pRole, okR := nextSQLClauseTok(tail, pos)
+						if !okR {
+							break
+						}
+						if !tRole.quoted && (tRole.upper == "USING" || tRole.upper == "WITH" || tRole.upper == "AS" || tRole.upper == "FOR") {
+							break
+						}
+						pos = pRole
+						tNext, pNext, okN := nextSQLClauseTok(tail, pos)
+						if okN && !tNext.quoted && tNext.raw == "," {
+							pos = pNext
+							continue
+						}
+						break
+					}
+				case "USING":
+					t2, _, ok2 := nextSQLClauseTok(tail, pos)
+					if ok2 && t2.raw == "(" {
+						if body, closeIdx, okP := evalExtractParenBody(tail, t2.start); okP {
+							hasUsing = true
+							usingBody = body
+							pos = closeIdx + 1
+						}
+					}
+				case "WITH":
+					t2, p2, ok2 := nextSQLClauseTok(tail, pos)
+					if ok2 && !t2.quoted && t2.upper == "CHECK" {
+						t3, _, ok3 := nextSQLClauseTok(tail, p2)
+						if ok3 && t3.raw == "(" {
+							if body, closeIdx, okP := evalExtractParenBody(tail, t3.start); okP {
+								hasWC = true
+								wcBody = body
+								pos = closeIdx + 1
+							}
+						}
+					}
+				}
 			}
-			usingLoc := evalPgPolicyUsingRE.FindStringIndex(stmt)
-			wcLoc := evalPgPolicyWithCheckRE.FindStringIndex(stmt)
+
+			if verb == "ALTER" && isRename {
+				if oldSt, exists := activeTargetPolicies[pKey]; exists {
+					delete(activeTargetPolicies, pKey)
+					activeTargetPolicies[renameTarget] = oldSt
+				}
+				continue
+			}
+
+			if (hasUsing && (evalPgPolicyPermissiveRE.MatchString(usingBody) || evalPgPermissiveBranchRE.MatchString(evalStripOuterParens(usingBody)))) ||
+				(hasWC && (evalPgPolicyPermissiveRE.MatchString(wcBody) || evalPgPermissiveBranchRE.MatchString(evalStripOuterParens(wcBody)))) {
+				failures = append(failures, "RLS policy contains permissive bypass predicate (OR TRUE / 1=1 / USING (TRUE))")
+			}
+
 			st := activeTargetPolicies[pKey]
 			if verb == "CREATE" {
-				cmd := "ALL"
-				if fm := policyForCmdRE.FindStringSubmatch(stmt); len(fm) == 2 {
-					cmd = strings.ToUpper(fm[1])
-				}
 				st = policyState{
-					restrictive: rlsRestrictiveRE.MatchString(stmt),
-					cmd:         cmd,
+					restrictive: parsedRestrictive,
+					cmd:         parsedCmd,
 					wcOK:        true,
 				}
 			}
-			if usingLoc != nil {
+			if hasUsing {
 				st.hasUsing = true
-				usingBody, _, okU := evalExtractParenBody(stmt, usingLoc[1]-1)
-				st.usingOK = okU && evalCheckTenantPlatformPredicate(usingBody, true)
+				st.usingOK = evalCheckTenantPlatformPredicate(usingBody, true)
 			}
-			if wcLoc != nil {
+			if hasWC {
 				st.hasWC = true
-				wcBody, _, okWC := evalExtractParenBody(stmt, wcLoc[1]-1)
-				st.wcOK = okWC && evalCheckTenantPlatformPredicate(wcBody, true)
+				st.wcOK = evalCheckTenantPlatformPredicate(wcBody, true)
 			}
 			activeTargetPolicies[pKey] = st
 		}
