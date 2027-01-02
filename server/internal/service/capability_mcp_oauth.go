@@ -753,6 +753,39 @@ func verifyPerUserProjectMCPAccess(ctx context.Context, q *sqlc.Queries, tenantI
 	return nil
 }
 
+func resolveMCPOAuthAccess(
+	a capAccess,
+	r sqlc.McpServer,
+	requireGatewayProxied, requireManageForShared bool,
+) (domain.MCPConfig, string, string, error) {
+	var cfg domain.MCPConfig
+	if err := json.Unmarshal(r.Config, &cfg); err != nil {
+		return cfg, "", "", fmt.Errorf("decode mcp %s: %w", r.ID, err)
+	}
+	if r.Kind != "remote" || cfg.Remote == nil || cfg.Remote.OAuth == nil || (requireGatewayProxied && !cfg.Remote.IsGatewayProxied()) {
+		msg := "OAuth is not configured on this MCP server"
+		if requireGatewayProxied {
+			msg = "OAuth is not configured on this gateway-proxied MCP server"
+		}
+		return cfg, "", "", invalidArgument("remote.oauth", errors.New(msg))
+	}
+	tokenScope := cfg.Remote.OAuth.EffectiveTokenScope()
+	tokenUserID := ""
+	if tokenScope == domain.MCPOAuthTokenScopeShared {
+		if requireManageForShared {
+			if err := a.canManage(r.Scope, r.ProjectID); err != nil {
+				return cfg, "", "", err
+			}
+		}
+	} else {
+		if strings.TrimSpace(a.p.UserID) == "" {
+			return cfg, "", "", errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
+		}
+		tokenUserID = a.p.UserID
+	}
+	return cfg, tokenScope, tokenUserID, nil
+}
+
 func loadMCPOAuthAccess(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -764,42 +797,32 @@ func loadMCPOAuthAccess(
 	if err != nil {
 		return r, domain.MCPConfig{}, "", "", err
 	}
-	var cfg domain.MCPConfig
-	if err := json.Unmarshal(r.Config, &cfg); err != nil {
-		return r, cfg, "", "", fmt.Errorf("decode mcp %s: %w", r.ID, err)
-	}
-	if r.Kind != "remote" || cfg.Remote == nil || cfg.Remote.OAuth == nil || (requireGatewayProxied && !cfg.Remote.IsGatewayProxied()) {
-		msg := "OAuth is not configured on this MCP server"
-		if requireGatewayProxied {
-			msg = "OAuth is not configured on this gateway-proxied MCP server"
-		}
-		return r, cfg, "", "", invalidArgument("remote.oauth", errors.New(msg))
-	}
-	tokenScope := cfg.Remote.OAuth.EffectiveTokenScope()
-	tokenUserID := ""
-	if tokenScope == domain.MCPOAuthTokenScopeShared {
-		if requireManageForShared {
-			if err := a.canManage(r.Scope, r.ProjectID); err != nil {
-				return r, cfg, "", "", err
-			}
-		}
-	} else {
-		if strings.TrimSpace(a.p.UserID) == "" {
-			return r, cfg, "", "", errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
-		}
-		tokenUserID = a.p.UserID
+	cfg, tokenScope, tokenUserID, err := resolveMCPOAuthAccess(a, r, requireGatewayProxied, requireManageForShared)
+	if err != nil {
+		return r, cfg, "", "", err
 	}
 	return r, cfg, tokenScope, tokenUserID, nil
 }
 
 func (s *CapabilityService) GetMCPOAuthStatus(ctx context.Context, mcpID string) (MCPOAuthTokenStatusView, error) {
-	var out MCPOAuthTokenStatusView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, _, tokenScope, tokenUserID, err := loadMCPOAuthAccess(ctx, q, a, mcpID, false, false)
-		if err != nil {
-			return err
-		}
-		out.TokenScope = tokenScope
+	a, readScope, r, err := loadCapabilityStagedRead(
+		ctx, s, "mcp server",
+		func(q *sqlc.Queries, tid string) (sqlc.McpServer, error) {
+			return q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: tid, ID: mcpID})
+		},
+		func(r sqlc.McpServer) (domain.CapabilityEntry, string) { return mcpEntry(r), r.ID },
+	)
+	if err != nil {
+		return MCPOAuthTokenStatusView{}, fmt.Errorf("get mcp oauth status: %w", err)
+	}
+
+	_, tokenScope, tokenUserID, err := resolveMCPOAuthAccess(a, r, false, false)
+	if err != nil {
+		return MCPOAuthTokenStatusView{}, fmt.Errorf("get mcp oauth status: %w", err)
+	}
+
+	out := MCPOAuthTokenStatusView{TokenScope: tokenScope}
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
 		tok, err := q.GetMCPOAuthToken(ctx, sqlc.GetMCPOAuthTokenParams{
 			TenantID:    a.tenantID,
 			McpServerID: r.ID,
@@ -817,8 +840,7 @@ func (s *CapabilityService) GetMCPOAuthStatus(ctx context.Context, mcpID string)
 		out.ExpiresAt = utcTimePtr(tok.ExpiresAt)
 		out.UpdatedAt = utcTimePtr(tok.UpdatedAt)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return MCPOAuthTokenStatusView{}, fmt.Errorf("get mcp oauth status: %w", err)
 	}
 	return out, nil

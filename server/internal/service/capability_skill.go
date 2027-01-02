@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -339,17 +340,111 @@ func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 	)
 }
 
+func loadCapabilityStagedRead[Row any](
+	ctx context.Context,
+	s *CapabilityService,
+	resource string,
+	fetch func(q *sqlc.Queries, tenantID string) (Row, error),
+	meta func(Row) (entry domain.CapabilityEntry, id string),
+) (capAccess, store.Scope, Row, error) {
+	var zero Row
+	a, readScope, err := capabilityReadAccess(ctx)
+	if err != nil {
+		return capAccess{}, store.Scope{}, zero, err
+	}
+
+	var row Row
+	if a.tenantAdmin {
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			r, err := fetch(q, a.tenantID)
+			if err != nil {
+				return notFoundOr(err, resource)
+			}
+			row = r
+			return nil
+		}); err != nil {
+			return capAccess{}, store.Scope{}, zero, err
+		}
+		return a, readScope, row, nil
+	}
+
+	stage1Scope := readScope
+	stage1Scope.RepeatableRead = true
+	if err := withScopeReadBatch(ctx, s.store, stage1Scope,
+		func(q *sqlc.Queries) error {
+			roleRows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+				TenantID: a.tenantID, UserID: a.p.UserID,
+			})
+			if err != nil {
+				return err
+			}
+			for _, r := range roleRows {
+				a.roles[r.ProjectID] = r.Role
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := fetch(q, a.tenantID)
+			if err != nil {
+				return notFoundOr(err, resource)
+			}
+			row = r
+			return nil
+		},
+	); err != nil {
+		return capAccess{}, store.Scope{}, zero, err
+	}
+
+	entry, id := meta(row)
+	if !a.visible(entry.Scope, entry.ProjectID, entry.Status) {
+		return capAccess{}, store.Scope{}, zero, errs.NotFound(resource)
+	}
+	if entry.Scope != "project" {
+		memberProjects := sortedRoleProjectIDs(a.roles)
+		if len(memberProjects) == 0 {
+			return capAccess{}, store.Scope{}, zero, errs.NotFound(resource)
+		}
+		var assignRows []sqlc.CapabilityAssignment
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+				TenantID: a.tenantID, ProjectIds: memberProjects,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		}); err != nil {
+			return capAccess{}, store.Scope{}, zero, err
+		}
+		if !a.capabilityVisible(entry, id, "", buildProjectModes(assignRows, memberProjects)) {
+			return capAccess{}, store.Scope{}, zero, errs.NotFound(resource)
+		}
+	}
+	return a, readScope, row, nil
+}
+
 func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([]SkillVersionView, error) {
+	a, readScope, _, err := loadCapabilityStagedRead(
+		ctx, s, "skill",
+		func(q *sqlc.Queries, tid string) (sqlc.Skill, error) {
+			return q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.Skill) (domain.CapabilityEntry, string) { return skillEntry(r), r.ID },
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list skill versions: %w", err)
+	}
+
 	var rows []sqlc.ListSkillVersionsRow
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if _, err := loadSkill(ctx, q, a, id, false); err != nil {
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, err := q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id})
+		if err != nil {
 			return err
 		}
-		var err error
-		rows, err = q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id})
-		return err
-	})
-	if err != nil {
+		rows = r
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("list skill versions: %w", err)
 	}
 	return mapRowsErr(rows, newSkillVersionView)
