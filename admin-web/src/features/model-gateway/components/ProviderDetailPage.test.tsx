@@ -137,6 +137,32 @@ describe("ProviderDetailPage project map lookup and query gating", () => {
     expect(screen.getAllByTestId("model-sync-card")).toHaveLength(1);
   });
 
+  it("resolves external connector default and accounts tab to models tab", async () => {
+    vi.spyOn(api.modelGateway, "getProvider").mockResolvedValue(
+      makeGatewayProvider({
+        id: "mgw_ext",
+        name: "External Gateway",
+        provider_kind: "external_connector",
+        plugin_key: "litellm",
+        conversion: "backend",
+        fetch_models: true,
+      }),
+    );
+
+    renderWithQueryClient(
+      <ProviderDetailPage
+        tenant="acme"
+        providerId="mgw_ext"
+        tab="accounts"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByTestId("model-sync-card")).toBeVisible();
+    expect(screen.getByTestId("catalog-table")).toBeVisible();
+    expect(screen.queryByTestId("accounts-table")).toBeNull();
+  });
+
   it("lazy-loads ProviderEditorSheet only when Edit is clicked", async () => {
     const user = userEvent.setup();
     renderWithQueryClient(

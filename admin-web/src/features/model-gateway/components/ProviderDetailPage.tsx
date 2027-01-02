@@ -27,7 +27,11 @@ import type { ProviderEditorDuplicate } from "~/features/model-gateway/component
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { PROVIDER_TABS, type ProviderTab } from "~/features/model-gateway/search";
+import {
+  getProviderTabs,
+  type ProviderTab,
+  resolveEffectiveProviderTab,
+} from "~/features/model-gateway/search";
 
 const loadProviderEditorSheet = () =>
   import("~/features/model-gateway/components/ProviderEditorSheet").then((m) => ({
@@ -157,12 +161,8 @@ function ProviderDetail({
   }
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  const tabs = PROVIDER_TABS.filter((x) => {
-    if (external) return x !== "accounts";
-    return x === "accounts" || x === "models";
-  });
-  const defaultTab: ProviderTab = external ? "models" : "accounts";
-  const current: ProviderTab = tab && tabs.includes(tab) ? tab : defaultTab;
+  const tabs = getProviderTabs(p.provider_kind);
+  const current = resolveEffectiveProviderTab(p, tab);
   return (
     <>
       <div className="flex flex-col gap-2">
