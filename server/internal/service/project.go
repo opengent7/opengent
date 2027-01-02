@@ -231,9 +231,22 @@ func (s *ProjectService) withProjectReadBatch(
 	if err != nil {
 		return err
 	}
-	includeRole := needRole || authz.CanProject(principal, "", authz.ProjectRead) != nil
-	steps := make([]func(q *sqlc.Queries) error, 0, 2+len(extraSteps))
-	steps = append(steps, func(q *sqlc.Queries) error {
+	preAuthorized := authz.CanProject(principal, "", authz.ProjectRead) == nil
+	includeRole := needRole || !preAuthorized
+
+	dependentSteps := make([]func(q *sqlc.Queries) error, 0, len(extraSteps))
+	for _, step := range extraSteps {
+		if step == nil {
+			continue
+		}
+		fn := step
+		dependentSteps = append(dependentSteps, func(q *sqlc.Queries) error {
+			return fn(q, sc.TenantID)
+		})
+	}
+
+	stage1Steps := make([]func(q *sqlc.Queries) error, 0, 2+len(dependentSteps))
+	stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
 		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
 		if err != nil {
 			return notFoundOr(err, "project")
@@ -244,7 +257,7 @@ func (s *ProjectService) withProjectReadBatch(
 		return nil
 	})
 	if includeRole {
-		steps = append(steps, func(q *sqlc.Queries) error {
+		stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
 			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 				TenantID: sc.TenantID, ProjectID: projectID, UserID: principal.UserID,
 			})
@@ -260,22 +273,38 @@ func (s *ProjectService) withProjectReadBatch(
 			return nil
 		})
 	}
-	for _, step := range extraSteps {
-		if step == nil {
-			continue
+
+	if preAuthorized || len(dependentSteps) == 0 {
+		stage1Steps = append(stage1Steps, dependentSteps...)
+		scope := store.Scope{
+			TenantID:       sc.TenantID,
+			UserID:         principal.UserID,
+			ReadOnly:       true,
+			RepeatableRead: len(stage1Steps) > 1,
 		}
-		fn := step
-		steps = append(steps, func(q *sqlc.Queries) error {
-			return fn(q, sc.TenantID)
-		})
+		if err := withScopeReadBatch(ctx, s.store, scope, stage1Steps...); err != nil {
+			return fmt.Errorf("project %s: %w", projectID, err)
+		}
+		return nil
 	}
-	scope := store.Scope{
+
+	stage1Scope := store.Scope{
 		TenantID:       sc.TenantID,
 		UserID:         principal.UserID,
 		ReadOnly:       true,
-		RepeatableRead: len(steps) > 1,
+		RepeatableRead: len(stage1Steps) > 1,
 	}
-	if err := withScopeReadBatch(ctx, s.store, scope, steps...); err != nil {
+	if err := withScopeReadBatch(ctx, s.store, stage1Scope, stage1Steps...); err != nil {
+		return fmt.Errorf("project %s: %w", projectID, err)
+	}
+
+	stage2Scope := store.Scope{
+		TenantID:       sc.TenantID,
+		UserID:         principal.UserID,
+		ReadOnly:       true,
+		RepeatableRead: len(dependentSteps) > 1,
+	}
+	if err := withScopeReadBatch(ctx, s.store, stage2Scope, dependentSteps...); err != nil {
 		return fmt.Errorf("project %s: %w", projectID, err)
 	}
 	return nil
