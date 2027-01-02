@@ -1049,65 +1049,25 @@ type runtimeRolloutSweepPrefetch struct {
 }
 
 func (s *RuntimeRolloutService) prefetchSweepDiscovery(ctx context.Context) (runtimeRolloutSweepPrefetch, bool) {
-	var p runtimeRolloutSweepPrefetch
+	var row sqlc.GetRuntimeRolloutSweepDiscoveryRow
 	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
 		func(q *sqlc.Queries) error {
-			rows, err := q.ListBlockedRuntimeInstances(ctx, sqlc.ListBlockedRuntimeInstancesParams{AfterID: "", MaxRows: runtimeRolloutBatch})
-			if err != nil {
-				return err
-			}
-			p.hasBlocked = len(rows) > 0
-			return nil
-		},
-		func(q *sqlc.Queries) error {
-			rows, err := q.ListCancelledRolloutChanges(ctx, sqlc.ListCancelledRolloutChangesParams{MaxRows: runtimeRolloutBatch})
-			if err != nil {
-				return err
-			}
-			p.hasCancelled = len(rows) > 0
-			return nil
-		},
-		func(q *sqlc.Queries) error {
-			rows, err := q.ListUnnotifiedFailedAutoBuilds(ctx)
-			if err != nil {
-				return err
-			}
-			p.hasFailedAutoBuilds = len(rows) > 0
-			return nil
-		},
-		func(q *sqlc.Queries) error {
-			rows, err := q.ListWhenIdleImageInstances(ctx, sqlc.ListWhenIdleImageInstancesParams{AfterID: "", MaxRows: runtimeRolloutBatch})
-			if err != nil {
-				return err
-			}
-			p.hasWhenIdleImages = len(rows) > 0
-			return nil
-		},
-		func(q *sqlc.Queries) error {
-			rows, err := q.ListRollingBackRuntimeRollouts(ctx)
-			if err != nil {
-				return err
-			}
-			p.hasRollingBack = len(rows) > 0
-			return nil
-		},
-		func(q *sqlc.Queries) error {
-			_, err := q.GetOpenRuntimeRollout(ctx)
-			if errors.Is(err, pgx.ErrNoRows) {
-				p.hasOpenRollout = false
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			p.hasOpenRollout = true
-			return nil
+			var err error
+			row, err = q.GetRuntimeRolloutSweepDiscovery(ctx)
+			return err
 		},
 	)
 	if err != nil {
 		return runtimeRolloutSweepPrefetch{}, false
 	}
-	return p, true
+	return runtimeRolloutSweepPrefetch{
+		hasBlocked:          row.HasBlocked,
+		hasCancelled:        row.HasCancelled,
+		hasFailedAutoBuilds: row.HasFailedAutoBuilds,
+		hasWhenIdleImages:   row.HasWhenIdleImages,
+		hasRollingBack:      row.HasRollingBack,
+		hasOpenRollout:      row.HasOpenRollout,
+	}, true
 }
 
 func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error {

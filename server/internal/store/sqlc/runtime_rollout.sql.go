@@ -340,6 +340,96 @@ func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeR
 	return i, err
 }
 
+const getRuntimeRolloutSweepDiscovery = `-- name: GetRuntimeRolloutSweepDiscovery :one
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM agent_instances i
+        JOIN runtime_versions v ON v.id = i.runtime_version_id
+        WHERE (SELECT app_platform_scope())
+          AND v.status = 'blocked'
+          AND i.state IN ('running', 'hibernated', 'stopped')
+          AND i.id > ''
+    )::boolean AS has_blocked,
+    EXISTS (
+        SELECT 1
+        FROM runtime_rollout_instances ri
+        JOIN runtime_rollouts r ON r.id = ri.rollout_id
+        JOIN runtime_versions v ON v.id = r.runtime_version_id
+        JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
+        WHERE (SELECT app_platform_scope())
+          AND r.status = 'cancelled' AND r.rollback_status = '' AND ri.rollback_state = ''
+          AND (ri.status = 'upgrading'
+               OR (ri.status = 'waiting_image' AND (i.state = 'purged' OR i.last_runtime_rollout_id <> r.id
+                   OR i.runtime_version_mutation_seq <> ri.applied_mutation_seq))
+               OR (ri.status = 'failed' AND i.state <> 'purged' AND i.last_runtime_rollout_id = r.id AND i.runtime_version_mutation_seq = ri.applied_mutation_seq
+                   AND i.pending_runtime_version_id = r.runtime_version_id AND i.runtime_version_id <> r.runtime_version_id
+                   AND i.pending_image IS NULL
+                   AND (v.metadata_revision <> r.metadata_revision OR NOT v.is_default OR v.status <> 'published' OR i.custom_image_id IS NOT NULL))
+               OR (ri.status = 'pending' AND (i.last_runtime_rollout_id <> r.id OR i.runtime_version_mutation_seq <> ri.applied_mutation_seq
+                   OR i.pending_runtime_version_id IS DISTINCT FROM r.runtime_version_id OR i.state = 'purged'
+                   OR v.metadata_revision <> r.metadata_revision OR NOT v.is_default OR v.status <> 'published'
+                   OR i.custom_image_id IS NOT NULL)))
+          AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running'))
+          AND (ri.rollout_id, ri.instance_id) > ('', '')
+    )::boolean AS has_cancelled,
+    EXISTS (
+        SELECT 1
+        FROM custom_image_builds b
+        JOIN custom_images i ON i.id = b.custom_image_id
+        JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+        WHERE (SELECT app_platform_scope())
+          AND b.failure_notified_at IS NULL
+          AND b.trigger IN ('runtime_published', 'runtime_blocked')
+          AND b.status IN ('failed', 'rejected')
+    )::boolean AS has_failed_auto_builds,
+    EXISTS (
+        SELECT 1
+        FROM agent_instances i
+        WHERE (SELECT app_platform_scope())
+          AND i.state = 'running'
+          AND i.pending_image IS NOT NULL
+          AND (i.pending_image ->> 'when_idle')::boolean IS TRUE
+          AND i.id > ''
+    )::boolean AS has_when_idle_images,
+    EXISTS (
+        SELECT 1
+        FROM runtime_rollouts r
+        WHERE (SELECT app_platform_scope())
+          AND r.rollback_status = 'rolling_back'
+    )::boolean AS has_rolling_back,
+    EXISTS (
+        SELECT 1
+        FROM runtime_rollouts r
+        WHERE (SELECT app_platform_scope())
+          AND r.status IN ('active', 'paused')
+    )::boolean AS has_open_rollout
+`
+
+type GetRuntimeRolloutSweepDiscoveryRow struct {
+	HasBlocked          bool
+	HasCancelled        bool
+	HasFailedAutoBuilds bool
+	HasWhenIdleImages   bool
+	HasRollingBack      bool
+	HasOpenRollout      bool
+}
+
+// scope: platform Runtime 灰度周期任务以单行 EXISTS 探针判定各清扫阶段是否存在待处理数据。
+func (q *Queries) GetRuntimeRolloutSweepDiscovery(ctx context.Context) (GetRuntimeRolloutSweepDiscoveryRow, error) {
+	row := q.db.QueryRow(ctx, getRuntimeRolloutSweepDiscovery)
+	var i GetRuntimeRolloutSweepDiscoveryRow
+	err := row.Scan(
+		&i.HasBlocked,
+		&i.HasCancelled,
+		&i.HasFailedAutoBuilds,
+		&i.HasWhenIdleImages,
+		&i.HasRollingBack,
+		&i.HasOpenRollout,
+	)
+	return i, err
+}
+
 const isCancelledRolloutPending = `-- name: IsCancelledRolloutPending :one
 SELECT EXISTS (
     SELECT 1 FROM runtime_rollout_instances ri
