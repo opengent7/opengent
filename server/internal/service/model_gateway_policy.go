@@ -446,27 +446,48 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 		evalAt = in.EvaluatedAt.UTC()
 	}
 
-	var out EvaluatePolicyResult
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
-		secPolicy, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		platSettings, err := modelGatewaySettings(ctx, q)
-		if err != nil {
-			return err
-		}
-		d129 := domain.ComputeEffectiveModelGatewayD129(platSettings, secPolicy.ModelGatewayD129Switches)
-		rows, err := q.ListEnabledModelGatewayPolicies(ctx, tenantID)
-		if err != nil {
-			return fmt.Errorf("list enabled model gateway policies: %w", err)
-		}
-		policies, err := decodeModelGatewayPolicies(rows)
-		if err != nil {
-			return err
-		}
-		out.ContentInspectionEnabled = secPolicy.ModelGatewayContentRouting
-		out.Result = mgpolicy.Evaluate(policies, mgpolicy.Input{
+	var (
+		secPolicy    domain.SecurityPolicy
+		platSettings domain.ModelGatewaySettings
+		rows         []sqlc.ModelGatewayPolicy
+	)
+	err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayPolicyRead,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadSecurityPolicy(ctx, q, tenantID)
+			if err != nil {
+				return err
+			}
+			secPolicy = got
+			return nil
+		},
+		func(q *sqlc.Queries, _, _ string) error {
+			got, err := modelGatewaySettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			platSettings = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListEnabledModelGatewayPolicies(ctx, tenantID)
+			if err != nil {
+				return fmt.Errorf("list enabled model gateway policies: %w", err)
+			}
+			rows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return EvaluatePolicyResult{}, err
+	}
+	policies, err := decodeModelGatewayPolicies(rows)
+	if err != nil {
+		return EvaluatePolicyResult{}, err
+	}
+	d129 := domain.ComputeEffectiveModelGatewayD129(platSettings, secPolicy.ModelGatewayD129Switches)
+	return EvaluatePolicyResult{
+		ContentInspectionEnabled: secPolicy.ModelGatewayContentRouting,
+		Result: mgpolicy.Evaluate(policies, mgpolicy.Input{
 			CallerKind:        callerKind,
 			ProjectID:         projectID,
 			RouteGroupID:      routeGroupID,
@@ -482,10 +503,8 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 			PromptText:        in.PromptText,
 			AllowRegex:        d129.PolicyRegex,
 			AllowSystemPrompt: d129.PolicySystemPrompt,
-		})
-		return nil
-	})
-	return out, err
+		}),
+	}, nil
 }
 
 func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID string, spec domain.ModelGatewayPolicySpec, checkConditions, checkActions bool) error {

@@ -775,6 +775,37 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		}
 		return &mgReadStructRows[sqlc.ModelGatewayPolicy]{items: out}, nil
 
+	case strings.Contains(sql, "name: ListEnabledModelGatewayPolicies :many"):
+		d.recordQuery("ListEnabledModelGatewayPolicies")
+		tenantID, _ := args[0].(string)
+		d.mu.Lock()
+		qErr := d.queryErr("ListEnabledModelGatewayPolicies")
+		items := slices.Clone(d.gatewayPolicies)
+		d.mu.Unlock()
+		if qErr != nil {
+			return nil, qErr
+		}
+		var out []sqlc.ModelGatewayPolicy
+		for _, it := range items {
+			if it.TenantID != tenantID || !it.Enabled {
+				continue
+			}
+			out = append(out, it)
+		}
+		slices.SortFunc(out, func(a, b sqlc.ModelGatewayPolicy) int {
+			if a.Priority != b.Priority {
+				if a.Priority < b.Priority {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		if len(out) > 100 {
+			out = out[:100]
+		}
+		return &mgReadStructRows[sqlc.ModelGatewayPolicy]{items: out}, nil
+
 	case strings.Contains(sql, "name: ListTenantModelGatewayPlugins :many"):
 		d.recordQuery("ListTenantModelGatewayPlugins")
 		d.mu.Lock()
