@@ -171,12 +171,16 @@ func Benchmark10WH_DNSServer_ServeUDP_SlowLogger(b *testing.B) {
 		}
 		done := make(chan error, 1)
 		go func() { done <- srv.ServeUDP(ctx, udpConn) }()
-		defer func() {
-			cancel()
-			_ = udpConn.Close()
-			<-done
-			report.Close()
-		}()
+		var stopOnce sync.Once
+		stopServer := func() {
+			stopOnce.Do(func() {
+				cancel()
+				_ = udpConn.Close()
+				<-done
+				report.Close()
+			})
+		}
+		defer stopServer()
 
 		qAllowed := dnsQuery(b, "github.com.", dnsmessage.TypeA)
 		qBlocked := dnsQuery(b, "evil.example.com.", dnsmessage.TypeA)
@@ -209,6 +213,10 @@ func Benchmark10WH_DNSServer_ServeUDP_SlowLogger(b *testing.B) {
 				}
 			}
 		})
+		b.StopTimer()
+		stopServer()
+		b.ReportMetric(float64(report.Logged())/float64(b.N), "logged/op")
+		b.ReportMetric(float64(report.Dropped())/float64(b.N), "dropped/op")
 	}
 
 	b.Run("DefaultProcs", func(b *testing.B) { runCase(b, 0) })
@@ -256,6 +264,8 @@ func Benchmark10WH_TunnelEgress_CompileCachedRules_WorkingSet(b *testing.B) {
 }
 
 func Benchmark10WH_FlowSweeper_Contention32(b *testing.B) {
+	const workers = 32
+
 	b.Run("SharedPoliciesSteadyState", func(b *testing.B) {
 		p := &Proxy{
 			Now:          time.Now,
@@ -281,29 +291,42 @@ func Benchmark10WH_FlowSweeper_Contention32(b *testing.B) {
 			}
 		}()
 
-		prev := runtime.GOMAXPROCS(0)
-		b.SetParallelism(max(32/prev, 1))
+		base := b.N / workers
+		extra := b.N % workers
 		b.ReportAllocs()
 		b.ResetTimer()
-		var workerSeq atomic.Uint64
-		b.RunParallel(func(pb *testing.PB) {
-			wid := workerSeq.Add(1)
-			fp := pols[wid%numPolicies]
-			flow := &activeFlow{proxy: p, policy: fp}
-			noop := func() {}
-			for pb.Next() {
-				if !p.sweeper.registerDial(flow, noop) {
-					b.Error("registerDial failed")
-					return
-				}
-				p.sweeper.unregisterDial(flow)
-				if !p.sweeper.track(p, fp) {
-					b.Error("track failed")
-					return
-				}
-				p.sweeper.untrack(fp)
+		var wg sync.WaitGroup
+		for wid := range workers {
+			iters := base
+			if wid < extra {
+				iters++
 			}
-		})
+			if iters == 0 {
+				continue
+			}
+			wg.Add(1)
+			go func(id, n int) {
+				defer wg.Done()
+				fp := pols[id%numPolicies]
+				flow := &activeFlow{proxy: p, policy: fp}
+				noop := func() {}
+				for range n {
+					if !p.sweeper.registerDial(flow, noop) {
+						b.Error("registerDial failed")
+						return
+					}
+					p.sweeper.unregisterDial(flow)
+					if !p.sweeper.track(p, fp) {
+						b.Error("track failed")
+						return
+					}
+					p.sweeper.untrack(fp)
+				}
+			}(wid, iters)
+		}
+		wg.Wait()
+		b.StopTimer()
+		b.ReportMetric(workers, "workers")
 	})
 
 	b.Run("DistinctPoliciesZeroOneChurn", func(b *testing.B) {
@@ -315,30 +338,48 @@ func Benchmark10WH_FlowSweeper_Contention32(b *testing.B) {
 		}
 		defer p.Close()
 
-		prev := runtime.GOMAXPROCS(0)
-		b.SetParallelism(max(32/prev, 1))
+		pols := make([]*flowPolicy, workers)
+		for wid := range workers {
+			pol := Policy{Rules: []Rule{{Domain: "api.github.com", Action: ActionAllow, Ports: []uint16{443}}}}
+			pols[wid] = newFlowPolicy(Client{InstanceID: fmt.Sprintf("ins_%d", wid)}, pol.Compile(), time.Time{})
+		}
+
+		base := b.N / workers
+		extra := b.N % workers
 		b.ReportAllocs()
 		b.ResetTimer()
-		var workerSeq atomic.Uint64
-		b.RunParallel(func(pb *testing.PB) {
-			wid := workerSeq.Add(1)
-			pol := Policy{Rules: []Rule{{Domain: "api.github.com", Action: ActionAllow, Ports: []uint16{443}}}}
-			fp := newFlowPolicy(Client{InstanceID: fmt.Sprintf("ins_%d", wid)}, pol.Compile(), time.Time{})
-			flow := &activeFlow{proxy: p, policy: fp}
-			noop := func() {}
-			for pb.Next() {
-				if !p.sweeper.registerDial(flow, noop) {
-					b.Error("registerDial failed")
-					return
-				}
-				p.sweeper.unregisterDial(flow)
-				if !p.sweeper.track(p, fp) {
-					b.Error("track failed")
-					return
-				}
-				p.sweeper.untrack(fp)
+		var wg sync.WaitGroup
+		for wid := range workers {
+			iters := base
+			if wid < extra {
+				iters++
 			}
-		})
+			if iters == 0 {
+				continue
+			}
+			wg.Add(1)
+			go func(id, n int) {
+				defer wg.Done()
+				fp := pols[id]
+				flow := &activeFlow{proxy: p, policy: fp}
+				noop := func() {}
+				for range n {
+					if !p.sweeper.registerDial(flow, noop) {
+						b.Error("registerDial failed")
+						return
+					}
+					p.sweeper.unregisterDial(flow)
+					if !p.sweeper.track(p, fp) {
+						b.Error("track failed")
+						return
+					}
+					p.sweeper.untrack(fp)
+				}
+			}(wid, iters)
+		}
+		wg.Wait()
+		b.StopTimer()
+		b.ReportMetric(workers, "workers")
 	})
 }
 

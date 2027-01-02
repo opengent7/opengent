@@ -1012,12 +1012,12 @@ func (p *Proxy) connectTargetSingle(
 }
 
 type dialAttemptResult struct {
-	flow    *activeFlow
-	conn    net.Conn
-	err     error
-	ok      bool
-	revoked bool
-	lost    bool
+	flow  *activeFlow
+	conn  net.Conn
+	err   error
+	ok    bool
+	fatal bool
+	lost  bool
 }
 
 func (p *Proxy) connectTargetMulti(
@@ -1049,6 +1049,21 @@ func (p *Proxy) connectTargetMulti(
 	}
 	defer stopTimer()
 
+	isRaceFatal := func() bool {
+		if ctx.Err() != nil || p.isClosed() {
+			return true
+		}
+		now := p.now()
+		m := pol.current(now)
+		if m == nil {
+			return true
+		}
+		if viaDomain && !m.DomainAllowed(host, port, now) {
+			return true
+		}
+		return false
+	}
+
 	abort := func() (*activeFlow, net.Conn, bool) {
 		raceCancel()
 		wg.Wait()
@@ -1068,7 +1083,7 @@ func (p *Proxy) connectTargetMulti(
 	inFlight := 0
 	startNext := func() bool {
 		for nextIdx < len(candidates) {
-			if raceCtx.Err() != nil || p.isClosed() {
+			if raceCtx.Err() != nil || isRaceFatal() {
 				return false
 			}
 			a := candidates[nextIdx]
@@ -1076,7 +1091,7 @@ func (p *Proxy) connectTargetMulti(
 			flow := &activeFlow{proxy: p, policy: pol, host: host, addr: a, port: port, viaDomain: viaDomain, publicOnly: publicOnly}
 			flowCtx, ok := flow.register(ctx)
 			if !ok {
-				if raceCtx.Err() != nil || p.isClosed() {
+				if raceCtx.Err() != nil || isRaceFatal() {
 					return false
 				}
 				p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
@@ -1093,25 +1108,23 @@ func (p *Proxy) connectTargetMulti(
 				cancel()
 				p.sweeper.unregisterDial(fl)
 				if err == nil {
+					if !fl.setUpstreamAndCheck(conn) {
+						fl.close()
+						results <- dialAttemptResult{fatal: isRaceFatal()}
+						return
+					}
 					if !claimed.CompareAndSwap(false, true) {
-						_ = conn.Close()
 						fl.close()
 						results <- dialAttemptResult{lost: true}
 						return
 					}
-					if fl.setUpstreamAndCheck(conn) {
-						raceCancel()
-						results <- dialAttemptResult{flow: fl, conn: conn, ok: true}
-						return
-					}
-					fl.close()
 					raceCancel()
-					results <- dialAttemptResult{revoked: true}
+					results <- dialAttemptResult{flow: fl, conn: conn, ok: true}
 					return
 				}
-				revoked := fCtx.Err() != nil
+				fatal := fCtx.Err() != nil && isRaceFatal()
 				fl.close()
-				results <- dialAttemptResult{err: err, revoked: revoked}
+				results <- dialAttemptResult{err: err, fatal: fatal}
 			}(a, flow, flowCtx)
 			return true
 		}
@@ -1148,7 +1161,7 @@ func (p *Proxy) connectTargetMulti(
 				wg.Wait()
 				return res.flow, res.conn, true
 			}
-			if res.revoked {
+			if res.fatal {
 				return abort()
 			}
 			if !res.lost && res.err != nil {

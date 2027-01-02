@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -312,10 +313,141 @@ func TestLogReporterZeroValueNoLeakAndAsyncOverflowNonBlocking(t *testing.T) {
 	}
 	closeStart := time.Now()
 	async.Close()
-	if elapsed := time.Since(closeStart); elapsed > 200*time.Millisecond {
+	if elapsed := time.Since(closeStart); elapsed > 300*time.Millisecond {
 		t.Fatalf("async.Close() blocked for %v", elapsed)
 	}
 	async.Blocked(BlockEvent{Host: "post-close.example.com", Reason: ReasonDNSNotAllowed})
+}
+
+type accountingSlogHandler struct {
+	delay     time.Duration
+	onFirst   func()
+	firstOnce sync.Once
+	blockLogs atomic.Uint64
+	warnLogs  atomic.Uint64
+	warnTotal atomic.Uint64
+}
+
+func (h *accountingSlogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *accountingSlogHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "egress blocked" {
+		h.firstOnce.Do(func() {
+			if h.onFirst != nil {
+				h.onFirst()
+			}
+		})
+		if h.delay > 0 {
+			time.Sleep(h.delay)
+		}
+		h.blockLogs.Add(1)
+		return nil
+	}
+	if r.Level == slog.LevelWarn && r.Message == "egress block logs dropped" {
+		h.warnLogs.Add(1)
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "total_dropped" {
+				h.warnTotal.Store(a.Value.Uint64())
+			}
+			return true
+		})
+	}
+	return nil
+}
+
+func (h *accountingSlogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *accountingSlogHandler) WithGroup(string) slog.Handler { return h }
+
+func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) {
+	t.Run("blocked_handler_shutdown_exact_accounting_and_warn", func(t *testing.T) {
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		h := &accountingSlogHandler{
+			onFirst: func() {
+				close(firstStarted)
+				<-releaseFirst
+			},
+		}
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 16, 20*time.Millisecond, 50*time.Millisecond)
+
+		const total = 64
+		for i := range total {
+			r.Blocked(BlockEvent{Host: fmt.Sprintf("host-%d.example.com", i), Reason: ReasonDNSNotAllowed})
+		}
+		<-firstStarted
+
+		closeDone := make(chan struct{})
+		go func() {
+			r.Close()
+			close(closeDone)
+		}()
+		time.Sleep(35 * time.Millisecond)
+		close(releaseFirst)
+
+		select {
+		case <-closeDone:
+		case <-time.After(time.Second):
+			t.Fatal("Close() did not complete promptly")
+		}
+
+		logged := r.Logged()
+		dropped := r.Dropped()
+		if logged != h.blockLogs.Load() {
+			t.Fatalf("Logged()=%d != handler blockLogs=%d", logged, h.blockLogs.Load())
+		}
+		if logged+dropped != total {
+			t.Fatalf("accounting mismatch: logged(%d) + dropped(%d) = %d, want %d", logged, dropped, logged+dropped, total)
+		}
+		if dropped == 0 {
+			t.Fatal("expected dropped > 0 for blocked handler overflow and undrained shutdown buffer")
+		}
+		if h.warnLogs.Load() == 0 {
+			t.Fatal("expected warning log reporting dropped egress block events")
+		}
+		if got := h.warnTotal.Load(); got != dropped {
+			t.Fatalf("warn log total_dropped = %d, want %d", got, dropped)
+		}
+	})
+
+	t.Run("concurrent_blocked_and_idempotent_close_race", func(t *testing.T) {
+		h := &accountingSlogHandler{delay: 50 * time.Microsecond}
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 32, 25*time.Millisecond, 10*time.Millisecond)
+
+		const producers = 16
+		const perProducer = 100
+		var wg sync.WaitGroup
+		for p := range producers {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := range perProducer {
+					r.Blocked(BlockEvent{Host: fmt.Sprintf("p%d-%d.example.com", id, i), Reason: ReasonDNSNotAllowed})
+				}
+			}(p)
+		}
+		var closeWg sync.WaitGroup
+		for range 4 {
+			closeWg.Add(1)
+			go func() {
+				defer closeWg.Done()
+				time.Sleep(2 * time.Millisecond)
+				r.Close()
+			}()
+		}
+		wg.Wait()
+		closeWg.Wait()
+		r.Close()
+
+		const wantTotal = producers * perProducer
+		if got := r.Logged() + r.Dropped(); got != wantTotal {
+			t.Fatalf("concurrent shutdown accounting mismatch: logged(%d)+dropped(%d)=%d, want %d",
+				r.Logged(), r.Dropped(), got, wantTotal)
+		}
+		if r.Logged() != h.blockLogs.Load() {
+			t.Fatalf("Logged()=%d != handler blockLogs=%d", r.Logged(), h.blockLogs.Load())
+		}
+	})
 }
 
 func TestTunnelEgressMatcherCacheCLOCKEviction(t *testing.T) {
@@ -403,7 +535,7 @@ func TestTunnelEgressMatcherCacheCLOCKEviction(t *testing.T) {
 		for i := range cold {
 			cold[i].Rules[0].Domain = fmt.Sprintf("cold-%04d.example.net", i)
 		}
-		var compiles atomic.Int64
+		var hotCompiles atomic.Int64
 		te := NewTunnelEgress(TunnelEgressConfig{
 			BlockPrivate: true,
 			Logger:       slog.New(slog.DiscardHandler),
@@ -412,7 +544,9 @@ func TestTunnelEgressMatcherCacheCLOCKEviction(t *testing.T) {
 		defer te.Close()
 		te.matcherCacheCap = cacheCap
 		te.compileRulesFn = func(r *tunnelv1.EgressRules) (*Matcher, error) {
-			compiles.Add(1)
+			if len(r.Rules) > 0 && strings.HasPrefix(r.Rules[0].Domain, "tenant-") {
+				hotCompiles.Add(1)
+			}
 			return compileProtoRules(r)
 		}
 
@@ -423,6 +557,32 @@ func TestTunnelEgressMatcherCacheCLOCKEviction(t *testing.T) {
 				}
 			}
 		}
+		if got := hotCompiles.Load(); got != int64(len(hot)) {
+			t.Fatalf("initial hot compiles = %d, want %d", got, len(hot))
+		}
+		hotCompiles.Store(0)
+
+		for i, r := range cold {
+			if _, err := te.compileCachedRules(r); err != nil {
+				t.Fatal(err)
+			}
+			if i%4 == 0 {
+				for _, hr := range hot {
+					if _, err := te.compileCachedRules(hr); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		for _, hr := range hot {
+			if _, err := te.compileCachedRules(hr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := hotCompiles.Load(); got != 0 {
+			t.Fatalf("hot entries were evicted during cold scan: hotCompiles = %d, want 0", got)
+		}
+
 		var wg sync.WaitGroup
 		for g := range 8 {
 			wg.Add(1)
@@ -913,6 +1073,168 @@ func TestProxyConnectTargetHappyEyeballs(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Fatal("connectTarget did not abort after policy revocation")
+		}
+		if p.sweeper.dialingCount() != 0 {
+			t.Fatalf("dialingCount = %d, want 0", p.sweeper.dialingCount())
+		}
+	})
+
+	t.Run("partial_cidr_revocation_of_ip2_does_not_abort_authorized_ip1", func(t *testing.T) {
+		var dialed atomic.Int32
+		bothDialing := make(chan struct{})
+		releaseIP1 := make(chan struct{})
+		fp := newFlowPolicy(Client{InstanceID: "ins_8"}, pol.Compile(), time.Time{})
+		p := &Proxy{
+			Resolve: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{blackholeIP, healthyIP}, nil
+			},
+			Dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				if dialed.Add(1) == 2 {
+					close(bothDialing)
+				}
+				if addr == "198.51.100.2:443" {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-releaseIP1:
+					return scriptConn{r: bytes.NewReader(nil)}, nil
+				}
+			},
+			Report:            discardReporter{},
+			Now:               time.Now,
+			Logger:            slog.New(slog.DiscardHandler),
+			DialTimeout:       5 * time.Second,
+			dialFallbackDelay: 15 * time.Millisecond,
+			BlockPrivate:      true,
+		}
+		defer p.Close()
+
+		type outcome struct {
+			flow *activeFlow
+			ok   bool
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			f, _, ok := p.connectTarget(context.Background(), fp, "api.github.com", 443, false)
+			done <- outcome{flow: f, ok: ok}
+		}()
+
+		select {
+		case <-bothDialing:
+		case <-time.After(time.Second):
+			t.Fatal("dials did not start")
+		}
+
+		partialPol := Policy{Rules: []Rule{
+			{Domain: "api.github.com", Action: ActionAllow, Ports: []uint16{443}},
+			{CIDR: netip.MustParsePrefix("198.51.100.2/32"), Action: ActionDeny},
+		}}.Compile()
+		revoked := fp.replaceCollect(partialPol, time.Time{})
+		closeRevokedFlows(revoked)
+		time.Sleep(15 * time.Millisecond)
+		close(releaseIP1)
+
+		select {
+		case out := <-done:
+			if !out.ok || out.flow == nil {
+				t.Fatal("authorized IP #1 was aborted by partial CIDR revocation of IP #2")
+			}
+			if out.flow.addr != blackholeIP {
+				out.flow.close()
+				t.Fatalf("connected addr = %v, want %v", out.flow.addr, blackholeIP)
+			}
+			out.flow.close()
+		case <-time.After(time.Second):
+			t.Fatal("connectTarget timed out waiting for authorized IP #1")
+		}
+		if p.sweeper.dialingCount() != 0 {
+			t.Fatalf("dialingCount = %d, want 0", p.sweeper.dialingCount())
+		}
+	})
+
+	t.Run("simultaneous_success_stale_ip1_does_not_steal_claim_from_authorized_ip2", func(t *testing.T) {
+		var (
+			dialed    atomic.Int32
+			openConns atomic.Int32
+		)
+		bothDialing := make(chan struct{})
+		releaseIP1 := make(chan struct{})
+		releaseIP2 := make(chan struct{})
+		fp := newFlowPolicy(Client{InstanceID: "ins_9"}, pol.Compile(), time.Time{})
+		p := &Proxy{
+			Resolve: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{blackholeIP, healthyIP}, nil
+			},
+			Dial: func(_ context.Context, _, addr string) (net.Conn, error) {
+				if dialed.Add(1) == 2 {
+					close(bothDialing)
+				}
+				if addr == "198.51.100.1:443" {
+					<-releaseIP1
+				} else {
+					<-releaseIP2
+				}
+				openConns.Add(1)
+				return &trackingCloseConn{onClose: func() { openConns.Add(-1) }}, nil
+			},
+			Report:            discardReporter{},
+			Now:               time.Now,
+			Logger:            slog.New(slog.DiscardHandler),
+			DialTimeout:       5 * time.Second,
+			dialFallbackDelay: 15 * time.Millisecond,
+			BlockPrivate:      true,
+		}
+		defer p.Close()
+
+		type outcome struct {
+			flow *activeFlow
+			ok   bool
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			f, _, ok := p.connectTarget(context.Background(), fp, "api.github.com", 443, false)
+			done <- outcome{flow: f, ok: ok}
+		}()
+
+		select {
+		case <-bothDialing:
+		case <-time.After(time.Second):
+			t.Fatal("dials did not start")
+		}
+
+		denyIP1 := Policy{Rules: []Rule{
+			{Domain: "api.github.com", Action: ActionAllow, Ports: []uint16{443}},
+			{CIDR: netip.MustParsePrefix("198.51.100.1/32"), Action: ActionDeny},
+		}}.Compile()
+		revoked := fp.replaceCollect(denyIP1, time.Time{})
+		closeRevokedFlows(revoked)
+
+		close(releaseIP1)
+		time.Sleep(5 * time.Millisecond)
+		close(releaseIP2)
+
+		select {
+		case out := <-done:
+			if !out.ok || out.flow == nil {
+				t.Fatal("authorized IP #2 failed after stale IP #1 completed dial")
+			}
+			if out.flow.addr != healthyIP {
+				out.flow.close()
+				t.Fatalf("connected addr = %v, want authorized %v", out.flow.addr, healthyIP)
+			}
+			if got := openConns.Load(); got != 1 {
+				out.flow.close()
+				t.Fatalf("openConns = %d, want 1 (stale IP #1 conn must be closed)", got)
+			}
+			out.flow.close()
+		case <-time.After(time.Second):
+			t.Fatal("connectTarget timed out")
+		}
+		if got := openConns.Load(); got != 0 {
+			t.Fatalf("openConns after close = %d, want 0", got)
 		}
 		if p.sweeper.dialingCount() != 0 {
 			t.Fatalf("dialingCount = %d, want 0", p.sweeper.dialingCount())

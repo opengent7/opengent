@@ -185,7 +185,10 @@ func newEgressProxy(
 	}
 }
 
-const defaultInterfaceForceRefreshCooldown = 500 * time.Millisecond
+const (
+	defaultInterfaceNegativeCacheTTL = 500 * time.Millisecond
+	maxInterfaceNegativeCacheEntries = 4096
+)
 
 type prefixBucket struct {
 	bits  int
@@ -263,27 +266,31 @@ func (idx *prefixIndex) lookup(client netip.Addr) netip.Addr {
 }
 
 type interfacePrefixSnapshot struct {
-	index       *prefixIndex
-	prefixes    []netip.Prefix
-	refreshedAt time.Time
-	expires     time.Time
+	gen     uint64
+	index   *prefixIndex
+	expires time.Time
 }
 
 type interfacePrefixCache struct {
-	ttl           time.Duration
-	forceCooldown time.Duration
-	now           func() time.Time
-	load          func() []netip.Prefix
-	snap          atomic.Pointer[interfacePrefixSnapshot]
-	mu            sync.Mutex
+	ttl    time.Duration
+	negTTL time.Duration
+	negCap int
+	now    func() time.Time
+	load   func() []netip.Prefix
+	snap   atomic.Pointer[interfacePrefixSnapshot]
+	mu     sync.Mutex
+	gen    uint64
+	negMu  sync.RWMutex
+	neg    map[netip.Addr]time.Time
 }
 
 func newInterfacePrefixCache(ttl time.Duration) *interfacePrefixCache {
 	return &interfacePrefixCache{
-		ttl:           ttl,
-		forceCooldown: defaultInterfaceForceRefreshCooldown,
-		now:           time.Now,
-		load:          interfacePrefixes,
+		ttl:    ttl,
+		negTTL: defaultInterfaceNegativeCacheTTL,
+		negCap: maxInterfaceNegativeCacheEntries,
+		now:    time.Now,
+		load:   interfacePrefixes,
 	}
 }
 
@@ -301,37 +308,87 @@ func (c *interfacePrefixCache) loadPrefixes() []netip.Prefix {
 	return interfacePrefixes()
 }
 
-func (c *interfacePrefixCache) canUseSnapshot(cur *interfacePrefixSnapshot, now time.Time, force bool) bool {
-	if cur == nil {
-		return false
+func (c *interfacePrefixCache) refreshLocked() *interfacePrefixSnapshot {
+	prefixes := c.loadPrefixes()
+	refreshedAt := c.currentTime()
+	c.gen++
+	next := &interfacePrefixSnapshot{
+		gen:     c.gen,
+		index:   buildPrefixIndex(prefixes),
+		expires: refreshedAt.Add(c.ttl),
 	}
-	if !force {
-		return now.Before(cur.expires)
-	}
-	return now.Before(cur.expires) && c.forceCooldown > 0 && now.Sub(cur.refreshedAt) < c.forceCooldown
+	c.snap.Store(next)
+	return next
 }
 
-func (c *interfacePrefixCache) snapshot(force bool) *interfacePrefixSnapshot {
-	now := c.currentTime()
-	if cur := c.snap.Load(); c.canUseSnapshot(cur, now, force) {
+func (c *interfacePrefixCache) currentSnapshot(now time.Time) *interfacePrefixSnapshot {
+	if cur := c.snap.Load(); cur != nil && now.Before(cur.expires) {
 		return cur
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now = c.currentTime()
-	if cur := c.snap.Load(); c.canUseSnapshot(cur, now, force) {
+	if cur := c.snap.Load(); cur != nil && now.Before(cur.expires) {
 		return cur
 	}
-	prefixes := c.loadPrefixes()
-	refreshedAt := c.currentTime()
-	next := &interfacePrefixSnapshot{
-		index:       buildPrefixIndex(prefixes),
-		prefixes:    prefixes,
-		refreshedAt: refreshedAt,
-		expires:     refreshedAt.Add(c.ttl),
+	return c.refreshLocked()
+}
+
+func (c *interfacePrefixCache) refreshAfter(seenGen uint64) *interfacePrefixSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur := c.snap.Load(); cur != nil && cur.gen != seenGen {
+		return cur
 	}
-	c.snap.Store(next)
-	return next
+	return c.refreshLocked()
+}
+
+func (c *interfacePrefixCache) isNegativelyCached(client netip.Addr, now time.Time) bool {
+	if c.negTTL <= 0 {
+		return false
+	}
+	c.negMu.RLock()
+	exp, ok := c.neg[client]
+	c.negMu.RUnlock()
+	return ok && now.Before(exp)
+}
+
+func (c *interfacePrefixCache) recordNegative(client netip.Addr, now time.Time) {
+	if c.negTTL <= 0 {
+		return
+	}
+	limit := c.negCap
+	if limit <= 0 {
+		limit = maxInterfaceNegativeCacheEntries
+	}
+	c.negMu.Lock()
+	if c.neg == nil {
+		c.neg = make(map[netip.Addr]time.Time)
+	}
+	if _, exists := c.neg[client]; !exists && len(c.neg) >= limit {
+		for k, exp := range c.neg {
+			if !now.Before(exp) {
+				delete(c.neg, k)
+			}
+		}
+		if len(c.neg) >= limit {
+			clear(c.neg)
+		}
+	}
+	c.neg[client] = now.Add(c.negTTL)
+	c.negMu.Unlock()
+}
+
+func (c *interfacePrefixCache) clearNegative(client netip.Addr) {
+	c.negMu.RLock()
+	_, exists := c.neg[client]
+	c.negMu.RUnlock()
+	if !exists {
+		return
+	}
+	c.negMu.Lock()
+	delete(c.neg, client)
+	c.negMu.Unlock()
 }
 
 func (c *interfacePrefixCache) lookup(client netip.Addr) netip.Addr {
@@ -339,15 +396,21 @@ func (c *interfacePrefixCache) lookup(client netip.Addr) netip.Addr {
 	if !client.Is4() {
 		return netip.Addr{}
 	}
-	snap := c.snapshot(false)
+	now := c.currentTime()
+	snap := c.currentSnapshot(now)
 	if addr := snap.index.lookup(client); addr.IsValid() {
 		return addr
 	}
-	next := c.snapshot(true)
-	if next == snap {
+	if c.isNegativelyCached(client, now) {
 		return netip.Addr{}
 	}
-	return next.index.lookup(client)
+	next := c.refreshAfter(snap.gen)
+	if addr := next.index.lookup(client); addr.IsValid() {
+		c.clearNegative(client)
+		return addr
+	}
+	c.recordNegative(client, c.currentTime())
+	return netip.Addr{}
 }
 
 func interfacePrefixes() []netip.Prefix {
