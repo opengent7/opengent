@@ -52,7 +52,7 @@ describe("InstanceLogsCard", () => {
     expect(pre.className).not.toMatch(/\bwhitespace-pre\b(?!-)/);
     expect(pre.textContent).toContain("log-line-199");
     expect(pre.textContent).not.toContain("log-line-000");
-    expect(pre.textContent!.length).toBeLessThan(200_000);
+    expect(new TextEncoder().encode(pre.textContent!).byteLength).toBeLessThanOrEqual(128 * 1024);
     expect(writeText).not.toHaveBeenCalled();
 
     const copyBtn = screen.getByRole("button", {
@@ -89,6 +89,61 @@ describe("InstanceLogsCard", () => {
     expect(pre.textContent).toBe("alpha\nbeta");
     expect(pre.className).toContain("whitespace-pre-wrap");
     expect(pre.className).toContain("break-all");
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
+  });
+
+  it("enforces the 128 KiB UTF-8 byte ceiling for oversized trailing single lines and multibyte logs", async () => {
+    const oversizedLine = `head-${"a".repeat(131_068)}-tail`;
+    const multibyteLines = Array.from(
+      { length: 50 },
+      (_, i) => `line-${String(i).padStart(2, "0")}:${"汉".repeat(999)}`,
+    );
+    const encoder = new TextEncoder();
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+
+    const getLogs = vi
+      .spyOn(api.instances, "getLogs")
+      .mockResolvedValueOnce({
+        lines: [oversizedLine],
+        truncated: false,
+        collected_at: "2026-12-01T00:00:00Z",
+      })
+      .mockResolvedValueOnce({
+        lines: multibyteLines,
+        truncated: false,
+        collected_at: "2026-12-01T00:00:00Z",
+      });
+
+    const { unmount } = renderWithQueryClient(
+      <InstanceLogsCard tenant="acme" instance={RUNNING_INSTANCE} />,
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:logs.load") }));
+    const singlePre = await screen.findByLabelText(i18n.t("instances:logs.title"));
+    expect(encoder.encode(singlePre.textContent!).byteLength).toBeLessThanOrEqual(128 * 1024);
+    expect(singlePre.textContent).toContain("-tail");
+    expect(singlePre.textContent).not.toContain("head-");
+    const showMoreSingle = screen.getByRole("button", { name: i18n.t("common:actions.showMore") });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: `${i18n.t("common:actions.copy")} ${i18n.t("instances:logs.title")}`,
+      }),
+    );
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(oversizedLine));
+    await user.click(showMoreSingle);
+    expect(singlePre.textContent).toBe(oversizedLine);
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
+    unmount();
+
+    renderWithQueryClient(<InstanceLogsCard tenant="acme" instance={RUNNING_INSTANCE} />);
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:logs.load") }));
+    const mbPre = await screen.findByLabelText(i18n.t("instances:logs.title"));
+    expect(getLogs).toHaveBeenCalledTimes(2);
+    expect(encoder.encode(mbPre.textContent!).byteLength).toBeLessThanOrEqual(128 * 1024);
+    expect(mbPre.textContent).toContain("line-49:");
+    expect(mbPre.textContent).not.toContain("line-00:");
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(mbPre.textContent).toBe(multibyteLines.join("\n"));
     expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
   });
 });

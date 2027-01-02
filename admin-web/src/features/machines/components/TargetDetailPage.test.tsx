@@ -233,7 +233,8 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     const listNodes = vi
       .spyOn(api.targets, "listNodes")
       .mockResolvedValueOnce({ items: [] })
-      .mockImplementationOnce(() => deferredRefetch.promise);
+      .mockImplementationOnce(() => deferredRefetch.promise)
+      .mockResolvedValueOnce({ items: [] });
     const client = createPollingTestClient();
 
     const { rerender } = render(
@@ -273,6 +274,13 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     });
 
     await waitFor(() => expect(deleteButton).toBeDisabled());
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+    });
+
+    await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(deleteButton).toBeEnabled());
   });
 
   it("enables nodesQuery once on settings tab for hasNodes delete guard without 30s background polling", async () => {

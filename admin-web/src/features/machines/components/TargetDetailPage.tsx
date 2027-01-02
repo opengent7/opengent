@@ -151,11 +151,14 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     current === "settings" && query.data !== undefined && !readOnly && query.data.type !== "sandbox"
       ? `${tenant}\0${targetId}`
       : null;
+  const currentNodesUpdateCount =
+    queryClient.getQueryState(baseNodesQuery.queryKey)?.dataUpdateCount ?? 0;
   const [settingsVisit, setSettingsVisit] = useState<{
     scopeKey: string | null;
     seq: number;
     needsRefetch: boolean;
-  }>({ scopeKey: null, seq: 0, needsRefetch: false });
+    enteredUpdateCount: number;
+  }>({ scopeKey: null, seq: 0, needsRefetch: false, enteredUpdateCount: 0 });
   const [verifiedSettingsSeq, setVerifiedSettingsSeq] = useState(0);
   let activeSettingsVisit = settingsVisit;
   if (settingsScopeKey !== settingsVisit.scopeKey) {
@@ -164,6 +167,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
       scopeKey: settingsScopeKey,
       seq: settingsScopeKey ? settingsVisit.seq + 1 : settingsVisit.seq,
       needsRefetch: Boolean(settingsScopeKey && hadPriorResult),
+      enteredUpdateCount: currentNodesUpdateCount,
     };
     setSettingsVisit(activeSettingsVisit);
   }
@@ -193,8 +197,12 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     tenant,
     targetId,
   ]);
+  const recoveredDuringVisit =
+    nodes.isSuccess && currentNodesUpdateCount > activeSettingsVisit.enteredUpdateCount;
   const settingsNodesUnverified =
-    activeSettingsVisit.needsRefetch && verifiedSettingsSeq !== activeSettingsVisit.seq;
+    activeSettingsVisit.needsRefetch &&
+    verifiedSettingsSeq !== activeSettingsVisit.seq &&
+    !recoveredDuringVisit;
   const hasNodes =
     query.data !== undefined &&
     query.data.type !== "sandbox" &&
