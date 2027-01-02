@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+	"unsafe"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -902,12 +905,16 @@ func (r *piiReplacer) onMatch(start, end int) {
 	if r.valid != nil && !r.valid(m) {
 		return
 	}
-	tok := r.sess.placeholder(r.kind, m)
+	tok := r.sess.placeholder(r.kind, strings.Clone(m))
 	if tok == m {
 		return
 	}
 	if r.count == 0 {
-		r.b.Grow(len(r.s) + 32)
+		growCap := len(r.s)
+		if growCap > maxMaskPreallocBytes {
+			growCap = maxMaskPreallocBytes
+		}
+		r.b.Grow(growCap + 32)
 	}
 	r.b.WriteString(r.s[r.last:start])
 	r.b.WriteString(tok)
@@ -943,7 +950,7 @@ func (r *piiCardReplacer) onMatch(start, end int) {
 	var rep string
 	matched := false
 	if validCard(m) {
-		if tok := r.sess.placeholder("CARD", m); tok != m {
+		if tok := r.sess.placeholder("CARD", strings.Clone(m)); tok != m {
 			rep = tok
 			matched = true
 		}
@@ -954,7 +961,7 @@ func (r *piiCardReplacer) onMatch(start, end int) {
 			}
 			sub := m[:i]
 			if (r.allowlist == nil || !r.allowlist.isAllowlisted(sub)) && validCard(sub) {
-				if tok := r.sess.placeholder("CARD", sub); tok != sub {
+				if tok := r.sess.placeholder("CARD", strings.Clone(sub)); tok != sub {
 					rep = tok + m[i:]
 					matched = true
 				}
@@ -966,7 +973,11 @@ func (r *piiCardReplacer) onMatch(start, end int) {
 		return
 	}
 	if r.count == 0 {
-		r.b.Grow(len(r.s) + 32)
+		growCap := len(r.s)
+		if growCap > maxMaskPreallocBytes {
+			growCap = maxMaskPreallocBytes
+		}
+		r.b.Grow(growCap + 32)
 	}
 	r.b.WriteString(r.s[r.last:start])
 	r.b.WriteString(rep)
@@ -1181,19 +1192,20 @@ type piiByteEdit struct {
 	repl  []byte
 }
 
-func decodeMaskEncode(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
+func decodeMaskEncodeCanonical(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, false
 	}
-	nv, changed := fn(v, sess)
-	if !changed {
-		return nil, false
-	}
+	nv, _ := fn(v, sess)
 	var buf bytes.Buffer
-	buf.Grow(len(raw) + 64)
+	growCap := len(raw)
+	if growCap > maxMaskPreallocBytes {
+		growCap = maxMaskPreallocBytes
+	}
+	buf.Grow(growCap + 64)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(nv); err != nil {
@@ -1217,31 +1229,1236 @@ func scanRawBodyForSession(raw []byte, sess *Session) bool {
 	return scanRawBodyPIICandidates(raw)
 }
 
-func maskArrayElements(body []byte, valStart, valEnd int, elemMask func(v any, sess *Session) (any, bool), sess *Session, usePrefilter bool, edits *[]piiByteEdit) {
-	valRaw := body[valStart:valEnd]
-	wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
-		elemRaw := valRaw[elStart:elEnd]
-		if usePrefilter && !scanRawBodyForSession(elemRaw, sess) {
+const (
+	jsonHexLower    = "0123456789abcdef"
+	maxRawMaskDepth = 64
+)
+
+func bytesAsTempString(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(b), len(b)) //nolint:gosec // read-only view; matched tokens are cloned before storing in Session
+}
+
+func parseMaskHex4(b []byte) (rune, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var r rune
+	for i := range 4 {
+		c := b[i]
+		var v rune
+		switch {
+		case c >= '0' && c <= '9':
+			v = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			v = rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v = rune(c-'A') + 10
+		default:
+			return 0, false
+		}
+		r = (r << 4) | v
+	}
+	return r, true
+}
+
+func appendUnescapedJSONStringFast(dst []byte, raw []byte) ([]byte, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return dst, false
+	}
+	inner := raw[1 : len(raw)-1]
+	validUTF8 := utf8.Valid(inner)
+	n := len(inner)
+	for i := 0; i < n; {
+		bs := bytes.IndexByte(inner[i:], '\\')
+		plainEnd := n
+		if bs >= 0 {
+			plainEnd = i + bs
+		}
+		if plainEnd > i {
+			chunk := inner[i:plainEnd]
+			if validUTF8 {
+				dst = append(dst, chunk...)
+			} else {
+				for j := 0; j < len(chunk); {
+					r, sz := utf8.DecodeRune(chunk[j:])
+					if r == utf8.RuneError && sz == 1 {
+						dst = utf8.AppendRune(dst, utf8.RuneError)
+						j++
+						continue
+					}
+					dst = append(dst, chunk[j:j+sz]...)
+					j += sz
+				}
+			}
+			i = plainEnd
+			if i >= n {
+				break
+			}
+		}
+		if i+1 >= n {
+			return dst, false
+		}
+		switch inner[i+1] {
+		case '"', '\\', '/':
+			dst = append(dst, inner[i+1])
+			i += 2
+		case 'b':
+			dst = append(dst, '\b')
+			i += 2
+		case 'f':
+			dst = append(dst, '\f')
+			i += 2
+		case 'n':
+			dst = append(dst, '\n')
+			i += 2
+		case 'r':
+			dst = append(dst, '\r')
+			i += 2
+		case 't':
+			dst = append(dst, '\t')
+			i += 2
+		case 'u':
+			if i+6 > n {
+				return dst, false
+			}
+			r1, ok := parseMaskHex4(inner[i+2 : i+6])
+			if !ok {
+				return dst, false
+			}
+			i += 6
+			r := r1
+			if utf16.IsSurrogate(r1) {
+				r = utf8.RuneError
+				if i+6 <= n && inner[i] == '\\' && inner[i+1] == 'u' {
+					if r2, ok2 := parseMaskHex4(inner[i+2 : i+6]); ok2 {
+						if dec := utf16.DecodeRune(r1, r2); dec != utf8.RuneError {
+							r = dec
+							i += 6
+						}
+					}
+				}
+			}
+			dst = utf8.AppendRune(dst, r)
+		default:
+			return dst, false
+		}
+	}
+	return dst, true
+}
+
+func appendJSONStringFast(dst []byte, s string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c >= 0x20 && c < utf8.RuneSelf && c != '"' && c != '\\' {
+			i++
+			continue
+		}
+		if c < utf8.RuneSelf {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			switch c {
+			case '"':
+				dst = append(dst, '\\', '"')
+			case '\\':
+				dst = append(dst, '\\', '\\')
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				dst = append(dst, '\\', 'u', '0', '0', jsonHexLower[c>>4], jsonHexLower[c&0xf])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && sz == 1 {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = utf8.AppendRune(dst, utf8.RuneError)
+			i++
+			start = i
+			continue
+		}
+		if r == '\u2028' {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, `\u2028`...)
+			i += sz
+			start = i
+			continue
+		}
+		if r == '\u2029' {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, `\u2029`...)
+			i += sz
+			start = i
+			continue
+		}
+		i += sz
+	}
+	if start < len(s) {
+		dst = append(dst, s[start:]...)
+	}
+	dst = append(dst, '"')
+	return dst
+}
+
+func appendJSONBytesFast(dst []byte, b []byte) []byte {
+	return appendJSONStringFast(dst, bytesAsTempString(b))
+}
+
+func scanObjectFieldsInto(raw []byte, stackBuf []wire.TopLevelField) ([]wire.TopLevelField, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(raw, stackBuf)
+	if !ok {
+		return nil, false
+	}
+	if !overflow {
+		return stackBuf[:n], true
+	}
+	obj, ok := wire.ParseTopLevelObject(raw)
+	if !ok {
+		return nil, false
+	}
+	return obj.Fields, true
+}
+
+func decodeFieldKeyRaw(raw []byte, f *wire.TopLevelField) (string, bool) {
+	if !f.HasEscape {
+		return string(raw[f.KeyStart+1 : f.KeyEnd-1]), true
+	}
+	var s string
+	if json.Unmarshal(raw[f.KeyStart:f.KeyEnd], &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func hasDuplicateExactFoldedKey(raw []byte, fields []wire.TopLevelField, lowerTarget string) bool {
+	firstIdx := -1
+	for i := range fields {
+		if !fields[i].KeyEqualFold(raw, lowerTarget) {
+			continue
+		}
+		if firstIdx < 0 {
+			firstIdx = i
+			continue
+		}
+		kCur, okCur := decodeFieldKeyRaw(raw, &fields[i])
+		if !okCur {
 			return true
 		}
-		if repl, changed := decodeMaskEncode(elemRaw, elemMask, sess); changed {
-			*edits = append(*edits, piiByteEdit{
-				start: valStart + elStart,
-				end:   valStart + elEnd,
-				repl:  repl,
+		for j := firstIdx; j < i; j++ {
+			if !fields[j].KeyEqualFold(raw, lowerTarget) {
+				continue
+			}
+			kPrev, okPrev := decodeFieldKeyRaw(raw, &fields[j])
+			if !okPrev || kPrev == kCur {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isExclusivelyFoldedTypeRaw(raw []byte, fields []wire.TopLevelField, skipTypes ...string) (bool, bool) {
+	found := false
+	seenCount := 0
+	allMatch := true
+	for i := range fields {
+		f := &fields[i]
+		if !f.KeyEqualFold(raw, "type") {
+			continue
+		}
+		found = true
+		seenCount++
+		val := raw[f.ValStart:f.ValEnd]
+		if len(val) < 2 || val[0] != '"' {
+			allMatch = false
+			continue
+		}
+		matched := false
+		for _, want := range skipTypes {
+			if wire.JSONStringEqualFold(val, want) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			allMatch = false
+		}
+	}
+	if seenCount > 1 && hasDuplicateExactFoldedKey(raw, fields, "type") {
+		return false, true
+	}
+	return found && allMatch, false
+}
+
+func hasFoldedTypeRaw(raw []byte, fields []wire.TopLevelField, wantTypes ...string) bool {
+	for i := range fields {
+		f := &fields[i]
+		if !f.KeyEqualFold(raw, "type") {
+			continue
+		}
+		val := raw[f.ValStart:f.ValEnd]
+		if len(val) < 2 || val[0] != '"' {
+			continue
+		}
+		for _, want := range wantTypes {
+			if wire.JSONStringEqualFold(val, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type rawMaskCtx struct {
+	body         []byte
+	sess         *Session
+	usePrefilter bool
+	edits        []piiByteEdit
+	unescBuf     []byte
+}
+
+func (c *rawMaskCtx) clearScratch() {
+	if cap(c.unescBuf) > 0 {
+		clear(c.unescBuf[:cap(c.unescBuf)])
+	}
+	c.unescBuf = nil
+}
+
+func (c *rawMaskCtx) ensureUnescCap(need int) {
+	if cap(c.unescBuf) >= need {
+		return
+	}
+	if cap(c.unescBuf) > 0 {
+		clear(c.unescBuf[:cap(c.unescBuf)])
+	}
+	c.unescBuf = make([]byte, 0, need)
+}
+
+func (c *rawMaskCtx) fallbackDecodeMaskEncodeCanonical(start, end int, fn func(v any, sess *Session) (any, bool)) {
+	if repl, ok := decodeMaskEncodeCanonical(c.body[start:end], fn, c.sess); ok {
+		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
+	}
+}
+
+const maxMaskPreallocBytes = 64 << 20
+
+func addBoundedMaskCap(acc, delta int) int {
+	if acc < 0 {
+		acc = 0
+	}
+	if delta <= 0 {
+		if acc > maxMaskPreallocBytes {
+			return maxMaskPreallocBytes
+		}
+		return acc
+	}
+	if acc >= maxMaskPreallocBytes || delta >= maxMaskPreallocBytes-acc {
+		return maxMaskPreallocBytes
+	}
+	return acc + delta
+}
+
+func (c *rawMaskCtx) maskRawString(start, end int) {
+	raw := c.body[start:end]
+	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return
+	}
+	if c.usePrefilter && !scanRawBodyForSession(raw, c.sess) {
+		return
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		if utf8.Valid(inner) {
+			masked, changed := MaskText(bytesAsTempString(inner), c.sess)
+			if !changed {
+				return
+			}
+			repl := make([]byte, 0, addBoundedMaskCap(len(masked), 16))
+			repl = appendJSONStringFast(repl, masked)
+			c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
+			return
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return
+		}
+		masked, changed := MaskText(s, c.sess)
+		if !changed {
+			return
+		}
+		repl := make([]byte, 0, addBoundedMaskCap(len(masked), 16))
+		repl = appendJSONStringFast(repl, masked)
+		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
+		return
+	}
+	c.ensureUnescCap(len(inner))
+	unesc, ok := appendUnescapedJSONStringFast(c.unescBuf[:0], raw)
+	if !ok {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskStringValue)
+		return
+	}
+	c.unescBuf = unesc
+	masked, changed := MaskText(bytesAsTempString(unesc), c.sess)
+	if !changed {
+		return
+	}
+	repl := make([]byte, 0, addBoundedMaskCap(len(masked), 32))
+	repl = appendJSONStringFast(repl, masked)
+	c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
+}
+
+func (c *rawMaskCtx) walkAllJSONStrings(start, end, depth int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if c.usePrefilter && !scanRawBodyForSession(raw, c.sess) {
+		return
+	}
+	switch raw[0] {
+	case '"':
+		c.maskRawString(start, end)
+	case '[':
+		if depth >= maxRawMaskDepth {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskJSONStrings)
+			return
+		}
+		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
+			c.walkAllJSONStrings(start+elStart, start+elEnd, depth+1)
+			return true
+		})
+	case '{':
+		if depth >= maxRawMaskDepth {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskJSONStrings)
+			return
+		}
+		wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
+			c.walkAllJSONStrings(start+f.ValStart, start+f.ValEnd, depth+1)
+			return true
+		})
+	}
+}
+
+func (c *rawMaskCtx) walkGenericContent(start, end int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if c.usePrefilter && !scanRawBodyForSession(raw, c.sess) {
+		return
+	}
+	switch raw[0] {
+	case '"':
+		c.maskRawString(start, end)
+	case '[':
+		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
+			elemStart := start + elStart
+			elemEnd := start + elEnd
+			elemRaw := c.body[elemStart:elemEnd]
+			if len(elemRaw) == 0 || elemRaw[0] != '{' {
+				return true
+			}
+			if c.usePrefilter && !scanRawBodyForSession(elemRaw, c.sess) {
+				return true
+			}
+			var backing [16]wire.TopLevelField
+			fields, ok := scanObjectFieldsInto(elemRaw, backing[:])
+			if !ok {
+				c.fallbackDecodeMaskEncodeCanonical(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
+					nv, chg := maskGenericContent([]any{v}, sess)
+					if !chg {
+						return v, false
+					}
+					return nv.([]any)[0], true
+				})
+				return true
+			}
+			skip, dupType := isExclusivelyFoldedTypeRaw(elemRaw, fields, "thinking", "reasoning")
+			if dupType || hasDuplicateExactFoldedKey(elemRaw, fields, "text") {
+				c.fallbackDecodeMaskEncodeCanonical(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
+					nv, chg := maskGenericContent([]any{v}, sess)
+					if !chg {
+						return v, false
+					}
+					return nv.([]any)[0], true
+				})
+				return true
+			}
+			if skip {
+				return true
+			}
+			for i := range fields {
+				f := &fields[i]
+				if f.KeyEqualFold(elemRaw, "text") && f.ValStart < f.ValEnd && elemRaw[f.ValStart] == '"' {
+					c.maskRawString(elemStart+f.ValStart, elemStart+f.ValEnd)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func (c *rawMaskCtx) walkAnthropicDocumentSource(start, end, depth int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if raw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(raw, c.sess)) {
+		return
+	}
+	var backing [16]wire.TopLevelField
+	fields, ok := scanObjectFieldsInto(raw, backing[:])
+	if !ok || hasDuplicateExactFoldedKey(raw, fields, "data") || hasDuplicateExactFoldedKey(raw, fields, "content") {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, func(v any, sess *Session) (any, bool) {
+			src, ok := v.(map[string]any)
+			if !ok {
+				return v, false
+			}
+			return maskAnthropicDocumentSource(src, sess)
+		})
+		return
+	}
+	for i := range fields {
+		f := &fields[i]
+		if f.ValStart >= f.ValEnd {
+			continue
+		}
+		switch {
+		case f.KeyEqualFold(raw, "data"):
+			if raw[f.ValStart] == '"' {
+				c.maskRawString(start+f.ValStart, start+f.ValEnd)
+			}
+		case f.KeyEqualFold(raw, "content"):
+			c.walkAnthropicContent(start+f.ValStart, start+f.ValEnd, depth+1)
+		}
+	}
+}
+
+func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if raw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(raw, c.sess)) {
+		return
+	}
+	if depth >= maxRawMaskDepth {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
+		return
+	}
+	var backing [16]wire.TopLevelField
+	fields, ok := scanObjectFieldsInto(raw, backing[:])
+	if !ok {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
+		return
+	}
+	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "thinking", "redacted_thinking")
+	if dupType {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
+		return
+	}
+	if skip {
+		return
+	}
+	var seenTarget uint8
+	hasDupTarget := false
+	for i := range fields {
+		f := &fields[i]
+		var bit uint8
+		var name string
+		switch {
+		case f.KeyEqualFold(raw, "text"):
+			bit, name = 1<<0, "text"
+		case f.KeyEqualFold(raw, "content"):
+			bit, name = 1<<1, "content"
+		case f.KeyEqualFold(raw, "input"):
+			bit, name = 1<<2, "input"
+		case f.KeyEqualFold(raw, "source"):
+			bit, name = 1<<3, "source"
+		default:
+			continue
+		}
+		if seenTarget&bit != 0 && hasDuplicateExactFoldedKey(raw, fields, name) {
+			hasDupTarget = true
+			break
+		}
+		seenTarget |= bit
+	}
+	if hasDupTarget {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
+		return
+	}
+	hasDocType := hasFoldedTypeRaw(raw, fields, "document")
+	for i := range fields {
+		f := &fields[i]
+		if f.ValStart >= f.ValEnd {
+			continue
+		}
+		switch {
+		case f.KeyEqualFold(raw, "text"):
+			if raw[f.ValStart] == '"' {
+				c.maskRawString(start+f.ValStart, start+f.ValEnd)
+			}
+		case f.KeyEqualFold(raw, "content"):
+			c.walkAnthropicContent(start+f.ValStart, start+f.ValEnd, depth+1)
+		case f.KeyEqualFold(raw, "input"):
+			c.walkAllJSONStrings(start+f.ValStart, start+f.ValEnd, depth+1)
+		case f.KeyEqualFold(raw, "source"):
+			srcStart := start + f.ValStart
+			srcEnd := start + f.ValEnd
+			srcRaw := c.body[srcStart:srcEnd]
+			if srcRaw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(srcRaw, c.sess)) {
+				continue
+			}
+			var srcBacking [16]wire.TopLevelField
+			srcFields, srcOK := scanObjectFieldsInto(srcRaw, srcBacking[:])
+			if !srcOK {
+				c.fallbackDecodeMaskEncodeCanonical(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
+					src, ok := v.(map[string]any)
+					if !ok {
+						return v, false
+					}
+					if (hasDocType || hasFoldedType(src, "text")) && !isExclusivelyFoldedType(src, "base64", "url") {
+						return maskAnthropicDocumentSource(src, sess)
+					}
+					return v, false
+				})
+				continue
+			}
+			skipSrc, dupSrcType := isExclusivelyFoldedTypeRaw(srcRaw, srcFields, "base64", "url")
+			if dupSrcType {
+				c.fallbackDecodeMaskEncodeCanonical(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
+					src, ok := v.(map[string]any)
+					if !ok {
+						return v, false
+					}
+					if (hasDocType || hasFoldedType(src, "text")) && !isExclusivelyFoldedType(src, "base64", "url") {
+						return maskAnthropicDocumentSource(src, sess)
+					}
+					return v, false
+				})
+				continue
+			}
+			if (hasDocType || hasFoldedTypeRaw(srcRaw, srcFields, "text")) && !skipSrc {
+				c.walkAnthropicDocumentSource(srcStart, srcEnd, depth+1)
+			}
+		}
+	}
+}
+
+func (c *rawMaskCtx) walkAnthropicContent(start, end, depth int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if c.usePrefilter && !scanRawBodyForSession(raw, c.sess) {
+		return
+	}
+	switch raw[0] {
+	case '"':
+		c.maskRawString(start, end)
+	case '[':
+		if depth >= maxRawMaskDepth {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicContent)
+			return
+		}
+		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
+			c.walkAnthropicBlock(start+elStart, start+elEnd, depth+1)
+			return true
+		})
+	}
+}
+
+func (c *rawMaskCtx) tryWalkSimpleAnthropicBlockAt(pos int) (int, bool) {
+	body := c.body
+	n := len(body)
+	if pos >= n || body[pos] != '{' {
+		return 0, false
+	}
+	p := wire.SkipJSONSpace(body, pos+1)
+	if p >= n || body[p] != '"' {
+		return 0, false
+	}
+	k1End, k1Esc, k1NonASCII, ok := wire.ScanJSONStringMeta(body, p)
+	if !ok || k1Esc || k1NonASCII || string(body[p+1:k1End-1]) != "type" {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, k1End)
+	if p >= n || body[p] != ':' {
+		return 0, false
+	}
+	v1Start := wire.SkipJSONSpace(body, p+1)
+	v1End, v1Esc, v1NonASCII, ok := wire.ScanJSONStringMeta(body, v1Start)
+	if !ok || v1Esc || v1NonASCII || string(body[v1Start+1:v1End-1]) != "text" {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, v1End)
+	if p >= n || body[p] != ',' {
+		return 0, false
+	}
+	k2Start := wire.SkipJSONSpace(body, p+1)
+	k2End, k2Esc, k2NonASCII, ok := wire.ScanJSONStringMeta(body, k2Start)
+	if !ok || k2Esc || k2NonASCII || string(body[k2Start+1:k2End-1]) != "text" {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, k2End)
+	if p >= n || body[p] != ':' {
+		return 0, false
+	}
+	v2Start := wire.SkipJSONSpace(body, p+1)
+	if v2Start >= n || body[v2Start] != '"' {
+		return 0, false
+	}
+	v2End, ok := wire.SkipJSONValue(body, v2Start)
+	if !ok {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, v2End)
+	if p >= n || body[p] != '}' {
+		return 0, false
+	}
+	c.maskRawString(v2Start, v2End)
+	return p + 1, true
+}
+
+func (c *rawMaskCtx) tryWalkSimpleAnthropicMessageAt(pos int) (int, bool) {
+	body := c.body
+	n := len(body)
+	if pos >= n || body[pos] != '{' {
+		return 0, false
+	}
+	p := wire.SkipJSONSpace(body, pos+1)
+	if p >= n || body[p] != '"' {
+		return 0, false
+	}
+	k1End, k1Esc, k1NonASCII, ok := wire.ScanJSONStringMeta(body, p)
+	if !ok || k1Esc || k1NonASCII || string(body[p+1:k1End-1]) != "role" {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, k1End)
+	if p >= n || body[p] != ':' {
+		return 0, false
+	}
+	v1Start := wire.SkipJSONSpace(body, p+1)
+	v1End, ok := wire.SkipJSONValue(body, v1Start)
+	if !ok {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, v1End)
+	if p >= n || body[p] != ',' {
+		return 0, false
+	}
+	k2Start := wire.SkipJSONSpace(body, p+1)
+	k2End, k2Esc, k2NonASCII, ok := wire.ScanJSONStringMeta(body, k2Start)
+	if !ok || k2Esc || k2NonASCII || string(body[k2Start+1:k2End-1]) != "content" {
+		return 0, false
+	}
+	p = wire.SkipJSONSpace(body, k2End)
+	if p >= n || body[p] != ':' {
+		return 0, false
+	}
+	v2Start := wire.SkipJSONSpace(body, p+1)
+	if v2Start >= n {
+		return 0, false
+	}
+	switch body[v2Start] {
+	case '"':
+		v2End, ok := wire.SkipJSONValue(body, v2Start)
+		if !ok {
+			return 0, false
+		}
+		p = wire.SkipJSONSpace(body, v2End)
+		if p >= n || body[p] != '}' {
+			return 0, false
+		}
+		c.maskRawString(v2Start, v2End)
+		return p + 1, true
+	case '[':
+		ap := wire.SkipJSONSpace(body, v2Start+1)
+		if ap >= n {
+			return 0, false
+		}
+		if body[ap] == ']' {
+			p = wire.SkipJSONSpace(body, ap+1)
+			if p >= n || body[p] != '}' {
+				return 0, false
+			}
+			return p + 1, true
+		}
+		for {
+			if nextPos, fastOK := c.tryWalkSimpleAnthropicBlockAt(ap); fastOK {
+				ap = wire.SkipJSONSpace(body, nextPos)
+			} else {
+				elEnd, ok := wire.SkipJSONValue(body, ap)
+				if !ok {
+					return 0, false
+				}
+				c.walkAnthropicBlock(ap, elEnd, 1)
+				ap = wire.SkipJSONSpace(body, elEnd)
+			}
+			if ap >= n {
+				return 0, false
+			}
+			if body[ap] == ',' {
+				ap = wire.SkipJSONSpace(body, ap+1)
+				continue
+			}
+			if body[ap] == ']' {
+				p = wire.SkipJSONSpace(body, ap+1)
+				for p < n && body[p] == ',' {
+					fkStart := wire.SkipJSONSpace(body, p+1)
+					fkEnd, fkEsc, fkNonASCII, ok := wire.ScanJSONStringMeta(body, fkStart)
+					if !ok {
+						return 0, false
+					}
+					p = wire.SkipJSONSpace(body, fkEnd)
+					if p >= n || body[p] != ':' {
+						return 0, false
+					}
+					fvStart := wire.SkipJSONSpace(body, p+1)
+					fvEnd, ok := wire.SkipJSONValue(body, fvStart)
+					if !ok {
+						return 0, false
+					}
+					f := wire.TopLevelField{
+						KeyStart:    fkStart,
+						KeyEnd:      fkEnd,
+						ValStart:    fvStart,
+						ValEnd:      fvEnd,
+						HasEscape:   fkEsc,
+						HasNonASCII: fkNonASCII,
+					}
+					if f.KeyEqualFold(body, "content") {
+						c.walkAnthropicContent(fvStart, fvEnd, 0)
+					}
+					p = wire.SkipJSONSpace(body, fvEnd)
+				}
+				if p >= n || body[p] != '}' {
+					return 0, false
+				}
+				return p + 1, true
+			}
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+}
+
+func (c *rawMaskCtx) walkAnthropicMessagesArray(arrStart, arrEnd int) {
+	body := c.body
+	p := wire.SkipJSONSpace(body, arrStart+1)
+	if p >= arrEnd || body[p] == ']' {
+		return
+	}
+	for p < arrEnd {
+		if nextPos, ok := c.tryWalkSimpleAnthropicMessageAt(p); ok {
+			p = wire.SkipJSONSpace(body, nextPos)
+		} else {
+			elEnd, ok := wire.SkipJSONValue(body, p)
+			if !ok {
+				return
+			}
+			c.walkAnthropicMessage(p, elEnd)
+			p = wire.SkipJSONSpace(body, elEnd)
+		}
+		if p >= arrEnd || body[p] != ',' {
+			return
+		}
+		p = wire.SkipJSONSpace(body, p+1)
+	}
+}
+
+func (c *rawMaskCtx) walkAnthropicMessage(start, end int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if raw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(raw, c.sess)) {
+		return
+	}
+	var backing [16]wire.TopLevelField
+	fields, ok := scanObjectFieldsInto(raw, backing[:])
+	if !ok || hasDuplicateExactFoldedKey(raw, fields, "content") {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicMessage)
+		return
+	}
+	for i := range fields {
+		f := &fields[i]
+		if f.KeyEqualFold(raw, "content") {
+			c.walkAnthropicContent(start+f.ValStart, start+f.ValEnd, 0)
+		}
+	}
+}
+
+func (c *rawMaskCtx) walkChatMessage(start, end int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if raw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(raw, c.sess)) {
+		return
+	}
+	var backing [16]wire.TopLevelField
+	fields, ok := scanObjectFieldsInto(raw, backing[:])
+	if !ok || hasDuplicateExactFoldedKey(raw, fields, "content") || hasDuplicateExactFoldedKey(raw, fields, "tool_calls") {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskChatMessage)
+		return
+	}
+	for i := range fields {
+		f := &fields[i]
+		if f.ValStart >= f.ValEnd {
+			continue
+		}
+		switch {
+		case f.KeyEqualFold(raw, "content"):
+			c.walkGenericContent(start+f.ValStart, start+f.ValEnd)
+		case f.KeyEqualFold(raw, "tool_calls"):
+			tcsStart := start + f.ValStart
+			tcsEnd := start + f.ValEnd
+			tcsRaw := c.body[tcsStart:tcsEnd]
+			if tcsRaw[0] != '[' || (c.usePrefilter && !scanRawBodyForSession(tcsRaw, c.sess)) {
+				continue
+			}
+			wire.VisitArraySpans(tcsRaw, func(elStart, elEnd int) bool {
+				tcStart := tcsStart + elStart
+				tcEnd := tcsStart + elEnd
+				tcRaw := c.body[tcStart:tcEnd]
+				if len(tcRaw) == 0 || tcRaw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(tcRaw, c.sess)) {
+					return true
+				}
+				var tcBacking [12]wire.TopLevelField
+				tcFields, tcOK := scanObjectFieldsInto(tcRaw, tcBacking[:])
+				if !tcOK || hasDuplicateExactFoldedKey(tcRaw, tcFields, "function") {
+					c.fallbackDecodeMaskEncodeCanonical(tcStart, tcEnd, func(v any, sess *Session) (any, bool) {
+						nv, chg := maskChatMessage(map[string]any{"tool_calls": []any{v}}, sess)
+						if !chg {
+							return v, false
+						}
+						return nv.(map[string]any)["tool_calls"].([]any)[0], true
+					})
+					return true
+				}
+				for j := range tcFields {
+					tf := &tcFields[j]
+					if !tf.KeyEqualFold(tcRaw, "function") || tf.ValStart >= tf.ValEnd {
+						continue
+					}
+					fnStart := tcStart + tf.ValStart
+					fnEnd := tcStart + tf.ValEnd
+					fnRaw := c.body[fnStart:fnEnd]
+					if fnRaw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(fnRaw, c.sess)) {
+						continue
+					}
+					var fnBacking [8]wire.TopLevelField
+					fnFields, fnOK := scanObjectFieldsInto(fnRaw, fnBacking[:])
+					if !fnOK || hasDuplicateExactFoldedKey(fnRaw, fnFields, "arguments") {
+						c.fallbackDecodeMaskEncodeCanonical(fnStart, fnEnd, func(v any, sess *Session) (any, bool) {
+							fn, ok := v.(map[string]any)
+							if !ok {
+								return v, false
+							}
+							changed := false
+							for fk, fv := range fn {
+								if strings.EqualFold(fk, "arguments") {
+									if args, ok := fv.(string); ok {
+										if na, chg := MaskText(args, sess); chg {
+											fn[fk] = na
+											changed = true
+										}
+									}
+								}
+							}
+							return fn, changed
+						})
+						continue
+					}
+					for k := range fnFields {
+						ff := &fnFields[k]
+						if ff.KeyEqualFold(fnRaw, "arguments") && ff.ValStart < ff.ValEnd && fnRaw[ff.ValStart] == '"' {
+							c.maskRawString(fnStart+ff.ValStart, fnStart+ff.ValEnd)
+						}
+					}
+				}
+				return true
 			})
 		}
-		return true
-	})
+	}
+}
+
+func (c *rawMaskCtx) walkResponsesInputItem(start, end int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if raw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(raw, c.sess)) {
+		return
+	}
+	var backing [16]wire.TopLevelField
+	fields, ok := scanObjectFieldsInto(raw, backing[:])
+	if !ok {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
+		return
+	}
+	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "reasoning")
+	if dupType {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
+		return
+	}
+	if skip {
+		return
+	}
+	var seenTarget uint8
+	for i := range fields {
+		f := &fields[i]
+		var bit uint8
+		var name string
+		switch {
+		case f.KeyEqualFold(raw, "arguments"):
+			bit, name = 1<<0, "arguments"
+		case f.KeyEqualFold(raw, "input"):
+			bit, name = 1<<1, "input"
+		case f.KeyEqualFold(raw, "output"):
+			bit, name = 1<<2, "output"
+		case f.KeyEqualFold(raw, "content"):
+			bit, name = 1<<3, "content"
+		default:
+			continue
+		}
+		if seenTarget&bit != 0 && hasDuplicateExactFoldedKey(raw, fields, name) {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
+			return
+		}
+		seenTarget |= bit
+	}
+	for i := range fields {
+		f := &fields[i]
+		if f.ValStart >= f.ValEnd {
+			continue
+		}
+		switch {
+		case f.KeyEqualFold(raw, "arguments"):
+			c.walkAllJSONStrings(start+f.ValStart, start+f.ValEnd, 0)
+		case f.KeyEqualFold(raw, "input"):
+			c.walkAllJSONStrings(start+f.ValStart, start+f.ValEnd, 0)
+		case f.KeyEqualFold(raw, "output"):
+			c.walkGenericContent(start+f.ValStart, start+f.ValEnd)
+		case f.KeyEqualFold(raw, "content"):
+			c.walkGenericContent(start+f.ValStart, start+f.ValEnd)
+		}
+	}
+}
+
+func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
+	if start >= end {
+		return
+	}
+	raw := c.body[start:end]
+	if c.usePrefilter && !scanRawBodyForSession(raw, c.sess) {
+		return
+	}
+	switch raw[0] {
+	case '"':
+		c.maskRawString(start, end)
+	case '[':
+		if depth >= maxRawMaskDepth {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
+			return
+		}
+		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
+			c.walkGeminiContent(start+elStart, start+elEnd, depth+1)
+			return true
+		})
+	case '{':
+		if depth >= maxRawMaskDepth {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
+			return
+		}
+		var backing [16]wire.TopLevelField
+		fields, ok := scanObjectFieldsInto(raw, backing[:])
+		if !ok {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
+			return
+		}
+		thoughtCount := 0
+		isThought := false
+		for i := range fields {
+			f := &fields[i]
+			if !f.KeyEqualFold(raw, "thought") {
+				continue
+			}
+			thoughtCount++
+			if bytes.Equal(raw[f.ValStart:f.ValEnd], []byte("true")) {
+				isThought = true
+			}
+		}
+		if thoughtCount > 1 && hasDuplicateExactFoldedKey(raw, fields, "thought") {
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
+			return
+		}
+		if isThought {
+			return
+		}
+		var seenTarget uint8
+		for i := range fields {
+			f := &fields[i]
+			var bit uint8
+			var name string
+			switch {
+			case f.KeyEqualFold(raw, "parts"):
+				bit, name = 1<<0, "parts"
+			case f.KeyEqualFold(raw, "text"):
+				bit, name = 1<<1, "text"
+			case f.KeyEqualFold(raw, "functioncall"):
+				bit, name = 1<<2, "functioncall"
+			case f.KeyEqualFold(raw, "function_call"):
+				bit, name = 1<<3, "function_call"
+			case f.KeyEqualFold(raw, "functionresponse"):
+				bit, name = 1<<4, "functionresponse"
+			case f.KeyEqualFold(raw, "function_response"):
+				bit, name = 1<<5, "function_response"
+			default:
+				continue
+			}
+			if seenTarget&bit != 0 && hasDuplicateExactFoldedKey(raw, fields, name) {
+				c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
+				return
+			}
+			seenTarget |= bit
+		}
+		for i := range fields {
+			f := &fields[i]
+			if f.ValStart >= f.ValEnd {
+				continue
+			}
+			switch {
+			case f.KeyEqualFold(raw, "parts"):
+				c.walkGeminiContent(start+f.ValStart, start+f.ValEnd, depth+1)
+			case f.KeyEqualFold(raw, "text"):
+				if raw[f.ValStart] == '"' {
+					c.maskRawString(start+f.ValStart, start+f.ValEnd)
+				}
+			case f.KeyEqualFold(raw, "functioncall"), f.KeyEqualFold(raw, "function_call"):
+				fcStart := start + f.ValStart
+				fcEnd := start + f.ValEnd
+				fcRaw := c.body[fcStart:fcEnd]
+				if fcRaw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(fcRaw, c.sess)) {
+					continue
+				}
+				var fcBacking [8]wire.TopLevelField
+				fcFields, fcOK := scanObjectFieldsInto(fcRaw, fcBacking[:])
+				if !fcOK || hasDuplicateExactFoldedKey(fcRaw, fcFields, "args") {
+					c.fallbackDecodeMaskEncodeCanonical(fcStart, fcEnd, func(v any, sess *Session) (any, bool) {
+						fc, ok := v.(map[string]any)
+						if !ok {
+							return v, false
+						}
+						if args, ok := fc["args"]; ok {
+							if na, chg := maskJSONStrings(args, sess); chg {
+								fc["args"] = na
+								return fc, true
+							}
+						}
+						return v, false
+					})
+					continue
+				}
+				for j := range fcFields {
+					fcf := &fcFields[j]
+					if fcf.KeyEquals(fcRaw, "args") {
+						c.walkAllJSONStrings(fcStart+fcf.ValStart, fcStart+fcf.ValEnd, depth+1)
+					}
+				}
+			case f.KeyEqualFold(raw, "functionresponse"), f.KeyEqualFold(raw, "function_response"):
+				frStart := start + f.ValStart
+				frEnd := start + f.ValEnd
+				frRaw := c.body[frStart:frEnd]
+				if frRaw[0] != '{' || (c.usePrefilter && !scanRawBodyForSession(frRaw, c.sess)) {
+					continue
+				}
+				var frBacking [8]wire.TopLevelField
+				frFields, frOK := scanObjectFieldsInto(frRaw, frBacking[:])
+				if !frOK || hasDuplicateExactFoldedKey(frRaw, frFields, "response") || hasDuplicateExactFoldedKey(frRaw, frFields, "parts") {
+					c.fallbackDecodeMaskEncodeCanonical(frStart, frEnd, func(v any, sess *Session) (any, bool) {
+						fr, ok := v.(map[string]any)
+						if !ok {
+							return v, false
+						}
+						changed := false
+						if resp, ok := fr["response"]; ok {
+							if nr, chg := maskJSONStrings(resp, sess); chg {
+								fr["response"] = nr
+								changed = true
+							}
+						}
+						if parts, ok := fr["parts"]; ok {
+							if np, chg := maskGeminiContent(parts, sess); chg {
+								fr["parts"] = np
+								changed = true
+							}
+						}
+						return fr, changed
+					})
+					continue
+				}
+				for j := range frFields {
+					frf := &frFields[j]
+					switch {
+					case frf.KeyEquals(frRaw, "response"):
+						c.walkAllJSONStrings(frStart+frf.ValStart, frStart+frf.ValEnd, depth+1)
+					case frf.KeyEquals(frRaw, "parts"):
+						c.walkGeminiContent(frStart+frf.ValStart, frStart+frf.ValEnd, depth+1)
+					}
+				}
+			}
+		}
+	}
 }
 
 func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	newLen := len(body)
-	for _, e := range edits {
-		newLen += len(e.repl) - (e.end - e.start)
+	if newLen > maxMaskPreallocBytes {
+		newLen = maxMaskPreallocBytes
 	}
-	if newLen < 0 {
-		newLen = 0
+	for _, e := range edits {
+		span := e.end - e.start
+		replLen := len(e.repl)
+		if replLen >= span {
+			delta := replLen - span
+			if delta >= maxMaskPreallocBytes-newLen {
+				newLen = maxMaskPreallocBytes
+			} else {
+				newLen += delta
+			}
+		} else {
+			shrink := span - replLen
+			if shrink >= newLen {
+				newLen = 0
+			} else {
+				newLen -= shrink
+			}
+		}
 	}
 	out := make([]byte, 0, newLen)
 	pos := 0
@@ -1262,22 +2479,18 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 		return body, false
 	}
 	var backing [32]wire.TopLevelField
-	var fields []wire.TopLevelField
-	n, overflow, ok := wire.ScanTopLevelFields(body, backing[:])
+	fields, ok := scanObjectFieldsInto(body, backing[:])
 	if !ok {
 		return body, false
 	}
-	if !overflow {
-		fields = backing[:n]
-	} else {
-		obj, ok := wire.ParseTopLevelObject(body)
-		if !ok {
-			return body, false
-		}
-		fields = obj.Fields
-	}
 
-	var edits []piiByteEdit
+	ctx := rawMaskCtx{
+		body:         body,
+		sess:         sess,
+		usePrefilter: usePrefilter,
+	}
+	defer ctx.clearScratch()
+
 	for i := range fields {
 		f := &fields[i]
 		valRaw := body[f.ValStart:f.ValEnd]
@@ -1293,38 +2506,46 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 				}
 				switch valRaw[0] {
 				case '[':
-					maskArrayElements(body, f.ValStart, f.ValEnd, maskAnthropicBlock, sess, usePrefilter, &edits)
+					wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
+						ctx.walkAnthropicBlock(f.ValStart+elStart, f.ValStart+elEnd, 0)
+						return true
+					})
 				case '"':
-					if repl, changed := decodeMaskEncode(valRaw, maskStringValue, sess); changed {
-						edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
-					}
+					ctx.maskRawString(f.ValStart, f.ValEnd)
 				}
 			case f.KeyEqualFold(body, "messages"):
 				if valRaw[0] != '[' || (usePrefilter && !scanRawBodyForSession(valRaw, sess)) {
 					continue
 				}
-				maskArrayElements(body, f.ValStart, f.ValEnd, maskAnthropicMessage, sess, usePrefilter, &edits)
+				ctx.walkAnthropicMessagesArray(f.ValStart, f.ValEnd)
 			}
 		case wire.Chat:
 			if f.KeyEqualFold(body, "messages") && valRaw[0] == '[' && (!usePrefilter || scanRawBodyForSession(valRaw, sess)) {
-				maskArrayElements(body, f.ValStart, f.ValEnd, maskChatMessage, sess, usePrefilter, &edits)
+				wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
+					ctx.walkChatMessage(f.ValStart+elStart, f.ValStart+elEnd)
+					return true
+				})
 			}
 		case wire.Responses:
 			switch {
 			case f.KeyEqualFold(body, "instructions"):
 				if valRaw[0] == '"' && (!usePrefilter || scanRawBodyForSession(valRaw, sess)) {
-					if repl, changed := decodeMaskEncode(valRaw, maskStringValue, sess); changed {
-						edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
-					}
+					ctx.maskRawString(f.ValStart, f.ValEnd)
 				}
 			case f.KeyEqualFold(body, "input"):
 				if usePrefilter && !scanRawBodyForSession(valRaw, sess) {
 					continue
 				}
-				if valRaw[0] == '[' {
-					maskArrayElements(body, f.ValStart, f.ValEnd, maskResponsesInputElem, sess, usePrefilter, &edits)
-				} else if repl, changed := decodeMaskEncode(valRaw, maskResponsesInput, sess); changed {
-					edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
+				switch valRaw[0] {
+				case '"':
+					ctx.maskRawString(f.ValStart, f.ValEnd)
+				case '{':
+					ctx.walkResponsesInputItem(f.ValStart, f.ValEnd)
+				case '[':
+					wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
+						ctx.walkResponsesInputItem(f.ValStart+elStart, f.ValStart+elEnd)
+						return true
+					})
 				}
 			}
 		case wire.Gemini:
@@ -1332,18 +2553,14 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 				if usePrefilter && !scanRawBodyForSession(valRaw, sess) {
 					continue
 				}
-				if valRaw[0] == '[' {
-					maskArrayElements(body, f.ValStart, f.ValEnd, maskGeminiContent, sess, usePrefilter, &edits)
-				} else if repl, changed := decodeMaskEncode(valRaw, maskGeminiContent, sess); changed {
-					edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
-				}
+				ctx.walkGeminiContent(f.ValStart, f.ValEnd, 0)
 			}
 		}
 	}
-	if len(edits) == 0 {
+	if len(ctx.edits) == 0 {
 		return body, false
 	}
-	return applyPIIByteEdits(body, edits), true
+	return applyPIIByteEdits(body, ctx.edits), true
 }
 
 func maskAnthropicMessage(raw any, sess *Session) (any, bool) {
@@ -1634,29 +2851,6 @@ func maskGenericContent(v any, sess *Session) (any, bool) {
 						}
 					}
 				}
-			}
-		}
-		return x, changed
-	}
-	return v, false
-}
-
-func maskResponsesInput(v any, sess *Session) (any, bool) {
-	switch x := v.(type) {
-	case string:
-		return MaskText(x, sess)
-	case map[string]any:
-		return maskResponsesInputItem(x, sess)
-	case []any:
-		changed := false
-		for i, item := range x {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if nm, c := maskResponsesInputItem(m, sess); c {
-				x[i] = nm
-				changed = true
 			}
 		}
 		return x, changed
