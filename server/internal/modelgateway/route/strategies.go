@@ -116,11 +116,11 @@ func (s *State) RecordUsage(c Candidate, tokens int64) {
 	if tokens <= 0 {
 		tokens = 1
 	}
-	now := s.now()
 	var keyBuf [128]byte
 	whoBytes := appendWho(keyBuf[:0], c)
 	s.usage.mu.Lock()
 	defer s.usage.mu.Unlock()
+	now := s.now()
 	if s.usage.m == nil {
 		s.usage.m = map[string]*usageEntry{}
 	}
@@ -227,7 +227,6 @@ func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64,
 	if ttft <= 0 {
 		return
 	}
-	now := s.now()
 	ttftMS := float64(ttft.Milliseconds())
 	if ttftMS < 1 {
 		ttftMS = 1
@@ -242,6 +241,7 @@ func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64,
 	mkBytes := appendCandidateModelKey(keyBuf[:0], c)
 	s.speeds.mu.Lock()
 	defer s.speeds.mu.Unlock()
+	now := s.now()
 	if s.speeds.m == nil {
 		s.speeds.m = map[string]*speedEntry{}
 	}

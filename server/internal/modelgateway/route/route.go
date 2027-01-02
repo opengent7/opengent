@@ -201,19 +201,20 @@ func (r *Registry) Tenant(tenantID string) *State {
 }
 
 type State struct {
-	opt                Options
-	rests              rests
-	rounds             rounds
-	sunk               sinks
-	lanes              lanes
-	rpms               rpms
-	sticky             stickies
-	turns              turnCursors
-	usage              usageTrack
-	speeds             speedTrack
-	drains             drainCursors
-	slowRuns           slowRunTrack
-	onSlowStartPromote func()
+	opt                 Options
+	rests               rests
+	rounds              rounds
+	sunk                sinks
+	lanes               lanes
+	rpms                rpms
+	sticky              stickies
+	turns               turnCursors
+	usage               usageTrack
+	speeds              speedTrack
+	drains              drainCursors
+	slowRuns            slowRunTrack
+	onSlowStartPromote  func()
+	onAfterLaneSnapshot func()
 }
 
 func newState(opt Options) *State {

@@ -87,7 +87,12 @@ func (l *lanes) takeWithDelta(ctx context.Context, who string, limit, queue int,
 	}
 	select {
 	case <-ch:
-		return l.releaser(who, ln), false, 0, nil
+		rel := l.releaser(who, ln)
+		if err := ctx.Err(); err != nil {
+			rel()
+			return nil, false, 0, err
+		}
+		return rel, false, 0, nil
 	case <-ctx.Done():
 		err = ctx.Err()
 	case <-timeout:
@@ -262,7 +267,7 @@ func (p *passReadiness) isValid(s *State, now time.Time) bool {
 	return true
 }
 
-func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now time.Time) {
+func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now time.Time) bool {
 	if len(p.ready) < len(cands) {
 		if len(cands) <= len(p.stackBuf) {
 			p.ready = p.stackBuf[:len(cands)]
@@ -285,6 +290,9 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 	} else {
 		p.lanesGen = s.lanes.gen.Load()
 	}
+	if s.onAfterLaneSnapshot != nil {
+		s.onAfterLaneSnapshot()
+	}
 	if anyRPM {
 		p.rpmsGen, p.earliestRPMFree = s.rpms.markBusy(cands, start, p.ready, now)
 	} else {
@@ -299,6 +307,34 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 	p.hasNoMateFit = false
 	p.hasNoMateAny = false
 	p.valid = true
+	if anyConc && s.lanes.gen.Load() != p.lanesGen {
+		p.valid = false
+		return false
+	}
+	if anyRPM {
+		checkNow := s.now()
+		if s.rpms.gen.Load() != p.rpmsGen || checkNow.Before(p.snapNow) || (!p.earliestRPMFree.IsZero() && !checkNow.Before(p.earliestRPMFree)) {
+			p.valid = false
+			return false
+		}
+	}
+	return true
+}
+
+func (s *State) laneMateDirect(cs []Candidate, i int, reqTokens int64) int {
+	if s.ready(cs[i]) {
+		return -1
+	}
+	curFits := fitsCandidate(cs[i], reqTokens)
+	for j := i + 1; j < len(cs); j++ {
+		if !sameWho(cs[j], cs[i]) && s.ready(cs[j]) {
+			if curFits && !fitsCandidate(cs[j], reqTokens) {
+				continue
+			}
+			return j
+		}
+	}
+	return -1
 }
 
 func (p *passReadiness) laneMate(s *State, cands []Candidate, i int, gave map[string]bool, reqTokens int64) int {
@@ -333,19 +369,29 @@ func (p *passReadiness) laneMate(s *State, cands []Candidate, i int, gave map[st
 		needSnap = !p.isValid(s, now)
 	}
 	if needSnap {
-		if cands[i].Limits.MaxConcurrency <= 0 && cands[i].Limits.MaxRPM <= 0 {
-			return -1
+		snapped := false
+		for range 2 {
+			if cands[i].Limits.MaxConcurrency <= 0 && cands[i].Limits.MaxRPM <= 0 {
+				return -1
+			}
+			if now.IsZero() && cands[i].Limits.MaxRPM > 0 {
+				now = s.now()
+			}
+			if s.readyCandidate(cands[i], now) {
+				return -1
+			}
+			if now.IsZero() {
+				now = s.now()
+			}
+			if p.snapshot(s, cands, i, now) {
+				snapped = true
+				break
+			}
+			now = time.Time{}
 		}
-		if now.IsZero() && cands[i].Limits.MaxRPM > 0 {
-			now = s.now()
+		if !snapped {
+			return s.laneMateDirect(cands, i, reqTokens)
 		}
-		if s.readyCandidate(cands[i], now) {
-			return -1
-		}
-		if now.IsZero() {
-			now = s.now()
-		}
-		p.snapshot(s, cands, i, now)
 	}
 	if p.ready[i] {
 		return -1
@@ -425,6 +471,12 @@ func (s *State) acquireWithDelta(ctx context.Context, c Candidate) (func(), uint
 			return nil, 2, err
 		}
 		return nil, 0, err
+	}
+	if c.Limits.MaxRPM <= 0 {
+		if err := ctx.Err(); err != nil {
+			release()
+			return nil, 0, err
+		}
 	}
 	return release, 0, nil
 }

@@ -147,18 +147,29 @@ func (l *rpms) wait(ctx context.Context, who string, limit int, longest time.Dur
 	if limit <= 0 {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	at, err := l.reserve(who, limit, longest, clk.Now())
 	if err != nil {
 		return err
 	}
 	d := at.Sub(clk.Now())
 	if d <= 0 {
+		if err := ctx.Err(); err != nil {
+			l.giveBack(who, at)
+			return err
+		}
 		return nil
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
+		if err := ctx.Err(); err != nil {
+			l.giveBack(who, at)
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		l.giveBack(who, at)
@@ -166,15 +177,30 @@ func (l *rpms) wait(ctx context.Context, who string, limit int, longest time.Dur
 	}
 }
 
-func countActiveRPM(ts []time.Time, cutoff time.Time) int {
-	n := len(ts)
-	if n == 0 || !ts[n-1].After(cutoff) {
-		return 0
+func (l *rpms) pruneByKeyLocked(key []byte, cutoff time.Time) []time.Time {
+	ts, ok := l.m[string(key)]
+	if !ok {
+		return nil
+	}
+	if len(ts) == 0 {
+		delete(l.m, string(key))
+		return nil
 	}
 	if ts[0].After(cutoff) {
-		return n
+		return ts
 	}
-	return n - firstAfter(ts, cutoff)
+	if !ts[len(ts)-1].After(cutoff) {
+		delete(l.m, string(key))
+		return nil
+	}
+	i := firstAfter(ts, cutoff)
+	ts = ts[i:]
+	if len(ts) == 0 {
+		delete(l.m, string(key))
+		return nil
+	}
+	l.m[string(key)] = ts
+	return ts
 }
 
 func (l *rpms) free(who string, limit int, now time.Time) bool {
@@ -200,8 +226,7 @@ func (l *rpms) freeCandidate(c Candidate, now time.Time) bool {
 		return true
 	}
 	var keyBuf [128]byte
-	ts := l.m[string(appendWho(keyBuf[:0], c))]
-	return countActiveRPM(ts, now.Add(-rpmSpan)) < limit
+	return len(l.pruneByKeyLocked(appendWho(keyBuf[:0], c), now.Add(-rpmSpan))) < limit
 }
 
 func (l *rpms) markBusy(cs []Candidate, start int, ready []bool, now time.Time) (uint64, time.Time) {
@@ -222,8 +247,8 @@ func (l *rpms) markBusy(cs []Candidate, start int, ready []bool, now time.Time) 
 		if limit <= 0 {
 			continue
 		}
-		ts := l.m[string(appendWho(keyBuf[:0], cs[i]))]
-		if countActiveRPM(ts, cutoff) >= limit {
+		ts := l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[i]), cutoff)
+		if len(ts) >= limit {
 			ready[i] = false
 			freeAt := ts[len(ts)-limit].Add(rpmSpan)
 			if earliestFree.IsZero() || freeAt.Before(earliestFree) {

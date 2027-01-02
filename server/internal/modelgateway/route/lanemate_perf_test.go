@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,17 +237,30 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 		if got := pr.laneMate(st, cands, 0, nil, 0); got != -1 {
 			t.Fatalf("both saturated: got=%d want -1", got)
 		}
+		if !pr.isValid(st, clk.Now()) {
+			t.Fatal("expected valid passReadiness snapshot before backward clock test")
+		}
+		clk.advance(-5 * time.Second)
+		if pr.isValid(st, clk.Now()) {
+			t.Fatal("backward clock must invalidate valid passReadiness snapshot")
+		}
+
+		clk.advance(5 * time.Second)
+		if got := pr.laneMate(st, cands, 0, nil, 0); got != -1 {
+			t.Fatalf("rebuild valid snapshot: got=%d want -1", got)
+		}
+		if !pr.isValid(st, clk.Now()) {
+			t.Fatal("expected valid passReadiness snapshot before expiry test")
+		}
 		clk.advance(rpmSpan - 10*time.Second)
+		if pr.isValid(st, clk.Now()) {
+			t.Fatal("rpm expiry must invalidate valid passReadiness snapshot")
+		}
 		if got := pr.laneMate(st, cands, 0, nil, 0); got != -1 {
 			t.Fatalf("c0 expired first so c0 is ready: got=%d want -1", got)
 		}
 		if !st.ready(c0) {
 			t.Fatal("expected c0 ready after rpmSpan")
-		}
-
-		clk.advance(-5 * time.Second)
-		if pr.isValid(st, clk.Now()) {
-			t.Fatal("backward clock must invalidate passReadiness snapshot")
 		}
 	})
 
@@ -286,7 +300,7 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 
 	t.Run("concurrent_release_on_later_candidate_invalidates_snapshot_after_wait", func(t *testing.T) {
 		clk := &fakeClock{now: baseNow}
-		st := newState(Options{Clock: clk, QueueLimit: 4, QueueWait: 30 * time.Millisecond}.withDefaults())
+		st := newState(Options{Clock: clk, QueueLimit: 4, QueueWait: 40 * time.Millisecond}.withDefaults())
 		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1}}
 		c1 := Candidate{Member: 1, ProviderID: "p", AccountID: "a1", Limits: Limits{MaxConcurrency: 1}}
 		c2 := Candidate{Member: 2, ProviderID: "p", AccountID: "a2", Limits: Limits{MaxConcurrency: 1}}
@@ -297,26 +311,50 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 		defer rel1()
 		rel2, _ := st.acquire(context.Background(), c2)
 
+		var tried []string
+		done := make(chan Outcome, 1)
 		go func() {
-			time.Sleep(10 * time.Millisecond)
-			rel2()
+			done <- st.DispatchWithOptions(context.Background(), []Candidate{c0, c1, c2}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+				tried = append(tried, c.AccountID)
+				return true, nil
+			})
 		}()
 
-		var tried []string
-		out := st.DispatchWithOptions(context.Background(), []Candidate{c0, c1, c2}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
-			tried = append(tried, c.AccountID)
-			return true, nil
-		})
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			st.lanes.mu.Lock()
+			ln0 := st.lanes.m[c0.Who()]
+			queued := ln0 != nil && len(ln0.queue) == 1
+			st.lanes.mu.Unlock()
+			if queued {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for dispatch to queue on a0")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		genBeforeRel2 := st.lanes.gen.Load()
+		rel2()
+
+		out := <-done
+		genDelta := st.lanes.gen.Load() - genBeforeRel2
 		if out.Err != nil || !slices.Equal(tried, []string{"a2"}) {
 			t.Fatalf("expected c2 to be promoted once released during wait on c0: tried=%v out=%+v", tried, out)
+		}
+		if genDelta != 4 {
+			t.Fatalf("unexpected lanes.gen delta=%d (want 4: rel2 + a0 unqueue + a2 take + a2 release; >=6 indicates stale snapshot caused queue attempt on a1)", genDelta)
 		}
 	})
 
 	t.Run("randomized_differential_parity_200_trials", func(t *testing.T) {
 		rng := rand.New(rand.NewPCG(20270102, 9001)) //nolint:gosec // deterministic PRNG for differential test
 		for trial := range 200 {
-			clk := &fakeClock{now: baseNow}
-			st := newState(Options{Clock: clk, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+			clkFast := &fakeClock{now: baseNow}
+			clkRef := &fakeClock{now: baseNow}
+			stFast := newState(Options{Clock: clkFast, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+			stRef := newState(Options{Clock: clkRef, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
 			n := 2 + rng.IntN(25)
 			numAccts := 2 + rng.IntN(12)
 			reqTokens := int64(0)
@@ -324,7 +362,8 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 				reqTokens = int64([]int{8_000, 32_000, 128_000}[rng.IntN(3)])
 			}
 			cs := make([]Candidate, n)
-			var rels []func()
+			var relsFast []func()
+			var relsRef []func()
 			for i := range n {
 				acctIdx := rng.IntN(numAccts)
 				limConc := []int{0, 1, 2}[rng.IntN(3)]
@@ -341,12 +380,19 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 			}
 			for i := range n {
 				if rng.IntN(3) == 0 && cs[i].Limits.MaxConcurrency > 0 {
-					if rel, err := st.lanes.take(context.Background(), cs[i].Who(), cs[i].Limits.MaxConcurrency, 1, time.Millisecond); err == nil {
-						rels = append(rels, rel)
+					rF, errF := stFast.lanes.take(context.Background(), cs[i].Who(), cs[i].Limits.MaxConcurrency, 1, time.Millisecond)
+					rR, errR := stRef.lanes.take(context.Background(), cs[i].Who(), cs[i].Limits.MaxConcurrency, 1, time.Millisecond)
+					if (errF == nil) != (errR == nil) {
+						t.Fatalf("trial %d setup take mismatch: fast=%v ref=%v", trial, errF, errR)
+					}
+					if errF == nil {
+						relsFast = append(relsFast, rF)
+						relsRef = append(relsRef, rR)
 					}
 				}
 				if rng.IntN(3) == 0 && cs[i].Limits.MaxRPM > 0 {
-					_, _ = st.rpms.reserve(cs[i].Who(), cs[i].Limits.MaxRPM, time.Second, clk.Now())
+					_, _ = stFast.rpms.reserve(cs[i].Who(), cs[i].Limits.MaxRPM, time.Second, clkFast.Now())
+					_, _ = stRef.rpms.reserve(cs[i].Who(), cs[i].Limits.MaxRPM, time.Second, clkRef.Now())
 				}
 			}
 
@@ -357,10 +403,13 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 			var pr passReadiness
 
 			for i := range n {
-				gotJ := pr.laneMate(st, candsFast, i, gaveFast, reqTokens)
-				wantJ := refLaneMate(st, candsRef, i, gaveRef, reqTokens)
+				gotJ := pr.laneMate(stFast, candsFast, i, gaveFast, reqTokens)
+				wantJ := refLaneMate(stRef, candsRef, i, gaveRef, reqTokens)
 				if gotJ != wantJ {
-					for _, rel := range rels {
+					for _, rel := range relsFast {
+						rel()
+					}
+					for _, rel := range relsRef {
 						rel()
 					}
 					t.Fatalf("trial %d step %d: laneMate=%d ref=%d (reqTokens=%d)", trial, i, gotJ, wantJ, reqTokens)
@@ -378,18 +427,331 @@ func TestLaneMateBoundaryMatrixAndDifferentialParity(t *testing.T) {
 					candsRef[i] = mateRef
 				}
 				if rng.IntN(6) == 0 {
-					clk.advance(time.Duration(rng.IntN(70)) * time.Second)
+					adv := time.Duration(rng.IntN(70)) * time.Second
+					clkFast.advance(adv)
+					clkRef.advance(adv)
 				}
-				if rng.IntN(8) == 0 && len(rels) > 0 {
-					rels[len(rels)-1]()
-					rels = rels[:len(rels)-1]
+				if rng.IntN(8) == 0 && len(relsFast) > 0 {
+					relsFast[len(relsFast)-1]()
+					relsFast = relsFast[:len(relsFast)-1]
+					relsRef[len(relsRef)-1]()
+					relsRef = relsRef[:len(relsRef)-1]
 				}
 			}
-			for _, rel := range rels {
+			for _, rel := range relsFast {
+				rel()
+			}
+			for _, rel := range relsRef {
 				rel()
 			}
 		}
 	})
+}
+
+type cancelOnNthNowClock struct {
+	now    time.Time
+	target int32
+	calls  atomic.Int32
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnNthNowClock) Now() time.Time {
+	if c.calls.Add(1) == c.target {
+		c.cancel()
+	}
+	return c.now
+}
+
+func TestLaneMateSnapshotInvalidatedBetweenLaneAndRPMPhases(t *testing.T) {
+	baseNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	t.Run("release_between_lane_and_rpm_snapshot_retries_and_promotes", func(t *testing.T) {
+		clk := &fakeClock{now: baseNow}
+		st := newState(Options{Clock: clk, QueueLimit: 1, QueueWait: 5 * time.Second, RPMWait: time.Second}.withDefaults())
+		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 2}}
+		c1 := Candidate{Member: 1, ProviderID: "p", AccountID: "a1", Limits: Limits{MaxConcurrency: 1, MaxRPM: 2}}
+		c2 := Candidate{Member: 2, ProviderID: "p", AccountID: "a2", Limits: Limits{MaxConcurrency: 1, MaxRPM: 2}}
+
+		rel0, err := st.acquire(context.Background(), c0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rel0()
+		rel1, err := st.acquire(context.Background(), c1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel2, err := st.acquire(context.Background(), c2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rel2()
+
+		var hookCalls atomic.Int32
+		st.onAfterLaneSnapshot = func() {
+			if hookCalls.Add(1) == 1 {
+				rel1()
+			}
+		}
+
+		var tried []string
+		out := st.DispatchWithOptions(context.Background(), []Candidate{c0, c1, c2}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+			tried = append(tried, c.AccountID)
+			return true, nil
+		})
+		if out.Err != nil || !slices.Equal(tried, []string{"a1"}) {
+			t.Fatalf("expected a1 released between lane and rpm snapshot to be promoted: tried=%v out=%+v", tried, out)
+		}
+		if hookCalls.Load() < 2 {
+			t.Fatalf("expected snapshot retry after mid-snapshot release, hookCalls=%d", hookCalls.Load())
+		}
+	})
+
+	t.Run("continuous_mid_snapshot_mutations_fallback_to_direct_scan", func(t *testing.T) {
+		clk := &fakeClock{now: baseNow}
+		st := newState(Options{Clock: clk, QueueLimit: 1, QueueWait: 5 * time.Second, RPMWait: time.Second}.withDefaults())
+		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 2}}
+		c1 := Candidate{Member: 1, ProviderID: "p", AccountID: "a1", Limits: Limits{MaxConcurrency: 1, MaxRPM: 2}}
+		other := Candidate{Member: 2, ProviderID: "p", AccountID: "other", Limits: Limits{MaxConcurrency: 1}}
+
+		rel0, err := st.acquire(context.Background(), c0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rel0()
+		rel1, err := st.acquire(context.Background(), c1)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var hookCalls atomic.Int32
+		st.onAfterLaneSnapshot = func() {
+			n := hookCalls.Add(1)
+			if n == 1 {
+				rel1()
+			}
+			relOther, err := st.lanes.take(context.Background(), other.Who(), 1, 1, time.Millisecond)
+			if err == nil {
+				relOther()
+			}
+		}
+
+		var tried []string
+		out := st.DispatchWithOptions(context.Background(), []Candidate{c0, c1}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+			tried = append(tried, c.AccountID)
+			return true, nil
+		})
+		if out.Err != nil || !slices.Equal(tried, []string{"a1"}) {
+			t.Fatalf("expected fallback laneMateDirect to observe and promote a1: tried=%v out=%+v", tried, out)
+		}
+		if hookCalls.Load() != 2 {
+			t.Fatalf("expected exactly 2 bounded snapshot attempts before direct fallback, got %d", hookCalls.Load())
+		}
+	})
+}
+
+func TestGrantAndRPMWaitVsCancellationRace(t *testing.T) {
+	baseNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	t.Run("lane_grant_vs_cancel_never_invokes_try_or_leaks_rpm", func(t *testing.T) {
+		for iter := range 200 {
+			clk := &fakeClock{now: baseNow}
+			st := newState(Options{Clock: clk, QueueLimit: 4, QueueWait: 5 * time.Second, RPMWait: time.Second}.withDefaults())
+			c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
+
+			rel0, err := st.acquire(context.Background(), c0)
+			if err != nil {
+				t.Fatalf("iter %d pre-acquire: %v", iter, err)
+			}
+			st.rpms.mu.Lock()
+			delete(st.rpms.m, c0.Who())
+			st.rpms.mu.Unlock()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			var tryCalls atomic.Int32
+			done := make(chan Outcome, 1)
+			go func() {
+				done <- st.DispatchWithOptions(ctx, []Candidate{c0}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+					tryCalls.Add(1)
+					return true, nil
+				})
+			}()
+
+			for {
+				st.lanes.mu.Lock()
+				ln := st.lanes.m[c0.Who()]
+				queued := ln != nil && len(ln.queue) == 1
+				st.lanes.mu.Unlock()
+				if queued {
+					break
+				}
+				time.Sleep(time.Microsecond)
+			}
+
+			cancel()
+			rel0()
+
+			out := <-done
+			if tryCalls.Load() != 0 {
+				t.Fatalf("iter %d: try called %d times on cancelled context", iter, tryCalls.Load())
+			}
+			if out.Tried != 0 || modelgateway.Classify(out.Err) != modelgateway.ErrorClientAborted {
+				t.Fatalf("iter %d: expected ErrorClientAborted with Tried=0, got %+v", iter, out)
+			}
+			assertZeroLeakedLanes(t, st)
+			st.rpms.mu.Lock()
+			rpmCount := len(st.rpms.m[c0.Who()])
+			st.rpms.mu.Unlock()
+			if rpmCount != 0 {
+				t.Fatalf("iter %d: leaked RPM reservation count=%d want 0", iter, rpmCount)
+			}
+		}
+	})
+
+	t.Run("rpm_immediate_reserve_vs_cancel_gives_back_slot", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		clk := &cancelOnNthNowClock{now: baseNow, target: 2, cancel: cancel}
+		st := newState(Options{Clock: clk, QueueLimit: 4, QueueWait: time.Second, RPMWait: time.Second}.withDefaults())
+		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
+
+		var tryCalls atomic.Int32
+		out := st.DispatchWithOptions(ctx, []Candidate{c0}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+			tryCalls.Add(1)
+			return true, nil
+		})
+		if tryCalls.Load() != 0 || out.Tried != 0 || modelgateway.Classify(out.Err) != modelgateway.ErrorClientAborted {
+			t.Fatalf("expected immediate abort without try: tryCalls=%d out=%+v", tryCalls.Load(), out)
+		}
+		assertZeroLeakedLanes(t, st)
+		st.rpms.mu.Lock()
+		rpmCount := len(st.rpms.m[c0.Who()])
+		st.rpms.mu.Unlock()
+		if rpmCount != 0 {
+			t.Fatalf("leaked RPM slot after post-reserve cancellation: count=%d", rpmCount)
+		}
+	})
+
+	t.Run("rpm_timer_completion_vs_cancel_gives_back_slot", func(t *testing.T) {
+		for iter := range 40 {
+			st := newState(Options{QueueLimit: 4, QueueWait: time.Second, RPMWait: 5 * time.Second}.withDefaults())
+			c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
+			seedAt := time.Now().Add(-rpmSpan + 2*time.Millisecond)
+			st.rpms.mu.Lock()
+			st.rpms.m = map[string][]time.Time{c0.Who(): {seedAt}}
+			st.rpms.mu.Unlock()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			var tryCalls atomic.Int32
+			done := make(chan Outcome, 1)
+			go func() {
+				done <- st.DispatchWithOptions(ctx, []Candidate{c0}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+					tryCalls.Add(1)
+					return true, nil
+				})
+			}()
+
+			time.Sleep(2 * time.Millisecond)
+			cancel()
+
+			out := <-done
+			assertZeroLeakedLanes(t, st)
+			if out.Err != nil {
+				if tryCalls.Load() != 0 || out.Tried != 0 || modelgateway.Classify(out.Err) != modelgateway.ErrorClientAborted {
+					t.Fatalf("iter %d: unexpected err outcome: tryCalls=%d out=%+v", iter, tryCalls.Load(), out)
+				}
+				st.rpms.mu.Lock()
+				for _, ts := range st.rpms.m[c0.Who()] {
+					if !ts.Equal(seedAt) {
+						st.rpms.mu.Unlock()
+						t.Fatalf("iter %d: leaked future RPM reservation %v on cancelled timer wait", iter, ts)
+					}
+				}
+				st.rpms.mu.Unlock()
+			}
+		}
+	})
+}
+
+func TestRPMExpiryPruneParityAcrossBackwardClockJump(t *testing.T) {
+	t0 := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	clkRef := &fakeClock{now: t0}
+	clkOpt := &fakeClock{now: t0}
+	stRef := newState(Options{Clock: clkRef, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+	stOpt := newState(Options{Clock: clkOpt, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+
+	fitBusy := Candidate{Member: 0, ProviderID: "p", AccountID: "fit1", ContextTokens: 200_000, Limits: Limits{MaxRPM: 1}}
+	smallExp := Candidate{Member: 1, ProviderID: "p", AccountID: "small", ContextTokens: 8_000, Limits: Limits{MaxRPM: 1}}
+	fitReady := Candidate{Member: 2, ProviderID: "p", AccountID: "fit2", ContextTokens: 200_000, Limits: Limits{MaxRPM: 2}}
+
+	for _, st := range []*State{stRef, stOpt} {
+		rel, err := st.acquire(context.Background(), smallExp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel()
+	}
+	clkRef.advance(30 * time.Second)
+	clkOpt.advance(30 * time.Second)
+	for _, st := range []*State{stRef, stOpt} {
+		rel, err := st.acquire(context.Background(), fitBusy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel()
+	}
+
+	clkRef.advance(rpmSpan - 29*time.Second)
+	clkOpt.advance(rpmSpan - 29*time.Second)
+
+	cands1 := []Candidate{fitBusy, smallExp, fitReady}
+	refJ := refLaneMate(stRef, cands1, 0, nil, 50_000)
+	if refJ != 2 {
+		t.Fatalf("refLaneMate with RequestTokens=50k got %d want 2 (fitReady)", refJ)
+	}
+	var optTried1 []string
+	optOut1 := stOpt.DispatchWithOptions(context.Background(), cands1, DispatchOptions{Budget: 1, RequestTokens: 50_000}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+		optTried1 = append(optTried1, c.AccountID)
+		return true, nil
+	})
+	if optOut1.Err != nil || !slices.Equal(optTried1, []string{"fit2"}) {
+		t.Fatalf("pass 1 with RoomySplit: tried=%v out=%+v want [fit2]", optTried1, optOut1)
+	}
+
+	clkRef.advance(-rpmSpan)
+	clkOpt.advance(-rpmSpan)
+
+	cands2 := []Candidate{fitBusy, smallExp}
+	refCands2 := slices.Clone(cands2)
+	if j := refLaneMate(stRef, refCands2, 0, nil, 0); j > 0 {
+		mate := refCands2[j]
+		copy(refCands2[1:j+1], refCands2[0:j])
+		refCands2[0] = mate
+	}
+	relRef, errRef := stRef.acquire(context.Background(), refCands2[0])
+	if errRef != nil {
+		t.Fatalf("ref acquire after backward clock failed: %v", errRef)
+	}
+	refTried2 := []string{refCands2[0].AccountID}
+	relRef()
+
+	var optTried2 []string
+	optOut2 := stOpt.DispatchWithOptions(context.Background(), cands2, DispatchOptions{Budget: 1, RequestTokens: 0}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+		optTried2 = append(optTried2, c.AccountID)
+		return true, nil
+	})
+	if optOut2.Err != nil || !slices.Equal(optTried2, refTried2) || !slices.Equal(optTried2, []string{"small"}) {
+		t.Fatalf("backward clock parity mismatch: optTried=%v refTried=%v out=%+v", optTried2, refTried2, optOut2)
+	}
+
+	stRef.rpms.mu.Lock()
+	refLen := len(stRef.rpms.m[smallExp.Who()])
+	stRef.rpms.mu.Unlock()
+	stOpt.rpms.mu.Lock()
+	optLen := len(stOpt.rpms.m[smallExp.Who()])
+	stOpt.rpms.mu.Unlock()
+	if optLen != refLen {
+		t.Fatalf("RPM map parity mismatch after backward clock: optLen=%d refLen=%d", optLen, refLen)
+	}
 }
 
 func TestDispatchCancelledContextMidWaitAndFallback(t *testing.T) {
