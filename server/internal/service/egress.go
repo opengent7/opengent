@@ -249,32 +249,45 @@ func (s *EgressService) ListRules(ctx context.Context, projectID string) ([]Egre
 	if err != nil {
 		return nil, err
 	}
-	var out []sqlc.EgressRule
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		arg := sqlc.ListEgressRulesParams{TenantID: sc.TenantID}
-		if projectID == "" {
-			if err := authz.CanTenant(p, authz.EgressManage); err != nil {
-				return err
-			}
-			arg.IncludeProjects = true
-		} else {
-			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-				return err
-			}
-			arg.ProjectID = text(projectID)
+	arg := sqlc.ListEgressRulesParams{TenantID: sc.TenantID}
+	canManage := authz.CanTenant(p, authz.EgressManage) == nil
+	if projectID == "" {
+		if err := authz.CanTenant(p, authz.EgressManage); err != nil {
+			return nil, fmt.Errorf("list egress rules: %w", err)
 		}
-		if out, err = q.ListEgressRules(ctx, arg); err != nil || projectID == "" || authz.CanTenant(p, authz.EgressManage) == nil {
-			return err
+		arg.IncludeProjects = true
+	} else {
+		if err := checkProjectVisibleBatch(ctx, s.store, sc.TenantID, projectID, p); err != nil {
+			return nil, fmt.Errorf("list egress rules: %w", err)
 		}
-		hide, err := hideTenantEgressRules(ctx, q, sc.TenantID)
-		if err != nil || !hide {
-			return err
-		}
-		out = slices.DeleteFunc(out, func(r sqlc.EgressRule) bool { return !r.ProjectID.Valid })
-		return nil
+		arg.ProjectID = text(projectID)
+	}
+
+	var (
+		out        []sqlc.EgressRule
+		hideTenant bool
+	)
+	dataSteps := make([]func(q *sqlc.Queries) error, 0, 2)
+	dataSteps = append(dataSteps, func(q *sqlc.Queries) error {
+		var lerr error
+		out, lerr = q.ListEgressRules(ctx, arg)
+		return lerr
 	})
+	if projectID != "" && !canManage {
+		dataSteps = append(dataSteps, func(q *sqlc.Queries) error {
+			var herr error
+			hideTenant, herr = hideTenantEgressRules(ctx, q, sc.TenantID)
+			return herr
+		})
+	}
+	err = withScopeReadBatch(ctx, s.store, store.Scope{
+		TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true,
+	}, dataSteps...)
 	if err != nil {
 		return nil, fmt.Errorf("list egress rules: %w", err)
+	}
+	if projectID != "" && !canManage && hideTenant {
+		out = slices.DeleteFunc(out, func(r sqlc.EgressRule) bool { return !r.ProjectID.Valid })
 	}
 	return newEgressRuleViews(out), nil
 }
