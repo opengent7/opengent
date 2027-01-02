@@ -1227,6 +1227,7 @@ func TestCheckTransportCleanupAndWrapperUnwrap(t *testing.T) {
 			}
 		}))
 		defer srv.Close()
+		defer srv.Client().CloseIdleConnections()
 
 		spy := &spyCloseIdleTransport{base: srv.Client().Transport}
 		cfg := &rest.Config{Host: srv.URL, BearerToken: "tok", Transport: spy}
@@ -1297,7 +1298,7 @@ func TestCheckTransportCleanupAndWrapperUnwrap(t *testing.T) {
 			},
 		}
 
-		before := countHTTPTransportGoroutines()
+		before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 		hc, cleanup, err := ephemeralHTTPClient(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -1326,7 +1327,7 @@ func TestCheckTransportCleanupAndWrapperUnwrap(t *testing.T) {
 			t.Fatalf("ephemeralHTTPClient leaked %d HTTP transport goroutines for Proxy==nil && Dial!=nil", delta)
 		}
 
-		beforeCalls := countHTTPTransportGoroutines()
+		beforeCalls := baselineHTTPTransportGoroutines(t, 2*time.Second)
 		for range 10 {
 			ok, err := ImageBuildsInstalled(cfg)
 			if err != nil || !ok {

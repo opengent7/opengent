@@ -1376,97 +1376,108 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	st := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
 	require.Equal(t, int32(1), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(1), ag.migCalls.Load(), "distinct agent UID/GID with traversable ancestors must hit cache")
+	assertMigrationCacheHit(t, srv, ag, "distinct agent UID/GID with traversable ancestors must hit cache")
+	calls := ag.migCalls.Load()
 
 	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // revoke other execute bit on /home
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(2), ag.migCalls.Load(), "revoking traverse on /home ancestor must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "revoking traverse on /home ancestor must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(3), ag.migCalls.Load(), "non-traversable /home ancestor must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "non-traversable /home ancestor must never hit cache")
 
 	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore other execute bit
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(4), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(4), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertMigrationCacheHit(t, srv, ag, "restoring traverse on /home ancestor must hit cache")
+	calls = ag.migCalls.Load()
 
 	require.NoError(t, os.Chmod(agentHome, 0o750)) //nolint:gosec // revoke other execute bit on /home/agent
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(5), ag.migCalls.Load(), "revoking traverse on /home/agent must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "revoking traverse on /home/agent must invalidate cache")
 	require.NoError(t, os.Chmod(agentHome, 0o755)) //nolint:gosec // restore
 
 	require.NoError(t, os.Chmod(dbPath, 0o640)) //nolint:gosec // revoke other read bit on DB
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(6), ag.migCalls.Load(), "revoking other read bit on DB must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "revoking other read bit on DB must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(7), ag.migCalls.Load(), "unreadable DB for agent UID/GID must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "unreadable DB for agent UID/GID must never hit cache")
 	require.NoError(t, os.Chmod(dbPath, 0o644)) //nolint:gosec // restore
 
 	ag.migGID = homeGID
 	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // group has x, other does not
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(8), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(8), ag.migCalls.Load(), "matching group with x bit on /home must hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertMigrationCacheHit(t, srv, ag, "matching group with x bit on /home must hit cache")
+	calls = ag.migCalls.Load()
 
 	require.NoError(t, os.Chmod(homeParent, 0o705)) //nolint:gosec // group lacks x even though other has x
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(9), ag.migCalls.Load(), "POSIX group without x must deny even when other has x")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "POSIX group without x must deny even when other has x")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(10), ag.migCalls.Load(), "denied group on /home must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "denied group on /home must never hit cache")
 	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore
 	ag.migGID = otherGID
 
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(11), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(11), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertMigrationCacheHit(t, srv, ag, "restoring other GID and traversable /home must hit cache")
+	calls = ag.migCalls.Load()
 
 	aclTarget.Store(homeParent)
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(12), ag.migCalls.Load(), "ACL on /home ancestor must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "ACL on /home ancestor must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(13), ag.migCalls.Load(), "ACL on /home ancestor must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "ACL on /home ancestor must never hit cache")
 
 	aclTarget.Store(dbPath)
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(14), ag.migCalls.Load(), "ACL on DB file must bypass cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "ACL on DB file must bypass cache")
 
 	aclTarget.Store("")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(15), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(15), ag.migCalls.Load(), "clearing ACL must allow caching again")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertMigrationCacheHit(t, srv, ag, "clearing ACL must allow caching again")
+	calls = ag.migCalls.Load()
 
 	homeLink := filepath.Join(baseDir, "home-link")
 	require.NoError(t, os.Symlink(homeParent, homeLink))
 	ag.migDBPath = filepath.Join(homeLink, "agent", ".t3", "userdata", "statev2.sqlite")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(16), ag.migCalls.Load(), "symlinked /home ancestor must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlinked /home ancestor must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(17), ag.migCalls.Load(), "symlinked /home ancestor must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlinked /home ancestor must never hit cache")
 }
 
 func TestOpStatusRuntimeReadyClearedWhenProcessStopsOrRestartsDuringMigrationObservation(t *testing.T) {
