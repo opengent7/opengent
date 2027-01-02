@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,10 @@ func (r *T3Runtime) clearEphemeralKeyFile(dir string) {
 }
 
 func (r *T3Runtime) buildSpec(env map[string]string, prelaunch []File) ProcSpec {
+	return r.buildSpecWithOptions(env, prelaunch, false)
+}
+
+func (r *T3Runtime) buildSpecWithOptions(env map[string]string, prelaunch []File, skipInitialPrelaunchWrite bool) ProcSpec {
 	spec := r.Agent.RuntimeSpec(env)
 	r.keyMu.Lock()
 	generation, dir := r.keyGeneration, r.ephemeralDir
@@ -55,6 +60,7 @@ func (r *T3Runtime) buildSpec(env map[string]string, prelaunch []File) ProcSpec 
 		spec.Env = append(spec.Env, envT3SessionKeyStdin+"=serve")
 	}
 	r.keyMu.Unlock()
+	var skippedInitialPrelaunch atomic.Bool
 	spec.BeforeStart = func(ctx context.Context) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -65,7 +71,7 @@ func (r *T3Runtime) buildSpec(env map[string]string, prelaunch []File) ProcSpec 
 		}
 		payload := r.ephemeralKey
 		r.keyMu.Unlock()
-		if len(prelaunch) > 0 {
+		if len(prelaunch) > 0 && (!skipInitialPrelaunchWrite || !skippedInitialPrelaunch.CompareAndSwap(false, true)) {
 			if err := r.Agent.WriteFiles(ctx, prelaunch); err != nil {
 				return nil, err
 			}
@@ -109,6 +115,11 @@ func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
 	return nil
 }
 
+func (r *T3Runtime) StartWithPrewrittenPrelaunch(env map[string]string, prelaunch []File) error {
+	r.Proc.Run(r.buildSpecWithOptions(env, prelaunch, true), r.Grace)
+	return nil
+}
+
 func (r *T3Runtime) AcquireQuiescentColdStart(idleTimeout time.Duration) (string, bool) {
 	return r.Proc.AcquireQuiescentColdStart(idleTimeout)
 }
@@ -127,6 +138,10 @@ func (r *T3Runtime) BeginUnreservedMutation() (func(), error) {
 
 func (r *T3Runtime) StartFromQuiescentReservation(id string, env map[string]string, prelaunch []File) error {
 	return r.Proc.StartFromQuiescentReservation(id, r.buildSpec(env, prelaunch))
+}
+
+func (r *T3Runtime) StartFromQuiescentReservationWithPrewrittenPrelaunch(id string, env map[string]string, prelaunch []File) error {
+	return r.Proc.StartFromQuiescentReservation(id, r.buildSpecWithOptions(env, prelaunch, true))
 }
 
 func (r *T3Runtime) CurrentBootID() int64 {

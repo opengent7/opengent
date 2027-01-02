@@ -421,9 +421,21 @@ type Secret struct {
 }
 
 func (a *Agent) buildStartRuntimeRequest(req ConfigRequest, pkgEnv map[string]string, substituted, mcpProxied bool, baselineNonce string) (oginit.Request, Expanded, capabilityBaseline, int, error) {
-	ex, err := Expand(req)
-	if err != nil {
-		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusBadRequest, err
+	return a.buildStartRuntimeRequestWithExpanded(req, nil, pkgEnv, substituted, mcpProxied, baselineNonce)
+}
+
+func (a *Agent) buildStartRuntimeRequestWithExpanded(req ConfigRequest, preExpanded *Expanded, pkgEnv map[string]string, substituted, mcpProxied bool, baselineNonce string) (oginit.Request, Expanded, capabilityBaseline, int, error) {
+	var (
+		ex  Expanded
+		err error
+	)
+	if preExpanded != nil {
+		ex = *preExpanded
+	} else {
+		ex, err = Expand(req)
+		if err != nil {
+			return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusBadRequest, err
+		}
 	}
 	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied || req.EntryModelEnv)
 	delete(ex.Env, oginit.EnvT3ReservedPorts)
@@ -901,7 +913,13 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), origACPAgents, req.Env)
 		timings.ACPInstallMS = oginit.MSPtr(time.Since(acpStart))
 	}
-	if _, err := Expand(req); err != nil {
+	var preInstalled map[string]bool
+	if len(req.CLIOverrides) == 0 && !req.PreserveCLIOverrides && len(req.AgentPackages) == 0 {
+		preInstalled = a.resolveInstalledCLIs(r.Context(), nil, nil, false)
+		req.InstalledCLIs = preInstalled
+	}
+	preEx, err := Expand(req)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -925,7 +943,11 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	if !a.prepareCLIInstalls(w, r, &req, requireCLIInstalls, cliStatuses, pkgStatuses) {
 		return
 	}
-	startReq, ex, baseline, statusCode, err := a.buildStartRuntimeRequest(req, pkgEnv, substituted, mcpProxied, baselineNonce)
+	var preExpanded *Expanded
+	if (preInstalled == nil) == (req.InstalledCLIs == nil) && maps.Equal(preInstalled, req.InstalledCLIs) {
+		preExpanded = &preEx
+	}
+	startReq, ex, baseline, statusCode, err := a.buildStartRuntimeRequestWithExpanded(req, preExpanded, pkgEnv, substituted, mcpProxied, baselineNonce)
 	if err != nil {
 		writeJSON(w, statusCode, map[string]string{"error": err.Error()})
 		return

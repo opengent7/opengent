@@ -11,6 +11,10 @@ import (
 
 var errNonLinuxTmpfsUnavailable = errors.New("tmpfs verification requires Linux")
 
+func verifyTmpfsDirPlatformWithSnapshot(dir string, expectedUID, expectedGID uint32, _ *tmpfsProcSnapshot) error {
+	return verifyTmpfsDirPlatform(dir, expectedUID, expectedGID)
+}
+
 func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
 	info, err := os.Lstat(dir)
 	if err != nil {

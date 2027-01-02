@@ -193,6 +193,15 @@ type Env struct {
 	Report            *Report
 	PreSyncedSkills   map[string]bool
 	PreVerifiedSkills map[string]string
+	CleanedSkillRoots map[string]bool
+}
+
+func IsRegularFileWithMode(path string, mode os.FileMode) bool {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	return fi.Mode().IsRegular() && fi.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == mode
 }
 
 func (e Env) Path(rel string) string { return filepath.Join(e.Home, filepath.FromSlash(rel)) }
@@ -770,19 +779,19 @@ func (m MCP) Origin() Origin {
 	}
 }
 
-func loadState(e Env, name string) (managedState, error) {
+func loadStateWithRaw(e Env, name string) (managedState, []byte, bool, error) {
 	var st managedState
 	b, err := os.ReadFile(e.Path(StateDir + "/" + name)) //nolint:gosec // 家目录内的固定文件名
 	if errors.Is(err, os.ErrNotExist) {
-		return st, nil
+		return st, nil, false, nil
 	}
 	if err != nil {
-		return st, err
+		return st, nil, false, err
 	}
 	if err := json.Unmarshal(b, &st); err != nil {
-		return managedState{}, err
+		return managedState{}, nil, false, err
 	}
-	return st, nil
+	return st, b, true, nil
 }
 
 func (st managedState) ownsMCP(section, name string, current any) bool {
@@ -800,14 +809,22 @@ func (st managedState) ownsMCP(section, name string, current any) bool {
 }
 
 func saveState(e Env, name string, st managedState) error {
-	if err := os.MkdirAll(e.Path(StateDir), 0o700); err != nil {
-		return err
-	}
+	return saveStateIfChanged(e, name, st, nil, false)
+}
+
+func saveStateIfChanged(e Env, name string, st managedState, prevRaw []byte, prevExisted bool) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(e.Path(StateDir+"/"+name), b, 0o600)
+	dst := e.Path(StateDir + "/" + name)
+	if prevExisted && bytes.Equal(prevRaw, b) && IsRegularFileWithMode(dst, 0o600) {
+		return nil
+	}
+	if err := os.MkdirAll(e.Path(StateDir), 0o700); err != nil {
+		return err
+	}
+	return writeAtomic(dst, b, 0o600)
 }
 
 type Managed struct {
@@ -823,8 +840,10 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 	path := e.Path(rel)
 	doc := map[string]any{}
 	exists := false
+	var existingRaw []byte
 	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // 家目录内的固定文件
 		exists = true
+		existingRaw = b
 		if len(bytes.TrimSpace(b)) > 0 {
 			if err := unmarshal(format, b, &doc); err != nil {
 				return fmt.Errorf("%s is not valid %s; managed entries were not written: %w", rel, format, err)
@@ -850,7 +869,7 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 			}
 		}
 	}
-	prev, err := loadState(e, stateName)
+	prev, prevStateRaw, prevStateExisted, err := loadStateWithRaw(e, stateName)
 	if err != nil {
 		return fmt.Errorf("read managed state %s: %w", stateName, err)
 	}
@@ -925,21 +944,23 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 	}
 	sort.Strings(next.Top)
 	if !exists && len(doc) == 0 {
-		return saveState(e, stateName, next)
+		return saveStateIfChanged(e, stateName, next, prevStateRaw, prevStateExisted)
 	}
 	out, err := marshal(format, doc)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := writeAtomic(path, out, 0o600); err != nil {
-		return err
+	if !exists || !bytes.Equal(existingRaw, out) || !IsRegularFileWithMode(path, 0o600) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		if err := writeAtomic(path, out, 0o600); err != nil {
+			return err
+		}
 	}
 	sort.Strings(removed)
 	e.Report.Removed = append(e.Report.Removed, slices.Compact(removed)...)
-	return saveState(e, stateName, next)
+	return saveStateIfChanged(e, stateName, next, prevStateRaw, prevStateExisted)
 }
 
 func sortedNames(m map[string]any) []string {

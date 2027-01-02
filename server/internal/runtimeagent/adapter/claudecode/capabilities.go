@@ -368,7 +368,11 @@ func syncDisabledMCPTools(e capsync.Env, servers []capsync.MCP) error {
 
 	statePath := e.Path(claudeMCPDenyState)
 	var prev []string
+	var prevStateRaw []byte
+	prevStateExisted := false
 	if raw, err := os.ReadFile(statePath); err == nil { //nolint:gosec // Fixed native state path.
+		prevStateRaw = raw
+		prevStateExisted = true
 		_ = json.Unmarshal(raw, &prev)
 	}
 	if len(want) == 0 && len(prev) == 0 {
@@ -377,11 +381,17 @@ func syncDisabledMCPTools(e capsync.Env, servers []capsync.MCP) error {
 
 	settingsPath := e.Path(".claude/settings.json")
 	doc := map[string]any{}
-	if raw, err := os.ReadFile(settingsPath); err == nil && len(bytes.TrimSpace(raw)) > 0 { //nolint:gosec // Fixed native settings path.
-		if uerr := json.Unmarshal(raw, &doc); uerr != nil {
-			return fmt.Errorf("parse .claude/settings.json: %w", uerr)
+	var prevSettingsRaw []byte
+	prevSettingsExisted := false
+	if raw, err := os.ReadFile(settingsPath); err == nil { //nolint:gosec // Fixed native settings path.
+		prevSettingsRaw = raw
+		prevSettingsExisted = true
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if uerr := json.Unmarshal(raw, &doc); uerr != nil {
+				return fmt.Errorf("parse .claude/settings.json: %w", uerr)
+			}
 		}
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -431,23 +441,49 @@ func syncDisabledMCPTools(e capsync.Env, servers []capsync.MCP) error {
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
-		return err
-	}
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
 	encoded = append(encoded, '\n')
-	if err := os.WriteFile(settingsPath, encoded, 0o600); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
-		return err
+	if !prevSettingsExisted || !bytes.Equal(prevSettingsRaw, encoded) || !capsync.IsRegularFileWithMode(settingsPath, 0o600) {
+		if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
+			return err
+		}
+		if err := writeAtomicClaudeFile(settingsPath, encoded, 0o600); err != nil {
+			return err
+		}
 	}
 	stateEncoded, err := json.Marshal(want)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(statePath, stateEncoded, 0o600)
+	if prevStateExisted && bytes.Equal(prevStateRaw, stateEncoded) && capsync.IsRegularFileWithMode(statePath, 0o600) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
+		return err
+	}
+	return writeAtomicClaudeFile(statePath, stateEncoded, 0o600)
+}
+
+func writeAtomicClaudeFile(dst string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), ".og-claude-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
