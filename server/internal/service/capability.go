@@ -1145,29 +1145,116 @@ func loadCapabilityModes(ctx context.Context, q *sqlc.Queries, tenantID, project
 }
 
 func (s *CapabilityService) ListAssignments(ctx context.Context, projectID string) ([]AssignmentView, error) {
-	var out []AssignmentView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if err := s.assignmentAccess(ctx, q, a, projectID); err != nil {
-			return err
-		}
-		items, err := tenantItems(ctx, q, a.tenantID)
-		if err != nil {
-			return err
-		}
-		modes, err := loadModes(ctx, q, a.tenantID, projectID)
-		if err != nil {
-			return err
-		}
-		for _, it := range items {
-			if (projectID == "" && it.entry.Scope != "tenant") || (projectID != "" && it.entry.Scope == "project" && it.entry.ProjectID != projectID) {
-				continue
-			}
-			out = append(out, assignmentView(it, projectID, modes[capKey(it.entry.Type, it.id)]))
-		}
-		return nil
-	})
+	a, readScope, err := capabilityReadAccess(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list capability assignments: %w", err)
+	}
+	if projectID == "" {
+		if err := authz.CanTenant(a.p, authz.CapabilityManage); err != nil {
+			return nil, fmt.Errorf("list capability assignments: %w", err)
+		}
+	} else {
+		stage1Steps := make([]func(q *sqlc.Queries) error, 0, 2)
+		stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
+			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID}); err != nil {
+				return notFoundOr(err, "project")
+			}
+			return nil
+		})
+		if !a.tenantAdmin {
+			stage1Steps = append(stage1Steps, func(q *sqlc.Queries) error {
+				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: a.tenantID, ProjectID: projectID, UserID: a.p.UserID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err := authz.CanProject(a.p, role, authz.ProjectRead); err != nil {
+					return err
+				}
+				return authz.CanProject(a.p, role, authz.ProjectManageCapabilities)
+			})
+		}
+		stage1Scope := readScope
+		stage1Scope.RepeatableRead = len(stage1Steps) > 1
+		if err := withScopeReadBatch(ctx, s.store, stage1Scope, stage1Steps...); err != nil {
+			return nil, fmt.Errorf("list capability assignments: %w", err)
+		}
+	}
+
+	var (
+		skills       []sqlc.Skill
+		mcps         []sqlc.McpServer
+		plugins      []sqlc.AgentPlugin
+		instructions []sqlc.Instruction
+		subagents    []sqlc.Subagent
+		assignRows   []sqlc.CapabilityAssignment
+	)
+	dataScope := readScope
+	dataScope.RepeatableRead = true
+	if err := withScopeReadBatch(ctx, s.store, dataScope,
+		func(q *sqlc.Queries) error {
+			r, err := q.ListSkills(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			skills = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListMcpServers(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			mcps = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListAgentPlugins(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			plugins = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListInstructions(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			instructions = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListSubagents(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			subagents = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{
+				TenantID: a.tenantID, ProjectID: projectID,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list capability assignments: %w", err)
+	}
+
+	items, _ := assembleTenantItems(skills, nil, mcps, plugins, nil, instructions, subagents)
+	modes := buildDisplayModes(assignRows, projectID)
+	var out []AssignmentView
+	for _, it := range items {
+		if (projectID == "" && it.entry.Scope != "tenant") || (projectID != "" && it.entry.Scope == "project" && it.entry.ProjectID != projectID) {
+			continue
+		}
+		out = append(out, assignmentView(it, projectID, modes[capKey(it.entry.Type, it.id)]))
 	}
 	return out, nil
 }
@@ -1378,19 +1465,146 @@ func instanceCapabilityList(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 }
 
 func (s *CapabilityService) ListInstance(ctx context.Context, instanceID string) (InstanceCapabilityList, error) {
-	var out InstanceCapabilityList
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
-		if err != nil {
-			return err
-		}
-		out, err = instanceCapabilityList(ctx, q, inst)
-		return err
-	})
+	a, readScope, err := capabilityReadAccess(ctx)
 	if err != nil {
 		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
 	}
-	return out, nil
+
+	var inst sqlc.AgentInstance
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: a.tenantID, ID: instanceID})
+		if err != nil {
+			return notFoundOr(err, "instance")
+		}
+		inst = r
+		return nil
+	}); err != nil {
+		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
+	}
+
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		role, err := projectRole(ctx, q, a.tenantID, inst.ProjectID, a.p.UserID)
+		if err != nil {
+			return err
+		}
+		return checkOwnerOfInstance(a.p, inst, role)
+	}); err != nil {
+		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
+	}
+
+	var (
+		skills            []sqlc.Skill
+		skillVersionRows  []sqlc.SkillVersionNumbersRow
+		mcps              []sqlc.McpServer
+		plugins           []sqlc.AgentPlugin
+		pluginVersionRows []sqlc.PluginVersionNumbersRow
+		instructions      []sqlc.Instruction
+		subagents         []sqlc.Subagent
+		assignRows        []sqlc.CapabilityAssignment
+		overrides         []sqlc.InstanceCapability
+		rawPolicy         []byte
+	)
+	stage3Scope := readScope
+	stage3Scope.RepeatableRead = true
+	if err := withScopeReadBatch(ctx, s.store, stage3Scope,
+		func(q *sqlc.Queries) error {
+			r, err := q.ListSkills(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			skills = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.SkillVersionNumbers(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			skillVersionRows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListMcpServers(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			mcps = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListAgentPlugins(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			plugins = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.PluginVersionNumbers(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			pluginVersionRows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListInstructions(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			instructions = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListSubagents(ctx, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			subagents = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{
+				TenantID: inst.TenantID, ProjectID: inst.ProjectID,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
+			if err != nil {
+				return err
+			}
+			overrides = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+			if err != nil {
+				return fmt.Errorf("load security policy: %w", err)
+			}
+			rawPolicy = r
+			return nil
+		},
+	); err != nil {
+		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
+	}
+
+	skillVersions, _ := versionMap(skillVersionRows, nil)
+	pluginVersions, _ := pluginVersionMap(pluginVersionRows, nil)
+	items, rows := assembleTenantItems(skills, skillVersions, mcps, plugins, pluginVersions, instructions, subagents)
+	modes := buildDisplayModes(assignRows, inst.ProjectID)
+	capItems, _, _ := assembleInstanceCapabilities(inst, items, rows, modes, overrides)
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return InstanceCapabilityList{}, fmt.Errorf("list instance capabilities: %w", err)
+	}
+	return InstanceCapabilityList{Items: capItems, ManagedOnly: policy.CapabilitiesManagedOnly()}, nil
 }
 
 type InstanceToggle struct {
