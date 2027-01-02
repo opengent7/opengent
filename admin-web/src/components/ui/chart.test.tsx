@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,7 +8,9 @@ import {
   computeAxisTickLayout,
   computeNiceTicks,
   computeTooltipPosition,
+  estimateTextWidthPx,
   sampleAxisTickIndices,
+  truncateCategoryLabel,
 } from "~/components/ui/chart";
 import {
   bucketDashboardTrend,
@@ -85,10 +88,12 @@ function makeHourlySeries(count: number) {
 }
 
 function stubChartRect(width: number, height = 224) {
-  let rectMeasures = 0;
+  let hostRectMeasures = 0;
+  let totalRectMeasures = 0;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    rectMeasures += 1;
+    totalRectMeasures += 1;
     if (this.getAttribute("data-slot") === "chart") {
+      hostRectMeasures += 1;
       return {
         width,
         height,
@@ -104,9 +109,11 @@ function stubChartRect(width: number, height = 224) {
     return ORIG_GET_BCR.call(this);
   });
   return {
-    getRectMeasures: () => rectMeasures,
-    resetRectMeasures: () => {
-      rectMeasures = 0;
+    getHostRectMeasures: () => hostRectMeasures,
+    getTotalRectMeasures: () => totalRectMeasures,
+    resetMeasures: () => {
+      hostRectMeasures = 0;
+      totalRectMeasures = 0;
     },
   };
 }
@@ -125,7 +132,7 @@ function assertFiniteSvgGeometry(root: ParentNode) {
   }
 }
 
-describe("computeAxisTickLayout, sampleAxisTickIndices, computeNiceTicks & computeTooltipPosition", () => {
+describe("computeAxisTickLayout, sampleAxisTickIndices, computeNiceTicks, truncateCategoryLabel & computeTooltipPosition", () => {
   it("guarantees zero overlap and zero edge clipping across the full width x count x label matrix", () => {
     const widths = [236, 246, 260, 342, 640];
     const counts = [1, 2, 3, 24, 336, 366];
@@ -258,33 +265,64 @@ describe("computeAxisTickLayout, sampleAxisTickIndices, computeNiceTicks & compu
     expect(huge.ticks.length).toBeLessThanOrEqual(12);
   });
 
-  it("clamps tooltip coordinates inside narrow and wide containers at every edge", () => {
+  it("truncates wide uppercase Latin and CJK category labels with ellipsis width reserved", () => {
+    const cases = [
+      "WWWWWWWWWWWWWWWWWWWW",
+      "MMMMMMMMMMMMMMMMMMMM",
+      "生产环境高负载容器节点集群零一号",
+      "very-long-kubernetes-worker-pool-node-name-01",
+    ];
+    for (const label of cases) {
+      const res = truncateCategoryLabel(label, 96);
+      expect(res.truncated).toBe(true);
+      expect(res.text.endsWith("…")).toBe(true);
+      expect(estimateTextWidthPx(res.text)).toBeLessThanOrEqual(84);
+    }
+
+    expect(truncateCategoryLabel("main", 96)).toEqual({ text: "main", truncated: false });
+    expect(truncateCategoryLabel("node-1", 96)).toEqual({ text: "node-1", truncated: false });
+  });
+
+  it("clamps all four tooltip edges inside containers across fractional and oversized dimensions", () => {
     const containers = [
       { w: 120, h: 100 },
       { w: 236, h: 192 },
+      { w: 310, h: 192 },
       { w: 640, h: 224 },
     ];
+    const tooltipSizes = [
+      { tw: 168, th: 64 },
+      { tw: 302, th: 73.125 },
+      { tw: 150.7, th: 188.6 },
+    ];
     for (const { w, h } of containers) {
-      for (const anchorX of [0, 10, w / 2, w - 10, w]) {
-        for (const anchorY of [0, 10, h / 2, h - 10, h]) {
-          const pos = computeTooltipPosition({
-            anchorX,
-            anchorY,
-            containerWidth: w,
-            containerHeight: h,
-          });
-          expect(pos.left).toBeGreaterThanOrEqual(0);
-          expect(pos.top).toBeGreaterThanOrEqual(0);
-          expect(pos.left).toBeLessThanOrEqual(w);
-          expect(pos.top).toBeLessThanOrEqual(h);
-          expect(pos.maxWidth).toBeLessThanOrEqual(w);
+      for (const { tw, th } of tooltipSizes) {
+        const clampedW = Math.min(Math.ceil(tw), w);
+        const clampedH = Math.min(Math.ceil(th), h);
+        for (const anchorX of [0, 10, w / 2, w - 10, w]) {
+          for (const anchorY of [0, 10, h / 2, h - 10, h]) {
+            const pos = computeTooltipPosition({
+              anchorX,
+              anchorY,
+              containerWidth: w,
+              containerHeight: h,
+              tooltipWidth: tw,
+              tooltipHeight: th,
+            });
+            expect(pos.left).toBeGreaterThanOrEqual(0);
+            expect(pos.top).toBeGreaterThanOrEqual(0);
+            expect(pos.left + clampedW).toBeLessThanOrEqual(w);
+            expect(pos.top + clampedH).toBeLessThanOrEqual(h);
+            expect(pos.maxWidth).toBeLessThanOrEqual(w);
+            expect(pos.maxHeight).toBeLessThanOrEqual(h);
+          }
         }
       }
     }
   });
 });
 
-describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility, and O(1) measurement guard", () => {
+describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility, scroll, and O(1) measurement guard", () => {
   it("renders range start and end dates on 366-day series, uses centered ticks for short hourly series, and aligns Capacity 100% end tick", () => {
     stubChartRect(640, 224);
     const daily366 = makeDailySeries(366);
@@ -360,7 +398,10 @@ describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility,
     stubChartRect(236, 192);
     const { container: narrowCap, unmount: unmountCap } = render(
       <DashboardCapacityChart
-        data={[{ name: "very-long-kubernetes-worker-pool-node-name-01", cpu: 45, memory: 60 }]}
+        data={[
+          { name: "WWWWWWWWWWWWWWWWWWWW", cpu: 45, memory: 60 },
+          { name: "生产环境高负载容器节点集群零一号", cpu: 80, memory: 70 },
+        ]}
         config={{
           cpu: { label: "CPU", color: "var(--chart-1)" },
           memory: { label: "Memory", color: "var(--chart-2)" },
@@ -374,14 +415,16 @@ describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility,
     expect(capXLabels.map((el) => el.textContent)).toEqual(["0%", "50%", "100%"]);
     expect(capXLabels[0]).toHaveAttribute("text-anchor", "start");
     expect(capXLabels.at(-1)).toHaveAttribute("text-anchor", "end");
-    const capYLabel = narrowCap.querySelector('[data-chart-axis="y"] [data-chart-tick]');
-    expect(capYLabel?.textContent).toContain("…");
-    expect(capYLabel?.getAttribute("data-full-label")).toBe(
-      "very-long-kubernetes-worker-pool-node-name-01",
+    const capYLabels = Array.from(
+      narrowCap.querySelectorAll('[data-chart-axis="y"] [data-chart-tick]'),
     );
-    expect(narrowCap.querySelector('[data-chart-axis="y"] title')?.textContent).toBe(
-      "very-long-kubernetes-worker-pool-node-name-01",
-    );
+    expect(capYLabels).toHaveLength(2);
+    for (const labelEl of capYLabels) {
+      expect(labelEl.textContent).toContain("…");
+      expect(estimateTextWidthPx(labelEl.textContent ?? "")).toBeLessThanOrEqual(84);
+    }
+    expect(capYLabels[0]?.getAttribute("data-full-label")).toBe("WWWWWWWWWWWWWWWWWWWW");
+    expect(capYLabels[1]?.getAttribute("data-full-label")).toBe("生产环境高负载容器节点集群零一号");
     assertFiniteSvgGeometry(narrowCap);
     unmountCap();
   });
@@ -503,60 +546,198 @@ describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility,
     }
   });
 
-  it("supports hover and keyboard tooltip navigation with container bounds clamping on narrow viewports", () => {
-    stubChartRect(236, 200);
-    const data = [
-      { day: "10/1", hours: 4 },
-      { day: "10/2", hours: 9 },
-      { day: "10/3", hours: 6 },
-    ];
+  it("clamps measured oversized capacity tooltip within all four container edges on narrow 310x192 viewport", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.getAttribute("data-slot") === "chart") {
+        return {
+          width: 310,
+          height: 192,
+          top: 0,
+          left: 0,
+          right: 310,
+          bottom: 192,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      if (this.hasAttribute("data-chart-tooltip")) {
+        return {
+          width: 302,
+          height: 73.125,
+          top: 0,
+          left: 0,
+          right: 302,
+          bottom: 73.125,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return ORIG_GET_BCR.call(this);
+    });
+
+    const longName = `machine_${"W".repeat(80)}`;
+    const machines = Array.from({ length: 20 }, (_, i) => ({
+      name: i === 19 ? longName : `machine-${i}`,
+      cpu: 50 + (i % 45),
+      memory: 40 + (i % 50),
+    }));
+
     const { container, unmount } = render(
-      <DashboardTrendChart
-        data={data}
-        config={{ hours: { label: "Hours", color: "var(--chart-1)" } }}
-        ariaLabel="Trend"
-        maxBarSize={40}
+      <DashboardCapacityChart
+        data={machines}
+        config={{
+          cpu: { label: "CPU %", color: "var(--chart-1)" },
+          memory: { label: "Memory %", color: "var(--chart-2)" },
+        }}
+        ariaLabel="Capacity"
       />,
     );
+
     const svg = container.querySelector("svg")!;
-    expect(svg).toHaveAttribute("tabindex", "0");
+    fireEvent.focus(svg);
+    fireEvent.keyDown(svg, { key: "End" });
+
+    const tooltip = container.querySelector("[data-chart-tooltip]") as HTMLElement | null;
+    expect(tooltip).not.toBeNull();
+    expect(tooltip?.textContent).toContain(longName);
+
+    const left = Number(tooltip?.dataset.tooltipLeft);
+    const top = Number(tooltip?.dataset.tooltipTop);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + 302).toBeLessThanOrEqual(310);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + 73.125).toBeLessThanOrEqual(192);
+    expect(tooltip?.style.transform).toBe(`translate3d(${left}px, ${top}px, 0)`);
+    unmount();
+  });
+
+  it("exposes selected datum to screen readers via aria-describedby and polite live region across keyboard navigation", () => {
+    stubChartRect(310, 192);
+    const fullLongName = "unbroken_production_cluster_worker_node_alpha_01";
+    const data = [
+      { name: fullLongName, cpu: 45, memory: 60 },
+      { name: "worker-beta", cpu: 72, memory: 38 },
+      { name: "worker-gamma", cpu: 91, memory: 84 },
+    ];
+
+    const { container, unmount } = render(
+      <DashboardCapacityChart
+        data={data}
+        config={{
+          cpu: { label: "CPU %", color: "var(--chart-1)" },
+          memory: { label: "Memory %", color: "var(--chart-2)" },
+        }}
+        ariaLabel="Capacity"
+      />,
+    );
+
+    const svg = container.querySelector("svg")!;
+    const status = container.querySelector('[role="status"]') as HTMLElement | null;
+    expect(status).not.toBeNull();
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveAttribute("aria-atomic", "true");
+    expect(status?.textContent).toBe("");
+    expect(svg).not.toHaveAttribute("aria-describedby");
 
     fireEvent.focus(svg);
-    let tooltip = container.querySelector("[data-chart-tooltip]") as HTMLElement | null;
-    expect(tooltip).not.toBeNull();
-    expect(tooltip?.textContent).toContain("10/1");
-    expect(tooltip?.textContent).toContain("4");
-    expect(Number.parseFloat(tooltip!.style.left)).toBeGreaterThanOrEqual(0);
-    expect(Number.parseFloat(tooltip!.style.left)).toBeLessThanOrEqual(236);
-    expect(Number.parseFloat(tooltip!.style.top)).toBeGreaterThanOrEqual(0);
-    expect(Number.parseFloat(tooltip!.style.top)).toBeLessThanOrEqual(200);
+    expect(svg).toHaveAttribute("aria-describedby", status!.id);
+    expect(status?.textContent).toContain(fullLongName);
+    expect(status?.textContent).toContain("CPU % 45%");
+    expect(status?.textContent).toContain("Memory % 60%");
 
     fireEvent.keyDown(svg, { key: "ArrowRight" });
-    tooltip = container.querySelector("[data-chart-tooltip]") as HTMLElement | null;
-    expect(tooltip?.textContent).toContain("10/2");
-    expect(tooltip?.textContent).toContain("9");
+    expect(status?.textContent).toContain("worker-beta");
+    expect(status?.textContent).toContain("CPU % 72%");
+    expect(status?.textContent).toContain("Memory % 38%");
 
     fireEvent.keyDown(svg, { key: "End" });
-    tooltip = container.querySelector("[data-chart-tooltip]") as HTMLElement | null;
-    expect(tooltip?.textContent).toContain("10/3");
-    expect(Number.parseFloat(tooltip!.style.left)).toBeGreaterThanOrEqual(0);
-    expect(Number.parseFloat(tooltip!.style.left)).toBeLessThanOrEqual(236);
+    expect(status?.textContent).toContain("worker-gamma");
+    expect(status?.textContent).toContain("CPU % 91%");
+    expect(status?.textContent).toContain("Memory % 84%");
 
     fireEvent.keyDown(svg, { key: "Home" });
-    expect(container.querySelector("[data-chart-tooltip]")?.textContent).toContain("10/1");
+    expect(status?.textContent).toContain(fullLongName);
 
     fireEvent.keyDown(svg, { key: "Escape" });
-    expect(container.querySelector("[data-chart-tooltip]")).toBeNull();
+    expect(status?.textContent).toBe("");
+    expect(svg).not.toHaveAttribute("aria-describedby");
 
-    fireEvent.mouseMove(svg, { clientX: 190, clientY: 80 });
-    tooltip = container.querySelector("[data-chart-tooltip]") as HTMLElement | null;
-    expect(tooltip).not.toBeNull();
-    expect(tooltip?.textContent).toContain("10/3");
-    expect(Number.parseFloat(tooltip!.style.left)).toBeGreaterThanOrEqual(0);
-    expect(Number.parseFloat(tooltip!.style.left)).toBeLessThanOrEqual(236);
+    fireEvent.keyDown(svg, { key: "ArrowRight" });
+    expect(status?.textContent).toContain(fullLongName);
+    expect(svg).toHaveAttribute("aria-describedby", status!.id);
 
-    fireEvent.mouseLeave(svg);
-    expect(container.querySelector("[data-chart-tooltip]")).toBeNull();
+    fireEvent.blur(svg);
+    expect(status?.textContent).toBe("");
+    expect(svg).not.toHaveAttribute("aria-describedby");
+    unmount();
+  });
+
+  it("invalidates cached pointer origin after ancestor or window scroll even when container size is unchanged", () => {
+    let hostTop = 100;
+    let hostLeft = 20;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.getAttribute("data-slot") === "chart") {
+        return {
+          width: 310,
+          height: 192,
+          top: hostTop,
+          left: hostLeft,
+          right: hostLeft + 310,
+          bottom: hostTop + 192,
+          x: hostLeft,
+          y: hostTop,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return ORIG_GET_BCR.call(this);
+    });
+
+    const machines = Array.from({ length: 20 }, (_, i) => ({
+      name: `row-${i}`,
+      cpu: 50,
+      memory: 50,
+    }));
+
+    const { container, unmount } = render(
+      <div data-testid="scroll-parent">
+        <DashboardCapacityChart
+          data={machines}
+          config={{
+            cpu: { label: "CPU %", color: "var(--chart-1)" },
+            memory: { label: "Memory %", color: "var(--chart-2)" },
+          }}
+          ariaLabel="Capacity"
+        />
+      </div>,
+    );
+
+    const scrollParent = container.querySelector('[data-testid="scroll-parent"]')!;
+    const svg = container.querySelector("svg")!;
+    const plotTop = 8;
+    const plotHeight = 192 - 24 - 4 - plotTop;
+    const bandHeight = plotHeight / 20;
+    const row2RelY = plotTop + 2.5 * bandHeight;
+
+    fireEvent.mouseMove(svg, { clientX: hostLeft + 150, clientY: hostTop + row2RelY });
+    expect(container.querySelector("[data-chart-tooltip]")?.textContent).toContain("row-2");
+
+    hostTop = 60;
+    fireEvent.scroll(scrollParent);
+    fireEvent.mouseMove(svg, { clientX: hostLeft + 150, clientY: hostTop + row2RelY });
+    expect(container.querySelector("[data-chart-tooltip]")?.textContent).toContain("row-2");
+
+    hostTop = 20;
+    hostLeft = 40;
+    fireEvent.scroll(window);
+    fireEvent.mouseMove(svg, { clientX: hostLeft + 150, clientY: hostTop + row2RelY });
+    expect(container.querySelector("[data-chart-tooltip]")?.textContent).toContain("row-2");
+
     unmount();
   });
 
@@ -613,29 +794,74 @@ describe("SVG BarChart width-aware ticks, bucketing, edge values, accessibility,
       };
     };
 
-    tracker.resetRectMeasures();
+    tracker.resetMeasures();
     const set366 = renderFullSet(366);
-    const measuresAt366 = tracker.getRectMeasures();
+    const measuresAt366 = tracker.getHostRectMeasures();
     set366.unmount();
 
-    tracker.resetRectMeasures();
+    tracker.resetMeasures();
     const set1000 = renderFullSet(1000);
-    const measuresAt1000 = tracker.getRectMeasures();
+    const measuresAt1000 = tracker.getHostRectMeasures();
 
     for (let step = 0; step < 50; step++) {
       fireEvent.mouseMove(set1000.trendSvg, { clientX: 50 + step * 10, clientY: 100 });
     }
-    const measuresAfterHoverSweep = tracker.getRectMeasures();
+    const hostMeasuresAfterHoverSweep = tracker.getHostRectMeasures();
     set1000.unmount();
 
     expect(rafSpy).not.toHaveBeenCalled();
     expect(measuresAt366).toBe(5);
     expect(measuresAt1000).toBe(5);
-    expect(measuresAfterHoverSweep).toBe(6);
+    expect(hostMeasuresAfterHoverSweep).toBe(6);
   });
 });
 
-describe("ChartContainer resize stabilization and deduplication", () => {
+describe("ChartContainer resize stabilization, Strict Mode, and deduplication", () => {
+  it("preserves measured dimensions across React StrictMode double-mount and handles subsequent ResizeObserver updates", () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    const origResizeObserver = globalThis.ResizeObserver;
+    class ControlledResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+    stubChartRect(640, 224);
+
+    try {
+      const onResize = vi.fn();
+      const chartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
+      const { container, unmount } = render(
+        <StrictMode>
+          <ChartContainer config={chartConfig} debounce={0} onResize={onResize}>
+            <BarChart data={[{ x: "A", v: 10 }]} series={[{ dataKey: "v" }]} categoryKey="x" />
+          </ChartContainer>
+        </StrictMode>,
+      );
+
+      expect(Number(container.querySelector("svg")?.getAttribute("width"))).toBe(640);
+      expect(Number(container.querySelector("svg")?.getAttribute("height"))).toBe(224);
+      expect(onResize).toHaveBeenLastCalledWith(640, 224);
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 480, height: 192 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+
+      expect(Number(container.querySelector("svg")?.getAttribute("width"))).toBe(480);
+      expect(Number(container.querySelector("svg")?.getAttribute("height"))).toBe(192);
+      expect(onResize).toHaveBeenLastCalledWith(480, 192);
+      unmount();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
+    }
+  });
+
   it("stabilizes onResize across re-renders, deduplicates identical rounded sizes, and invokes latest callback on real resize", () => {
     let observerCallback: ResizeObserverCallback | null = null;
     const origResizeObserver = globalThis.ResizeObserver;
@@ -731,6 +957,49 @@ describe("ChartContainer resize stabilization and deduplication", () => {
       expect(secondOnResize).toHaveBeenCalledTimes(2);
       expect(secondOnResize).toHaveBeenLastCalledWith(480, 300);
 
+      unmount();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
+    }
+  });
+
+  it("retains ResizeObserver updates when debounce changes dynamically while mounted", () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    const origResizeObserver = globalThis.ResizeObserver;
+    class ControlledResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+    stubChartRect(640, 224);
+
+    try {
+      const chartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
+      const sample = [{ x: "A", v: 10 }];
+
+      const { container, rerender, unmount } = render(
+        <ChartContainer config={chartConfig} debounce={150}>
+          <BarChart data={sample} series={[{ dataKey: "v" }]} categoryKey="x" />
+        </ChartContainer>,
+      );
+
+      rerender(
+        <ChartContainer config={chartConfig} debounce={0}>
+          <BarChart data={sample} series={[{ dataKey: "v" }]} categoryKey="x" />
+        </ChartContainer>,
+      );
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 400, height: 200 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(Number(container.querySelector("svg")?.getAttribute("width"))).toBe(400);
       unmount();
     } finally {
       vi.stubGlobal("ResizeObserver", origResizeObserver);

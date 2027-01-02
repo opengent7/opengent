@@ -24,6 +24,60 @@ const DAILY_LABEL_WIDTH_PX = 58;
 const HOURLY_LABEL_WIDTH_PX = 84;
 const DAILY_AXIS_MAX_TICKS = 7;
 const HOURLY_AXIS_MAX_TICKS = 5;
+const MAX_COST_AXIS_FORMATTER_CACHE = 32;
+const costAxisFormatterCache = new Map<string, Intl.NumberFormat>();
+
+function getCostAxisFormatter(
+  locale: string,
+  kind: "zero" | "standard" | "compact",
+): Intl.NumberFormat {
+  const cacheKey = `${locale}\u0000${kind}`;
+  const existing = costAxisFormatterCache.get(cacheKey);
+  if (existing) return existing;
+  const options: Intl.NumberFormatOptions =
+    kind === "zero"
+      ? { style: "currency", currency: "USD", maximumFractionDigits: 0 }
+      : kind === "compact"
+        ? {
+            style: "currency",
+            currency: "USD",
+            notation: "compact",
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 1,
+          }
+        : {
+            style: "currency",
+            currency: "USD",
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 2,
+          };
+  const fmt = new Intl.NumberFormat(locale, options);
+  if (costAxisFormatterCache.size >= MAX_COST_AXIS_FORMATTER_CACHE) {
+    const oldest = costAxisFormatterCache.keys().next().value;
+    if (oldest !== undefined) costAxisFormatterCache.delete(oldest);
+  }
+  costAxisFormatterCache.set(cacheKey, fmt);
+  return fmt;
+}
+
+export function formatCompactCurrencyAxis(value: number, locale: string): string {
+  if (!Number.isFinite(value) || value === 0) {
+    try {
+      return getCostAxisFormatter(locale, "zero").format(0);
+    } catch {
+      return "USD 0";
+    }
+  }
+  const abs = Math.abs(value);
+  if (abs < 1) {
+    return formatCurrency(String(value), locale);
+  }
+  try {
+    return getCostAxisFormatter(locale, abs >= 1000 ? "compact" : "standard").format(value);
+  } catch {
+    return formatCurrency(String(value), locale);
+  }
+}
 
 const NON_SUMMABLE_BUCKET_KEYS = new Set([
   "idx",
@@ -259,7 +313,7 @@ const LlmTrendChartsBody = memo(function LlmTrendChartsBody({
     ? (["requests", "tokens", "cost"] as const)
     : (["requests", "tokens"] as const);
   const formatYAxisCount = (v: number) => formatCompactNumber(v, locale);
-  const formatYAxisCost = (v: number) => formatCurrency(String(v), locale);
+  const formatYAxisCost = (v: number) => formatCompactCurrencyAxis(v, locale);
   const formatCostTooltipValue = (val: number | string) => formatCurrency(String(val), locale);
 
   return (

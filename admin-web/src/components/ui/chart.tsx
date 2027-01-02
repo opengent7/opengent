@@ -15,6 +15,9 @@ const DEFAULT_TOOLTIP_WIDTH = 168;
 const DEFAULT_TOOLTIP_HEIGHT = 64;
 const DEFAULT_TOOLTIP_OFFSET = 12;
 const DEFAULT_TOOLTIP_PADDING = 4;
+const DEFAULT_AXIS_FONT_SIZE = 12;
+const AXIS_LABEL_EDGE_PADDING_PX = 12;
+const ELLIPSIS_WIDTH_PX = 11.5;
 const MAX_NICE_TICK_STEPS = 12;
 
 type ChartSizeEntry = {
@@ -48,9 +51,6 @@ function subscribeChartSize(id: string, listener: () => void): () => void {
     const current = chartSizeStore.get(id);
     if (!current) return;
     current.listeners.delete(listener);
-    if (current.listeners.size === 0 && current.width === 0 && current.height === 0) {
-      chartSizeStore.delete(id);
-    }
   };
 }
 
@@ -244,24 +244,65 @@ function formatDefaultAxisValue(value: number): string {
   return String(cleanFloat(value));
 }
 
+function estimateGlyphWidthPx(ch: string, fontSize = DEFAULT_AXIS_FONT_SIZE): number {
+  const scale = fontSize / DEFAULT_AXIS_FONT_SIZE;
+  const code = ch.codePointAt(0) ?? 0;
+  if (code > 0x2e7f) return 12.6 * scale;
+  if (ch === "W" || ch === "M" || ch === "@" || ch === "%" || ch === "#" || ch === "&") {
+    return 12.5 * scale;
+  }
+  if (ch === "w" || ch === "m" || ch === "Q" || ch === "G" || ch === "O") {
+    return 10.4 * scale;
+  }
+  if (ch === "I" || ch === "i" || ch === "l" || ch === "|" || ch === "!" || ch === "'") {
+    return 4.5 * scale;
+  }
+  if (ch === "." || ch === "," || ch === ":" || ch === ";" || ch === "/" || ch === " ") {
+    return 4.8 * scale;
+  }
+  if (ch === "f" || ch === "j" || ch === "r" || ch === "t" || ch === "1" || ch === "-") {
+    return 5.8 * scale;
+  }
+  if (code >= 65 && code <= 90) {
+    return 9.2 * scale;
+  }
+  return 7.6 * scale;
+}
+
+function estimateTextWidthPx(label: string, fontSize = DEFAULT_AXIS_FONT_SIZE): number {
+  let total = 0;
+  for (const ch of label) {
+    total += estimateGlyphWidthPx(ch, fontSize);
+  }
+  return total;
+}
+
 function truncateCategoryLabel(
   label: string,
   maxWidthPx: number,
+  fontSize = DEFAULT_AXIS_FONT_SIZE,
 ): {
   text: string;
   truncated: boolean;
 } {
-  const maxUnits = Math.max(3, Math.floor((maxWidthPx - 8) / 7.2));
-  let units = 0;
+  const availablePx = Math.max(0, maxWidthPx - AXIS_LABEL_EDGE_PADDING_PX);
+  if (estimateTextWidthPx(label, fontSize) <= availablePx) {
+    return { text: label, truncated: false };
+  }
+  const ellipsisPx = ELLIPSIS_WIDTH_PX * (fontSize / DEFAULT_AXIS_FONT_SIZE);
+  const prefixBudgetPx = Math.max(0, availablePx - ellipsisPx);
+  let widthPx = 0;
   let cutoff = 0;
   for (const ch of label) {
-    const code = ch.codePointAt(0) ?? 0;
-    const charUnits = code > 0x2e7f ? 1.8 : 1;
-    if (units + charUnits > maxUnits) {
-      const sliced = label.slice(0, Math.max(1, cutoff)).trimEnd();
-      return { text: `${sliced}…`, truncated: true };
+    const chWidth = estimateGlyphWidthPx(ch, fontSize);
+    if (widthPx + chWidth > prefixBudgetPx) {
+      if (cutoff === 0) {
+        return { text: "…", truncated: true };
+      }
+      const sliced = label.slice(0, cutoff).trimEnd();
+      return { text: sliced.length > 0 ? `${sliced}…` : "…", truncated: true };
     }
-    units += charUnits;
+    widthPx += chWidth;
     cutoff += ch.length;
   }
   return { text: label, truncated: false };
@@ -290,38 +331,56 @@ function computeTooltipPosition({
   tooltipHeight?: number;
   offset?: number;
   padding?: number;
-}): { left: number; top: number; maxWidth: number } {
+}): { left: number; top: number; maxWidth: number; maxHeight: number } {
   const safeW = Math.max(0, Number.isFinite(containerWidth) ? containerWidth : 0);
   const safeH = Math.max(0, Number.isFinite(containerHeight) ? containerHeight : 0);
-  const maxWidth = Math.max(0, safeW - padding * 2);
-  const effectiveW = Math.min(tooltipWidth, maxWidth);
-  const effectiveH = Math.min(tooltipHeight, Math.max(0, safeH - padding * 2));
+  const maxWidth = Math.max(0, Math.floor(safeW - padding * 2));
+  const maxHeight = Math.max(0, Math.floor(safeH - padding * 2));
+  const effectiveW = Math.min(
+    Number.isFinite(tooltipWidth) && tooltipWidth > 0
+      ? Math.ceil(tooltipWidth)
+      : DEFAULT_TOOLTIP_WIDTH,
+    safeW,
+  );
+  const effectiveH = Math.min(
+    Number.isFinite(tooltipHeight) && tooltipHeight > 0
+      ? Math.ceil(tooltipHeight)
+      : DEFAULT_TOOLTIP_HEIGHT,
+    safeH,
+  );
 
+  const horizPad = safeW >= effectiveW + padding * 2 ? padding : 0;
+  const maxLeft = Math.max(0, safeW - effectiveW - horizPad);
   let left: number;
-  if (anchorX + offset + effectiveW <= safeW - padding) {
+  if (anchorX + offset + effectiveW <= safeW - horizPad) {
     left = anchorX + offset;
-  } else if (anchorX - offset - effectiveW >= padding) {
+  } else if (anchorX - offset - effectiveW >= horizPad) {
     left = anchorX - offset - effectiveW;
   } else {
-    left = clamp(
-      anchorX - effectiveW / 2,
-      padding,
-      Math.max(padding, safeW - effectiveW - padding),
-    );
+    left = clamp(anchorX - effectiveW / 2, horizPad, maxLeft);
   }
-  left = clamp(left, 0, Math.max(0, safeW - effectiveW));
+  left = clamp(Math.floor(left), 0, Math.max(0, Math.floor(safeW - effectiveW)));
 
+  const vertPad = safeH >= effectiveH + padding * 2 ? padding : 0;
+  const maxTop = Math.max(0, safeH - effectiveH - vertPad);
   const top = clamp(
-    anchorY - effectiveH / 2,
-    safeH > effectiveH + padding * 2 ? padding : 0,
-    Math.max(0, safeH - effectiveH - (safeH > effectiveH + padding * 2 ? padding : 0)),
+    Math.floor(clamp(anchorY - effectiveH / 2, vertPad, maxTop)),
+    0,
+    Math.max(0, Math.floor(safeH - effectiveH)),
   );
 
   return {
-    left: Math.round(left),
-    top: Math.round(top),
-    maxWidth: Math.round(maxWidth),
+    left,
+    top,
+    maxWidth,
+    maxHeight,
   };
+}
+
+function toPlainText(node: React.ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  return "";
 }
 
 // external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
@@ -403,12 +462,22 @@ function ChartContainer({
   const lastWidthRef = React.useRef<number | null>(null);
   const lastHeightRef = React.useRef<number | null>(null);
 
+  const subscribeSize = React.useCallback(
+    (onStoreChange: () => void) => subscribeChartSize(uniqueId, onStoreChange),
+    [uniqueId],
+  );
   const sizeKey = React.useSyncExternalStore(
-    (onStoreChange) => subscribeChartSize(uniqueId, onStoreChange),
+    subscribeSize,
     () => readChartSize(uniqueId, initialDimension.width, initialDimension.height),
     () => formatSizeKey(initialDimension.width, initialDimension.height),
   );
   const { width, height } = parseSizeKey(sizeKey);
+
+  React.useEffect(() => {
+    return () => {
+      deleteChartSize(uniqueId);
+    };
+  }, [uniqueId]);
 
   useIsomorphicLayoutEffect(() => {
     onResizeRef.current = onResize;
@@ -424,10 +493,10 @@ function ChartContainer({
       const rw = Math.round(rawWidth);
       const rh = Math.round(rawHeight);
       if (rw <= 0 && rh <= 0) return;
+      updateChartSize(uniqueId, rw, rh);
       if (lastWidthRef.current === rw && lastHeightRef.current === rh) return;
       lastWidthRef.current = rw;
       lastHeightRef.current = rh;
-      updateChartSize(uniqueId, rw, rh);
       onResizeRef.current?.(rw, rh);
     };
 
@@ -459,7 +528,8 @@ function ChartContainer({
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
       observer?.disconnect();
-      deleteChartSize(uniqueId);
+      lastWidthRef.current = null;
+      lastHeightRef.current = null;
     };
   }, [uniqueId, debounce]);
 
@@ -473,7 +543,7 @@ function ChartContainer({
         data-slot="chart"
         data-chart={chartId}
         className={cn(
-          "relative flex aspect-video min-w-0 justify-center text-xs select-none",
+          "relative flex aspect-video min-w-0 justify-center overflow-hidden text-xs select-none",
           className,
         )}
         style={mergedStyle}
@@ -565,10 +635,14 @@ function ChartTooltipContent({
 
     if (labelFormatter) {
       tooltipLabel = (
-        <div className={cn("font-medium", labelClassName)}>{labelFormatter(value, payload)}</div>
+        <div className={cn("min-w-0 font-medium break-all", labelClassName)}>
+          {labelFormatter(value, payload)}
+        </div>
       );
     } else if (value) {
-      tooltipLabel = <div className={cn("font-medium", labelClassName)}>{value}</div>;
+      tooltipLabel = (
+        <div className={cn("min-w-0 font-medium break-all", labelClassName)}>{value}</div>
+      );
     }
   }
 
@@ -578,12 +652,12 @@ function ChartTooltipContent({
   return (
     <div
       className={cn(
-        "grid min-w-32 items-start gap-1.5 rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-xs/relaxed text-popover-foreground shadow-md",
+        "flex max-w-full min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-xs/relaxed text-popover-foreground shadow-md",
         className,
       )}
     >
       {!nestLabel ? tooltipLabel : null}
-      <div className="grid gap-1.5">
+      <div className="flex min-w-0 flex-col gap-1.5">
         {visibleItems.map((item, index) => {
           const key = `${nameKey ?? item.name ?? item.dataKey ?? "value"}`;
           const itemConfig = getPayloadConfigFromPayload(config, item, key);
@@ -596,7 +670,7 @@ function ChartTooltipContent({
             <div
               key={key}
               className={cn(
-                "flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground",
+                "flex w-full min-w-0 items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground",
                 indicator === "dot" && "items-center",
               )}
             >
@@ -630,18 +704,18 @@ function ChartTooltipContent({
                   )}
                   <div
                     className={cn(
-                      "flex flex-1 justify-between gap-3 leading-none",
+                      "flex min-w-0 flex-1 justify-between gap-3 leading-none",
                       nestLabel ? "items-end" : "items-center",
                     )}
                   >
-                    <div className="grid gap-1.5">
+                    <div className="grid min-w-0 gap-1.5">
                       {nestLabel ? tooltipLabel : null}
-                      <span className="text-muted-foreground">
+                      <span className="min-w-0 break-words text-muted-foreground">
                         {itemConfig?.label ?? item.name}
                       </span>
                     </div>
                     {item.value != null && (
-                      <span className="font-medium text-foreground tabular-nums">
+                      <span className="shrink-0 font-medium text-foreground tabular-nums">
                         {valueFormatter
                           ? valueFormatter(item.value, item)
                           : typeof item.value === "number"
@@ -843,11 +917,8 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
 }): ComputedChartGeometry {
   const safeW = Math.max(1, width);
   const safeH = Math.max(1, height);
-  const plotLeft = Math.min(yAxisWidth, Math.max(0, safeW - DEFAULT_MARGIN_RIGHT - 1));
-  const plotRight = Math.max(plotLeft + 1, safeW - DEFAULT_MARGIN_RIGHT);
   const plotTop = DEFAULT_MARGIN_TOP;
   const plotBottom = Math.max(plotTop + 1, safeH - xAxisHeight - DEFAULT_MARGIN_BOTTOM);
-  const plotWidth = Math.max(1, plotRight - plotLeft);
   const plotHeight = Math.max(1, plotBottom - plotTop);
 
   let dataMin = 0;
@@ -870,13 +941,6 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
   }
   const domainSpan = domainMax - domainMin;
 
-  const resolvedValueTicks: readonly number[] =
-    typeof valueTicks === "function"
-      ? valueTicks(plotWidth)
-      : valueTicks && valueTicks.length > 0
-        ? valueTicks
-        : autoScale.ticks;
-
   const formatVal = valueTickFormatter ?? formatDefaultAxisValue;
   const count = data.length;
   const seriesCount = Math.max(1, series.length);
@@ -887,6 +951,32 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
   const anchorPoints: { x: number; y: number }[] = [];
 
   if (layout === "horizontal") {
+    const tentativePlotWidth = Math.max(1, safeW - yAxisWidth - DEFAULT_MARGIN_RIGHT);
+    const resolvedValueTicks: readonly number[] =
+      typeof valueTicks === "function"
+        ? valueTicks(tentativePlotWidth)
+        : valueTicks && valueTicks.length > 0
+          ? valueTicks
+          : autoScale.ticks;
+
+    let maxTickLabelWidth = 0;
+    const formattedValueLabels: string[] = [];
+    for (let t = 0; t < resolvedValueTicks.length; t++) {
+      const label = formatVal(resolvedValueTicks[t]!);
+      formattedValueLabels.push(label);
+      const w = estimateTextWidthPx(label);
+      if (w > maxTickLabelWidth) maxTickLabelWidth = w;
+    }
+
+    const maxAllowedYAxis = Math.max(yAxisWidth, Math.floor(safeW * 0.42));
+    const effectiveYAxisWidth = Math.min(
+      maxAllowedYAxis,
+      Math.max(yAxisWidth, Math.ceil(maxTickLabelWidth + AXIS_LABEL_EDGE_PADDING_PX)),
+    );
+    const plotLeft = Math.min(effectiveYAxisWidth, Math.max(0, safeW - DEFAULT_MARGIN_RIGHT - 1));
+    const plotRight = Math.max(plotLeft + 1, safeW - DEFAULT_MARGIN_RIGHT);
+    const plotWidth = Math.max(1, plotRight - plotLeft);
+
     const bandWidth = count > 0 ? plotWidth / count : plotWidth;
     const yForValue = (val: number) => plotBottom - ((val - domainMin) / domainSpan) * plotHeight;
     const baselineY = yForValue(clamp(0, domainMin, domainMax));
@@ -894,15 +984,16 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
     for (let t = 0; t < resolvedValueTicks.length; t++) {
       const val = resolvedValueTicks[t]!;
       const y = clamp(yForValue(val), plotTop, plotBottom);
-      const label = formatVal(val);
+      const fullLabel = formattedValueLabels[t]!;
+      const { text, truncated } = truncateCategoryLabel(fullLabel, plotLeft);
       yTicks.push({
         key: `y-${val}`,
         x: Math.max(0, plotLeft - 8),
         y,
         anchor: "end",
-        label,
-        fullLabel: label,
-        truncated: false,
+        label: text,
+        fullLabel,
+        truncated,
       });
       if (showGrid) {
         gridLines.push({
@@ -919,7 +1010,7 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
       const xLayout = computeAxisTickLayout({
         count,
         containerWidth: safeW,
-        reservedWidth: yAxisWidth + DEFAULT_MARGIN_RIGHT,
+        reservedWidth: effectiveYAxisWidth + DEFAULT_MARGIN_RIGHT,
         labelWidthPx: xAxisLabelWidthPx,
         maxTicksCap: xAxisMaxTicks,
         minGapPx: xAxisMinGapPx,
@@ -1007,6 +1098,16 @@ function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
       anchorPoints,
     };
   }
+
+  const plotLeft = Math.min(yAxisWidth, Math.max(0, safeW - DEFAULT_MARGIN_RIGHT - 1));
+  const plotRight = Math.max(plotLeft + 1, safeW - DEFAULT_MARGIN_RIGHT);
+  const plotWidth = Math.max(1, plotRight - plotLeft);
+  const resolvedValueTicks: readonly number[] =
+    typeof valueTicks === "function"
+      ? valueTicks(plotWidth)
+      : valueTicks && valueTicks.length > 0
+        ? valueTicks
+        : autoScale.ticks;
 
   const bandHeight = count > 0 ? plotHeight / count : plotHeight;
   const xForValue = (val: number) => plotLeft + ((val - domainMin) / domainSpan) * plotWidth;
@@ -1143,14 +1244,29 @@ function BarChart<TDatum extends Record<string, unknown>>({
   showGrid = true,
   className,
 }: BarChartProps<TDatum>) {
-  const { width, height } = useChart();
+  const { config, width, height } = useChart();
+  const statusId = React.useId();
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
+  const tooltipRef = React.useRef<HTMLDivElement>(null);
   const cachedRectRef = React.useRef<{
     left: number;
     top: number;
     width: number;
     height: number;
   } | null>(null);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const invalidateRect = () => {
+      cachedRectRef.current = null;
+    };
+    window.addEventListener("scroll", invalidateRect, { capture: true, passive: true });
+    window.addEventListener("resize", invalidateRect, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", invalidateRect, { capture: true });
+      window.removeEventListener("resize", invalidateRect);
+    };
+  }, []);
 
   const geometry = computeBarChartGeometry({
     data,
@@ -1175,6 +1291,81 @@ function BarChart<TDatum extends Record<string, unknown>>({
 
   const safeActiveIndex =
     activeIndex !== null && activeIndex >= 0 && activeIndex < data.length ? activeIndex : null;
+
+  const activeDatum = safeActiveIndex !== null ? data[safeActiveIndex] : undefined;
+  const activeAnchor =
+    safeActiveIndex !== null ? geometry.anchorPoints[safeActiveIndex] : undefined;
+  const activeAnchorX = activeAnchor?.x ?? 0;
+  const activeAnchorY = activeAnchor?.y ?? 0;
+  const hasActiveDatum =
+    safeActiveIndex !== null && activeDatum !== undefined && activeAnchor !== undefined;
+
+  const activePayload: ChartTooltipPayloadItem[] =
+    activeDatum !== undefined
+      ? series.map((ser) => ({
+          dataKey: ser.dataKey,
+          name: ser.dataKey,
+          value: readNumericValue(activeDatum, ser.dataKey),
+          color: ser.color ?? `var(--color-${ser.dataKey})`,
+          payload: activeDatum,
+        }))
+      : [];
+
+  const activeCategoryLabel =
+    activeDatum !== undefined ? readCategoryValue(activeDatum, categoryKey) : "";
+
+  const liveAnnouncement = (() => {
+    if (!hasActiveDatum || activeDatum === undefined || safeActiveIndex === null) return "";
+    const formattedHeading = tooltipLabelFormatter
+      ? toPlainText(tooltipLabelFormatter(activeDatum, safeActiveIndex))
+      : "";
+    const heading = formattedHeading || activeCategoryLabel;
+    const parts: string[] = [];
+    for (let i = 0; i < series.length; i++) {
+      const ser = series[i]!;
+      const item = activePayload[i]!;
+      const val = readNumericValue(activeDatum, ser.dataKey);
+      const labelText =
+        toPlainText(ser.label) || toPlainText(config[ser.dataKey]?.label) || ser.dataKey;
+      const formattedVal = tooltipValueFormatter
+        ? toPlainText(tooltipValueFormatter(val, item)) || val.toLocaleString()
+        : val.toLocaleString();
+      parts.push(`${labelText} ${formattedVal}`);
+    }
+    return heading ? `${heading}: ${parts.join(", ")}` : parts.join(", ");
+  })();
+
+  const tooltipPos = hasActiveDatum
+    ? computeTooltipPosition({
+        anchorX: activeAnchorX,
+        anchorY: activeAnchorY,
+        containerWidth: width,
+        containerHeight: height,
+      })
+    : null;
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hasActiveDatum) return;
+    const tt = tooltipRef.current;
+    if (!tt) return;
+    const rect = tt.getBoundingClientRect();
+    const measuredW = rect.width > 0 ? rect.width : tt.offsetWidth;
+    const measuredH = rect.height > 0 ? rect.height : tt.offsetHeight;
+    if (measuredW <= 0 && measuredH <= 0) return;
+    const nextPos = computeTooltipPosition({
+      anchorX: activeAnchorX,
+      anchorY: activeAnchorY,
+      containerWidth: width,
+      containerHeight: height,
+      tooltipWidth: measuredW,
+      tooltipHeight: measuredH,
+    });
+    tt.style.transform = `translate3d(${nextPos.left}px, ${nextPos.top}px, 0)`;
+    tt.style.maxWidth = `${nextPos.maxWidth}px`;
+    tt.style.maxHeight = `${nextPos.maxHeight}px`;
+    tt.dataset.tooltipLeft = String(nextPos.left);
+    tt.dataset.tooltipTop = String(nextPos.top);
+  });
 
   const resolveHostOrigin = (svg: SVGSVGElement) => {
     const cached = cachedRectRef.current;
@@ -1278,33 +1469,6 @@ function BarChart<TDatum extends Record<string, unknown>>({
     }
   };
 
-  const activeDatum = safeActiveIndex !== null ? data[safeActiveIndex] : undefined;
-  const activeAnchor =
-    safeActiveIndex !== null ? geometry.anchorPoints[safeActiveIndex] : undefined;
-  const activePayload: ChartTooltipPayloadItem[] =
-    activeDatum !== undefined
-      ? series.map((ser) => ({
-          dataKey: ser.dataKey,
-          name: ser.dataKey,
-          value: readNumericValue(activeDatum, ser.dataKey),
-          color: ser.color ?? `var(--color-${ser.dataKey})`,
-          payload: activeDatum,
-        }))
-      : [];
-
-  const activeCategoryLabel =
-    activeDatum !== undefined ? readCategoryValue(activeDatum, categoryKey) : "";
-
-  const tooltipPos =
-    activeAnchor !== undefined
-      ? computeTooltipPosition({
-          anchorX: activeAnchor.x,
-          anchorY: activeAnchor.y,
-          containerWidth: width,
-          containerHeight: height,
-        })
-      : null;
-
   const svgLayers = (
     <>
       {geometry.gridLines.length > 0 ? (
@@ -1370,7 +1534,7 @@ function BarChart<TDatum extends Record<string, unknown>>({
             y={tick.y}
             dy="0.71em"
             textAnchor={tick.anchor}
-            fontSize={12}
+            fontSize={DEFAULT_AXIS_FONT_SIZE}
             className="fill-muted-foreground"
           >
             {tick.label}
@@ -1390,7 +1554,7 @@ function BarChart<TDatum extends Record<string, unknown>>({
                 y={tick.y}
                 dy="0.32em"
                 textAnchor={tick.anchor}
-                fontSize={12}
+                fontSize={DEFAULT_AXIS_FONT_SIZE}
                 className="fill-muted-foreground"
               >
                 {tick.label}
@@ -1404,7 +1568,7 @@ function BarChart<TDatum extends Record<string, unknown>>({
               y={tick.y}
               dy="0.32em"
               textAnchor={tick.anchor}
-              fontSize={12}
+              fontSize={DEFAULT_AXIS_FONT_SIZE}
               className="fill-muted-foreground"
             >
               {tick.label}
@@ -1416,16 +1580,17 @@ function BarChart<TDatum extends Record<string, unknown>>({
   );
 
   return (
-    <div className={cn("relative h-full w-full min-w-0", className)}>
+    <div className={cn("relative h-full w-full min-w-0 overflow-hidden", className)}>
       {data.length > 0 ? (
         <svg
           width={width}
           height={height}
           viewBox={`0 0 ${width} ${height}`}
-          className="block h-full w-full overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="block h-full w-full overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
           role="application"
           aria-roledescription="chart"
           aria-label={ariaLabel}
+          aria-describedby={liveAnnouncement ? statusId : undefined}
           tabIndex={0}
           onPointerEnter={handlePointerEnter}
           onPointerMove={handlePointerMove}
@@ -1451,15 +1616,28 @@ function BarChart<TDatum extends Record<string, unknown>>({
         </svg>
       )}
 
-      {safeActiveIndex !== null && activeDatum !== undefined && tooltipPos !== null ? (
+      <div
+        id={statusId}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only text-xs font-normal"
+      >
+        {liveAnnouncement}
+      </div>
+
+      {hasActiveDatum && activeDatum !== undefined && tooltipPos !== null ? (
         <div
+          ref={tooltipRef}
           role="tooltip"
           data-chart-tooltip=""
-          className="pointer-events-none absolute z-20"
+          data-tooltip-left={String(tooltipPos.left)}
+          data-tooltip-top={String(tooltipPos.top)}
+          className="pointer-events-none absolute top-0 left-0 z-20 w-max overflow-hidden"
           style={{
-            left: `${tooltipPos.left}px`,
-            top: `${tooltipPos.top}px`,
+            transform: `translate3d(${tooltipPos.left}px, ${tooltipPos.top}px, 0)`,
             maxWidth: `${tooltipPos.maxWidth}px`,
+            maxHeight: `${tooltipPos.maxHeight}px`,
           }}
         >
           <ChartTooltipContent
@@ -1488,5 +1666,7 @@ export {
   computeAxisTickLayout,
   computeNiceTicks,
   computeTooltipPosition,
+  estimateTextWidthPx,
   sampleAxisTickIndices,
+  truncateCategoryLabel,
 };
