@@ -1039,12 +1039,78 @@ func pluginVersionMap(rows []sqlc.PluginVersionNumbersRow, err error) (map[strin
 	return out, err
 }
 
-func findItem(items []capItem, typ, id string) (capItem, bool) {
-	i := slices.IndexFunc(items, func(c capItem) bool { return c.entry.Type == typ && c.id == id })
-	if i < 0 {
-		return capItem{}, false
+func loadCapabilityItem(ctx context.Context, q *sqlc.Queries, tenantID, typ, id string) (capItem, bool, error) {
+	switch typ {
+	case domain.CapabilitySkill:
+		r, err := q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return capItem{}, false, nil
+		}
+		if err != nil {
+			return capItem{}, false, err
+		}
+		return capItem{id: r.ID, name: r.Name, entry: skillEntry(r)}, true, nil
+	case domain.CapabilityMCP:
+		r, err := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return capItem{}, false, nil
+		}
+		if err != nil {
+			return capItem{}, false, err
+		}
+		return capItem{id: r.ID, name: r.Name, version: r.ConfigVersion, entry: mcpEntry(r)}, true, nil
+	case domain.CapabilityPlugin:
+		r, err := q.GetAgentPlugin(ctx, sqlc.GetAgentPluginParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return capItem{}, false, nil
+		}
+		if err != nil {
+			return capItem{}, false, err
+		}
+		return capItem{id: r.ID, name: r.Name, entry: pluginEntry(r)}, true, nil
+	case domain.CapabilityInstruction:
+		r, err := q.GetInstruction(ctx, sqlc.GetInstructionParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return capItem{}, false, nil
+		}
+		if err != nil {
+			return capItem{}, false, err
+		}
+		return capItem{id: r.ID, name: r.Name, version: r.Version, entry: instructionEntry(r)}, true, nil
+	case domain.CapabilitySubagent:
+		r, err := q.GetSubagent(ctx, sqlc.GetSubagentParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return capItem{}, false, nil
+		}
+		if err != nil {
+			return capItem{}, false, err
+		}
+		return capItem{id: r.ID, name: r.Name, version: r.Version, entry: subagentEntry(r)}, true, nil
+	default:
+		return capItem{}, false, nil
 	}
-	return items[i], true
+}
+
+func loadCapabilityModes(ctx context.Context, q *sqlc.Queries, tenantID, projectID, typ, id string) (domain.CapabilityModes, error) {
+	rows, err := q.ListCapabilityAssignmentsForCapability(ctx, sqlc.ListCapabilityAssignmentsForCapabilityParams{
+		TenantID:       tenantID,
+		CapabilityType: typ,
+		CapabilityID:   id,
+		ProjectID:      projectID,
+	})
+	if err != nil {
+		return domain.CapabilityModes{}, err
+	}
+	var out domain.CapabilityModes
+	for _, r := range rows {
+		switch r.ProjectID {
+		case "":
+			out.Tenant = r.Mode
+		case projectID:
+			out.Project = r.Mode
+		}
+	}
+	return out, nil
 }
 
 func (s *CapabilityService) ListAssignments(ctx context.Context, projectID string) ([]AssignmentView, error) {
@@ -1134,23 +1200,21 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 		if err := lockCapabilityAssignments(ctx, q, a.tenantID, []InstanceToggle{{Type: in.Type, ID: in.ID}}); err != nil {
 			return err
 		}
-		items, err := tenantItems(ctx, q, a.tenantID)
+		it, ok, err := loadCapabilityItem(ctx, q, a.tenantID, in.Type, in.ID)
 		if err != nil {
 			return err
 		}
-		it, ok := findItem(items, in.Type, in.ID)
 		if !ok || (it.entry.Scope == "project" && it.entry.ProjectID != in.ProjectID) {
 			return errs.NotFound("capability")
 		}
 		if err := domain.ValidAssignment(it.entry, in.ProjectID != "", in.Mode); err != nil {
 			return invalidArgument("mode", err)
 		}
-		modes, err := loadModes(ctx, q, a.tenantID, in.ProjectID)
+		next, err := loadCapabilityModes(ctx, q, a.tenantID, in.ProjectID, in.Type, in.ID)
 		if err != nil {
 			return err
 		}
 		key := capKey(in.Type, in.ID)
-		next := modes[key]
 		previous := ownMode(it.entry, in.ProjectID, next)
 		if in.Mode == domain.ModeInherit {
 			next.Project = ""
