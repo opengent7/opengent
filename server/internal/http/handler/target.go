@@ -25,7 +25,7 @@ func targetResp(v *service.TargetView, err error) (gen.Target, error) {
 }
 
 func (a *API) ListTargets(ctx context.Context, req gen.ListTargetsRequestObject) (gen.ListTargetsResponseObject, error) {
-	vs, err := a.Targets.List(ctx, deref(req.Params.ProjectId))
+	vs, err := a.Targets.ListSummary(ctx, deref(req.Params.ProjectId))
 	if err != nil {
 		return nil, err
 	}
