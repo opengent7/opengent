@@ -24,12 +24,20 @@ import {
 } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
-import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
+import { detectLocale, i18n, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
 import { useThemeStore } from "~/stores/theme";
 
+function readStoredLocale(): string | null {
+  try {
+    return localStorage.getItem(LOCALE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export const Route = createFileRoute("/_app/t/$tenantSlug")({
-  beforeLoad: async ({ context, params, location }) => {
+  beforeLoad: async ({ context, params, location, preload }) => {
     const slug = params.tenantSlug;
     const { queryClient, me } = context;
     const knownMembership = me.tenants.find((t) => t.slug === slug || t.id === slug);
@@ -84,6 +92,12 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
           params: { tenantSlug: slug },
           replace: true,
         });
+      }
+    }
+    if (!preload && !me.user.locale && !readStoredLocale() && isLocale(tenant.default_locale)) {
+      const targetLocale = detectLocale({ tenant: tenant.default_locale });
+      if (targetLocale !== i18n.language) {
+        await setLocale(targetLocale, false).catch(() => undefined);
       }
     }
     return { access, tenant };
@@ -151,14 +165,11 @@ function TenantLayout() {
   const defaultLocale = activeTenant.default_locale;
   const userLocale = me.user.locale;
   useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-    } catch {
-      stored = null;
-    }
-    if (!userLocale && !stored && isLocale(defaultLocale)) {
-      void setLocale(detectLocale({ tenant: defaultLocale }), false);
+    if (!userLocale && !readStoredLocale() && isLocale(defaultLocale)) {
+      const targetLocale = detectLocale({ tenant: defaultLocale });
+      if (targetLocale !== i18n.language) {
+        void setLocale(targetLocale, false);
+      }
     }
   }, [defaultLocale, userLocale]);
 

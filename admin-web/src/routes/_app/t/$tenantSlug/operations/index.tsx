@@ -5,7 +5,6 @@ import { operationsListQuery } from "~/features/operations/api";
 import { OperationsPage } from "~/features/operations/components/OperationsPage";
 import { operationSearch } from "~/features/operations/search";
 import { useShellStore } from "~/features/shell/store";
-import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/operations/")({
   validateSearch: operationSearch,
@@ -15,13 +14,15 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/operations/")({
       throw redirect({ to: "/t/$tenantSlug", params: { tenantSlug: context.access.tenant.slug } });
     }
   },
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({
     status: search.status,
     project: search.project,
     actor_type: search.actor_type,
     cursor: search.cursor,
   }),
-  loader: ({ context, params, deps }) => {
+  loader: ({ context, params, deps, preload }) => {
+    if (preload) return;
     const { queryClient } = context;
     const { tenantSlug } = params;
     void queryClient.prefetchQuery(
@@ -31,7 +32,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/operations/")({
         deps.cursor,
       ),
     );
-    void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
   },
   component: OperationsRoute,
 });

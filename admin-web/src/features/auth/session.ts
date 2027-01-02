@@ -33,10 +33,44 @@ type BootRestoreOutcome =
   | { kind: "ok"; value: false; snapshot: BootRestoreSnapshot }
   | { kind: "error"; error: unknown; snapshot: BootRestoreSnapshot };
 
+type BootPrefetchSlot<T> = {
+  promise: Promise<T>;
+  settled?: { ok: true; value: T; fetchedAt: number } | { ok: false; error: unknown };
+};
+
+type MeData = Awaited<ReturnType<typeof api.me.get>>;
+type TenantData = Awaited<ReturnType<typeof api.tenants.get>>;
+
+type PendingBootPrefetch = {
+  snapshot: BootRestoreSnapshot;
+  token: string;
+  meAbort: AbortController;
+  tenantAbort?: AbortController;
+  me: BootPrefetchSlot<MeData>;
+  tenantSlug?: string;
+  tenant?: BootPrefetchSlot<TenantData>;
+};
+
+export type BootPrefetchConsumer<T> = {
+  data?: T;
+  fetchedAt?: number;
+  takeInflight: (signal?: AbortSignal) => Promise<T> | undefined;
+};
+
+export type BootPrefetchResult = {
+  me?: BootPrefetchConsumer<MeData>;
+  tenant?: BootPrefetchConsumer<TenantData> & { slug: string };
+};
+
+export type PrimeBootSessionOptions = {
+  pathname?: string;
+};
+
 let restoring: Promise<boolean> | undefined;
 let restoringSeq = 0;
 let restoringSdkEpoch: number | undefined;
 let pendingBootRestore: Promise<BootRestoreOutcome | undefined> | undefined;
+let pendingBootPrefetch: PendingBootPrefetch | undefined;
 let bootRestoreInFlight = false;
 let lastRestoreCommittedSSOV1 = false;
 let sessionEpoch = 0;
@@ -46,6 +80,221 @@ let signingInDepth = 0;
 let sessionCacheClearer: (() => void) | undefined;
 let activeAuthAbort: AbortController | undefined;
 let activeTabLoginGen: number | null = null;
+
+function clearBootPrefetch(): void {
+  const current = pendingBootPrefetch;
+  pendingBootPrefetch = undefined;
+  if (!current) return;
+  current.meAbort.abort();
+  current.tenantAbort?.abort();
+}
+
+function normalizeBootPathname(pathname: string): string | undefined {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname || "/");
+  } catch {
+    return undefined;
+  }
+  let p = decoded.trim().replace(/\/+/g, "/");
+  p = p.replace(/\/+$/, "") || "/";
+  if (p === "/admin") p = "/";
+  else if (p.startsWith("/admin/")) p = p.slice("/admin".length) || "/";
+  return p;
+}
+
+function shouldPrefetchBootDataForPath(pathname: string | undefined): boolean {
+  if (!pathname) return false;
+  const p = normalizeBootPathname(pathname)?.toLowerCase();
+  if (!p) return false;
+  if (
+    p === "/sso" ||
+    p.startsWith("/sso/") ||
+    p === "/signup" ||
+    p.startsWith("/signup/") ||
+    p === "/invite" ||
+    p === "/native-login" ||
+    p === "/change-password" ||
+    p === "/no-access" ||
+    p === "/break-glass" ||
+    p.startsWith("/break-glass/")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function extractBootTenantSlug(pathname: string | undefined): string | undefined {
+  if (!pathname) return undefined;
+  let normalized = pathname.trim().replace(/\/+/g, "/");
+  if (normalized === "/admin") normalized = "/";
+  else if (normalized.startsWith("/admin/")) normalized = normalized.slice("/admin".length) || "/";
+  const match = /^\/t\/([^/]+)(?:\/|$)/.exec(normalized);
+  if (!match?.[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function trackBootSlot<T>(promise: Promise<T>): BootPrefetchSlot<T> {
+  const slot: BootPrefetchSlot<T> = { promise };
+  void promise.then(
+    (value) => {
+      slot.settled = { ok: true, value, fetchedAt: Date.now() };
+    },
+    (error: unknown) => {
+      slot.settled = { ok: false, error };
+    },
+  );
+  return slot;
+}
+
+function startBootDataPrefetch(
+  snapshot: BootRestoreSnapshot,
+  token: string,
+  pathname: string | undefined,
+): void {
+  clearBootPrefetch();
+  if (!shouldPrefetchBootDataForPath(pathname)) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (typeof api.me?.get !== "function") return;
+  if (
+    isSigningIn() ||
+    isSigningOut() ||
+    isLocallyLoggedOut() ||
+    api.session.accessToken !== token ||
+    !matchesBootRestoreSnapshot(snapshot)
+  ) {
+    return;
+  }
+
+  const meAbort = new AbortController();
+  const me = trackBootSlot(api.me.get({ signal: meAbort.signal }));
+
+  const tenantSlug = extractBootTenantSlug(pathname);
+  let tenantAbort: AbortController | undefined;
+  let tenant: BootPrefetchSlot<TenantData> | undefined;
+  if (tenantSlug && typeof api.tenants?.get === "function") {
+    tenantAbort = new AbortController();
+    tenant = trackBootSlot(
+      api.tenants.get({ path: { tenant: tenantSlug }, signal: tenantAbort.signal }),
+    );
+  }
+
+  pendingBootPrefetch = {
+    snapshot,
+    token,
+    meAbort,
+    tenantAbort,
+    me,
+    tenantSlug,
+    tenant,
+  };
+}
+
+function buildBootConsumer<T>(
+  slot: BootPrefetchSlot<T>,
+  abortController: AbortController,
+  isEntryValid: () => boolean,
+  replayTerminal4xx = false,
+): BootPrefetchConsumer<T> {
+  if (slot.settled?.ok === true) {
+    return {
+      data: slot.settled.value,
+      fetchedAt: slot.settled.fetchedAt,
+      takeInflight: () => undefined,
+    };
+  }
+  let consumed = false;
+  if (slot.settled?.ok === false) {
+    const err = slot.settled.error;
+    const isTerminal =
+      replayTerminal4xx &&
+      err instanceof OpenGentApiError &&
+      (err.status === 403 || err.status === 404);
+    return {
+      takeInflight: () => {
+        if (!isTerminal || consumed || !isEntryValid()) return undefined;
+        consumed = true;
+        return Promise.reject(err);
+      },
+    };
+  }
+  return {
+    takeInflight: (signal?: AbortSignal) => {
+      if (consumed) return undefined;
+      consumed = true;
+      if (!isEntryValid() || abortController.signal.aborted) {
+        abortController.abort();
+        return undefined;
+      }
+      if (signal) {
+        if (signal.aborted) {
+          abortController.abort(signal.reason);
+          return Promise.reject(signal.reason);
+        }
+        const forwardAbort = () => abortController.abort(signal.reason);
+        signal.addEventListener("abort", forwardAbort, { once: true });
+        return slot.promise
+          .finally(() => signal.removeEventListener("abort", forwardAbort))
+          .then((value) => {
+            if (!isEntryValid()) {
+              throw new DOMException("Boot prefetch superseded", "AbortError");
+            }
+            return value;
+          });
+      }
+      return slot.promise.then((value) => {
+        if (!isEntryValid()) {
+          throw new DOMException("Boot prefetch superseded", "AbortError");
+        }
+        return value;
+      });
+    },
+  };
+}
+
+export function consumeBootPrefetch(tenantSlug?: string): BootPrefetchResult {
+  const entry = pendingBootPrefetch;
+  pendingBootPrefetch = undefined;
+  if (!entry) return {};
+
+  const isEntryValid = () =>
+    !isSigningIn() &&
+    !isSigningOut() &&
+    !isLocallyLoggedOut() &&
+    api.session.accessToken === entry.token &&
+    matchesBootRestoreSnapshot(entry.snapshot);
+
+  if (!isEntryValid() || entry.meAbort.signal.aborted) {
+    entry.meAbort.abort();
+    entry.tenantAbort?.abort();
+    return {};
+  }
+
+  const me = buildBootConsumer(entry.me, entry.meAbort, isEntryValid, false);
+
+  if (
+    tenantSlug &&
+    entry.tenant &&
+    entry.tenantAbort &&
+    entry.tenantSlug === tenantSlug &&
+    !entry.tenantAbort.signal.aborted
+  ) {
+    return {
+      me,
+      tenant: {
+        slug: tenantSlug,
+        ...buildBootConsumer(entry.tenant, entry.tenantAbort, isEntryValid, true),
+      },
+    };
+  }
+
+  entry.tenantAbort?.abort();
+  return { me };
+}
 
 export class StaleAuthAttemptError extends Error {
   constructor() {
@@ -64,6 +313,7 @@ export function getSessionEpoch(): number {
 
 export function advanceSessionEpoch(): number {
   sessionEpoch += 1;
+  clearBootPrefetch();
   return sessionEpoch;
 }
 
@@ -90,6 +340,7 @@ function beginAuthTransition(isOwnRestore401 = false): number {
   authTransitionSeq += 1;
   restoring = undefined;
   restoringSdkEpoch = undefined;
+  clearBootPrefetch();
   if (!isOwnRestore401) {
     pendingBootRestore = undefined;
     bootRestoreInFlight = false;
@@ -387,7 +638,8 @@ export function shouldPrimeBootSession(pathname: string, search = ""): boolean {
   return true;
 }
 
-export function primeBootSession(): void {
+export function primeBootSession(options?: PrimeBootSessionOptions): void {
+  clearBootPrefetch();
   const startSnap = captureBootRestoreSnapshot();
   bootRestoreInFlight = true;
   lastRestoreCommittedSSOV1 = false;
@@ -408,16 +660,21 @@ export function primeBootSession(): void {
             : startSnap.loginGen;
           const expectedSessionEpoch =
             startSnap.sessionEpoch + (sessionEpoch > startSnap.sessionEpoch ? 1 : 0);
+          const committedSnap: BootRestoreSnapshot = {
+            authTransitionSeq,
+            sessionEpoch: expectedSessionEpoch,
+            sdkEpoch: api.session.currentEpoch,
+            loginGen: effectiveLoginGen,
+          };
+          const token = api.session.accessToken;
+          if (options?.pathname) {
+            startBootDataPrefetch(committedSnap, token, options.pathname);
+          }
           return {
             kind: "ok",
             value: true,
-            token: api.session.accessToken,
-            snapshot: {
-              authTransitionSeq,
-              sessionEpoch: expectedSessionEpoch,
-              sdkEpoch: api.session.currentEpoch,
-              loginGen: effectiveLoginGen,
-            },
+            token,
+            snapshot: committedSnap,
           };
         }
         if (isSigningIn() || isSigningOut() || api.session.accessToken) return undefined;
@@ -480,6 +737,7 @@ export async function restoreSession(): Promise<boolean> {
           ) {
             return true;
           }
+          clearBootPrefetch();
           if (outcome.snapshot.authTransitionSeq === authTransitionSeq) {
             api.session.accessToken = undefined;
             api.session.invalidateSession?.();
@@ -492,10 +750,13 @@ export async function restoreSession(): Promise<boolean> {
         !isSigningIn() &&
         !isSigningOut()
       ) {
+        clearBootPrefetch();
         if (outcome.kind === "error") {
           throw outcome.error;
         }
         return false;
+      } else {
+        clearBootPrefetch();
       }
     }
   }

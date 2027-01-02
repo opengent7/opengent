@@ -12,7 +12,7 @@ import {
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
 import { meQuery } from "~/features/auth/api";
-import { restoreSession } from "~/features/auth/session";
+import { consumeBootPrefetch, restoreSession } from "~/features/auth/session";
 import { AppShell } from "~/features/shell/components/AppShell";
 import { tenantQuery } from "~/features/tenants/api";
 
@@ -71,10 +71,47 @@ export const Route = createFileRoute("/_app")({
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
     const tenantSlug = extractTenantSlugFromPath(location.pathname);
-    if (tenantSlug) {
-      void context.queryClient.prefetchQuery(tenantQuery(tenantSlug));
+    const boot = consumeBootPrefetch(tenantSlug);
+    const skipTenantPrefetch = boot.me?.data?.user.must_change_password === true;
+    if (tenantSlug && !skipTenantPrefetch) {
+      const tq = tenantQuery(tenantSlug);
+      if (boot.tenant?.data !== undefined) {
+        context.queryClient.setQueryData(tq.queryKey, boot.tenant.data, {
+          updatedAt: boot.tenant.fetchedAt,
+        });
+      } else {
+        const baseTenantQueryFn = tq.queryFn;
+        void context.queryClient.prefetchQuery({
+          ...tq,
+          queryFn: (ctx) => {
+            const inflight = boot.tenant?.takeInflight(ctx.signal);
+            if (inflight) return inflight;
+            if (typeof baseTenantQueryFn !== "function") {
+              throw new Error("Missing tenant query function");
+            }
+            return baseTenantQueryFn(ctx);
+          },
+        });
+      }
     }
-    const me = await ensureRouteQueryData(context.queryClient, meQuery());
+    const mq = meQuery();
+    if (boot.me?.data !== undefined) {
+      context.queryClient.setQueryData(mq.queryKey, boot.me.data, {
+        updatedAt: boot.me.fetchedAt,
+      });
+    }
+    const baseMeQueryFn = mq.queryFn;
+    const me = await ensureRouteQueryData(context.queryClient, {
+      ...mq,
+      queryFn: (ctx) => {
+        const inflight = boot.me?.takeInflight(ctx.signal);
+        if (inflight) return inflight;
+        if (typeof baseMeQueryFn !== "function") {
+          throw new Error("Missing me query function");
+        }
+        return baseMeQueryFn(ctx);
+      },
+    });
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });
     return { me };
   },
