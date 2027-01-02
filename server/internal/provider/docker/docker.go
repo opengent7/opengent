@@ -51,7 +51,6 @@ const (
 const (
 	dockerBatchConcurrency = 16
 	externalUsageCacheTTL  = 60 * time.Second
-	usageCacheTTLJitter    = 15 * time.Second
 
 	defaultIdentityValidTTL       = 2 * time.Minute
 	defaultIdentityValidTTLJitter = 2 * time.Minute
@@ -60,9 +59,11 @@ const (
 )
 
 type cachedContainerUsage struct {
-	cpuMillis   int64
-	memoryBytes int64
-	fetchedAt   time.Time
+	cpuMillis    int64
+	memoryBytes  int64
+	fetchedAt    time.Time
+	expiresAt    time.Time
+	phaseAligned bool
 }
 
 const (
@@ -244,6 +245,37 @@ func jitteredTTL(base, maxJitter time.Duration, key string) time.Duration {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(key))
 	return base + time.Duration(h.Sum64()%uint64(maxJitter)) //nolint:gosec // maxJitter > 0 bounds remainder within int64
+}
+
+func usagePhase(ttl time.Duration, cid string) time.Duration {
+	if ttl <= 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(cid))
+	return time.Duration(h.Sum64() % uint64(ttl)) //nolint:gosec // ttl > 0 bounds remainder within int64
+}
+
+func nextUsageExpiry(now time.Time, ttl time.Duration, cid string, prev cachedContainerUsage, hadPrev bool) (time.Time, bool) {
+	if !hadPrev {
+		return now.Add(ttl - usagePhase(ttl, cid)/2), false
+	}
+	if prev.phaseAligned {
+		return now.Add(ttl), true
+	}
+	target := prev.fetchedAt.Add(2*ttl - usagePhase(ttl, cid))
+	nextTTL := target.Sub(now)
+	minTTL := ttl / 4
+	if minTTL <= 0 {
+		minTTL = ttl
+	}
+	if nextTTL < minTTL {
+		nextTTL = minTTL
+	}
+	if nextTTL > ttl {
+		nextTTL = ttl
+	}
+	return now.Add(nextTTL), true
 }
 
 func New(opts Options) (*Provider, error) {
@@ -1134,10 +1166,20 @@ func (p *Provider) connectEgressNetwork(ctx context.Context, net egressNetwork) 
 			GwPriority: 0,
 		},
 	})
-	if err != nil && !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
+	if err == nil {
+		return nil
+	}
+	if !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
 		return fmt.Errorf("connect %s to %s: %w", egressContainer, net.name, err)
 	}
-	return nil
+	insp, inspectErr := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	if inspectErr != nil {
+		return fmt.Errorf("connect %s to %s after conflict: inspect %s: %w", egressContainer, net.name, egressContainer, inspectErr)
+	}
+	if _, ok := connectedNetworkSet(insp.Container)[net.name]; ok {
+		return nil
+	}
+	return fmt.Errorf("connect %s to %s: %w", egressContainer, net.name, err)
 }
 
 func (p *Provider) connectEgressNetworks(ctx context.Context, networks []egressNetwork) error {
@@ -1686,12 +1728,12 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 				liveRunning[c.ID] = struct{}{}
 				nameOK := len(c.Names) == 0 || hasCanonicalContainerName(c.Names, id)
 				if !nameOK {
-					delete(p.identityValidCache, c.ID)
+					p.invalidateIdentityLocked(c.ID, "")
 				} else if p.isIdentityValidCachedForListLocked(c.ID, id, tenant, c.ImageID, c.Status, now) {
 					continue
 				}
 			} else {
-				delete(p.identityValidCache, c.ID)
+				p.invalidateIdentityLocked(c.ID, "")
 			}
 			toProbe = append(toProbe, probeTarget{
 				outIdx: outIdx,
@@ -1778,7 +1820,6 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 	}
 	now := p.clockNow()
 	ttl := p.usageTTL()
-	usageJitter := min(usageCacheTTLJitter, ttl/4)
 	live := make(map[string]struct{}, len(res.Items))
 	var needInspect []string
 
@@ -1788,7 +1829,7 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 			continue
 		}
 		live[c.ID] = struct{}{}
-		if cached, ok := p.extUsageCache[c.ID]; ok && !now.Before(cached.fetchedAt) && now.Sub(cached.fetchedAt) < jitteredTTL(ttl, usageJitter, c.ID) {
+		if cached, ok := p.extUsageCache[c.ID]; ok && !now.Before(cached.fetchedAt) && now.Before(cached.expiresAt) {
 			cpuMillis += cached.cpuMillis
 			memoryBytes += cached.memoryBytes
 			continue
@@ -1839,16 +1880,21 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 			p.extUsageMu.Unlock()
 			return 0, 0, r.err
 		}
+		cid := needInspect[i]
 		if !r.found {
-			delete(p.extUsageCache, needInspect[i])
+			delete(p.extUsageCache, cid)
 			continue
 		}
 		cpuMillis += r.cpu
 		memoryBytes += r.mem
-		p.extUsageCache[needInspect[i]] = cachedContainerUsage{
-			cpuMillis:   r.cpu,
-			memoryBytes: r.mem,
-			fetchedAt:   now,
+		prev, hadPrev := p.extUsageCache[cid]
+		expiresAt, aligned := nextUsageExpiry(now, ttl, cid, prev, hadPrev)
+		p.extUsageCache[cid] = cachedContainerUsage{
+			cpuMillis:    r.cpu,
+			memoryBytes:  r.mem,
+			fetchedAt:    now,
+			expiresAt:    expiresAt,
+			phaseAligned: aligned,
 		}
 	}
 	p.extUsageMu.Unlock()
@@ -1898,44 +1944,45 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("list containers: %w", err)
 	}
-	var unlabeled []string
+	now := p.clockNow()
+	ttl := p.usageTTL()
+	live := make(map[string]struct{}, len(res.Items))
+	var needInspect []string
+
+	p.runUsageMu.Lock()
+	if p.runUsageCache == nil {
+		p.runUsageCache = make(map[string]cachedContainerUsage, len(res.Items))
+	}
 	for _, c := range res.Items {
 		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" || !p.inScope(c.Labels) {
 			continue
 		}
+		live[c.ID] = struct{}{}
+		if cached, ok := p.runUsageCache[c.ID]; ok {
+			if !now.Before(cached.fetchedAt) && now.Before(cached.expiresAt) {
+				cpuMillis += cached.cpuMillis
+				memoryBytes += cached.memoryBytes
+				running++
+				continue
+			}
+			needInspect = append(needInspect, c.ID)
+			continue
+		}
 		if cpu, mem, ok := parseUsageLabels(c.Labels); ok {
+			expiresAt, aligned := nextUsageExpiry(now, ttl, c.ID, cachedContainerUsage{}, false)
+			p.runUsageCache[c.ID] = cachedContainerUsage{
+				cpuMillis:    cpu,
+				memoryBytes:  mem,
+				fetchedAt:    now,
+				expiresAt:    expiresAt,
+				phaseAligned: aligned,
+			}
 			cpuMillis += cpu
 			memoryBytes += mem
 			running++
 			continue
 		}
-		unlabeled = append(unlabeled, c.ID)
-	}
-	if len(unlabeled) == 0 {
-		p.runUsageMu.Lock()
-		if len(p.runUsageCache) > 0 {
-			clear(p.runUsageCache)
-		}
-		p.runUsageMu.Unlock()
-		return cpuMillis, memoryBytes, running, nil
-	}
-
-	now := p.clockNow()
-	ttl := p.usageTTL()
-	usageJitter := min(usageCacheTTLJitter, ttl/4)
-	live := make(map[string]struct{}, len(unlabeled))
-	var needInspect []string
-
-	p.runUsageMu.Lock()
-	for _, cid := range unlabeled {
-		live[cid] = struct{}{}
-		if cached, ok := p.runUsageCache[cid]; ok && !now.Before(cached.fetchedAt) && now.Sub(cached.fetchedAt) < jitteredTTL(ttl, usageJitter, cid) {
-			cpuMillis += cached.cpuMillis
-			memoryBytes += cached.memoryBytes
-			running++
-			continue
-		}
-		needInspect = append(needInspect, cid)
+		needInspect = append(needInspect, c.ID)
 	}
 	for id := range p.runUsageCache {
 		if _, ok := live[id]; !ok {
@@ -1973,25 +2020,27 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 		return 0, 0, 0, err
 	}
 	p.runUsageMu.Lock()
-	if p.runUsageCache == nil {
-		p.runUsageCache = make(map[string]cachedContainerUsage, len(needInspect))
-	}
 	for i, r := range results {
 		if r.err != nil {
 			p.runUsageMu.Unlock()
 			return 0, 0, 0, r.err
 		}
+		cid := needInspect[i]
 		if !r.found {
-			delete(p.runUsageCache, needInspect[i])
+			delete(p.runUsageCache, cid)
 			continue
 		}
 		cpuMillis += r.cpu
 		memoryBytes += r.mem
 		running++
-		p.runUsageCache[needInspect[i]] = cachedContainerUsage{
-			cpuMillis:   r.cpu,
-			memoryBytes: r.mem,
-			fetchedAt:   now,
+		prev, hadPrev := p.runUsageCache[cid]
+		expiresAt, aligned := nextUsageExpiry(now, ttl, cid, prev, hadPrev)
+		p.runUsageCache[cid] = cachedContainerUsage{
+			cpuMillis:    r.cpu,
+			memoryBytes:  r.mem,
+			fetchedAt:    now,
+			expiresAt:    expiresAt,
+			phaseAligned: aligned,
 		}
 	}
 	p.runUsageMu.Unlock()

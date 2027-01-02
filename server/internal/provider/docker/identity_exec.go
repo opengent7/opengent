@@ -81,37 +81,37 @@ func parseDockerUpDuration(status string) (time.Duration, bool) {
 		}
 		return time.Second, true
 	case "seconds":
-		if n < 2 || n > 1_000_000 {
+		if n < 2 || n > 59 {
 			return 0, false
 		}
 		return time.Duration(n) * time.Second, true
 	case "minutes":
-		if n < 2 || n > 100_000 {
+		if n < 2 || n > 59 {
 			return 0, false
 		}
 		return time.Duration(n) * time.Minute, true
 	case "hours":
-		if n < 2 || n > 10_000 {
+		if n < 2 || n > 47 {
 			return 0, false
 		}
 		return time.Duration(n)*time.Hour - hourRoundingSlack, true
 	case "days":
-		if n < 2 || n > 10_000 {
+		if n < 2 || n > 13 {
 			return 0, false
 		}
 		return time.Duration(n)*24*time.Hour - hourRoundingSlack, true
 	case "weeks":
-		if n < 2 || n > 2_000 {
+		if n < 2 || n > 8 {
 			return 0, false
 		}
 		return time.Duration(n)*7*24*time.Hour - hourRoundingSlack, true
 	case "months":
-		if n < 2 || n > 1_000 {
+		if n < 2 || n > 24 {
 			return 0, false
 		}
 		return time.Duration(n)*30*24*time.Hour - hourRoundingSlack, true
 	case "years":
-		if n < 2 || n > 100 {
+		if n < 2 || n > 292 {
 			return 0, false
 		}
 		return time.Duration(n)*365*24*time.Hour - hourRoundingSlack, true
@@ -138,7 +138,14 @@ func (p *Provider) invalidateIdentity(cid, instanceID string) {
 		return
 	}
 	p.identityValidMu.Lock()
-	defer p.identityValidMu.Unlock()
+	p.invalidateIdentityLocked(cid, instanceID)
+	p.identityValidMu.Unlock()
+}
+
+func (p *Provider) invalidateIdentityLocked(cid, instanceID string) {
+	if cid == "" && instanceID == "" {
+		return
+	}
 	p.identityEpoch++
 	gen := p.identityEpoch
 	if cid != "" {
@@ -154,27 +161,51 @@ func (p *Provider) invalidateIdentity(cid, instanceID string) {
 	if p.identityInvalidated == nil {
 		p.identityInvalidated = make(map[string]uint64)
 	}
-	if len(p.identityInvalidated) >= maxIdentityValidCacheEntries {
+	incoming := 0
+	var instKey string
+	if cid != "" {
+		if _, exists := p.identityInvalidated[cid]; !exists {
+			incoming++
+		}
+	}
+	if instanceID != "" {
+		instKey = identityInstKey(instanceID)
+		if _, exists := p.identityInvalidated[instKey]; !exists {
+			incoming++
+		}
+	}
+	if len(p.identityInvalidated)+incoming > maxIdentityValidCacheEntries {
 		clear(p.identityInvalidated)
 		p.identityFloorGen = gen
 	}
 	if cid != "" {
 		p.identityInvalidated[cid] = gen
 	}
-	if instanceID != "" {
-		p.identityInvalidated[identityInstKey(instanceID)] = gen
+	if instKey != "" {
+		p.identityInvalidated[instKey] = gen
 	}
 }
 
-func (p *Provider) evictIdentityValid(cid string, at time.Time) {
+func (p *Provider) recordIdentityNonValid(cid string) {
 	if cid == "" {
 		return
 	}
-	p.identityValidMu.Lock()
-	if entry, ok := p.identityValidCache[cid]; ok && !entry.verifiedAt.After(at) {
-		delete(p.identityValidCache, cid)
+	p.invalidateIdentity(cid, "")
+}
+
+func (p *Provider) isIdentityGenSupersededLocked(probeGen uint64, cid, instanceID string) bool {
+	if probeGen < p.identityFloorGen {
+		return true
 	}
-	p.identityValidMu.Unlock()
+	if gen, ok := p.identityInvalidated[cid]; ok && probeGen < gen {
+		return true
+	}
+	if instanceID != "" {
+		if gen, ok := p.identityInvalidated[identityInstKey(instanceID)]; ok && probeGen < gen {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Provider) putIdentityValid(run identityRun, spec Spec, verifiedAt time.Time, probeGen uint64) {
@@ -183,13 +214,7 @@ func (p *Provider) putIdentityValid(run identityRun, spec Spec, verifiedAt time.
 	}
 	p.identityValidMu.Lock()
 	defer p.identityValidMu.Unlock()
-	if probeGen < p.identityFloorGen {
-		return
-	}
-	if gen, ok := p.identityInvalidated[run.id]; ok && probeGen < gen {
-		return
-	}
-	if gen, ok := p.identityInvalidated[identityInstKey(spec.InstanceID)]; ok && probeGen < gen {
+	if p.isIdentityGenSupersededLocked(probeGen, run.id, spec.InstanceID) {
 		return
 	}
 	if p.identityValidCache == nil {
@@ -228,22 +253,26 @@ func (p *Provider) putIdentityValid(run identityRun, spec Spec, verifiedAt time.
 	}
 }
 
-func (p *Provider) isIdentityValidCachedForInspect(run identityRun, spec Spec, now time.Time) bool {
+func (p *Provider) isIdentityValidCachedForInspect(run identityRun, spec Spec, now time.Time, probeGen uint64) (bool, uint64) {
 	p.identityValidMu.Lock()
 	defer p.identityValidMu.Unlock()
 	entry, ok := p.identityValidCache[run.id]
 	if !ok {
-		return false
+		return false, probeGen
 	}
-	if entry.instanceID != spec.InstanceID || entry.tenantID != spec.TenantID || entry.image != run.image || entry.startedAt != run.started {
+	if entry.instanceID != spec.InstanceID || entry.tenantID != spec.TenantID || entry.image != run.image || entry.startedAt != run.started || now.Before(entry.verifiedAt) {
+		superseded := p.isIdentityGenSupersededLocked(probeGen, run.id, spec.InstanceID)
+		p.invalidateIdentityLocked(run.id, "")
+		if !superseded {
+			probeGen = p.identityEpoch
+		}
+		return false, probeGen
+	}
+	if now.Sub(entry.verifiedAt) >= p.identityTTLFor(run.id) {
 		delete(p.identityValidCache, run.id)
-		return false
+		return false, probeGen
 	}
-	if now.Before(entry.verifiedAt) || now.Sub(entry.verifiedAt) >= p.identityTTLFor(run.id) {
-		delete(p.identityValidCache, run.id)
-		return false
-	}
-	return true
+	return true, probeGen
 }
 
 func (p *Provider) isIdentityValidCachedForListLocked(cid, instanceID, tenantID, imageID, status string, now time.Time) bool {
@@ -252,15 +281,15 @@ func (p *Provider) isIdentityValidCachedForListLocked(cid, instanceID, tenantID,
 		return false
 	}
 	if entry.instanceID != instanceID || entry.tenantID != tenantID {
-		delete(p.identityValidCache, cid)
+		p.invalidateIdentityLocked(cid, "")
 		return false
 	}
 	if imageID != "" && entry.image != "" && entry.image != imageID {
-		delete(p.identityValidCache, cid)
+		p.invalidateIdentityLocked(cid, "")
 		return false
 	}
 	if now.Before(entry.verifiedAt) {
-		delete(p.identityValidCache, cid)
+		p.invalidateIdentityLocked(cid, "")
 		return false
 	}
 	elapsed := now.Sub(entry.verifiedAt)
@@ -270,7 +299,7 @@ func (p *Provider) isIdentityValidCachedForListLocked(cid, instanceID, tenantID,
 	}
 	uptimeMin, ok := parseDockerUpDuration(status)
 	if !ok || uptimeMin <= elapsed+identityUptimeSafetyMargin {
-		delete(p.identityValidCache, cid)
+		p.invalidateIdentityLocked(cid, "")
 		return false
 	}
 	return true
@@ -543,7 +572,7 @@ func (p *Provider) resolveRunningIdentityDetail(ctx context.Context, id, instanc
 	spec := Spec{InstanceID: instance, TenantID: tenant}
 	run, err := p.identityRun(ctx, spec, id)
 	if err != nil {
-		p.evictIdentityValid(id, verifiedAt)
+		p.recordIdentityNonValid(id)
 		return detail
 	}
 	state, _, err := p.probeIdentityReadOnly(ctx, spec, run)
@@ -551,7 +580,7 @@ func (p *Provider) resolveRunningIdentityDetail(ctx context.Context, id, instanc
 		p.putIdentityValid(run, spec, verifiedAt, probeGen)
 		return detail
 	}
-	p.evictIdentityValid(id, verifiedAt)
+	p.recordIdentityNonValid(id)
 	if err == nil && state == "missing" {
 		return DetailIdentityMissing
 	}
@@ -565,10 +594,12 @@ func (p *Provider) resolveRunningIdentityDetailFromInspect(ctx context.Context, 
 	spec := Spec{InstanceID: instance, TenantID: tenant}
 	run, err := p.identityRunFromInspect(c, spec, c.ID)
 	if err != nil {
-		p.evictIdentityValid(c.ID, verifiedAt)
+		p.recordIdentityNonValid(c.ID)
 		return detail
 	}
-	if p.isIdentityValidCachedForInspect(run, spec, verifiedAt) {
+	var cached bool
+	cached, probeGen = p.isIdentityValidCachedForInspect(run, spec, verifiedAt, probeGen)
+	if cached {
 		return detail
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -578,7 +609,7 @@ func (p *Provider) resolveRunningIdentityDetailFromInspect(ctx context.Context, 
 		p.putIdentityValid(run, spec, verifiedAt, probeGen)
 		return detail
 	}
-	p.evictIdentityValid(c.ID, verifiedAt)
+	p.recordIdentityNonValid(c.ID)
 	if err == nil && state == "missing" {
 		return DetailIdentityMissing
 	}

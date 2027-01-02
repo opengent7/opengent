@@ -601,18 +601,14 @@ func TestDockerRunningUsageTTLReinspectsDriftedHostConfig(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && path == "/containers/json":
 			listRPCs.Add(1)
-			_, _ = w.Write([]byte(`[
-				{"Id":"ctr-labeled","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_labeled","opengent.tenant_id":"tnt_a","opengent.cpu_millis":"1000","opengent.memory_bytes":"1073741824"}},
-				{"Id":"ctr-legacy","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_legacy","opengent.tenant_id":"tnt_a"}}
-			]`))
-		case r.Method == http.MethodGet && path == "/containers/ctr-legacy/json":
+			_, _ = w.Write([]byte(`[{"Id":"ctr-drift","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_drift","opengent.tenant_id":"tnt_a","opengent.cpu_millis":"1000","opengent.memory_bytes":"1073741824"}}]`))
+		case r.Method == http.MethodGet && path == "/containers/ctr-drift/json":
 			inspectRPCs.Add(1)
 			mu.Lock()
 			cpu, mem := liveNanoCPU, liveMemory
 			mu.Unlock()
 			_, _ = fmt.Fprintf(w, `{"HostConfig":{"NanoCpus":%d,"Memory":%d}}`, cpu, mem)
 		default:
-			t.Errorf("unexpected inspect for labeled container: %s %s", r.Method, path)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}), Options{})
@@ -625,7 +621,7 @@ func TestDockerRunningUsageTTLReinspectsDriftedHostConfig(t *testing.T) {
 
 	ctx := context.Background()
 	cpu, mem, running, err := p.RunningUsage(ctx)
-	if err != nil || running != 2 || cpu != 2000 || mem != 2<<30 || inspectRPCs.Load() != 1 {
+	if err != nil || running != 1 || cpu != 1000 || mem != 1<<30 || inspectRPCs.Load() != 0 {
 		t.Fatalf("initial RunningUsage = (%d, %d, %d, %v) inspects=%d", cpu, mem, running, err, inspectRPCs.Load())
 	}
 
@@ -636,21 +632,21 @@ func TestDockerRunningUsageTTLReinspectsDriftedHostConfig(t *testing.T) {
 	mu.Unlock()
 
 	cpu, mem, running, err = p.RunningUsage(ctx)
-	if err != nil || running != 2 || cpu != 2000 || mem != 2<<30 || inspectRPCs.Load() != 1 {
+	if err != nil || running != 1 || cpu != 1000 || mem != 1<<30 || inspectRPCs.Load() != 0 {
 		t.Fatalf("within-TTL RunningUsage = (%d, %d, %d, %v) inspects=%d", cpu, mem, running, err, inspectRPCs.Load())
 	}
 
 	mu.Lock()
-	now = now.Add(46 * time.Second)
+	now = now.Add(31 * time.Second)
 	mu.Unlock()
 
 	cpu, mem, running, err = p.RunningUsage(ctx)
-	if err != nil || running != 2 || cpu != 3000 || mem != 3<<30 || inspectRPCs.Load() != 2 {
-		t.Fatalf("post-TTL RunningUsage = (%d, %d, %d, %v) inspects=%d, want (3000, %d, 2, nil) inspects=2", cpu, mem, running, err, inspectRPCs.Load(), int64(3<<30))
+	if err != nil || running != 1 || cpu != 2000 || mem != 2<<30 || inspectRPCs.Load() != 1 {
+		t.Fatalf("post-TTL RunningUsage = (%d, %d, %d, %v) inspects=%d, want (2000, %d, 1, nil) inspects=1", cpu, mem, running, err, inspectRPCs.Load(), int64(2<<30))
 	}
 
 	cpu, mem, running, err = p.RunningUsage(ctx)
-	if err != nil || running != 2 || cpu != 3000 || mem != 3<<30 || inspectRPCs.Load() != 2 {
-		t.Fatalf("re-cached RunningUsage = (%d, %d, %d, %v) inspects=%d, want inspects=2", cpu, mem, running, err, inspectRPCs.Load())
+	if err != nil || running != 1 || cpu != 2000 || mem != 2<<30 || inspectRPCs.Load() != 1 {
+		t.Fatalf("re-cached RunningUsage = (%d, %d, %d, %v) inspects=%d, want inspects=1", cpu, mem, running, err, inspectRPCs.Load())
 	}
 }

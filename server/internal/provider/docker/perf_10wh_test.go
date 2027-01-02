@@ -525,31 +525,85 @@ func (d *perf10WHDaemon) handler() http.Handler {
 	})
 }
 
-func BenchmarkPerf10WHRunningUsage500Across61s(b *testing.B) {
+func BenchmarkPerf10WHRunningUsage500Cold(b *testing.B) {
 	base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
-	d := newPerf10WHDaemon(500, base, 10*time.Minute, true)
-	d.listDelay = 1 * time.Millisecond
-	d.inspectDelay = 1500 * time.Microsecond
-	p := newPipeDockerProvider(b, d.handler(), Options{})
-	p.usageCacheTTL = 60 * time.Second
-	p.now = d.currentTime
-
 	ctx := context.Background()
-	if cpu, mem, n, err := p.RunningUsage(ctx); err != nil || n != 500 || cpu != 500_000 || mem != 500*(1<<30) {
-		b.Fatalf("warmup RunningUsage = (%d, %d, %d, %v)", cpu, mem, n, err)
-	}
-	d.resetCounters()
+	var totalRPCs, totalInspects int64
 	b.ResetTimer()
 	for range b.N {
-		d.advance(61 * time.Second)
+		b.StopTimer()
+		d := newPerf10WHDaemon(500, base, 10*time.Minute, true)
+		d.listDelay = 1 * time.Millisecond
+		d.inspectDelay = 1500 * time.Microsecond
+		p := newPipeDockerProvider(b, d.handler(), Options{})
+		p.usageCacheTTL = 60 * time.Second
+		p.now = d.currentTime
+		b.StartTimer()
 		cpu, mem, n, err := p.RunningUsage(ctx)
 		if err != nil || n != 500 || cpu != 500_000 || mem != 500*(1<<30) {
 			b.Fatalf("RunningUsage = (%d, %d, %d, %v)", cpu, mem, n, err)
 		}
+		b.StopTimer()
+		totalRPCs += d.rpcs.Load()
+		totalInspects += d.inspectCalls.Load()
 	}
-	b.StopTimer()
-	b.ReportMetric(float64(d.rpcs.Load())/float64(b.N), "rpcs/op")
-	b.ReportMetric(float64(d.inspectCalls.Load())/float64(b.N), "inspects/op")
+	b.ReportMetric(float64(totalRPCs)/float64(b.N), "rpcs/op")
+	b.ReportMetric(float64(totalInspects)/float64(b.N), "inspects/op")
+}
+
+func BenchmarkPerf10WHRunningUsage500Steady15sTicks(b *testing.B) {
+	base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	var totalRPCs, totalInspects, peakSteadyInspects int64
+	var peakSteadyTickNs int64
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		d := newPerf10WHDaemon(500, base, 10*time.Minute, true)
+		d.listDelay = 1 * time.Millisecond
+		d.inspectDelay = 1500 * time.Microsecond
+		p := newPipeDockerProvider(b, d.handler(), Options{})
+		p.usageCacheTTL = 60 * time.Second
+		p.now = d.currentTime
+		for tick := range 5 {
+			if tick > 0 {
+				d.advance(15 * time.Second)
+			}
+			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 500 {
+				b.Fatalf("warmup tick %d RunningUsage = (%d, %v)", tick, n, err)
+			}
+		}
+		d.resetCounters()
+		var runPeakInspects int64
+		var runPeakNs int64
+		b.StartTimer()
+		for range 8 {
+			d.advance(15 * time.Second)
+			beforeInsp := d.inspectCalls.Load()
+			t0 := time.Now()
+			cpu, mem, n, err := p.RunningUsage(ctx)
+			dur := time.Since(t0).Nanoseconds()
+			if err != nil || n != 500 || cpu != 500_000 || mem != 500*(1<<30) {
+				b.Fatalf("RunningUsage = (%d, %d, %d, %v)", cpu, mem, n, err)
+			}
+			deltaInsp := d.inspectCalls.Load() - beforeInsp
+			if deltaInsp > runPeakInspects {
+				runPeakInspects = deltaInsp
+			}
+			if dur > runPeakNs {
+				runPeakNs = dur
+			}
+		}
+		b.StopTimer()
+		totalRPCs += d.rpcs.Load()
+		totalInspects += d.inspectCalls.Load()
+		peakSteadyInspects += runPeakInspects
+		peakSteadyTickNs += runPeakNs
+	}
+	b.ReportMetric(float64(totalRPCs)/float64(b.N), "rpcs/op")
+	b.ReportMetric(float64(totalInspects)/float64(b.N), "inspects/op")
+	b.ReportMetric(float64(peakSteadyInspects)/float64(b.N), "peak_inspects/tick")
+	b.ReportMetric(float64(peakSteadyTickNs)/float64(b.N)/1e6, "peak_ms/tick")
 }
 
 func BenchmarkPerf10WHList500TwentyTicks(b *testing.B) {
@@ -773,12 +827,31 @@ func TestParseDockerUpDurationBoundaryMatrix(t *testing.T) {
 		{"Up 02 minutes", 0, false},
 		{"Up 1 seconds", 0, false},
 		{"Up 2 second", 0, false},
+		{"Up 60 seconds", 0, false},
+		{"Up 999 seconds", 0, false},
 		{"Up 1 minute", 0, false},
+		{"Up 1 minutes", 0, false},
+		{"Up 60 minutes", 0, false},
+		{"Up 120 minutes", 0, false},
 		{"Up 1 hour", 0, false},
+		{"Up 1 hours", 0, false},
+		{"Up 48 hours", 0, false},
+		{"Up 72 hours", 0, false},
 		{"Up 1 day", 0, false},
+		{"Up 1 days", 0, false},
+		{"Up 14 days", 0, false},
+		{"Up 30 days", 0, false},
 		{"Up 1 week", 0, false},
+		{"Up 1 weeks", 0, false},
+		{"Up 9 weeks", 0, false},
+		{"Up 12 weeks", 0, false},
 		{"Up 1 month", 0, false},
+		{"Up 1 months", 0, false},
+		{"Up 25 months", 0, false},
+		{"Up 36 months", 0, false},
 		{"Up 1 year", 0, false},
+		{"Up 1 years", 0, false},
+		{"Up 293 years", 0, false},
 		{"Up 5 minutes (Paused)", 0, false},
 		{"Up 5 minutes (paused)", 0, false},
 		{"Up 5 minutes (Restarting)", 0, false},
@@ -794,14 +867,7 @@ func TestParseDockerUpDurationBoundaryMatrix(t *testing.T) {
 		{"Up 5\tminutes", 0, false},
 		{"Up 5 minutes ago", 0, false},
 		{"Up 5 minutes extra", 0, false},
-		{"Up 101 years", 0, false},
 		{"Up 999999999999999999999 years", 0, false},
-		{"Up 1000001 seconds", 0, false},
-		{"Up 100001 minutes", 0, false},
-		{"Up 10001 hours", 0, false},
-		{"Up 10001 days", 0, false},
-		{"Up 2001 weeks", 0, false},
-		{"Up 1001 months", 0, false},
 		{"Up 5 centuries", 0, false},
 		{"Up 5 ms", 0, false},
 		{"Up 5 s", 0, false},
@@ -821,8 +887,11 @@ func TestParseDockerUpDurationBoundaryMatrix(t *testing.T) {
 		{"Up 2 days", 48*time.Hour - hourRoundingSlack, true},
 		{"Up 13 days", 13*24*time.Hour - hourRoundingSlack, true},
 		{"Up 2 weeks", 14*24*time.Hour - hourRoundingSlack, true},
+		{"Up 8 weeks", 56*24*time.Hour - hourRoundingSlack, true},
 		{"Up 2 months", 60*24*time.Hour - hourRoundingSlack, true},
+		{"Up 24 months", 720*24*time.Hour - hourRoundingSlack, true},
 		{"Up 2 years", 730*24*time.Hour - hourRoundingSlack, true},
+		{"Up 292 years", 292*365*24*time.Hour - hourRoundingSlack, true},
 		{"Up 5 minutes (healthy)", 5 * time.Minute, true},
 		{"Up 3 hours (healthy)", 3*time.Hour - hourRoundingSlack, true},
 	}
@@ -1006,6 +1075,21 @@ func TestIdentityValidCacheStateTransitionsMatrix(t *testing.T) {
 		if err != nil || st.Detail != DetailIdentityMissing || d.execCalls.Load() != 2 {
 			t.Fatalf("Status after external restart = (%+v, %v, execs=%d)", st, err, d.execCalls.Load())
 		}
+
+		now = d.advance(10 * time.Second)
+		d.mu.Lock()
+		d.containers[0].startedAt = now.Add(-time.Second)
+		d.containers[0].identityState = "valid"
+		d.mu.Unlock()
+		st, err = p.Status(ctx, "ins_0000")
+		if err != nil || st.Detail != "running" || d.execCalls.Load() != 3 {
+			t.Fatalf("Status after restart to valid = (%+v, %v, execs=%d)", st, err, d.execCalls.Load())
+		}
+		d.advance(5 * time.Second)
+		st, err = p.Status(ctx, "ins_0000")
+		if err != nil || st.Detail != "running" || d.execCalls.Load() != 3 {
+			t.Fatalf("cached Status after restart to valid = (%+v, %v, execs=%d), want execs=3", st, err, d.execCalls.Load())
+		}
 	})
 
 	t.Run("paused restarting backward clock and prune", func(t *testing.T) {
@@ -1188,6 +1272,106 @@ func TestIdentityValidCacheStateTransitionsMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("overlapping stale valid probe rejected after newer non-valid observation", func(t *testing.T) {
+		for _, nonValidState := range []string{"missing", "pending", "ready", "unready", "busy"} {
+			t.Run(nonValidState, func(t *testing.T) {
+				base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+				d := newPerf10WHDaemon(1, base, 10*time.Minute, true)
+				probeAInExec := make(chan struct{})
+				releaseProbeA := make(chan struct{})
+				var execCount atomic.Int32
+				d.containers[0].execHook = func() {
+					if execCount.Add(1) == 1 {
+						close(probeAInExec)
+						<-releaseProbeA
+					}
+				}
+				p := newPipeDockerProvider(t, d.handler(), Options{})
+				p.now = d.currentTime
+
+				doneA := make(chan error, 1)
+				go func() {
+					_, err := p.Status(ctx, "ins_0000")
+					doneA <- err
+				}()
+				<-probeAInExec
+
+				d.mu.Lock()
+				d.containers[0].identityState = nonValidState
+				d.mu.Unlock()
+
+				stB, err := p.Status(ctx, "ins_0000")
+				if err != nil {
+					t.Fatalf("Probe B Status: %v", err)
+				}
+				if nonValidState == "missing" && stB.Detail != DetailIdentityMissing {
+					t.Fatalf("Probe B detail = %q, want %q", stB.Detail, DetailIdentityMissing)
+				}
+
+				close(releaseProbeA)
+				if err := <-doneA; err != nil {
+					t.Fatalf("Probe A Status: %v", err)
+				}
+
+				p.identityValidMu.Lock()
+				cachedLen := len(p.identityValidCache)
+				p.identityValidMu.Unlock()
+				if cachedLen != 0 {
+					t.Fatalf("stale valid Probe A poisoned cache after Probe B observed %q: len=%d", nonValidState, cachedLen)
+				}
+
+				stC, err := p.Status(ctx, "ins_0000")
+				if err != nil {
+					t.Fatalf("Probe C Status: %v", err)
+				}
+				if nonValidState == "missing" && stC.Detail != DetailIdentityMissing {
+					t.Fatalf("Probe C after overlap detail = %q, want %q", stC.Detail, DetailIdentityMissing)
+				}
+			})
+		}
+
+		t.Run("identityRun error", func(t *testing.T) {
+			base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+			d := newPerf10WHDaemon(1, base, 10*time.Minute, true)
+			probeAInExec := make(chan struct{})
+			releaseProbeA := make(chan struct{})
+			var once sync.Once
+			d.containers[0].execHook = func() {
+				once.Do(func() {
+					close(probeAInExec)
+					<-releaseProbeA
+				})
+			}
+			p := newPipeDockerProvider(t, d.handler(), Options{})
+			p.now = d.currentTime
+
+			doneA := make(chan error, 1)
+			go func() {
+				_, err := p.Status(ctx, "ins_0000")
+				doneA <- err
+			}()
+			<-probeAInExec
+
+			d.mu.Lock()
+			d.containers[0].state = "paused"
+			d.mu.Unlock()
+			if _, err := p.Status(ctx, "ins_0000"); err != nil {
+				t.Fatalf("Probe B paused Status: %v", err)
+			}
+
+			close(releaseProbeA)
+			if err := <-doneA; err != nil {
+				t.Fatalf("Probe A Status: %v", err)
+			}
+			p.identityValidMu.Lock()
+			cachedLen := len(p.identityValidCache)
+			p.identityValidMu.Unlock()
+			if cachedLen != 0 {
+				t.Fatalf("stale valid Probe A poisoned cache after Probe B observed paused/identityRun error: len=%d", cachedLen)
+			}
+		})
+	})
+
 	t.Run("cache and invalidation map stay strictly bounded", func(t *testing.T) {
 		p := &Provider{}
 		base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -1208,83 +1392,138 @@ func TestIdentityValidCacheStateTransitionsMatrix(t *testing.T) {
 		if gotCacheLen > maxIdentityValidCacheEntries {
 			t.Fatalf("identityValidCache len = %d, want <= %d", gotCacheLen, maxIdentityValidCacheEntries)
 		}
+		for i := range maxIdentityValidCacheEntries - 1 {
+			p.invalidateIdentity(fmt.Sprintf("cid-single-%05d", i), "")
+		}
+		p.invalidateIdentity("cid-boundary-pair", "ins_boundary_pair")
+		p.identityValidMu.Lock()
+		boundaryLen := len(p.identityInvalidated)
+		p.identityValidMu.Unlock()
+		if boundaryLen > maxIdentityValidCacheEntries {
+			t.Fatalf("identityInvalidated boundary len = %d, want <= %d", boundaryLen, maxIdentityValidCacheEntries)
+		}
 		for i := range maxIdentityValidCacheEntries + 50 {
 			p.invalidateIdentity(fmt.Sprintf("cid-%05d", i), fmt.Sprintf("ins_%05d", i))
-		}
-		p.identityValidMu.Lock()
-		gotInvLen := len(p.identityInvalidated)
-		p.identityValidMu.Unlock()
-		if gotInvLen > maxIdentityValidCacheEntries+2 {
-			t.Fatalf("identityInvalidated len = %d, want <= %d", gotInvLen, maxIdentityValidCacheEntries+2)
+			p.identityValidMu.Lock()
+			curLen := len(p.identityInvalidated)
+			p.identityValidMu.Unlock()
+			if curLen > maxIdentityValidCacheEntries {
+				t.Fatalf("identityInvalidated len at i=%d = %d, want <= %d", i, curLen, maxIdentityValidCacheEntries)
+			}
 		}
 	})
 }
 
-func TestRunningUsageAndExternalUsageJitter(t *testing.T) {
+func TestRunningUsageAndExternalUsagePhaseStaggering(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("500 labeled managed containers trigger zero inspects across 10x61s ticks", func(t *testing.T) {
+	t.Run("500 labeled managed containers cold-zero and staggered within TTL", func(t *testing.T) {
 		base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
 		d := newPerf10WHDaemon(500, base, 10*time.Minute, true)
 		p := newPipeDockerProvider(t, d.handler(), Options{})
 		p.usageCacheTTL = 60 * time.Second
 		p.now = d.currentTime
 
-		for tick := range 10 {
-			if tick > 0 {
-				d.advance(61 * time.Second)
-			}
-			cpu, mem, running, err := p.RunningUsage(ctx)
-			if err != nil || running != 500 || cpu != 500_000 || mem != 500*(1<<30) {
-				t.Fatalf("tick %d RunningUsage = (%d, %d, %d, %v)", tick, cpu, mem, running, err)
+		cpu, mem, running, err := p.RunningUsage(ctx)
+		if err != nil || running != 500 || cpu != 500_000 || mem != 500*(1<<30) || d.inspectCalls.Load() != 0 {
+			t.Fatalf("cold RunningUsage = (%d, %d, %d, %v) inspects=%d, want 0", cpu, mem, running, err, d.inspectCalls.Load())
+		}
+
+		for tick := 1; tick <= 2; tick++ {
+			d.advance(15 * time.Second)
+			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 500 || d.inspectCalls.Load() != 0 {
+				t.Fatalf("within ttl/2 tick %d (t=%ds) inspects=%d, want 0", tick, tick*15, d.inspectCalls.Load())
 			}
 		}
-		if d.inspectCalls.Load() != 0 {
-			t.Fatalf("labeled RunningUsage inspects = %d, want 0", d.inspectCalls.Load())
+
+		for tick := 3; tick <= 4; tick++ {
+			d.advance(15 * time.Second)
+			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 500 {
+				t.Fatalf("ramp tick %d RunningUsage = (n=%d, err=%v)", tick, n, err)
+			}
 		}
-		p.runUsageMu.Lock()
-		cacheLen := len(p.runUsageCache)
-		p.runUsageMu.Unlock()
-		if cacheLen != 0 {
-			t.Fatalf("labeled RunningUsage populated runUsageCache: len=%d, want 0", cacheLen)
+		if d.inspectCalls.Load() != 500 {
+			t.Fatalf("by t=60s all 500 labeled containers must have refreshed for drift: inspects=%d, want 500", d.inspectCalls.Load())
+		}
+
+		var steadyTotal, steadyPeak int64
+		for tick := 5; tick <= 12; tick++ {
+			d.advance(15 * time.Second)
+			before := d.inspectCalls.Load()
+			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 500 {
+				t.Fatalf("steady tick %d RunningUsage = (n=%d, err=%v)", tick, n, err)
+			}
+			delta := d.inspectCalls.Load() - before
+			steadyTotal += delta
+			if delta > steadyPeak {
+				steadyPeak = delta
+			}
+		}
+		if steadyTotal < 900 || steadyTotal > 1100 {
+			t.Fatalf("steady 2-cycle total inspects = %d, want ~1000", steadyTotal)
+		}
+		if steadyPeak > 180 {
+			t.Fatalf("steady 15s-tick peak inspects = %d/500, want <= 180 (no 500-container herd)", steadyPeak)
 		}
 	})
 
-	t.Run("legacy unlabeled RunningUsage uses deterministic TTL jitter", func(t *testing.T) {
+	t.Run("legacy unlabeled RunningUsage reinspects drifted HostConfig within TTL and staggers", func(t *testing.T) {
 		base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
 		d := newPerf10WHDaemon(100, base, 10*time.Minute, false)
 		p := newPipeDockerProvider(t, d.handler(), Options{})
 		p.usageCacheTTL = 60 * time.Second
 		p.now = d.currentTime
 
-		if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 100 || d.inspectCalls.Load() != 100 {
-			t.Fatalf("initial legacy RunningUsage = (n=%d, err=%v, inspects=%d)", n, err, d.inspectCalls.Load())
+		cpu, mem, n, err := p.RunningUsage(ctx)
+		if err != nil || n != 100 || cpu != 100_000 || mem != 100*(1<<30) || d.inspectCalls.Load() != 100 {
+			t.Fatalf("initial legacy RunningUsage = (%d, %d, %d, %v) inspects=%d", cpu, mem, n, err, d.inspectCalls.Load())
 		}
-		d.advance(60 * time.Second)
-		var totalRefreshes, maxSingleSec int64
-		for sec := range 16 {
-			if sec > 0 {
-				d.advance(time.Second)
-			}
+
+		d.mu.Lock()
+		for i := range d.containers {
+			d.containers[i].cpuMillis = 2000
+			d.containers[i].memBytes = 2 << 30
+		}
+		d.mu.Unlock()
+
+		var firstCyclePeak int64
+		for tick := 1; tick <= 4; tick++ {
+			d.advance(15 * time.Second)
 			before := d.inspectCalls.Load()
-			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 100 {
-				t.Fatalf("sec %d RunningUsage = (n=%d, err=%v)", sec, n, err)
+			cpu, mem, n, err = p.RunningUsage(ctx)
+			if err != nil || n != 100 {
+				t.Fatalf("tick %d legacy RunningUsage = (n=%d, err=%v)", tick, n, err)
 			}
 			delta := d.inspectCalls.Load() - before
-			totalRefreshes += delta
-			if delta > maxSingleSec {
-				maxSingleSec = delta
+			if delta > firstCyclePeak {
+				firstCyclePeak = delta
 			}
 		}
-		if totalRefreshes != 100 {
-			t.Fatalf("total legacy refreshes across [60s,75s] = %d, want 100", totalRefreshes)
+		if cpu != 200_000 || mem != 200*(1<<30) || d.inspectCalls.Load() != 200 {
+			t.Fatalf("post-TTL legacy drift RunningUsage = (%d, %d) inspects=%d, want (200000, %d) inspects=200", cpu, mem, d.inspectCalls.Load(), int64(200*(1<<30)))
 		}
-		if maxSingleSec >= 50 {
-			t.Fatalf("legacy RunningUsage peak = %d/100 in 1s, expected jitter spread", maxSingleSec)
+		if firstCyclePeak >= 80 {
+			t.Fatalf("legacy RunningUsage first-cycle peak = %d/100, expected staggered spread", firstCyclePeak)
+		}
+
+		var steadyPeak int64
+		for tick := 5; tick <= 8; tick++ {
+			d.advance(15 * time.Second)
+			before := d.inspectCalls.Load()
+			if _, _, n, err := p.RunningUsage(ctx); err != nil || n != 100 {
+				t.Fatalf("steady tick %d legacy RunningUsage = (n=%d, err=%v)", tick, n, err)
+			}
+			delta := d.inspectCalls.Load() - before
+			if delta > steadyPeak {
+				steadyPeak = delta
+			}
+		}
+		if steadyPeak > 45 {
+			t.Fatalf("legacy RunningUsage steady peak = %d/100 in 15s tick, want <= 45", steadyPeak)
 		}
 	})
 
-	t.Run("ExternalUsage uses deterministic TTL jitter", func(t *testing.T) {
+	t.Run("ExternalUsage staggers refreshes within TTL", func(t *testing.T) {
 		base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
 		d := newPerf10WHDaemon(100, base, 10*time.Minute, false)
 		for i := range d.containers {
@@ -1297,27 +1536,124 @@ func TestRunningUsageAndExternalUsageJitter(t *testing.T) {
 		if _, _, err := p.ExternalUsage(ctx); err != nil || d.inspectCalls.Load() != 100 {
 			t.Fatalf("initial ExternalUsage = (err=%v, inspects=%d)", err, d.inspectCalls.Load())
 		}
-		d.advance(60 * time.Second)
-		var totalRefreshes, maxSingleSec int64
-		for sec := range 16 {
-			if sec > 0 {
-				d.advance(time.Second)
+		for tick := 1; tick <= 4; tick++ {
+			d.advance(15 * time.Second)
+			if _, _, err := p.ExternalUsage(ctx); err != nil {
+				t.Fatalf("ramp tick %d ExternalUsage: %v", tick, err)
 			}
+		}
+		if d.inspectCalls.Load() != 200 {
+			t.Fatalf("by t=60s all 100 external containers must refresh: inspects=%d, want 200", d.inspectCalls.Load())
+		}
+		var steadyTotal, steadyPeak int64
+		for tick := 5; tick <= 8; tick++ {
+			d.advance(15 * time.Second)
 			before := d.inspectCalls.Load()
 			if _, _, err := p.ExternalUsage(ctx); err != nil {
-				t.Fatalf("sec %d ExternalUsage: %v", sec, err)
+				t.Fatalf("steady tick %d ExternalUsage: %v", tick, err)
 			}
 			delta := d.inspectCalls.Load() - before
-			totalRefreshes += delta
-			if delta > maxSingleSec {
-				maxSingleSec = delta
+			steadyTotal += delta
+			if delta > steadyPeak {
+				steadyPeak = delta
 			}
 		}
-		if totalRefreshes != 100 {
-			t.Fatalf("total ExternalUsage refreshes across [60s,75s] = %d, want 100", totalRefreshes)
+		if steadyTotal != 100 {
+			t.Fatalf("steady 1-cycle ExternalUsage refreshes = %d, want 100", steadyTotal)
 		}
-		if maxSingleSec >= 50 {
-			t.Fatalf("ExternalUsage peak = %d/100 in 1s, expected jitter spread", maxSingleSec)
+		if steadyPeak > 45 {
+			t.Fatalf("ExternalUsage steady peak = %d/100 in 15s tick, want <= 45", steadyPeak)
+		}
+	})
+}
+
+func TestConnectEgressNetworkVerifiesMembershipOnConflict(t *testing.T) {
+	ctx := context.Background()
+	ipam := []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.213.0.0/28")}}
+
+	t.Run("conflict with network absent fails and does not mark reconciled", func(t *testing.T) {
+		var inspectCalls, connectCalls atomic.Int64
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && path == "/containers/"+egressContainer+"/json":
+				inspectCalls.Add(1)
+				_, _ = w.Write([]byte(`{
+					"Id":"egress-1",
+					"Config":{"Image":"egress:v1","Labels":{"opengent.managed":"true","opengent.egress":"true"}},
+					"HostConfig":{"Mounts":[{"Type":"bind","Source":"/tmp/policy","Target":"/etc/opengent-egress"}]},
+					"State":{"Running":true,"Status":"running"},
+					"NetworkSettings":{"Networks":{"opengent-egress-out":{"GwPriority":1}}}
+				}`))
+			case r.Method == http.MethodGet && path == "/networks":
+				_, _ = w.Write([]byte(`[
+					{"Name":"og-ins_conflict-net","Id":"net-c","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_conflict","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.213.0.0/28"}]}}
+				]`))
+			case r.Method == http.MethodPost && path == "/networks/og-ins_conflict-net/connect":
+				connectCalls.Add(1)
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"message":"endpoint with name opengent-egress already exists in network og-ins_conflict-net"}`))
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}), Options{Egress: &EgressOptions{Image: "egress:v1", PolicyDir: "/tmp/policy"}})
+
+		if _, err := p.ensureEgressOn(ctx, "og-ins_conflict-net", ipam); err == nil {
+			t.Fatal("ensureEgressOn succeeded on ambiguous conflict when network remained absent")
+		}
+		if p.egressReconciled {
+			t.Fatal("p.egressReconciled must stay false when conflict reinspect shows network absent")
+		}
+		if connectCalls.Load() != 1 || inspectCalls.Load() != 2 {
+			t.Fatalf("conflict-absent RPCs = (connects=%d, inspects=%d), want (1, 2)", connectCalls.Load(), inspectCalls.Load())
+		}
+	})
+
+	t.Run("conflict with network confirmed attached succeeds", func(t *testing.T) {
+		var inspectCalls, connectCalls atomic.Int64
+		var attached atomic.Bool
+		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && path == "/containers/"+egressContainer+"/json":
+				inspectCalls.Add(1)
+				nets := `{"opengent-egress-out":{"GwPriority":1}}`
+				if attached.Load() {
+					nets = `{"opengent-egress-out":{"GwPriority":1},"og-ins_conflict-net":{"GwPriority":0}}`
+				}
+				_, _ = fmt.Fprintf(w, `{
+					"Id":"egress-1",
+					"Config":{"Image":"egress:v1","Labels":{"opengent.managed":"true","opengent.egress":"true"}},
+					"HostConfig":{"Mounts":[{"Type":"bind","Source":"/tmp/policy","Target":"/etc/opengent-egress"}]},
+					"State":{"Running":true,"Status":"running"},
+					"NetworkSettings":{"Networks":%s}
+				}`, nets)
+			case r.Method == http.MethodGet && path == "/networks":
+				_, _ = w.Write([]byte(`[
+					{"Name":"og-ins_conflict-net","Id":"net-c","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_conflict","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.213.0.0/28"}]}}
+				]`))
+			case r.Method == http.MethodPost && path == "/networks/og-ins_conflict-net/connect":
+				connectCalls.Add(1)
+				attached.Store(true)
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"message":"endpoint already exists"}`))
+			default:
+				t.Errorf("unexpected request: %s %s", r.Method, path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}), Options{Egress: &EgressOptions{Image: "egress:v1", PolicyDir: "/tmp/policy"}})
+
+		if _, err := p.ensureEgressOn(ctx, "og-ins_conflict-net", ipam); err != nil {
+			t.Fatalf("ensureEgressOn conflict-confirmed: %v", err)
+		}
+		if !p.egressReconciled {
+			t.Fatal("p.egressReconciled must be true once conflict reinspect confirms attachment")
+		}
+		if connectCalls.Load() != 1 || inspectCalls.Load() != 2 {
+			t.Fatalf("conflict-confirmed RPCs = (connects=%d, inspects=%d), want (1, 2)", connectCalls.Load(), inspectCalls.Load())
 		}
 	})
 }
