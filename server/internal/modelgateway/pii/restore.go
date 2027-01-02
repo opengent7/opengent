@@ -214,77 +214,131 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 
 type streamReplacer struct {
 	sess *Session
-	hold string
+	hold []byte
+}
+
+func (r *streamReplacer) hasHold() bool {
+	return len(r.hold) > 0
 }
 
 func (r *streamReplacer) push(delta string) string {
 	if delta == "" {
 		return ""
 	}
-	buf := r.hold + delta
-	r.hold = ""
-	if !strings.Contains(buf, placeholderPrefix) {
-		keep := trailingPrefixOverlap(buf, placeholderPrefix)
+	var workBuf, outBuf []byte
+	out, _ := r.pushBytes([]byte(delta), &workBuf, &outBuf)
+	return string(out)
+}
+
+func (r *streamReplacer) pushBytes(delta []byte, workBuf, outBuf *[]byte) ([]byte, bool) {
+	if len(delta) == 0 {
+		return nil, false
+	}
+	if len(r.hold) == 0 && !bytes.Contains(delta, placeholderPrefixBytes) {
+		keep := trailingPrefixOverlapBytes(delta, placeholderPrefix)
 		if keep > 0 {
-			r.hold = buf[len(buf)-keep:]
-			return buf[:len(buf)-keep]
+			r.hold = append(r.hold[:0], delta[len(delta)-keep:]...)
+			return delta[:len(delta)-keep], true
 		}
-		return buf
+		return delta, false
+	}
+	var buf []byte
+	if len(r.hold) == 0 {
+		buf = delta
+	} else {
+		buf = append((*workBuf)[:0], r.hold...)
+		buf = append(buf, delta...)
+		*workBuf = buf
+		r.hold = r.hold[:0]
+	}
+	if !bytes.Contains(buf, placeholderPrefixBytes) {
+		keep := trailingPrefixOverlapBytes(buf, placeholderPrefix)
+		if keep > 0 {
+			r.hold = append(r.hold[:0], buf[len(buf)-keep:]...)
+			res := buf[:len(buf)-keep]
+			return res, !bytes.Equal(res, delta)
+		}
+		return buf, !bytes.Equal(buf, delta)
 	}
 	const prefixStep = len(placeholderPrefix) - 1
-	var out strings.Builder
+	out := (*outBuf)[:0]
 	i := 0
 	for i < len(buf) {
-		idx := strings.Index(buf[i:], placeholderPrefix)
+		idx := bytes.Index(buf[i:], placeholderPrefixBytes)
 		if idx < 0 {
 			tail := buf[i:]
-			keep := trailingPrefixOverlap(tail, placeholderPrefix)
+			keep := trailingPrefixOverlapBytes(tail, placeholderPrefix)
 			if keep > 0 {
-				r.hold = tail[len(tail)-keep:]
-				out.WriteString(tail[:len(tail)-keep])
+				r.hold = append(r.hold[:0], tail[len(tail)-keep:]...)
+				out = append(out, tail[:len(tail)-keep]...)
 			} else {
-				out.WriteString(tail)
+				out = append(out, tail...)
 			}
-			return out.String()
+			*outBuf = out
+			return out, !bytes.Equal(out, delta)
 		}
-		out.WriteString(buf[i : i+idx])
+		out = append(out, buf[i:i+idx]...)
 		start := i + idx
 		rest := buf[start+len(placeholderPrefix):]
-		endRel := strings.Index(rest, placeholderSuffix)
+		endRel := bytes.Index(rest, placeholderSuffixBytes)
 		if endRel < 0 {
 			if len(buf)-start < maxPlaceholderLen {
-				r.hold = buf[start:]
-				return out.String()
+				r.hold = append(r.hold[:0], buf[start:]...)
+				*outBuf = out
+				return out, !bytes.Equal(out, delta)
 			}
-			out.WriteString(placeholderPrefix[:prefixStep])
+			out = append(out, placeholderPrefix[:prefixStep]...)
 			i = start + prefixStep
 			continue
 		}
 		tokLen := len(placeholderPrefix) + endRel + len(placeholderSuffix)
 		if tokLen > maxPlaceholderLen {
-			out.WriteString(placeholderPrefix[:prefixStep])
+			out = append(out, placeholderPrefix[:prefixStep]...)
 			i = start + prefixStep
 			continue
 		}
 		tok := buf[start : start+tokLen]
-		if orig, ok := r.sess.lookup(tok); ok {
-			if orig != tok {
+		if orig, ok := r.sess.lookupBytes(tok); ok {
+			if orig != string(tok) {
 				orig = RestoreText(orig, r.sess)
 			}
-			out.WriteString(orig)
+			out = append(out, orig...)
 			i = start + tokLen
 			continue
 		}
-		out.WriteString(placeholderPrefix[:prefixStep])
+		out = append(out, placeholderPrefix[:prefixStep]...)
 		i = start + prefixStep
 	}
-	return out.String()
+	*outBuf = out
+	return out, !bytes.Equal(out, delta)
 }
 
 func (r *streamReplacer) flush() string {
-	out := RestoreText(r.hold, r.sess)
-	r.hold = ""
+	if len(r.hold) == 0 {
+		return ""
+	}
+	if !bytes.Contains(r.hold, placeholderPrefixBytes) {
+		out := string(r.hold)
+		r.hold = r.hold[:0]
+		return out
+	}
+	out := RestoreText(string(r.hold), r.sess)
+	r.hold = r.hold[:0]
 	return out
+}
+
+func (r *streamReplacer) flushBytes(dst []byte) []byte {
+	if len(r.hold) == 0 {
+		return dst
+	}
+	if !bytes.Contains(r.hold, placeholderPrefixBytes) {
+		dst = append(dst, r.hold...)
+		r.hold = r.hold[:0]
+		return dst
+	}
+	out := RestoreText(string(r.hold), r.sess)
+	r.hold = r.hold[:0]
+	return append(dst, out...)
 }
 
 func trailingPrefixOverlap(s, prefix string) int {
@@ -312,23 +366,36 @@ type streamKey struct {
 }
 
 type heldStream struct {
-	rep      streamReplacer
-	template []byte
-	eventHdr []byte
+	rep       streamReplacer
+	template  []byte
+	rawPrefix []byte
+	rawSuffix []byte
+	useRaw    bool
+	eventHdr  []byte
 }
 
 type flushScope struct {
-	all  bool
-	idxs []int
-	keys []streamKey
+	all       bool
+	hasIdx    bool
+	singleIdx int
+	idxs      []int
+	hasKey    bool
+	singleKey streamKey
+	keys      []streamKey
 }
 
 func (f flushScope) active() bool {
-	return f.all || len(f.idxs) > 0 || len(f.keys) > 0
+	return f.all || f.hasIdx || f.hasKey || len(f.idxs) > 0 || len(f.keys) > 0
 }
 
 func (f flushScope) matches(k streamKey) bool {
 	if f.all {
+		return true
+	}
+	if f.hasIdx && k.idx == f.singleIdx {
+		return true
+	}
+	if f.hasKey && k == f.singleKey {
 		return true
 	}
 	if slices.Contains(f.idxs, k.idx) {
@@ -358,6 +425,19 @@ type ResponseWriter struct {
 	suppressBlank bool
 	streams       map[streamKey]*heldStream
 	streamOrder   []streamKey
+	spareStream   *heldStream
+	sseDeltaBuf   []byte
+	sseWorkBuf    []byte
+	ssePushOutBuf []byte
+	sseRewriteBuf []byte
+	sseOutBuf     []byte
+}
+
+func trimSSEBuf(b []byte) []byte {
+	if cap(b) > maxRetainedSSEBuf {
+		return nil
+	}
+	return b[:0]
 }
 
 func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session) *ResponseWriter {
@@ -640,18 +720,48 @@ func (rw *ResponseWriter) getStream(key streamKey) (*heldStream, error) {
 	}
 	if len(rw.streams) >= maxHeldStreams && len(rw.streamOrder) > 0 {
 		oldest := rw.streamOrder[0]
-		if err := rw.flushHeldDeltas(flushScope{keys: []streamKey{oldest}}); err != nil {
+		if err := rw.flushHeldDeltas(flushScope{hasKey: true, singleKey: oldest}); err != nil {
 			return nil, err
 		}
 	}
-	hs := &heldStream{rep: streamReplacer{sess: rw.sess}}
+	var hs *heldStream
+	if rw.spareStream != nil {
+		hs = rw.spareStream
+		rw.spareStream = nil
+		hs.rep.sess = rw.sess
+		hs.rep.hold = hs.rep.hold[:0]
+		hs.template = hs.template[:0]
+		hs.rawPrefix = hs.rawPrefix[:0]
+		hs.rawSuffix = hs.rawSuffix[:0]
+		hs.useRaw = false
+		hs.eventHdr = hs.eventHdr[:0]
+	} else {
+		hs = &heldStream{rep: streamReplacer{sess: rw.sess}}
+	}
 	rw.streams[key] = hs
 	rw.streamOrder = append(rw.streamOrder, key)
 	return hs, nil
 }
 
+func (rw *ResponseWriter) recycleStream(hs *heldStream) {
+	if hs == nil || rw.spareStream != nil {
+		return
+	}
+	if cap(hs.template) > maxRetainedSSEBuf || cap(hs.rawPrefix) > maxRetainedSSEBuf || cap(hs.rawSuffix) > maxRetainedSSEBuf || cap(hs.eventHdr) > maxRetainedSSEBuf {
+		return
+	}
+	hs.rep.hold = hs.rep.hold[:0]
+	hs.template = hs.template[:0]
+	hs.rawPrefix = hs.rawPrefix[:0]
+	hs.rawSuffix = hs.rawSuffix[:0]
+	hs.useRaw = false
+	hs.eventHdr = hs.eventHdr[:0]
+	rw.spareStream = hs
+}
+
 func (rw *ResponseWriter) deleteStream(key streamKey) {
-	if _, ok := rw.streams[key]; !ok {
+	hs, ok := rw.streams[key]
+	if !ok {
 		return
 	}
 	delete(rw.streams, key)
@@ -661,6 +771,7 @@ func (rw *ResponseWriter) deleteStream(key streamKey) {
 			break
 		}
 	}
+	rw.recycleStream(hs)
 }
 
 func (rw *ResponseWriter) writePendingEvent() error {
@@ -740,14 +851,24 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	if rewritten == nil {
 		rw.pendingEvent = rw.pendingEvent[:0]
 		rw.suppressBlank = true
+		rw.sseDeltaBuf = trimSSEBuf(rw.sseDeltaBuf)
+		rw.sseWorkBuf = trimSSEBuf(rw.sseWorkBuf)
+		rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
 		return nil
 	}
 	if err := rw.writePendingEvent(); err != nil {
 		return err
 	}
 	rw.suppressBlank = false
-	out := slices.Concat(sseDataOutPrefix, rewritten, sseLF)
-	_, err = rw.writeDownstream(out)
+	rw.sseOutBuf = append(rw.sseOutBuf[:0], sseDataOutPrefix...)
+	rw.sseOutBuf = append(rw.sseOutBuf, rewritten...)
+	rw.sseOutBuf = append(rw.sseOutBuf, '\n')
+	_, err = rw.writeDownstream(rw.sseOutBuf)
+	rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
+	rw.sseRewriteBuf = trimSSEBuf(rw.sseRewriteBuf)
+	rw.sseDeltaBuf = trimSSEBuf(rw.sseDeltaBuf)
+	rw.sseWorkBuf = trimSSEBuf(rw.sseWorkBuf)
+	rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
 	return err
 }
 
@@ -763,20 +884,56 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		if hs == nil {
 			continue
 		}
+		if hs.useRaw {
+			flushed := hs.rep.flushBytes(rw.ssePushOutBuf[:0])
+			rw.ssePushOutBuf = flushed
+			if len(flushed) == 0 {
+				rw.recycleStream(hs)
+				continue
+			}
+			rw.sseRewriteBuf = append(rw.sseRewriteBuf[:0], hs.rawPrefix...)
+			rw.sseRewriteBuf = appendJSONBytesFast(rw.sseRewriteBuf, flushed)
+			rw.sseRewriteBuf = append(rw.sseRewriteBuf, hs.rawSuffix...)
+			rw.sseOutBuf = append(rw.sseOutBuf[:0], hs.eventHdr...)
+			if len(hs.eventHdr) > 0 && hs.eventHdr[len(hs.eventHdr)-1] != '\n' {
+				rw.sseOutBuf = append(rw.sseOutBuf, '\n')
+			}
+			rw.sseOutBuf = append(rw.sseOutBuf, sseDataOutPrefix...)
+			rw.sseOutBuf = append(rw.sseOutBuf, rw.sseRewriteBuf...)
+			rw.sseOutBuf = append(rw.sseOutBuf, '\n', '\n')
+			_, err := rw.writeDownstream(rw.sseOutBuf)
+			rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
+			rw.sseRewriteBuf = trimSSEBuf(rw.sseRewriteBuf)
+			rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
+			rw.recycleStream(hs)
+			if err != nil {
+				kept = append(kept, rw.streamOrder[i+1:]...)
+				rw.streamOrder = kept
+				return err
+			}
+			continue
+		}
 		s := hs.rep.flush()
 		if s == "" || len(hs.template) == 0 {
+			rw.recycleStream(hs)
 			continue
 		}
 		b := rw.emitSyntheticDelta(key, hs.template, s)
 		if b == nil {
+			rw.recycleStream(hs)
 			continue
 		}
-		header := hs.eventHdr
-		if len(header) > 0 && header[len(header)-1] != '\n' {
-			header = append(header, '\n')
+		rw.sseOutBuf = append(rw.sseOutBuf[:0], hs.eventHdr...)
+		if len(hs.eventHdr) > 0 && hs.eventHdr[len(hs.eventHdr)-1] != '\n' {
+			rw.sseOutBuf = append(rw.sseOutBuf, '\n')
 		}
-		out := slices.Concat(header, []byte("data: "), b, []byte("\n\n"))
-		if _, err := rw.writeDownstream(out); err != nil {
+		rw.sseOutBuf = append(rw.sseOutBuf, sseDataOutPrefix...)
+		rw.sseOutBuf = append(rw.sseOutBuf, b...)
+		rw.sseOutBuf = append(rw.sseOutBuf, '\n', '\n')
+		_, err := rw.writeDownstream(rw.sseOutBuf)
+		rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
+		rw.recycleStream(hs)
+		if err != nil {
 			kept = append(kept, rw.streamOrder[i+1:]...)
 			rw.streamOrder = kept
 			return err
@@ -847,7 +1004,7 @@ func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta s
 		}
 	}
 	out := hs.rep.push(delta)
-	if hs.rep.hold != "" {
+	if hs.rep.hasHold() {
 		rw.recordTemplate(hs, payload)
 	} else {
 		rw.deleteStream(key)
@@ -856,13 +1013,793 @@ func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta s
 }
 
 func (rw *ResponseWriter) recordTemplate(hs *heldStream, tmpl []byte) {
+	hs.useRaw = false
 	hs.template = append(hs.template[:0], tmpl...)
 	if len(rw.pendingEvent) > 0 {
 		hs.eventHdr = append(hs.eventHdr[:0], rw.pendingEvent...)
 	}
 }
 
+func (rw *ResponseWriter) recordRawTemplate(hs *heldStream, prefix, suffix []byte) {
+	hs.useRaw = true
+	hs.rawPrefix = append(hs.rawPrefix[:0], prefix...)
+	hs.rawSuffix = append(hs.rawSuffix[:0], suffix...)
+	if len(rw.pendingEvent) > 0 {
+		hs.eventHdr = append(hs.eventHdr[:0], rw.pendingEvent...)
+	}
+}
+
+func parseRawJSONInt(raw []byte) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	if raw[0] == '-' {
+		neg = true
+		i = 1
+		if i >= len(raw) {
+			return 0, false
+		}
+	}
+	if raw[i] == '0' && len(raw) > i+1 {
+		return 0, false
+	}
+	var v int64
+	for ; i < len(raw); i++ {
+		c := raw[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if v > (1<<52)/10 {
+			return 0, false
+		}
+		v = v*10 + int64(c-'0')
+	}
+	if neg {
+		v = -v
+	}
+	return int(v), true
+}
+
+func scanSimpleObjFields(raw []byte, dst []wire.TopLevelField) ([]wire.TopLevelField, bool) {
+	n, overflow, ok := wire.ScanTopLevelFields(raw, dst)
+	if !ok || overflow {
+		return nil, false
+	}
+	for i := range n {
+		if dst[i].HasEscape {
+			return nil, false
+		}
+		ki := raw[dst[i].KeyStart+1 : dst[i].KeyEnd-1]
+		for j := range i {
+			if bytes.Equal(ki, raw[dst[j].KeyStart+1:dst[j].KeyEnd-1]) {
+				return nil, false
+			}
+		}
+	}
+	return dst[:n], true
+}
+
+func decodeRawJSONStringToBuf(raw []byte, buf *[]byte) ([]byte, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return nil, false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		if !utf8.Valid(inner) {
+			return nil, false
+		}
+		return inner, true
+	}
+	unesc, ok := appendUnescapedJSONStringFast((*buf)[:0], raw)
+	if !ok {
+		return nil, false
+	}
+	*buf = unesc
+	return unesc, true
+}
+
+func (rw *ResponseWriter) pushStreamDeltaFast(
+	key streamKey,
+	payload []byte,
+	valStart, valEnd int,
+	useRawTemplate bool,
+	flushAfter bool,
+	delta []byte,
+) ([]byte, bool, error) {
+	hs, exists := rw.streams[key]
+	if !exists && !bytes.Contains(delta, placeholderPrefixBytes) && trailingPrefixOverlapBytes(delta, placeholderPrefix) == 0 {
+		return delta, false, nil
+	}
+	if hs == nil {
+		var err error
+		hs, err = rw.getStream(key)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	out, changed := hs.rep.pushBytes(delta, &rw.sseWorkBuf, &rw.ssePushOutBuf)
+	if flushAfter && hs.rep.hasHold() {
+		if len(out) > 0 {
+			if len(rw.ssePushOutBuf) == 0 || &out[0] != &rw.ssePushOutBuf[0] {
+				rw.ssePushOutBuf = append(rw.ssePushOutBuf[:0], out...)
+				out = rw.ssePushOutBuf
+			}
+		} else {
+			out = rw.ssePushOutBuf[:0]
+		}
+		out = hs.rep.flushBytes(out)
+		rw.ssePushOutBuf = out
+		changed = !bytes.Equal(out, delta)
+	}
+	if hs.rep.hasHold() {
+		if useRawTemplate {
+			rw.recordRawTemplate(hs, payload[:valStart], payload[valEnd:])
+		} else {
+			rw.recordTemplate(hs, payload)
+		}
+	} else {
+		rw.deleteStream(key)
+	}
+	return out, changed, nil
+}
+
+func (rw *ResponseWriter) spliceSSEDelta(payload []byte, valStart, valEnd int, out []byte) []byte {
+	buf := rw.sseRewriteBuf[:0]
+	buf = append(buf, payload[:valStart]...)
+	buf = appendJSONBytesFast(buf, out)
+	buf = append(buf, payload[valEnd:]...)
+	rw.sseRewriteBuf = buf
+	return buf
+}
+
+func (rw *ResponseWriter) rewriteAnthropicSSEFast(payload []byte) ([]byte, bool, flushScope, bool, error) {
+	var topBuf [10]wire.TopLevelField
+	topFields, ok := scanSimpleObjFields(payload, topBuf[:])
+	if !ok {
+		return nil, false, flushScope{}, false, nil
+	}
+	var typRaw, deltaRaw, idxRaw []byte
+	var deltaBase int
+	for i := range topFields {
+		f := &topFields[i]
+		switch string(payload[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "type":
+			typRaw = payload[f.ValStart:f.ValEnd]
+		case "delta":
+			deltaRaw = payload[f.ValStart:f.ValEnd]
+			deltaBase = f.ValStart
+		case "index":
+			idxRaw = payload[f.ValStart:f.ValEnd]
+		}
+	}
+	if len(typRaw) < 2 || typRaw[0] != '"' || bytes.IndexByte(typRaw, '\\') >= 0 {
+		return nil, false, flushScope{}, false, nil
+	}
+	typ := string(typRaw[1 : len(typRaw)-1])
+	switch typ {
+	case "content_block_delta":
+		if len(deltaRaw) == 0 || deltaRaw[0] != '{' {
+			return nil, false, flushScope{}, false, nil
+		}
+		idx := 0
+		if len(idxRaw) > 0 {
+			var idxOK bool
+			idx, idxOK = parseRawJSONInt(idxRaw)
+			if !idxOK {
+				return nil, false, flushScope{}, false, nil
+			}
+		}
+		var dBuf [6]wire.TopLevelField
+		dFields, dOK := scanSimpleObjFields(deltaRaw, dBuf[:])
+		if !dOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		var dtRaw []byte
+		valStart, valEnd := -1, -1
+		pjStart, pjEnd := -1, -1
+		for i := range dFields {
+			f := &dFields[i]
+			switch string(deltaRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+			case "type":
+				dtRaw = deltaRaw[f.ValStart:f.ValEnd]
+			case "text":
+				valStart = deltaBase + f.ValStart
+				valEnd = deltaBase + f.ValEnd
+			case "partial_json":
+				pjStart = deltaBase + f.ValStart
+				pjEnd = deltaBase + f.ValEnd
+			}
+		}
+		if len(dtRaw) < 2 || dtRaw[0] != '"' || bytes.IndexByte(dtRaw, '\\') >= 0 {
+			return nil, false, flushScope{}, false, nil
+		}
+		var kind streamKind
+		var sStart, sEnd int
+		switch string(dtRaw[1 : len(dtRaw)-1]) {
+		case "text_delta":
+			if valStart < 0 || payload[valStart] != '"' {
+				return nil, false, flushScope{}, false, nil
+			}
+			kind = streamText
+			sStart, sEnd = valStart, valEnd
+		case "input_json_delta":
+			if pjStart < 0 || payload[pjStart] != '"' {
+				return nil, false, flushScope{}, false, nil
+			}
+			kind = streamArgs
+			sStart, sEnd = pjStart, pjEnd
+		default:
+			return nil, false, flushScope{}, true, nil
+		}
+		deltaBytes, decOK := decodeRawJSONStringToBuf(payload[sStart:sEnd], &rw.sseDeltaBuf)
+		if !decOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		out, changed, err := rw.pushStreamDeltaFast(streamKey{kind: kind, idx: idx}, payload, sStart, sEnd, true, false, deltaBytes)
+		if err != nil {
+			return nil, false, flushScope{}, true, err
+		}
+		if !changed {
+			return nil, false, flushScope{}, true, nil
+		}
+		if len(out) == 0 {
+			return nil, true, flushScope{}, true, nil
+		}
+		return rw.spliceSSEDelta(payload, sStart, sEnd, out), true, flushScope{}, true, nil
+	case "content_block_stop":
+		idx := 0
+		if len(idxRaw) > 0 {
+			var idxOK bool
+			idx, idxOK = parseRawJSONInt(idxRaw)
+			if !idxOK {
+				return nil, false, flushScope{}, false, nil
+			}
+		}
+		return nil, false, flushScope{hasIdx: true, singleIdx: idx}, true, nil
+	case "message_delta", "message_stop", "error":
+		return nil, false, flushScope{all: true}, true, nil
+	case "content_block_start":
+		if !bytes.Contains(payload, placeholderPrefixBytes) && !hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, true, nil
+		}
+		return nil, false, flushScope{}, false, nil
+	default:
+		return nil, false, flushScope{}, true, nil
+	}
+}
+
+func (rw *ResponseWriter) rewriteResponsesSSEFast(payload []byte) ([]byte, bool, flushScope, bool, error) {
+	var topBuf [12]wire.TopLevelField
+	topFields, ok := scanSimpleObjFields(payload, topBuf[:])
+	if !ok {
+		return nil, false, flushScope{}, false, nil
+	}
+	var typRaw, outIdxRaw, contentIdxRaw []byte
+	deltaStart, deltaEnd := -1, -1
+	for i := range topFields {
+		f := &topFields[i]
+		switch string(payload[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "type":
+			typRaw = payload[f.ValStart:f.ValEnd]
+		case "delta":
+			deltaStart, deltaEnd = f.ValStart, f.ValEnd
+		case "output_index":
+			outIdxRaw = payload[f.ValStart:f.ValEnd]
+		case "content_index":
+			contentIdxRaw = payload[f.ValStart:f.ValEnd]
+		}
+	}
+	if len(typRaw) < 2 || typRaw[0] != '"' || bytes.IndexByte(typRaw, '\\') >= 0 {
+		return nil, false, flushScope{}, false, nil
+	}
+	parseOptInt := func(raw []byte) (int, bool) {
+		if len(raw) == 0 {
+			return 0, true
+		}
+		return parseRawJSONInt(raw)
+	}
+	typ := string(typRaw[1 : len(typRaw)-1])
+	switch typ {
+	case "response.output_text.delta", "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		if deltaStart < 0 || payload[deltaStart] != '"' {
+			return nil, false, flushScope{}, false, nil
+		}
+		outIdx, ok1 := parseOptInt(outIdxRaw)
+		if !ok1 {
+			return nil, false, flushScope{}, false, nil
+		}
+		var key streamKey
+		switch typ {
+		case "response.output_text.delta":
+			cIdx, ok2 := parseOptInt(contentIdxRaw)
+			if !ok2 {
+				return nil, false, flushScope{}, false, nil
+			}
+			key = streamKey{kind: streamText, idx: outIdx, subIdx: cIdx}
+		case "response.function_call_arguments.delta":
+			key = streamKey{kind: streamArgs, idx: outIdx}
+		default:
+			key = streamKey{kind: streamCustomArgs, idx: outIdx}
+		}
+		deltaBytes, decOK := decodeRawJSONStringToBuf(payload[deltaStart:deltaEnd], &rw.sseDeltaBuf)
+		if !decOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		out, changed, err := rw.pushStreamDeltaFast(key, payload, deltaStart, deltaEnd, true, false, deltaBytes)
+		if err != nil {
+			return nil, false, flushScope{}, true, err
+		}
+		if !changed {
+			return nil, false, flushScope{}, true, nil
+		}
+		if len(out) == 0 {
+			return nil, true, flushScope{}, true, nil
+		}
+		return rw.spliceSSEDelta(payload, deltaStart, deltaEnd, out), true, flushScope{}, true, nil
+	case "response.output_text.done", "response.content_part.done":
+		if bytes.Contains(payload, placeholderPrefixBytes) || hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, false, nil
+		}
+		outIdx, ok1 := parseOptInt(outIdxRaw)
+		cIdx, ok2 := parseOptInt(contentIdxRaw)
+		if !ok1 || !ok2 {
+			return nil, false, flushScope{}, false, nil
+		}
+		return nil, false, flushScope{hasKey: true, singleKey: streamKey{kind: streamText, idx: outIdx, subIdx: cIdx}}, true, nil
+	case "response.function_call_arguments.done":
+		if bytes.Contains(payload, placeholderPrefixBytes) || hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, false, nil
+		}
+		outIdx, ok1 := parseOptInt(outIdxRaw)
+		if !ok1 {
+			return nil, false, flushScope{}, false, nil
+		}
+		return nil, false, flushScope{hasKey: true, singleKey: streamKey{kind: streamArgs, idx: outIdx}}, true, nil
+	case "response.custom_tool_call_input.done":
+		if bytes.Contains(payload, placeholderPrefixBytes) || hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, false, nil
+		}
+		outIdx, ok1 := parseOptInt(outIdxRaw)
+		if !ok1 {
+			return nil, false, flushScope{}, false, nil
+		}
+		return nil, false, flushScope{hasKey: true, singleKey: streamKey{kind: streamCustomArgs, idx: outIdx}}, true, nil
+	case "response.output_item.done":
+		if bytes.Contains(payload, placeholderPrefixBytes) || hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, false, nil
+		}
+		outIdx, ok1 := parseOptInt(outIdxRaw)
+		if !ok1 {
+			return nil, false, flushScope{}, false, nil
+		}
+		return nil, false, flushScope{hasIdx: true, singleIdx: outIdx}, true, nil
+	case "response.completed", "response.incomplete", "response.failed":
+		if bytes.Contains(payload, placeholderPrefixBytes) || hasPlaceholderUnicodeEscape(payload) {
+			return nil, false, flushScope{}, false, nil
+		}
+		return nil, false, flushScope{all: true}, true, nil
+	default:
+		return nil, false, flushScope{}, true, nil
+	}
+}
+
+func isNullOrEmptyJSON(raw []byte) bool {
+	return len(raw) == 0 || bytes.Equal(raw, []byte("null")) || bytes.Equal(raw, []byte(`""`))
+}
+
+func (rw *ResponseWriter) rewriteChatSSEFast(payload []byte) ([]byte, bool, flushScope, bool, error) {
+	var topBuf [10]wire.TopLevelField
+	topFields, ok := scanSimpleObjFields(payload, topBuf[:])
+	if !ok {
+		return nil, false, flushScope{}, false, nil
+	}
+	var choicesRaw []byte
+	choicesBase := 0
+	for i := range topFields {
+		f := &topFields[i]
+		k := string(payload[f.KeyStart+1 : f.KeyEnd-1])
+		switch k {
+		case "choices":
+			choicesRaw = payload[f.ValStart:f.ValEnd]
+			choicesBase = f.ValStart
+		case "usage":
+			if !bytes.Equal(payload[f.ValStart:f.ValEnd], []byte("null")) {
+				return nil, false, flushScope{}, false, nil
+			}
+		}
+	}
+	if len(choicesRaw) == 0 || choicesRaw[0] != '[' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var chSpans [2]wire.Span
+	chCount, chOverflow, chOK := wire.ScanArraySpans(choicesRaw, chSpans[:])
+	if !chOK || chOverflow || chCount > 1 {
+		return nil, false, flushScope{}, false, nil
+	}
+	if chCount == 0 {
+		return nil, false, flushScope{}, true, nil
+	}
+	cBase := choicesBase + chSpans[0].Start
+	cRaw := choicesRaw[chSpans[0].Start:chSpans[0].End]
+	if len(cRaw) == 0 || cRaw[0] != '{' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var cBuf [8]wire.TopLevelField
+	cFields, cOK := scanSimpleObjFields(cRaw, cBuf[:])
+	if !cOK {
+		return nil, false, flushScope{}, false, nil
+	}
+	choiceIdx := 0
+	choiceTerminal := false
+	var deltaRaw []byte
+	deltaBase := 0
+	for i := range cFields {
+		f := &cFields[i]
+		switch string(cRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "index":
+			var idxOK bool
+			choiceIdx, idxOK = parseRawJSONInt(cRaw[f.ValStart:f.ValEnd])
+			if !idxOK {
+				return nil, false, flushScope{}, false, nil
+			}
+		case "finish_reason":
+			fr := cRaw[f.ValStart:f.ValEnd]
+			if bytes.Equal(fr, []byte("null")) || bytes.Equal(fr, []byte(`""`)) {
+				continue
+			}
+			if len(fr) >= 2 && fr[0] == '"' {
+				choiceTerminal = true
+			} else {
+				return nil, false, flushScope{}, false, nil
+			}
+		case "delta":
+			deltaRaw = cRaw[f.ValStart:f.ValEnd]
+			deltaBase = cBase + f.ValStart
+		case "logprobs":
+			if !bytes.Equal(cRaw[f.ValStart:f.ValEnd], []byte("null")) {
+				return nil, false, flushScope{}, false, nil
+			}
+		default:
+			return nil, false, flushScope{}, false, nil
+		}
+	}
+	if len(deltaRaw) == 0 || deltaRaw[0] != '{' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var dBuf [8]wire.TopLevelField
+	dFields, dOK := scanSimpleObjFields(deltaRaw, dBuf[:])
+	if !dOK {
+		return nil, false, flushScope{}, false, nil
+	}
+	var scope flushScope
+	if choiceTerminal {
+		scope = flushScope{hasIdx: true, singleIdx: choiceIdx}
+	}
+	if len(dFields) == 0 {
+		return nil, false, scope, true, nil
+	}
+	contentStart, contentEnd := -1, -1
+	var tcsRaw []byte
+	tcsBase := 0
+	for i := range dFields {
+		f := &dFields[i]
+		v := deltaRaw[f.ValStart:f.ValEnd]
+		switch string(deltaRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "content":
+			if isNullOrEmptyJSON(v) {
+				continue
+			}
+			if v[0] != '"' {
+				return nil, false, flushScope{}, false, nil
+			}
+			contentStart = deltaBase + f.ValStart
+			contentEnd = deltaBase + f.ValEnd
+		case "tool_calls":
+			if bytes.Equal(v, []byte("null")) {
+				continue
+			}
+			if v[0] != '[' {
+				return nil, false, flushScope{}, false, nil
+			}
+			tcsRaw = v
+			tcsBase = deltaBase + f.ValStart
+		default:
+			if !isNullOrEmptyJSON(v) {
+				return nil, false, flushScope{}, false, nil
+			}
+		}
+	}
+	if contentStart >= 0 && len(tcsRaw) > 0 {
+		return nil, false, flushScope{}, false, nil
+	}
+	if contentStart >= 0 {
+		deltaBytes, decOK := decodeRawJSONStringToBuf(payload[contentStart:contentEnd], &rw.sseDeltaBuf)
+		if !decOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		key := streamKey{kind: streamText, idx: choiceIdx}
+		out, changed, err := rw.pushStreamDeltaFast(key, payload, contentStart, contentEnd, !choiceTerminal, choiceTerminal, deltaBytes)
+		if err != nil {
+			return nil, false, flushScope{}, true, err
+		}
+		if !changed {
+			return nil, false, scope, true, nil
+		}
+		if len(out) == 0 && !choiceTerminal {
+			return nil, true, scope, true, nil
+		}
+		return rw.spliceSSEDelta(payload, contentStart, contentEnd, out), true, scope, true, nil
+	}
+	if len(tcsRaw) > 0 {
+		var tcSpans [2]wire.Span
+		tcCount, tcOverflow, tcOK := wire.ScanArraySpans(tcsRaw, tcSpans[:])
+		if !tcOK || tcOverflow || tcCount != 1 {
+			return nil, false, flushScope{}, false, nil
+		}
+		tcBase := tcsBase + tcSpans[0].Start
+		tcRaw := tcsRaw[tcSpans[0].Start:tcSpans[0].End]
+		if len(tcRaw) == 0 || tcRaw[0] != '{' {
+			return nil, false, flushScope{}, false, nil
+		}
+		var tcBuf [6]wire.TopLevelField
+		tcFields, tcfOK := scanSimpleObjFields(tcRaw, tcBuf[:])
+		if !tcfOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		tcIdx := 0
+		var fnRaw []byte
+		fnBase := 0
+		for i := range tcFields {
+			f := &tcFields[i]
+			v := tcRaw[f.ValStart:f.ValEnd]
+			switch string(tcRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+			case "index":
+				var idxOK bool
+				tcIdx, idxOK = parseRawJSONInt(v)
+				if !idxOK {
+					return nil, false, flushScope{}, false, nil
+				}
+			case "function":
+				if len(v) == 0 || v[0] != '{' {
+					return nil, false, flushScope{}, false, nil
+				}
+				fnRaw = v
+				fnBase = tcBase + f.ValStart
+			default:
+				if !isNullOrEmptyJSON(v) {
+					return nil, false, flushScope{}, false, nil
+				}
+			}
+		}
+		if len(fnRaw) == 0 {
+			return nil, false, flushScope{}, false, nil
+		}
+		var fnBuf [6]wire.TopLevelField
+		fnFields, fnOK := scanSimpleObjFields(fnRaw, fnBuf[:])
+		if !fnOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		argStart, argEnd := -1, -1
+		for i := range fnFields {
+			f := &fnFields[i]
+			v := fnRaw[f.ValStart:f.ValEnd]
+			switch string(fnRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+			case "arguments":
+				if isNullOrEmptyJSON(v) {
+					continue
+				}
+				if v[0] != '"' {
+					return nil, false, flushScope{}, false, nil
+				}
+				argStart = fnBase + f.ValStart
+				argEnd = fnBase + f.ValEnd
+			default:
+				if !isNullOrEmptyJSON(v) {
+					return nil, false, flushScope{}, false, nil
+				}
+			}
+		}
+		if argStart < 0 {
+			return nil, false, flushScope{}, false, nil
+		}
+		deltaBytes, decOK := decodeRawJSONStringToBuf(payload[argStart:argEnd], &rw.sseDeltaBuf)
+		if !decOK {
+			return nil, false, flushScope{}, false, nil
+		}
+		key := streamKey{kind: streamArgs, idx: choiceIdx, subIdx: tcIdx}
+		out, changed, err := rw.pushStreamDeltaFast(key, payload, argStart, argEnd, !choiceTerminal, choiceTerminal, deltaBytes)
+		if err != nil {
+			return nil, false, flushScope{}, true, err
+		}
+		if !changed {
+			return nil, false, scope, true, nil
+		}
+		if len(out) == 0 && !choiceTerminal {
+			return nil, true, scope, true, nil
+		}
+		return rw.spliceSSEDelta(payload, argStart, argEnd, out), true, scope, true, nil
+	}
+	return nil, false, scope, true, nil
+}
+
+func (rw *ResponseWriter) rewriteGeminiSSEFast(payload []byte) ([]byte, bool, flushScope, bool, error) {
+	var topBuf [8]wire.TopLevelField
+	topFields, ok := scanSimpleObjFields(payload, topBuf[:])
+	if !ok {
+		return nil, false, flushScope{}, false, nil
+	}
+	var candsRaw []byte
+	candsBase := 0
+	for i := range topFields {
+		f := &topFields[i]
+		if string(payload[f.KeyStart+1:f.KeyEnd-1]) == "candidates" {
+			candsRaw = payload[f.ValStart:f.ValEnd]
+			candsBase = f.ValStart
+		}
+	}
+	if len(candsRaw) == 0 || candsRaw[0] != '[' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var candSpans [2]wire.Span
+	candCount, candOverflow, candOK := wire.ScanArraySpans(candsRaw, candSpans[:])
+	if !candOK || candOverflow || candCount > 1 {
+		return nil, false, flushScope{}, false, nil
+	}
+	if candCount == 0 {
+		return nil, false, flushScope{}, true, nil
+	}
+	candBase := candsBase + candSpans[0].Start
+	candRaw := candsRaw[candSpans[0].Start:candSpans[0].End]
+	if len(candRaw) == 0 || candRaw[0] != '{' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var candBuf [8]wire.TopLevelField
+	candFields, cfOK := scanSimpleObjFields(candRaw, candBuf[:])
+	if !cfOK {
+		return nil, false, flushScope{}, false, nil
+	}
+	candIdx := 0
+	hasIndex := false
+	candTerminal := false
+	var contentRaw []byte
+	contentBase := 0
+	for i := range candFields {
+		f := &candFields[i]
+		v := candRaw[f.ValStart:f.ValEnd]
+		switch string(candRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "index":
+			var idxOK bool
+			candIdx, idxOK = parseRawJSONInt(v)
+			if !idxOK {
+				return nil, false, flushScope{}, false, nil
+			}
+			hasIndex = true
+		case "finishReason":
+			if isNullOrEmptyJSON(v) {
+				continue
+			}
+			if v[0] == '"' {
+				candTerminal = true
+			} else {
+				return nil, false, flushScope{}, false, nil
+			}
+		case "content":
+			if len(v) == 0 || v[0] != '{' {
+				return nil, false, flushScope{}, false, nil
+			}
+			contentRaw = v
+			contentBase = candBase + f.ValStart
+		}
+	}
+	if len(contentRaw) == 0 {
+		return nil, false, flushScope{}, false, nil
+	}
+	var contentBuf [6]wire.TopLevelField
+	contentFields, ctfOK := scanSimpleObjFields(contentRaw, contentBuf[:])
+	if !ctfOK {
+		return nil, false, flushScope{}, false, nil
+	}
+	hasRoleModel := false
+	var partsRaw []byte
+	partsAbsStart, partsAbsEnd := -1, -1
+	for i := range contentFields {
+		f := &contentFields[i]
+		v := contentRaw[f.ValStart:f.ValEnd]
+		switch string(contentRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "role":
+			if bytes.Equal(v, []byte(`"model"`)) {
+				hasRoleModel = true
+			}
+		case "parts":
+			if len(v) == 0 || v[0] != '[' {
+				return nil, false, flushScope{}, false, nil
+			}
+			partsRaw = v
+			partsAbsStart = contentBase + f.ValStart
+			partsAbsEnd = contentBase + f.ValEnd
+		}
+	}
+	if len(partsRaw) == 0 {
+		return nil, false, flushScope{}, false, nil
+	}
+	var partSpans [2]wire.Span
+	partCount, partOverflow, partOK := wire.ScanArraySpans(partsRaw, partSpans[:])
+	if !partOK || partOverflow || partCount != 1 {
+		return nil, false, flushScope{}, false, nil
+	}
+	partBase := partsAbsStart + partSpans[0].Start
+	partRaw := partsRaw[partSpans[0].Start:partSpans[0].End]
+	if len(partRaw) == 0 || partRaw[0] != '{' {
+		return nil, false, flushScope{}, false, nil
+	}
+	var partBuf [4]wire.TopLevelField
+	partFields, pfOK := scanSimpleObjFields(partRaw, partBuf[:])
+	if !pfOK || len(partFields) != 1 {
+		return nil, false, flushScope{}, false, nil
+	}
+	pf := &partFields[0]
+	if string(partRaw[pf.KeyStart+1:pf.KeyEnd-1]) != "text" {
+		return nil, false, flushScope{}, false, nil
+	}
+	txtAbsStart := partBase + pf.ValStart
+	txtAbsEnd := partBase + pf.ValEnd
+	txtRaw := payload[txtAbsStart:txtAbsEnd]
+	if len(txtRaw) <= 2 || txtRaw[0] != '"' {
+		return nil, false, flushScope{}, false, nil
+	}
+	deltaBytes, decOK := decodeRawJSONStringToBuf(txtRaw, &rw.sseDeltaBuf)
+	if !decOK {
+		return nil, false, flushScope{}, false, nil
+	}
+	canUseRawTemplate := !candTerminal && hasIndex && hasRoleModel && len(candFields) == 2 && len(contentFields) == 2
+	key := streamKey{kind: streamText, idx: candIdx}
+	out, changed, err := rw.pushStreamDeltaFast(key, payload, txtAbsStart, txtAbsEnd, canUseRawTemplate, candTerminal, deltaBytes)
+	if err != nil {
+		return nil, false, flushScope{}, true, err
+	}
+	var scope flushScope
+	if candTerminal {
+		scope.all = true
+	}
+	if !changed {
+		return nil, false, scope, true, nil
+	}
+	if len(out) == 0 && !candTerminal {
+		buf := rw.sseRewriteBuf[:0]
+		buf = append(buf, payload[:partsAbsStart]...)
+		buf = append(buf, '[', ']')
+		buf = append(buf, payload[partsAbsEnd:]...)
+		rw.sseRewriteBuf = buf
+		return buf, true, scope, true, nil
+	}
+	return rw.spliceSSEDelta(payload, txtAbsStart, txtAbsEnd, out), true, scope, true, nil
+}
+
 func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushScope, error) {
+	switch rw.proto {
+	case wire.Anthropic:
+		if out, handled, scope, ok, err := rw.rewriteAnthropicSSEFast(payload); ok {
+			return out, handled, scope, err
+		}
+	case wire.Chat:
+		if out, handled, scope, ok, err := rw.rewriteChatSSEFast(payload); ok {
+			return out, handled, scope, err
+		}
+	case wire.Responses:
+		if out, handled, scope, ok, err := rw.rewriteResponsesSSEFast(payload); ok {
+			return out, handled, scope, err
+		}
+	case wire.Gemini:
+		if out, handled, scope, ok, err := rw.rewriteGeminiSSEFast(payload); ok {
+			return out, handled, scope, err
+		}
+	}
+	return rw.rewriteSSEDataSlow(payload)
+}
+
+func (rw *ResponseWriter) rewriteSSEDataSlow(payload []byte) ([]byte, bool, flushScope, error) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
 	var m map[string]any
@@ -1183,7 +2120,7 @@ func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, fl
 						if choiceTerminal {
 							out += hs.rep.flush()
 						}
-						if hs.rep.hold != "" {
+						if hs.rep.hasHold() {
 							rw.recordTemplate(hs, chatSyntheticTemplate(m, streamText, choiceIdx, 0))
 						} else {
 							rw.deleteStream(key)
@@ -1244,7 +2181,7 @@ func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, fl
 									if choiceTerminal {
 										out += hs.rep.flush()
 									}
-									if hs.rep.hold != "" {
+									if hs.rep.hasHold() {
 										rw.recordTemplate(hs, chatSyntheticTemplate(m, streamArgs, choiceIdx, tcIdx))
 									} else {
 										rw.deleteStream(key)

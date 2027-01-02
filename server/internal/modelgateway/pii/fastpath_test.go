@@ -981,3 +981,373 @@ func (w *toggleFailWriter) Write(p []byte) (int, error) {
 	}
 	return w.ResponseRecorder.Write(p)
 }
+
+func TestAppendJSONStringFastExactEncoderParity(t *testing.T) {
+	var allASCII strings.Builder
+	for b := range 128 {
+		allASCII.WriteByte(byte(b))
+	}
+	cases := []string{
+		"",
+		"plain ascii text 1234567890",
+		allASCII.String(),
+		`quote " backslash \ slash / tab ` + "\t" + ` nl ` + "\n" + ` cr ` + "\r" + ` bs ` + "\b" + ` ff ` + "\f" + ` nul ` + "\x00",
+		"<script>&amp; 'single' \"double\"",
+		"中文测试 🚀 emoji and ASCII tail",
+		"line\u2028sep and para\u2029sep",
+		"prefix \xff\xfe\x80 invalid utf8 \xc3 tail",
+		"🚀\u2028\"\\\n中文\xffend",
+	}
+	for _, s := range cases {
+		got := appendJSONStringFast(nil, s)
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(s); err != nil {
+			t.Fatalf("encode %q: %v", s, err)
+		}
+		want := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+		if !bytes.Equal(got, want) {
+			t.Fatalf("appendJSONStringFast(%q):\n got: %s\nwant: %s", s, got, want)
+		}
+	}
+}
+
+func TestMaskRequestBodyRawFastPathBoundaryMatrix(t *testing.T) {
+	reg := NewRegistry(16)
+
+	cases := []struct {
+		name     string
+		proto    wire.Protocol
+		body     string
+		wantChg  bool
+		mustMask []string
+		mustKeep []string
+	}{
+		{
+			name:     "anthropic_escaped_quotes_backslashes_surrogate_and_unicode_email",
+			proto:    wire.Anthropic,
+			body:     `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","text":"Say \"hi\" \\ path \ud83d\ude80 alice\u0040corp.example \ud800 end"}]}]}`,
+			wantChg:  true,
+			mustMask: []string{"alice@corp.example", `alice\u0040corp.example`},
+			mustKeep: []string{`\"hi\"`, `\\ path`},
+		},
+		{
+			name:     "anthropic_duplicate_exact_type_thinking_wins",
+			proto:    wire.Anthropic,
+			body:     `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"text","type":"thinking","text":"keep alice@corp.example"}]}]}`,
+			wantChg:  false,
+			mustKeep: []string{"alice@corp.example"},
+		},
+		{
+			name:     "anthropic_duplicate_exact_type_text_wins",
+			proto:    wire.Anthropic,
+			body:     `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"thinking","type":"text","text":"mask alice@corp.example"}]}]}`,
+			wantChg:  true,
+			mustMask: []string{"alice@corp.example"},
+		},
+		{
+			name:     "anthropic_redacted_thinking_skipped_extra_fields_on_message",
+			proto:    wire.Anthropic,
+			body:     `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"redacted_thinking","text":"keep alice@corp.example"},{"type":"text","text":"mask bob@corp.example"}],"cache_control":{"type":"ephemeral"}}]}`,
+			wantChg:  true,
+			mustMask: []string{"bob@corp.example"},
+			mustKeep: []string{"alice@corp.example", "ephemeral"},
+		},
+		{
+			name:     "anthropic_coding_false_positives_unchanged",
+			proto:    wire.Anthropic,
+			body:     `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","text":"// @Override\n// ts=1700000000123 card=4532-0151-1283-0367 ver=1.2.3\nfunc main() {}"}]}]}`,
+			wantChg:  false,
+			mustKeep: []string{"@Override", "1700000000123"},
+		},
+		{
+			name:     "chat_escaped_tool_call_arguments_and_reasoning_block",
+			proto:    wire.Chat,
+			body:     `{"model":"gpt-4o","messages":[{"role":"assistant","content":[{"type":"reasoning","text":"keep alice@corp.example"},{"type":"text","text":"mask \"bob@corp.example\""}],"tool_calls":[{"id":"c1","type":"function","function":{"name":"run","arguments":"{\"email\":\"carol\u0040corp.example\"}"}}]}]}`,
+			wantChg:  true,
+			mustMask: []string{"bob@corp.example", "carol@corp.example", `carol\u0040corp.example`},
+			mustKeep: []string{"alice@corp.example"},
+		},
+		{
+			name:     "responses_string_and_object_input_and_reasoning_skip",
+			proto:    wire.Responses,
+			body:     `{"model":"gpt-5","instructions":"Instr \"alice@corp.example\"","input":[{"type":"reasoning","content":[{"type":"text","text":"keep bob@corp.example"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"mask carol@corp.example"}]}]}`,
+			wantChg:  true,
+			mustMask: []string{"alice@corp.example", "carol@corp.example"},
+			mustKeep: []string{"bob@corp.example"},
+		},
+		{
+			name:     "gemini_thought_true_skipped_and_duplicate_thought_false_masked",
+			proto:    wire.Gemini,
+			body:     `{"contents":[{"role":"model","parts":[{"thought":true,"text":"keep alice@corp.example"},{"thought":true,"thought":false,"text":"mask bob@corp.example"},{"thought":false,"thought":true,"text":"keep carol@corp.example"}]}]}`,
+			wantChg:  true,
+			mustMask: []string{"bob@corp.example"},
+			mustKeep: []string{"alice@corp.example", "carol@corp.example"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := reg.NewSession("tnt_raw_mask_matrix")
+			defer sess.Clear()
+			bodyCopy := append([]byte(nil), tc.body...)
+			got, chg := MaskRequestBodyWithConfig(tc.proto, bodyCopy, sess, DefaultConfig())
+			if chg != tc.wantChg {
+				t.Fatalf("changed = %v, want %v (out=%s)", chg, tc.wantChg, got)
+			}
+			if !json.Valid(got) {
+				t.Fatalf("invalid output JSON: %s", got)
+			}
+			for _, m := range tc.mustMask {
+				if strings.Contains(string(got), m) {
+					t.Fatalf("PII %q leaked in %s", m, got)
+				}
+			}
+			for _, k := range tc.mustKeep {
+				if !strings.Contains(string(got), k) {
+					t.Fatalf("expected %q preserved in %s", k, got)
+				}
+			}
+			if chg {
+				clear(bodyCopy)
+				restored := string(restoreJSONBody(got, sess))
+				for _, m := range tc.mustMask {
+					if strings.Contains(m, `\u`) {
+						continue
+					}
+					if !strings.Contains(restored, m) {
+						t.Fatalf("post-clear(body) restore lost %q: %s", m, restored)
+					}
+				}
+			}
+		})
+	}
+
+	t.Run("scratch_buffer_zeroized_on_clearScratch", func(t *testing.T) {
+		backing := []byte("sensitive alice@corp.example payload")
+		ctx := rawMaskCtx{unescBuf: backing[:5]}
+		ctx.clearScratch()
+		for i, b := range backing {
+			if b != 0 {
+				t.Fatalf("backing[%d] = %d, want 0 after clearScratch", i, b)
+			}
+		}
+	})
+}
+
+func TestSSERestoreFastVsSlowBoundaryMatrix(t *testing.T) {
+	reg := NewRegistry(16)
+	sess := reg.NewSession("tnt_sse_fast_slow_matrix")
+	defer sess.Clear()
+	tok, _ := MaskText("alice@corp.example", sess)
+
+	runOnlySlow := func(proto wire.Protocol, raw []byte) ([]byte, error) {
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, proto, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+
+		processLine := func(line []byte) error {
+			trimmed := bytes.TrimSuffix(bytes.TrimSuffix(line, sseLF), sseCR)
+			if len(trimmed) == 0 {
+				if rw.suppressBlank {
+					rw.suppressBlank = false
+					return nil
+				}
+				if err := rw.writePendingEvent(); err != nil {
+					return err
+				}
+				_, err := rw.writeDownstream(line)
+				return err
+			}
+			if bytes.HasPrefix(trimmed, sseEventPrefix) {
+				rw.pendingEvent = append(rw.pendingEvent[:0], line...)
+				if rw.pendingEvent[len(rw.pendingEvent)-1] != '\n' {
+					rw.pendingEvent = append(rw.pendingEvent, '\n')
+				}
+				return nil
+			}
+			rest, ok := bytes.CutPrefix(trimmed, sseDataPrefix)
+			if !ok {
+				_, err := rw.writeDownstream(line)
+				return err
+			}
+			payload := bytes.TrimSpace(rest)
+			if len(payload) == 0 || payload[0] != '{' {
+				if len(rw.streams) > 0 {
+					if err := rw.flushHeldDeltas(flushScope{all: true}); err != nil {
+						return err
+					}
+				}
+				if err := rw.writePendingEvent(); err != nil {
+					return err
+				}
+				rw.suppressBlank = false
+				_, err := rw.writeDownstream(line)
+				return err
+			}
+			rewritten, handled, scope, err := rw.rewriteSSEDataSlow(payload)
+			if err != nil {
+				return err
+			}
+			if scope.active() && len(rw.streams) > 0 {
+				if err := rw.flushHeldDeltas(scope); err != nil {
+					return err
+				}
+			}
+			if !handled {
+				if err := rw.writePendingEvent(); err != nil {
+					return err
+				}
+				rw.suppressBlank = false
+				_, err := rw.writeDownstream(line)
+				return err
+			}
+			if rewritten == nil {
+				rw.pendingEvent = rw.pendingEvent[:0]
+				rw.suppressBlank = true
+				return nil
+			}
+			if err := rw.writePendingEvent(); err != nil {
+				return err
+			}
+			rw.suppressBlank = false
+			_, err = rw.writeDownstream(append(append(append([]byte(nil), sseDataOutPrefix...), rewritten...), '\n'))
+			return err
+		}
+
+		for len(raw) > 0 {
+			nl := bytes.IndexByte(raw, '\n')
+			if nl < 0 {
+				if err := processLine(raw); err != nil {
+					return nil, err
+				}
+				break
+			}
+			if err := processLine(raw[:nl+1]); err != nil {
+				return nil, err
+			}
+			raw = raw[nl+1:]
+		}
+		if err := rw.flushHeldDeltas(flushScope{all: true}); err != nil {
+			return nil, err
+		}
+		if err := rw.writePendingEvent(); err != nil {
+			return nil, err
+		}
+		return rec.Body.Bytes(), nil
+	}
+
+	extractSSEEvents := func(t *testing.T, raw []byte) []map[string]any {
+		t.Helper()
+		var out []map[string]any
+		err := wire.ReadSSE(bytes.NewReader(raw), func(ev, data string) error {
+			if data == "[DONE]" {
+				out = append(out, map[string]any{"_ev": ev, "_done": true})
+				return nil
+			}
+			var m map[string]any
+			dec := json.NewDecoder(strings.NewReader(data))
+			dec.UseNumber()
+			if err := dec.Decode(&m); err != nil {
+				t.Fatalf("invalid JSON in SSE %q: %v (%s)", ev, err, data)
+			}
+			m["_ev"] = ev
+			out = append(out, m)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadSSE: %v", err)
+		}
+		return out
+	}
+
+	cases := []struct {
+		name  string
+		proto wire.Protocol
+		raw   string
+	}{
+		{
+			name:  "anthropic_trailing_underscore_split_and_dropped_stream",
+			proto: wire.Anthropic,
+			raw: "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"user_\"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"id = \\\"\" }}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + tok[:7] + "\"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + tok[7:] + " tail_\"}}\n\n",
+		},
+		{
+			name:  "anthropic_input_json_delta_and_escaped_underscore",
+			proto: wire.Anthropic,
+			raw: "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"k\\\":\\\"\\u005f\"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" + tok[1:] + "\\\"}\"}}\n\n" +
+				"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+		},
+		{
+			name:  "chat_snake_case_consecutive_underscores_and_dropped_stream",
+			proto: wire.Chat,
+			raw: "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"foo_\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"_\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bar " + tok[:5] + "\"},\"finish_reason\":null}]}\n\n",
+		},
+		{
+			name:  "chat_content_split_and_terminal_underscore",
+			proto: wire.Chat,
+			raw: "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"foo_\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"bar " + tok[:8] + "\"},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + tok[8:] + " end_\"},\"finish_reason\":\"stop\"}]}\n\n" +
+				"data: [DONE]\n\n",
+		},
+		{
+			name:  "chat_tool_args_split_and_dropped",
+			proto: wire.Chat,
+			raw: "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"a\\\":\\\"" + tok[:6] + "\"}}]},\"finish_reason\":null}]}\n\n" +
+				"data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"" + tok[6:] + "_\"}}]},\"finish_reason\":null}]}\n\n",
+		},
+		{
+			name:  "responses_text_and_custom_tool_and_dropped",
+			proto: wire.Responses,
+			raw: "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"get_\"}\n\n" +
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"user " + tok[:9] + "\"}\n\n" +
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"" + tok[9:] + "_\"}\n\n" +
+				"event: response.custom_tool_call_input.delta\ndata: {\"type\":\"response.custom_tool_call_input.delta\",\"output_index\":1,\"delta\":\"patch_\"}\n\n",
+		},
+		{
+			name:  "gemini_single_underscore_held_and_flushed_on_drop",
+			proto: wire.Gemini,
+			raw: "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"_\"}]},\"index\":0}]}\n\n" +
+				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"" + tok[1:] + " end_\"}]},\"index\":0}]}\n\n",
+		},
+		{
+			name:  "gemini_terminal_flush_and_surrogate_escape",
+			proto: wire.Gemini,
+			raw: "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"go_\\ud83d\\ude80_\"}]},\"index\":0}]}\n\n" +
+				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"" + tok[1:] + " tail_\"}]},\"finishReason\":\"STOP\",\"index\":0}]}\n\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rw := NewResponseWriter(rec, tc.proto, sess)
+			rw.Header().Set("Content-Type", "text/event-stream")
+			rw.WriteHeader(http.StatusOK)
+			if _, err := rw.Write([]byte(tc.raw)); err != nil {
+				t.Fatalf("fast Write: %v", err)
+			}
+			if err := rw.Finish(); err != nil {
+				t.Fatalf("fast Finish: %v", err)
+			}
+			gotBytes := rec.Body.Bytes()
+			wantBytes, err := runOnlySlow(tc.proto, []byte(tc.raw))
+			if err != nil {
+				t.Fatalf("slow run: %v", err)
+			}
+			gotEvents := extractSSEEvents(t, gotBytes)
+			wantEvents := extractSSEEvents(t, wantBytes)
+			if !reflect.DeepEqual(gotEvents, wantEvents) {
+				t.Fatalf("SSE fast vs slow semantic mismatch:\n got: %s\nwant: %s", gotBytes, wantBytes)
+			}
+		})
+	}
+}

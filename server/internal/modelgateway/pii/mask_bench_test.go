@@ -326,6 +326,40 @@ func BenchmarkMaskRequestBody(b *testing.B) {
 			}
 		}
 	})
+
+	codingFP2M := buildCodingFalsePositivePayload(2 << 20)
+	dirty2MSingle := buildPIIBenchPayload(2<<20, true)
+
+	b.Run("CodingPrompt_2MB_FalsePositives", func(b *testing.B) {
+		cfg := DefaultConfig()
+		cfg.IPs = true
+		b.SetBytes(int64(len(codingFP2M)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_coding_fp_2m")
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, codingFP2M, sess, cfg)
+			sess.Clear()
+			if chg {
+				b.Fatal("expected coding false positives unchanged")
+			}
+		}
+	})
+
+	b.Run("Dirty_2MB_SingleMatch", func(b *testing.B) {
+		cfg := DefaultConfig()
+		b.SetBytes(int64(len(dirty2MSingle)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_dirty_2m")
+			out, chg := MaskRequestBodyWithConfig(wire.Anthropic, dirty2MSingle, sess, cfg)
+			sess.Clear()
+			if !chg || len(out) == 0 {
+				b.Fatal("expected dirty 2MB payload masked")
+			}
+		}
+	})
 }
 
 func BenchmarkMaskText(b *testing.B) {
@@ -643,4 +677,93 @@ func BenchmarkRestore(b *testing.B) {
 			}
 		}
 	})
+}
+
+func buildTrailingUnderscoreSSEChunks(proto wire.Protocol, n int) [][]byte {
+	tokens := []string{
+		"user_",
+		"profile_",
+		"get_",
+		"account_id = ",
+		"order_",
+		"status_",
+		"validate(",
+		"tenant_",
+		"session_key)\n",
+		"return_",
+	}
+	chunks := make([][]byte, 0, n+3)
+	switch proto {
+	case wire.Anthropic:
+		chunks = append(chunks, []byte("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"))
+		for i := range n {
+			chunks = append(chunks, []byte(fmt.Sprintf(
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%s}}\n\n",
+				mustJSON(tokens[i%len(tokens)]),
+			)))
+		}
+		chunks = append(chunks, []byte("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"))
+		chunks = append(chunks, []byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	case wire.Chat:
+		for i := range n {
+			chunks = append(chunks, []byte(fmt.Sprintf(
+				"data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":null}]}\n\n",
+				mustJSON(tokens[i%len(tokens)]),
+			)))
+		}
+		chunks = append(chunks, []byte("data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+		chunks = append(chunks, []byte("data: [DONE]\n\n"))
+	case wire.Responses:
+		for i := range n {
+			chunks = append(chunks, []byte(fmt.Sprintf(
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":%s}\n\n",
+				mustJSON(tokens[i%len(tokens)]),
+			)))
+		}
+		chunks = append(chunks, []byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[]}}\n\n"))
+	case wire.Gemini:
+		for i := range n {
+			chunks = append(chunks, []byte(fmt.Sprintf(
+				"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":%s}]},\"index\":0}]}\n\n",
+				mustJSON(tokens[i%len(tokens)]),
+			)))
+		}
+		chunks = append(chunks, []byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"done\"}]},\"finishReason\":\"STOP\",\"index\":0}]}\n\n"))
+	}
+	return chunks
+}
+
+func BenchmarkPIIRestoreCodingSSE_TrailingUnderscore_10k(b *testing.B) {
+	reg := NewRegistry(16)
+	sess := reg.NewSession("tnt_restore_underscore_10k")
+	defer sess.Clear()
+	_, _ = MaskText("alice@corp.example", sess)
+
+	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini} {
+		chunks := buildTrailingUnderscoreSSEChunks(proto, 10000)
+		var total int64
+		for _, ch := range chunks {
+			total += int64(len(ch))
+		}
+		b.Run(string(proto), func(b *testing.B) {
+			b.SetBytes(total)
+			b.ReportAllocs()
+			dw := &discardResponseWriter{hdr: make(http.Header)}
+			b.ResetTimer()
+			for range b.N {
+				dw.hdr = make(http.Header)
+				rw := NewResponseWriter(dw, proto, sess)
+				rw.Header().Set("Content-Type", "text/event-stream")
+				rw.WriteHeader(http.StatusOK)
+				for _, ch := range chunks {
+					if _, err := rw.Write(ch); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if err := rw.Finish(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

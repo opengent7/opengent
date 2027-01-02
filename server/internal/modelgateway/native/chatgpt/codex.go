@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -43,7 +44,6 @@ var (
 	expiredWordsRE = regexp.MustCompile(`(?i)\btoken_expired\b|authentication token (is|has) expired|please try refreshing it`)
 	revokedWordsRE = regexp.MustCompile(`(?i)\btoken_revoked\b|\btoken_invalidated\b|\brefresh_token_(reused|invalidated|expired|revoked)\b|\binvalid_grant\b|invalidated oauth token|(token|sign-in) (has been|was) revoked`)
 	gptVersionRE   = regexp.MustCompile(`^gpt-(\d+)(?:\.(\d+))?(?:$|-)`)
-	codexNameOKRE  = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 	semverRE       = regexp.MustCompile(`\d+\.\d+\.\d+`)
 	lookaroundRE   = regexp.MustCompile(`\(\?[=!<]`)
 )
@@ -328,7 +328,1991 @@ func applyRoutingHintValues(h http.Header, model, serviceTier string, ok bool) {
 	h.Set(RoutingHintHeader, v)
 }
 
+var (
+	codexRawFalse            = []byte("false")
+	codexRawTrue             = []byte("true")
+	codexRawAuto             = []byte(`"auto"`)
+	codexRawNone             = []byte(`"none"`)
+	codexRawPriority         = []byte(`"priority"`)
+	codexRawMax              = []byte(`"max"`)
+	codexRawDeveloper        = []byte(`"developer"`)
+	codexRawDefaultText      = []byte(`{"verbosity":"medium"}`)
+	codexRawDefaultInclude   = []byte(`["reasoning.encrypted_content"]`)
+	codexRawCachedSearch     = []byte(`{"type":"web_search","external_web_access":false}`)
+	codexRawLiteCachedSearch = []byte(`{"type":"additional_tools","role":"developer","tools":[{"type":"web_search","external_web_access":false}]}`)
+	codexRawDefaultDevInstr  = buildRawDeveloperMessage(DefaultInstructions)
+	codexRawDefaultInstrJSON = wire.AppendJSONString(nil, DefaultInstructions)
+)
+
+func buildRawDeveloperMessage(text string) []byte {
+	buf := make([]byte, 0, len(text)+80)
+	buf = append(buf, `{"type":"message","role":"developer","content":[{"type":"input_text","text":`...)
+	buf = wire.AppendJSONString(buf, text)
+	buf = append(buf, `}]}`...)
+	return buf
+}
+
+func buildRawUserMessageFromRawString(rawText []byte) []byte {
+	buf := make([]byte, 0, len(rawText)+72)
+	buf = append(buf, `{"type":"message","role":"user","content":[{"type":"input_text","text":`...)
+	buf = append(buf, rawText...)
+	buf = append(buf, `}]}`...)
+	return buf
+}
+
+func encodeCodexJSON(v any) ([]byte, bool) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), true
+}
+
+func hasNoEscapeOrDupKeys(src []byte, fields []wire.TopLevelField) bool {
+	for i := range fields {
+		if fields[i].HasEscape {
+			return false
+		}
+		ki := src[fields[i].KeyStart+1 : fields[i].KeyEnd-1]
+		for j := range i {
+			if bytes.Equal(ki, src[fields[j].KeyStart+1:fields[j].KeyEnd-1]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func RewriteResponsesBodyWithMeta(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return body, RequestHeaderMeta{}, false
+	}
+	if out, meta, metaOK, fastOK := rewriteResponsesBodyFast(body, modelOverride); fastOK {
+		return out, meta, metaOK
+	}
+	return rewriteResponsesBodySlow(body, modelOverride)
+}
+
+type rawCodexInputItem struct {
+	raw            []byte
+	isObj          bool
+	typ            string
+	hasType        bool
+	typeIsNull     bool
+	role           string
+	callID         string
+	hasCallID      bool
+	callIDNull     bool
+	callIDEmptyStr bool
+	name           string
+	hasNameStr     bool
+	hasID          bool
+	hasStatus      bool
+	hasEnc         bool
+	toolsFieldAt   int
+	toolsRaw       []byte
+}
+
+func scanCodexInputItemAt(src []byte, pos int) (it rawCodexInputItem, end int, ok bool) {
+	n := len(src)
+	if pos >= n {
+		return it, 0, false
+	}
+	if src[pos] != '{' {
+		elEnd, valid := wire.SkipJSONValue(src, pos)
+		if !valid {
+			return it, 0, false
+		}
+		return rawCodexInputItem{raw: src[pos:elEnd], toolsFieldAt: -1}, elEnd, true
+	}
+	it.isObj = true
+	it.toolsFieldAt = -1
+	p := wire.SkipJSONSpace(src, pos+1)
+	if p >= n {
+		return it, 0, false
+	}
+	if src[p] == '}' {
+		it.raw = src[pos : p+1]
+		return it, p + 1, true
+	}
+	var keyStarts [12]int
+	var keyEnds [12]int
+	fieldCount := 0
+	for {
+		if fieldCount >= len(keyStarts) {
+			return it, 0, false
+		}
+		kStart := p
+		kEnd, hasEsc, _, valid := wire.ScanJSONStringMeta(src, p)
+		if !valid || hasEsc {
+			return it, 0, false
+		}
+		k := src[kStart+1 : kEnd-1]
+		for j := range fieldCount {
+			if bytes.Equal(k, src[keyStarts[j]+1:keyEnds[j]-1]) {
+				return it, 0, false
+			}
+		}
+		keyStarts[fieldCount] = kStart
+		keyEnds[fieldCount] = kEnd
+
+		p = wire.SkipJSONSpace(src, kEnd)
+		if p >= n || src[p] != ':' {
+			return it, 0, false
+		}
+		vStart := wire.SkipJSONSpace(src, p+1)
+		vEnd, valid := wire.SkipJSONValue(src, vStart)
+		if !valid {
+			return it, 0, false
+		}
+		v := src[vStart:vEnd]
+		switch string(k) {
+		case "type":
+			it.hasType = true
+			if bytes.Equal(v, codexNullLiteral) {
+				it.typeIsNull = true
+			} else if len(v) >= 2 && v[0] == '"' {
+				s, dok := matchKnownCodexItemType(v)
+				if !dok {
+					return it, 0, false
+				}
+				it.typ = s
+			}
+		case "role":
+			if len(v) >= 2 && v[0] == '"' {
+				s, dok := matchKnownCodexRole(v)
+				if !dok {
+					return it, 0, false
+				}
+				it.role = s
+			}
+		case "call_id":
+			it.hasCallID = true
+			if bytes.Equal(v, codexNullLiteral) {
+				it.callIDNull = true
+			} else if len(v) >= 2 && v[0] == '"' {
+				s, dok := decodeCodexJSONString(v)
+				if !dok {
+					return it, 0, false
+				}
+				it.callID = s
+				if s == "" {
+					it.callIDEmptyStr = true
+				}
+			}
+		case "name":
+			if len(v) >= 2 && v[0] == '"' {
+				s, dok := decodeCodexJSONString(v)
+				if !dok {
+					return it, 0, false
+				}
+				it.name = s
+				it.hasNameStr = true
+			}
+		case "id":
+			it.hasID = true
+		case "status":
+			it.hasStatus = true
+		case "encrypted_content":
+			if len(v) >= 2 && v[0] == '"' {
+				s, dok := decodeCodexJSONString(v)
+				if !dok {
+					return it, 0, false
+				}
+				if strings.TrimSpace(s) != "" {
+					it.hasEnc = true
+				}
+			}
+		case "tools":
+			it.toolsFieldAt = fieldCount
+			it.toolsRaw = v
+		}
+		fieldCount++
+		p = wire.SkipJSONSpace(src, vEnd)
+		if p >= n {
+			return it, 0, false
+		}
+		if src[p] == ',' {
+			p = wire.SkipJSONSpace(src, p+1)
+			continue
+		}
+		if src[p] == '}' {
+			it.raw = src[pos : p+1]
+			return it, p + 1, true
+		}
+		return it, 0, false
+	}
+}
+
+func appendBuiltInputJSON(out []byte, inputRaw []byte, inputWasArray, allItemsUntouched bool, pre [3][]byte, outItems [][]byte) []byte {
+	if allItemsUntouched && inputWasArray && len(outItems) > 0 {
+		innerStart := wire.SkipJSONSpace(inputRaw, 1)
+		out = append(out, '[')
+		wrote := false
+		for _, p := range pre {
+			if p == nil {
+				continue
+			}
+			if wrote {
+				out = append(out, ',')
+			}
+			out = append(out, p...)
+			wrote = true
+		}
+		if wrote {
+			out = append(out, ',')
+		}
+		out = append(out, inputRaw[innerStart:]...)
+		return out
+	}
+	if len(outItems) == 0 && pre[0] == nil && pre[1] == nil && pre[2] == nil {
+		return append(out, '[', ']')
+	}
+	out = append(out, '[')
+	wrote := false
+	for _, p := range pre {
+		if p == nil {
+			continue
+		}
+		if wrote {
+			out = append(out, ',')
+		}
+		out = append(out, p...)
+		wrote = true
+	}
+	for _, it := range outItems {
+		if wrote {
+			out = append(out, ',')
+		}
+		out = append(out, it...)
+		wrote = true
+	}
+	out = append(out, ']')
+	return out
+}
+
+func estimateBuiltInputLen(inputRaw []byte, inputWasArray, allItemsUntouched bool, pre [3][]byte, outItems [][]byte) int {
+	if allItemsUntouched && inputWasArray && len(outItems) > 0 {
+		innerStart := wire.SkipJSONSpace(inputRaw, 1)
+		total := len(inputRaw) - innerStart + 4
+		for _, p := range pre {
+			if p != nil {
+				total += len(p) + 1
+			}
+		}
+		return total
+	}
+	total := 2
+	for _, p := range pre {
+		if p != nil {
+			total += len(p) + 1
+		}
+	}
+	for _, it := range outItems {
+		total += len(it) + 1
+	}
+	return total
+}
+
+func spliceCodexTopLevel(
+	obj wire.TopLevelObject,
+	ops []wire.SpliceOp,
+	inputIdx int,
+	needInputRewrite bool,
+	inputRaw []byte,
+	inputWasArray bool,
+	allItemsUntouched bool,
+	pre [3][]byte,
+	outItems [][]byte,
+) []byte {
+	var fieldOp [64]int
+	var fieldOpSlice []int
+	if len(obj.Fields) <= len(fieldOp) {
+		fieldOpSlice = fieldOp[:len(obj.Fields)]
+	} else {
+		fieldOpSlice = make([]int, len(obj.Fields))
+	}
+	for i := range fieldOpSlice {
+		fieldOpSlice[i] = -1
+	}
+	var opEmitted [32]bool
+	var opEmittedSlice []bool
+	if len(ops) <= len(opEmitted) {
+		opEmittedSlice = opEmitted[:len(ops)]
+	} else {
+		opEmittedSlice = make([]bool, len(ops))
+	}
+
+	outCap := 2
+	for idx := range obj.Fields {
+		f := &obj.Fields[idx]
+		if idx == inputIdx && needInputRewrite {
+			outCap += len(`"input":`) + estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems) + 1
+			continue
+		}
+		matched := -1
+		for oi := range ops {
+			op := &ops[oi]
+			switch op.Kind {
+			case wire.SpliceSetExact, wire.SpliceDeleteExact:
+				if f.KeyEquals(obj.Src, op.Key) {
+					matched = oi
+				}
+			case wire.SpliceDeleteIndex, wire.SpliceReplaceIndex:
+				if idx == op.Index {
+					matched = oi
+				}
+			}
+			if matched >= 0 {
+				break
+			}
+		}
+		fieldOpSlice[idx] = matched
+		if matched < 0 {
+			outCap += (f.ValEnd - f.KeyStart) + 1
+			continue
+		}
+		op := &ops[matched]
+		if op.Kind == wire.SpliceSetExact || op.Kind == wire.SpliceReplaceIndex {
+			if !opEmittedSlice[matched] {
+				outCap += len(op.Key) + len(op.RawValue) + 4
+				opEmittedSlice[matched] = true
+			}
+		}
+	}
+	if needInputRewrite && inputIdx < 0 {
+		outCap += len(`"input":`) + estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems) + 1
+	}
+	for oi := range ops {
+		if opEmittedSlice[oi] {
+			continue
+		}
+		if ops[oi].Kind == wire.SpliceSetExact {
+			outCap += len(ops[oi].Key) + len(ops[oi].RawValue) + 4
+		}
+	}
+
+	clear(opEmittedSlice)
+	out := make([]byte, 0, outCap)
+	out = append(out, '{')
+	wrote := false
+	for idx := range obj.Fields {
+		if idx == inputIdx && needInputRewrite {
+			if wrote {
+				out = append(out, ',')
+			}
+			out = append(out, `"input":`...)
+			out = appendBuiltInputJSON(out, inputRaw, inputWasArray, allItemsUntouched, pre, outItems)
+			wrote = true
+			continue
+		}
+		matched := fieldOpSlice[idx]
+		if matched < 0 {
+			if wrote {
+				out = append(out, ',')
+			}
+			f := &obj.Fields[idx]
+			out = append(out, obj.Src[f.KeyStart:f.ValEnd]...)
+			wrote = true
+			continue
+		}
+		op := &ops[matched]
+		if op.Kind == wire.SpliceSetExact || op.Kind == wire.SpliceReplaceIndex {
+			if !opEmittedSlice[matched] {
+				if wrote {
+					out = append(out, ',')
+				}
+				out = wire.AppendJSONString(out, op.Key)
+				out = append(out, ':')
+				out = append(out, op.RawValue...)
+				wrote = true
+				opEmittedSlice[matched] = true
+			}
+		}
+	}
+	if needInputRewrite && inputIdx < 0 {
+		if wrote {
+			out = append(out, ',')
+		}
+		out = append(out, `"input":`...)
+		out = appendBuiltInputJSON(out, inputRaw, inputWasArray, allItemsUntouched, pre, outItems)
+		wrote = true
+	}
+	for oi := range ops {
+		if opEmittedSlice[oi] {
+			continue
+		}
+		op := &ops[oi]
+		if op.Kind == wire.SpliceSetExact {
+			if wrote {
+				out = append(out, ',')
+			}
+			out = wire.AppendJSONString(out, op.Key)
+			out = append(out, ':')
+			out = append(out, op.RawValue...)
+			wrote = true
+		}
+	}
+	out = append(out, '}')
+	return out
+}
+
+func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool, bool) {
+	var topBacking [24]wire.TopLevelField
+	obj, ok := wire.ParseTopLevelObjectBuf(body, topBacking[:0])
+	if !ok {
+		return body, RequestHeaderMeta{}, false, true
+	}
+	if !hasNoEscapeOrDupKeys(body, obj.Fields) {
+		return nil, RequestHeaderMeta{}, false, false
+	}
+
+	modelIdx := -1
+	serviceTierIdx := -1
+	promptCacheKeyIdx := -1
+	instructionsIdx := -1
+	inputIdx := -1
+	toolsIdx := -1
+	toolChoiceIdx := -1
+	reasoningIdx := -1
+	includeIdx := -1
+	clientMetaIdx := -1
+	parallelIdx := -1
+	textIdx := -1
+	storeIdx := -1
+	streamIdx := -1
+
+	var opsBacking [24]wire.SpliceOp
+	ops := opsBacking[:0]
+	hasCaseConflictMeta := false
+
+	for i := range obj.Fields {
+		f := &obj.Fields[i]
+		k := body[f.KeyStart+1 : f.KeyEnd-1]
+		switch string(k) {
+		case "model":
+			modelIdx = i
+		case "service_tier":
+			serviceTierIdx = i
+		case "prompt_cache_key":
+			promptCacheKeyIdx = i
+		case "instructions":
+			instructionsIdx = i
+		case "input":
+			inputIdx = i
+		case "tools":
+			toolsIdx = i
+		case "tool_choice":
+			toolChoiceIdx = i
+		case "reasoning":
+			reasoningIdx = i
+		case "include":
+			includeIdx = i
+		case "client_metadata":
+			clientMetaIdx = i
+		case "parallel_tool_calls":
+			parallelIdx = i
+		case "text":
+			textIdx = i
+		case "store":
+			storeIdx = i
+		case "stream":
+			streamIdx = i
+		case "max_output_tokens", "max_completion_tokens", "temperature", "top_p",
+			"previous_response_id", "user", "safety_identifier", "prompt_cache_options":
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: i})
+		default:
+			switch len(k) {
+			case 5:
+				if wire.EqualFoldASCIIBytes(k, "model") {
+					hasCaseConflictMeta = true
+				}
+			case 12:
+				if wire.EqualFoldASCIIBytes(k, "service_tier") {
+					hasCaseConflictMeta = true
+				}
+			case 16:
+				if wire.EqualFoldASCIIBytes(k, "prompt_cache_key") {
+					hasCaseConflictMeta = true
+				}
+			}
+		}
+	}
+
+	nonStringMeta := false
+	model := ""
+	if trimmedOverride := strings.TrimSpace(modelOverride); trimmedOverride != "" {
+		model = trimmedOverride
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "model", RawValue: wire.AppendJSONString(nil, model)})
+	} else if modelIdx >= 0 {
+		raw := obj.Fields[modelIdx].ValRaw(body)
+		if len(raw) > 0 && raw[0] == '"' {
+			var dok bool
+			model, dok = decodeCodexJSONString(raw)
+			if !dok {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+		} else if !bytes.Equal(raw, codexNullLiteral) {
+			nonStringMeta = true
+		}
+	}
+
+	serviceTier := ""
+	if serviceTierIdx >= 0 {
+		raw := obj.Fields[serviceTierIdx].ValRaw(body)
+		switch {
+		case wire.JSONStringEquals(raw, "fast"):
+			serviceTier = "priority"
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: serviceTierIdx, Key: "service_tier", RawValue: codexRawPriority})
+		case wire.JSONStringEquals(raw, "priority"):
+			serviceTier = "priority"
+		case wire.JSONStringEquals(raw, "ultrafast"):
+			serviceTier = "ultrafast"
+		default:
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: serviceTierIdx})
+		}
+	}
+
+	keepIDs := false
+	if clientMetaIdx >= 0 {
+		cmRaw := obj.Fields[clientMetaIdx].ValRaw(body)
+		if len(cmRaw) > 0 && cmRaw[0] == '{' {
+			var cmBacking [8]wire.TopLevelField
+			cmObj, cmOK := wire.ParseTopLevelObjectBuf(cmRaw, cmBacking[:0])
+			if !cmOK || !hasNoEscapeOrDupKeys(cmRaw, cmObj.Fields) {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			for i := range cmObj.Fields {
+				f := &cmObj.Fields[i]
+				if string(cmRaw[f.KeyStart+1:f.KeyEnd-1]) == "x-codex-installation-id" {
+					v := cmRaw[f.ValStart:f.ValEnd]
+					if len(v) >= 2 && v[0] == '"' {
+						if s, dok := decodeCodexJSONString(v); dok && strings.TrimSpace(s) != "" {
+							keepIDs = true
+						}
+					}
+					break
+				}
+			}
+		}
+	}
+
+	own := ""
+	if instructionsIdx >= 0 {
+		raw := obj.Fields[instructionsIdx].ValRaw(body)
+		if len(raw) >= 2 && raw[0] == '"' {
+			var dok bool
+			own, dok = decodeCodexJSONString(raw)
+			if !dok {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+		}
+	}
+
+	promptCacheKey := ""
+	hasNonStringCacheKey := false
+	if promptCacheKeyIdx >= 0 {
+		raw := obj.Fields[promptCacheKeyIdx].ValRaw(body)
+		if len(raw) >= 2 && raw[0] == '"' {
+			var dok bool
+			promptCacheKey, dok = decodeCodexJSONString(raw)
+			if !dok {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+		} else if !bytes.Equal(raw, codexNullLiteral) {
+			hasNonStringCacheKey = true
+		}
+	}
+
+	reasoningIsObj := false
+	var reasoningObj wire.TopLevelObject
+	var reasoningRaw []byte
+	effort := ""
+	reasoningHasSummary := false
+	reasoningContextAllTurns := false
+	effortIdx := -1
+	if reasoningIdx >= 0 {
+		reasoningRaw = obj.Fields[reasoningIdx].ValRaw(body)
+		if len(reasoningRaw) > 0 && reasoningRaw[0] == '{' {
+			var rBacking [8]wire.TopLevelField
+			var rOK bool
+			reasoningObj, rOK = wire.ParseTopLevelObjectBuf(reasoningRaw, rBacking[:0])
+			if !rOK || !hasNoEscapeOrDupKeys(reasoningRaw, reasoningObj.Fields) {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			reasoningIsObj = true
+			for i := range reasoningObj.Fields {
+				f := &reasoningObj.Fields[i]
+				v := reasoningRaw[f.ValStart:f.ValEnd]
+				switch string(reasoningRaw[f.KeyStart+1 : f.KeyEnd-1]) {
+				case "effort":
+					effortIdx = i
+					if len(v) >= 2 && v[0] == '"' {
+						var dok bool
+						effort, dok = decodeCodexJSONString(v)
+						if !dok {
+							return nil, RequestHeaderMeta{}, false, false
+						}
+					}
+				case "summary":
+					reasoningHasSummary = true
+				case "context":
+					if wire.JSONStringEquals(v, "all_turns") {
+						reasoningContextAllTurns = true
+					}
+				}
+			}
+		}
+	}
+
+	var itemsBacking [64]rawCodexInputItem
+	var items []rawCodexInputItem
+	inputWasArray := false
+	var inputRaw []byte
+	if inputIdx >= 0 {
+		inputRaw = obj.Fields[inputIdx].ValRaw(body)
+		switch {
+		case len(inputRaw) >= 2 && inputRaw[0] == '"':
+			itemsBacking[0] = rawCodexInputItem{
+				raw:     buildRawUserMessageFromRawString(inputRaw),
+				isObj:   true,
+				typ:     "message",
+				hasType: true,
+				role:    "user",
+			}
+			items = itemsBacking[:1]
+		case len(inputRaw) > 0 && inputRaw[0] == '[':
+			inputWasArray = true
+			items = itemsBacking[:0]
+			p := wire.SkipJSONSpace(inputRaw, 1)
+			if p >= len(inputRaw) {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			if inputRaw[p] != ']' {
+				for {
+					it, elEnd, itemOK := scanCodexInputItemAt(inputRaw, p)
+					if !itemOK {
+						return nil, RequestHeaderMeta{}, false, false
+					}
+					items = append(items, it)
+					p = wire.SkipJSONSpace(inputRaw, elEnd)
+					if p >= len(inputRaw) {
+						return nil, RequestHeaderMeta{}, false, false
+					}
+					if inputRaw[p] == ',' {
+						p = wire.SkipJSONSpace(inputRaw, p+1)
+						continue
+					}
+					if inputRaw[p] == ']' {
+						break
+					}
+					return nil, RequestHeaderMeta{}, false, false
+				}
+			}
+		}
+	}
+
+	var calls map[string]string
+	for i := range items {
+		it := &items[i]
+		if !it.isObj {
+			continue
+		}
+		switch it.typ {
+		case "function_call", "function_call_output", "local_shell_call", "local_shell_call_output",
+			"custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output":
+			if b := BoundCallID(it.callID); b != it.callID {
+				it.callID = b
+			}
+		}
+		switch it.typ {
+		case "function_call":
+			if calls == nil {
+				calls = make(map[string]string, 8)
+			}
+			calls[strings.TrimSpace(it.callID)] = "function_call_output"
+		case "local_shell_call":
+			if calls == nil {
+				calls = make(map[string]string, 8)
+			}
+			calls[strings.TrimSpace(it.callID)] = "local_shell_call_output"
+		case "custom_tool_call":
+			if calls == nil {
+				calls = make(map[string]string, 8)
+			}
+			calls[strings.TrimSpace(it.callID)] = "custom_tool_call_output"
+		}
+	}
+
+	var outItemsBacking [64][]byte
+	var outItems [][]byte
+	if len(items) <= len(outItemsBacking) {
+		outItems = outItemsBacking[:0]
+	} else {
+		outItems = make([][]byte, 0, len(items))
+	}
+	allItemsUntouched := inputWasArray
+	firstUserOutIdx := -1
+	hasAdditionalTools := false
+	searched := false
+	additionalDeclaresSearch := false
+	additionalOffered := false
+	firstAdditionalOutIdx := -1
+	firstAdditionalToolsRaw := []byte(nil)
+
+	type postToolFix struct {
+		outIdx       int
+		typ          string
+		name         string
+		hasNameStr   bool
+		toolsFieldAt int
+		toolsRaw     []byte
+	}
+	var postFixes []postToolFix
+
+	for i := range items {
+		it := &items[i]
+		if !it.isObj {
+			outItems = append(outItems, it.raw)
+			continue
+		}
+		if it.typ == "item_reference" {
+			allItemsUntouched = false
+			continue
+		}
+		if it.typ == "web_search_call" {
+			searched = true
+		}
+		if it.typ == "additional_tools" {
+			hasAdditionalTools = true
+		}
+		if (it.typ == "function_call_output" || it.typ == "custom_tool_call_output") &&
+			(!it.hasCallID || it.callIDNull || it.callIDEmptyStr) {
+			outItems = append(outItems, it.raw)
+			continue
+		}
+
+		isOrphan := false
+		switch it.typ {
+		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
+			cid := strings.TrimSpace(it.callID)
+			want := calls[cid]
+			if want != it.typ && (it.typ != "function_call_output" || want != "local_shell_call_output") {
+				isOrphan = true
+			}
+		}
+		if isOrphan {
+			allItemsUntouched = false
+			dec := json.NewDecoder(bytes.NewReader(it.raw))
+			dec.UseNumber()
+			var rawMap map[string]any
+			if dec.Decode(&rawMap) != nil || rawMap == nil {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			orphan := orphanOutput(rawMap, strings.TrimSpace(it.callID))
+			enc, encOK := encodeCodexJSON(orphan)
+			if !encOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			outItems = append(outItems, enc)
+			continue
+		}
+
+		var itemOpsBacking [6]wire.SpliceOp
+		itemOps := itemOpsBacking[:0]
+
+		switch it.typ {
+		case "function_call", "function_call_output", "local_shell_call", "local_shell_call_output",
+			"custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output":
+			if it.hasCallID && !it.callIDNull && len(it.callID) == 64 {
+				var cBacking [12]wire.TopLevelField
+				if n, ov, fOK := wire.ScanTopLevelFields(it.raw, cBacking[:]); fOK && !ov {
+					for fi := range n {
+						if string(it.raw[cBacking[fi].KeyStart+1:cBacking[fi].KeyEnd-1]) == "call_id" {
+							origCallID, _ := decodeCodexJSONString(it.raw[cBacking[fi].ValStart:cBacking[fi].ValEnd])
+							if origCallID != it.callID {
+								itemOps = append(itemOps, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: fi, Key: "call_id", RawValue: wire.AppendJSONString(nil, it.callID)})
+							}
+							break
+						}
+					}
+				}
+			}
+		}
+
+		if keepIDs {
+			if it.typ == "reasoning" && !it.hasEnc && it.hasID {
+				itemOps = append(itemOps, wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "id"})
+			}
+		} else {
+			if it.hasID {
+				itemOps = append(itemOps, wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "id"})
+			}
+			if it.hasStatus && (!it.hasType || it.typeIsNull || it.typ == "message" || it.typ == "reasoning") {
+				itemOps = append(itemOps, wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "status"})
+			}
+		}
+
+		effRole := it.role
+		if it.role == "system" && (!it.hasType || it.typeIsNull || it.typ == "message") {
+			effRole = "developer"
+			itemOps = append(itemOps, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "role", RawValue: codexRawDeveloper})
+		}
+
+		var itemBytes []byte
+		if len(itemOps) == 0 {
+			itemBytes = it.raw
+		} else {
+			allItemsUntouched = false
+			var ib [12]wire.TopLevelField
+			itemObj, ioOK := wire.ParseTopLevelObjectBuf(it.raw, ib[:0])
+			if !ioOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			itemBytes = itemObj.Splice(itemOps...)
+		}
+		outIdx := len(outItems)
+		if effRole == "user" && firstUserOutIdx < 0 {
+			firstUserOutIdx = outIdx
+		}
+		if it.typ == "additional_tools" && firstAdditionalOutIdx < 0 {
+			firstAdditionalOutIdx = outIdx
+		}
+		if ((it.typ == "function_call" || it.typ == "custom_tool_call") && it.hasNameStr && !isValidCodexNameBytes([]byte(it.name))) ||
+			((it.typ == "additional_tools" || it.typ == "tool_search_output") && it.toolsFieldAt >= 0 && len(it.toolsRaw) > 0 && it.toolsRaw[0] == '[') {
+			postFixes = append(postFixes, postToolFix{
+				outIdx:       outIdx,
+				typ:          it.typ,
+				name:         it.name,
+				hasNameStr:   it.hasNameStr,
+				toolsFieldAt: it.toolsFieldAt,
+				toolsRaw:     it.toolsRaw,
+			})
+		}
+		outItems = append(outItems, itemBytes)
+	}
+
+	if promptCacheKey == "" && firstUserOutIdx >= 0 {
+		k, ckOK := conversationKeyFromRawItems(own, outItems[:firstUserOutIdx+1])
+		if !ckOK {
+			return nil, RequestHeaderMeta{}, false, false
+		}
+		if k != "" {
+			promptCacheKey = k
+			hasNonStringCacheKey = false
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "prompt_cache_key", RawValue: wire.AppendJSONString(nil, k)})
+		}
+	}
+
+	for _, pf := range postFixes {
+		var pOps [2]wire.SpliceOp
+		pOpList := pOps[:0]
+		if (pf.typ == "function_call" || pf.typ == "custom_tool_call") && pf.hasNameStr {
+			if cleanName := CodexToolName(pf.name); cleanName != pf.name {
+				pOpList = append(pOpList, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "name", RawValue: wire.AppendJSONString(nil, cleanName)})
+			}
+		}
+		if (pf.typ == "additional_tools" || pf.typ == "tool_search_output") && pf.toolsFieldAt >= 0 && len(pf.toolsRaw) > 0 && pf.toolsRaw[0] == '[' {
+			rewrittenTools, toolsChg, toolsCnt, hasSearch, tOK := rewriteCodexToolsArrayRaw(pf.toolsRaw)
+			if !tOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			if pf.typ == "additional_tools" {
+				if hasSearch {
+					additionalDeclaresSearch = true
+				}
+				if toolsCnt > 0 {
+					additionalOffered = true
+				}
+			}
+			if toolsChg {
+				pOpList = append(pOpList, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tools", RawValue: rewrittenTools})
+				if pf.typ == "additional_tools" && pf.outIdx == firstAdditionalOutIdx {
+					firstAdditionalToolsRaw = rewrittenTools
+				}
+			} else if pf.typ == "additional_tools" && pf.outIdx == firstAdditionalOutIdx {
+				firstAdditionalToolsRaw = pf.toolsRaw
+			}
+		}
+		if len(pOpList) > 0 {
+			allItemsUntouched = false
+			var ib [12]wire.TopLevelField
+			itemObj, ioOK := wire.ParseTopLevelObjectBuf(outItems[pf.outIdx], ib[:0])
+			if !ioOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			outItems[pf.outIdx] = itemObj.Splice(pOpList...)
+		}
+	}
+
+	lite := strings.TrimSpace(own) == "" && (reasoningContextAllTurns || hasAdditionalTools)
+	codexInstr := ""
+	if !lite {
+		codexInstr = DefaultInstructions
+	}
+
+	var devOwnBytes, devCodexBytes []byte
+	if strings.TrimSpace(own) != "" {
+		if firstLine(own) == firstLine(codexInstr) {
+			codexInstr = own
+		} else {
+			devOwnBytes = buildRawDeveloperMessage(own)
+		}
+	}
+	if codexInstr != "" && InstructionsAfterInput(model) {
+		if codexInstr == DefaultInstructions {
+			devCodexBytes = codexRawDefaultDevInstr
+		} else {
+			devCodexBytes = buildRawDeveloperMessage(codexInstr)
+		}
+		codexInstr = ""
+		if instructionsIdx >= 0 {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: instructionsIdx})
+		}
+	}
+	if codexInstr != "" {
+		if codexInstr == DefaultInstructions {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "instructions", RawValue: codexRawDefaultInstrJSON})
+		} else {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "instructions", RawValue: wire.AppendJSONString(nil, codexInstr)})
+		}
+	}
+
+	var topToolsRaw []byte
+	var topToolsRewritten []byte
+	topToolsChanged := false
+	topToolsCount := 0
+	topToolsDeclaresSearch := false
+	topToolsIsArray := false
+	topToolsIsNullOrMissing := toolsIdx < 0
+	if toolsIdx >= 0 {
+		topToolsRaw = obj.Fields[toolsIdx].ValRaw(body)
+		if bytes.Equal(topToolsRaw, codexNullLiteral) {
+			topToolsIsNullOrMissing = true
+		} else if len(topToolsRaw) > 0 && topToolsRaw[0] == '[' {
+			topToolsIsArray = true
+			var tOK bool
+			topToolsRewritten, topToolsChanged, topToolsCount, topToolsDeclaresSearch, tOK = rewriteCodexToolsArrayRaw(topToolsRaw)
+			if !tOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+		}
+	}
+
+	toolChoiceRaw := []byte(nil)
+	toolChoiceSetAuto := false
+	if toolChoiceIdx < 0 {
+		toolChoiceSetAuto = true
+	} else {
+		toolChoiceRaw = obj.Fields[toolChoiceIdx].ValRaw(body)
+		if bytes.Equal(toolChoiceRaw, codexNullLiteral) || bytes.Equal(toolChoiceRaw, []byte(`""`)) {
+			toolChoiceSetAuto = true
+		}
+	}
+
+	var liteSearchItem []byte
+	overrideToolChoiceNone := false
+	if searched && !additionalDeclaresSearch && !topToolsDeclaresSearch && (topToolsIsNullOrMissing || topToolsIsArray) {
+		offered := additionalOffered || topToolsCount > 0
+		searchLite := firstAdditionalOutIdx >= 0 || reasoningContextAllTurns
+		switch {
+		case firstAdditionalOutIdx >= 0:
+			allItemsUntouched = false
+			newTools := appendRawJSONArrayElem(firstAdditionalToolsRaw, codexRawCachedSearch)
+			var ib [12]wire.TopLevelField
+			addObj, aOK := wire.ParseTopLevelObjectBuf(outItems[firstAdditionalOutIdx], ib[:0])
+			if !aOK {
+				return nil, RequestHeaderMeta{}, false, false
+			}
+			outItems[firstAdditionalOutIdx] = addObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tools", RawValue: newTools})
+		case searchLite:
+			liteSearchItem = codexRawLiteCachedSearch
+		default:
+			baseTools := topToolsRaw
+			if topToolsChanged {
+				baseTools = topToolsRewritten
+			}
+			topToolsRewritten = appendRawJSONArrayElem(baseTools, codexRawCachedSearch)
+			topToolsChanged = true
+		}
+		if !offered {
+			if toolChoiceSetAuto || wire.JSONStringEquals(toolChoiceRaw, "auto") || wire.JSONStringEquals(toolChoiceRaw, "none") {
+				overrideToolChoiceNone = true
+			}
+		}
+	}
+
+	if overrideToolChoiceNone {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tool_choice", RawValue: codexRawNone})
+	} else if toolChoiceSetAuto {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tool_choice", RawValue: codexRawAuto})
+	} else if len(toolChoiceRaw) > 0 && toolChoiceRaw[0] == '{' {
+		tcRewritten, tcChg, tcOK := rewriteCodexToolChoiceRaw(toolChoiceRaw)
+		if !tcOK {
+			return nil, RequestHeaderMeta{}, false, false
+		}
+		if tcChg {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: toolChoiceIdx, Key: "tool_choice", RawValue: tcRewritten})
+		}
+	}
+
+	if topToolsChanged {
+		if toolsIdx >= 0 {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: toolsIdx, Key: "tools", RawValue: topToolsRewritten})
+		} else {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tools", RawValue: topToolsRewritten})
+		}
+	}
+
+	needInputRewrite := !allItemsUntouched || liteSearchItem != nil || devCodexBytes != nil || devOwnBytes != nil || inputIdx < 0
+	inputPre := [3][]byte{liteSearchItem, devCodexBytes, devOwnBytes}
+
+	if storeIdx >= 0 {
+		if !bytes.Equal(obj.Fields[storeIdx].ValRaw(body), codexRawFalse) {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: storeIdx, Key: "store", RawValue: codexRawFalse})
+		}
+	} else {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "store", RawValue: codexRawFalse})
+	}
+	if streamIdx >= 0 {
+		if !bytes.Equal(obj.Fields[streamIdx].ValRaw(body), codexRawTrue) {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: streamIdx, Key: "stream", RawValue: codexRawTrue})
+		}
+	} else {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "stream", RawValue: codexRawTrue})
+	}
+	if parallelIdx < 0 {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "parallel_tool_calls", RawValue: codexRawTrue})
+	}
+	if textIdx < 0 {
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "text", RawValue: codexRawDefaultText})
+	}
+
+	if reasoningIsObj {
+		var rOpsBacking [2]wire.SpliceOp
+		rOps := rOpsBacking[:0]
+		if effort == "ultra" {
+			rOps = append(rOps, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: effortIdx, Key: "effort", RawValue: codexRawMax})
+		}
+		if effort != "none" && !lite && !reasoningHasSummary {
+			rOps = append(rOps, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "summary", RawValue: codexRawAuto})
+		}
+		if len(rOps) > 0 {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: reasoningIdx, Key: "reasoning", RawValue: reasoningObj.Splice(rOps...)})
+		}
+	}
+
+	if effort == "none" {
+		if includeIdx >= 0 {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: includeIdx})
+		}
+	} else {
+		if includeIdx < 0 {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "include", RawValue: codexRawDefaultInclude})
+		} else {
+			incRaw := obj.Fields[includeIdx].ValRaw(body)
+			if len(incRaw) == 0 || incRaw[0] != '[' {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: includeIdx, Key: "include", RawValue: codexRawDefaultInclude})
+			} else {
+				hasEncrypted := false
+				wire.VisitArraySpans(incRaw, func(elStart, elEnd int) bool {
+					if wire.JSONStringEquals(incRaw[elStart:elEnd], "reasoning.encrypted_content") {
+						hasEncrypted = true
+						return false
+					}
+					return true
+				})
+				if !hasEncrypted {
+					newInc := appendRawJSONArrayElem(incRaw, []byte(`"reasoning.encrypted_content"`))
+					ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: includeIdx, Key: "include", RawValue: newInc})
+				}
+			}
+		}
+	}
+
+	out := spliceCodexTopLevel(obj, ops, inputIdx, needInputRewrite, inputRaw, inputWasArray, allItemsUntouched, inputPre, outItems)
+	if hasCaseConflictMeta || nonStringMeta || hasNonStringCacheKey {
+		return out, RequestHeaderMeta{}, false, true
+	}
+	return out, RequestHeaderMeta{
+		Model:          model,
+		PromptCacheKey: promptCacheKey,
+		ServiceTier:    serviceTier,
+	}, true, true
+}
+
+func appendRawJSONArrayElem(arrRaw []byte, elemRaw []byte) []byte {
+	if len(arrRaw) == 0 || arrRaw[0] != '[' || arrRaw[len(arrRaw)-1] != ']' {
+		out := make([]byte, 0, len(elemRaw)+2)
+		out = append(out, '[')
+		out = append(out, elemRaw...)
+		out = append(out, ']')
+		return out
+	}
+	inner := bytes.TrimSpace(arrRaw[1 : len(arrRaw)-1])
+	if len(inner) == 0 {
+		out := make([]byte, 0, len(elemRaw)+2)
+		out = append(out, '[')
+		out = append(out, elemRaw...)
+		out = append(out, ']')
+		return out
+	}
+	out := make([]byte, 0, len(inner)+len(elemRaw)+3)
+	out = append(out, '[')
+	out = append(out, inner...)
+	out = append(out, ',')
+	out = append(out, elemRaw...)
+	out = append(out, ']')
+	return out
+}
+
+func conversationKeyFromRawItems(instructions string, rawItems [][]byte) (string, bool) {
+	h := sha256.New()
+	h.Write([]byte(instructions))
+	for _, raw := range rawItems {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var item any
+		if dec.Decode(&item) != nil {
+			return "", false
+		}
+		b, err := json.Marshal(item)
+		if err != nil {
+			return "", false
+		}
+		h.Write(b)
+	}
+	s := hex.EncodeToString(h.Sum(nil))
+	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32], true
+}
+
+func rewriteCodexToolChoiceRaw(raw []byte) ([]byte, bool, bool) {
+	var backing [8]wire.TopLevelField
+	tcObj, ok := wire.ParseTopLevelObjectBuf(raw, backing[:0])
+	if !ok || !hasNoEscapeOrDupKeys(raw, tcObj.Fields) {
+		return nil, false, false
+	}
+	typ := ""
+	nameIdx := -1
+	name := ""
+	toolsIdx := -1
+	for i := range tcObj.Fields {
+		f := &tcObj.Fields[i]
+		v := raw[f.ValStart:f.ValEnd]
+		switch string(raw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "type":
+			if len(v) >= 2 && v[0] == '"' {
+				s, dok := decodeCodexJSONString(v)
+				if !dok {
+					return nil, false, false
+				}
+				typ = s
+			}
+		case "name":
+			if len(v) >= 2 && v[0] == '"' {
+				s, dok := decodeCodexJSONString(v)
+				if !dok {
+					return nil, false, false
+				}
+				nameIdx = i
+				name = s
+			}
+		case "tools":
+			toolsIdx = i
+		}
+	}
+	switch typ {
+	case "function", "custom":
+		if nameIdx >= 0 {
+			if clean := CodexToolName(name); clean != name {
+				return tcObj.Splice(wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: wire.AppendJSONString(nil, clean)}), true, true
+			}
+		}
+	case "allowed_tools":
+		if toolsIdx >= 0 {
+			tRaw := raw[tcObj.Fields[toolsIdx].ValStart:tcObj.Fields[toolsIdx].ValEnd]
+			if len(tRaw) > 0 && tRaw[0] == '[' {
+				dec := json.NewDecoder(bytes.NewReader(tRaw))
+				dec.UseNumber()
+				var ts []any
+				if dec.Decode(&ts) != nil {
+					return nil, false, false
+				}
+				if rewriteCodexToolNamesSlice(ts) {
+					enc, eOK := encodeCodexJSON(ts)
+					if !eOK {
+						return nil, false, false
+					}
+					return tcObj.Splice(wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: toolsIdx, Key: "tools", RawValue: enc}), true, true
+				}
+			}
+		}
+	}
+	return raw, false, true
+}
+
+func rewriteCodexToolNamesSlice(ts []any) bool {
+	changed := false
+	for _, raw := range ts {
+		t, _ := raw.(map[string]any)
+		switch t["type"] {
+		case "function", "custom":
+			if n, ok := t["name"].(string); ok {
+				if c := CodexToolName(n); c != n {
+					t["name"] = c
+					changed = true
+				}
+			}
+		case "namespace":
+			nested, _ := t["tools"].([]any)
+			if rewriteCodexToolNamesSlice(nested) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+const (
+	maxCodexToolCacheEntries     = 2048
+	maxCodexToolCacheBytes       = 16 << 20
+	maxCodexToolCacheEntryBytes  = 256 << 10
+	maxCodexToolsArrayCacheCount = 256
+	maxCodexToolsArrayCacheBytes = 16 << 20
+	maxCodexToolsArrayEntryBytes = 2 << 20
+	maxRawStrictSchemaDepth      = 64
+)
+
+func matchKnownCodexItemType(raw []byte) (string, bool) {
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		switch string(inner) {
+		case "message":
+			return "message", true
+		case "reasoning":
+			return "reasoning", true
+		case "function_call":
+			return "function_call", true
+		case "function_call_output":
+			return "function_call_output", true
+		case "local_shell_call":
+			return "local_shell_call", true
+		case "local_shell_call_output":
+			return "local_shell_call_output", true
+		case "custom_tool_call":
+			return "custom_tool_call", true
+		case "custom_tool_call_output":
+			return "custom_tool_call_output", true
+		case "tool_search_call":
+			return "tool_search_call", true
+		case "tool_search_output":
+			return "tool_search_output", true
+		case "item_reference":
+			return "item_reference", true
+		case "web_search_call":
+			return "web_search_call", true
+		case "additional_tools":
+			return "additional_tools", true
+		default:
+			if utf8.Valid(inner) {
+				return string(inner), true
+			}
+		}
+	}
+	return decodeCodexJSONString(raw)
+}
+
+func matchKnownCodexRole(raw []byte) (string, bool) {
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		switch string(inner) {
+		case "user":
+			return "user", true
+		case "assistant":
+			return "assistant", true
+		case "system":
+			return "system", true
+		case "developer":
+			return "developer", true
+		default:
+			if utf8.Valid(inner) {
+				return string(inner), true
+			}
+		}
+	}
+	return decodeCodexJSONString(raw)
+}
+
+func isValidCodexNameBytes(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for _, c := range b {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+type codexToolCacheEntry struct {
+	key            [32]byte
+	outBytes       []byte
+	declaresSearch bool
+	count          int
+	bytes          int
+}
+
+type codexToolCache struct {
+	mu         sync.RWMutex
+	maxEntries int
+	maxBytes   int
+	maxEntry   int
+	entries    map[[32]byte]*codexToolCacheEntry
+	ring       []*codexToolCacheEntry
+	head       int
+	size       int
+	totalBytes int
+}
+
+func newCodexToolCache(maxEntries, maxBytes, maxEntry int) *codexToolCache {
+	return &codexToolCache{
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+		maxEntry:   maxEntry,
+		entries:    make(map[[32]byte]*codexToolCacheEntry, min(maxEntries, 256)),
+		ring:       make([]*codexToolCacheEntry, maxEntries),
+	}
+}
+
+var (
+	globalCodexToolCache       = newCodexToolCache(maxCodexToolCacheEntries, maxCodexToolCacheBytes, maxCodexToolCacheEntryBytes)
+	globalCodexToolsArrayCache = newCodexToolCache(maxCodexToolsArrayCacheCount, maxCodexToolsArrayCacheBytes, maxCodexToolsArrayEntryBytes)
+)
+
+func (c *codexToolCache) get(key [32]byte) (*codexToolCacheEntry, bool) {
+	c.mu.RLock()
+	e, ok := c.entries[key]
+	c.mu.RUnlock()
+	return e, ok
+}
+
+func (c *codexToolCache) put(entry *codexToolCacheEntry) {
+	if entry.bytes > c.maxEntry || entry.bytes > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[entry.key]; exists {
+		return
+	}
+	for c.size > 0 && (c.size >= c.maxEntries || c.totalBytes+entry.bytes > c.maxBytes) {
+		evict := c.ring[c.head]
+		c.ring[c.head] = nil
+		c.head = (c.head + 1) % c.maxEntries
+		c.size--
+		c.totalBytes -= evict.bytes
+		delete(c.entries, evict.key)
+	}
+	tail := (c.head + c.size) % c.maxEntries
+	c.ring[tail] = entry
+	c.size++
+	c.entries[entry.key] = entry
+	c.totalBytes += entry.bytes
+}
+
+func isStrictBadKeywordBytes(k []byte) bool {
+	switch string(k) {
+	case "allOf", "not", "if", "then", "else", "uniqueItems", "minProperties", "maxProperties", "patternProperties":
+		return true
+	}
+	return false
+}
+
+func isSchemaMapKeyBytes(k []byte) bool {
+	switch string(k) {
+	case "properties", "$defs", "definitions", "patternProperties", "dependentSchemas":
+		return true
+	}
+	return false
+}
+
+func isSchemaOneOrListKeyBytes(k []byte) bool {
+	switch string(k) {
+	case "items", "additionalProperties", "not", "if", "then", "else",
+		"contains", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema",
+		"anyOf", "oneOf", "allOf", "prefixItems":
+		return true
+	}
+	return false
+}
+
+func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]int) (hasBadOther bool, ok bool) {
+	if start >= end {
+		return false, true
+	}
+	if depth >= maxRawStrictSchemaDepth {
+		return false, false
+	}
+	raw := src[start:end]
+	switch raw[0] {
+	case '[':
+		var spansBacking [16]wire.Span
+		spans, sOK := wire.ScanArraySpansBuf(raw, spansBacking[:0])
+		if !sOK {
+			return false, false
+		}
+		for _, sp := range spans {
+			bad, subOK := inspectRawStrictSchema(src, start+sp.Start, start+sp.End, depth+1, oneOfOffsets)
+			if !subOK {
+				return false, false
+			}
+			if bad {
+				return true, true
+			}
+		}
+		return false, true
+	case '{':
+		var fieldsBacking [16]wire.TopLevelField
+		n, overflow, fOK := wire.ScanTopLevelFields(raw, fieldsBacking[:])
+		if !fOK {
+			return false, false
+		}
+		var fields []wire.TopLevelField
+		if !overflow {
+			fields = fieldsBacking[:n]
+		} else {
+			obj, pOK := wire.ParseTopLevelObject(raw)
+			if !pOK {
+				return false, false
+			}
+			fields = obj.Fields
+		}
+		if !hasNoEscapeOrDupKeys(raw, fields) {
+			return false, false
+		}
+
+		oneOfOffset := -1
+		hasAnyOf := false
+		isTypeObj := false
+		hasAPFalse := false
+		propsIdx := -1
+		reqIdx := -1
+
+		for i := range fields {
+			f := &fields[i]
+			k := raw[f.KeyStart+1 : f.KeyEnd-1]
+			v := raw[f.ValStart:f.ValEnd]
+			switch string(k) {
+			case "oneOf":
+				oneOfOffset = start + f.KeyStart + 1
+			case "anyOf":
+				hasAnyOf = true
+			case "pattern":
+				if len(v) >= 2 && v[0] == '"' {
+					if bytes.IndexByte(v, '\\') >= 0 {
+						p, pOK := decodeCodexJSONString(v)
+						if !pOK {
+							return false, false
+						}
+						if lookaroundRE.MatchString(p) {
+							return true, true
+						}
+					} else if bytes.Contains(v, []byte("(?")) && lookaroundRE.Match(v[1:len(v)-1]) {
+						return true, true
+					}
+				}
+			case "type":
+				if wire.JSONStringEquals(v, "object") {
+					isTypeObj = true
+				}
+			case "additionalProperties":
+				if bytes.Equal(v, codexRawFalse) {
+					hasAPFalse = true
+				}
+			case "properties":
+				propsIdx = i
+			case "required":
+				reqIdx = i
+			default:
+				if isStrictBadKeywordBytes(k) {
+					return true, true
+				}
+			}
+		}
+
+		if oneOfOffset >= 0 {
+			if hasAnyOf {
+				return true, true
+			}
+			*oneOfOffsets = append(*oneOfOffsets, oneOfOffset)
+		}
+
+		if isTypeObj {
+			if !hasAPFalse {
+				return true, true
+			}
+			if propsIdx >= 0 {
+				pRaw := raw[fields[propsIdx].ValStart:fields[propsIdx].ValEnd]
+				if len(pRaw) > 0 && pRaw[0] == '{' {
+					var pBacking [16]wire.TopLevelField
+					pn, pov, pOK := wire.ScanTopLevelFields(pRaw, pBacking[:])
+					if !pOK {
+						return false, false
+					}
+					var pFields []wire.TopLevelField
+					if !pov {
+						pFields = pBacking[:pn]
+					} else {
+						pObj, ppOK := wire.ParseTopLevelObject(pRaw)
+						if !ppOK {
+							return false, false
+						}
+						pFields = pObj.Fields
+					}
+					if !hasNoEscapeOrDupKeys(pRaw, pFields) {
+						return false, false
+					}
+					if len(pFields) > 0 {
+						if reqIdx < 0 {
+							return true, true
+						}
+						rRaw := raw[fields[reqIdx].ValStart:fields[reqIdx].ValEnd]
+						if len(rRaw) == 0 || rRaw[0] != '[' {
+							return true, true
+						}
+						var rSpansBacking [16]wire.Span
+						rSpans, rOK := wire.ScanArraySpansBuf(rRaw, rSpansBacking[:0])
+						if !rOK {
+							return false, false
+						}
+						if len(rSpans) < len(pFields) {
+							return true, true
+						}
+						if len(pFields) <= 8 {
+							for pi := range pFields {
+								pk := pRaw[pFields[pi].KeyStart+1 : pFields[pi].KeyEnd-1]
+								found := false
+								for _, rsp := range rSpans {
+									rv := rRaw[rsp.Start:rsp.End]
+									if len(rv) >= 2 && rv[0] == '"' {
+										if bytes.IndexByte(rv[1:len(rv)-1], '\\') < 0 {
+											if bytes.Equal(rv[1:len(rv)-1], pk) {
+												found = true
+												break
+											}
+										} else if rs, dok := decodeCodexJSONString(rv); dok && rs == string(pk) {
+											found = true
+											break
+										}
+									}
+								}
+								if !found {
+									return true, true
+								}
+							}
+						} else {
+							reqSet := make(map[string]struct{}, len(rSpans))
+							for _, rsp := range rSpans {
+								rv := rRaw[rsp.Start:rsp.End]
+								if len(rv) >= 2 && rv[0] == '"' {
+									if rs, dok := decodeCodexJSONString(rv); dok {
+										reqSet[rs] = struct{}{}
+									}
+								}
+							}
+							for pi := range pFields {
+								if _, found := reqSet[string(pRaw[pFields[pi].KeyStart+1:pFields[pi].KeyEnd-1])]; !found {
+									return true, true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		for i := range fields {
+			f := &fields[i]
+			k := raw[f.KeyStart+1 : f.KeyEnd-1]
+			v := raw[f.ValStart:f.ValEnd]
+			if len(v) == 0 {
+				continue
+			}
+			if isSchemaMapKeyBytes(k) && v[0] == '{' {
+				mBase := start + f.ValStart
+				var mBacking [16]wire.TopLevelField
+				mn, mov, mOK := wire.ScanTopLevelFields(v, mBacking[:])
+				if !mOK {
+					return false, false
+				}
+				var mFields []wire.TopLevelField
+				if !mov {
+					mFields = mBacking[:mn]
+				} else {
+					mObj, mpOK := wire.ParseTopLevelObject(v)
+					if !mpOK {
+						return false, false
+					}
+					mFields = mObj.Fields
+				}
+				if !hasNoEscapeOrDupKeys(v, mFields) {
+					return false, false
+				}
+				for mi := range mFields {
+					mf := &mFields[mi]
+					bad, subOK := inspectRawStrictSchema(src, mBase+mf.ValStart, mBase+mf.ValEnd, depth+1, oneOfOffsets)
+					if !subOK {
+						return false, false
+					}
+					if bad {
+						return true, true
+					}
+				}
+				continue
+			}
+			if isSchemaOneOrListKeyBytes(k) && (v[0] == '{' || v[0] == '[') {
+				bad, subOK := inspectRawStrictSchema(src, start+f.ValStart, start+f.ValEnd, depth+1, oneOfOffsets)
+				if !subOK {
+					return false, false
+				}
+				if bad {
+					return true, true
+				}
+			}
+		}
+		return false, true
+	default:
+		return false, true
+	}
+}
+
+func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSearch bool, handled bool) {
+	var fBacking [10]wire.TopLevelField
+	obj, ok := wire.ParseTopLevelObjectBuf(raw, fBacking[:0])
+	if !ok || !hasNoEscapeOrDupKeys(raw, obj.Fields) {
+		return nil, false, false, false
+	}
+	typIdx := -1
+	nameIdx := -1
+	strictIdx := -1
+	paramsIdx := -1
+	for i := range obj.Fields {
+		f := &obj.Fields[i]
+		switch string(raw[f.KeyStart+1 : f.KeyEnd-1]) {
+		case "type":
+			typIdx = i
+		case "name":
+			nameIdx = i
+		case "strict":
+			strictIdx = i
+		case "parameters":
+			paramsIdx = i
+		}
+	}
+	if typIdx < 0 {
+		return raw, false, false, true
+	}
+	typRaw := obj.Fields[typIdx].ValRaw(raw)
+	if len(typRaw) < 2 || typRaw[0] != '"' || bytes.IndexByte(typRaw, '\\') >= 0 {
+		return nil, false, false, false
+	}
+	typ := string(typRaw[1 : len(typRaw)-1])
+	if strings.HasPrefix(typ, "web_search") {
+		return raw, false, true, true
+	}
+	switch typ {
+	case "namespace":
+		return nil, false, false, false
+	case "custom":
+		if nameIdx >= 0 {
+			nRaw := obj.Fields[nameIdx].ValRaw(raw)
+			if len(nRaw) >= 2 && nRaw[0] == '"' {
+				if bytes.IndexByte(nRaw, '\\') < 0 && isValidCodexNameBytes(nRaw[1:len(nRaw)-1]) {
+					return raw, false, false, true
+				}
+				name, dok := decodeCodexJSONString(nRaw)
+				if !dok {
+					return nil, false, false, false
+				}
+				if clean := CodexToolName(name); clean != name {
+					return obj.Splice(wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: wire.AppendJSONString(nil, clean)}), true, false, true
+				}
+			}
+		}
+		return raw, false, false, true
+	case "function":
+		var nameClean []byte
+		if nameIdx >= 0 {
+			nRaw := obj.Fields[nameIdx].ValRaw(raw)
+			if len(nRaw) >= 2 && nRaw[0] == '"' {
+				if bytes.IndexByte(nRaw, '\\') < 0 {
+					inner := nRaw[1 : len(nRaw)-1]
+					if string(inner) == "web.run" {
+						hasSearch = true
+					}
+					if !isValidCodexNameBytes(inner) {
+						if name, dok := decodeCodexJSONString(nRaw); dok {
+							if clean := CodexToolName(name); clean != name {
+								nameClean = wire.AppendJSONString(nil, clean)
+							}
+						} else {
+							return nil, false, false, false
+						}
+					}
+				} else {
+					name, dok := decodeCodexJSONString(nRaw)
+					if !dok {
+						return nil, false, false, false
+					}
+					if name == "web.run" {
+						hasSearch = true
+					}
+					if clean := CodexToolName(name); clean != name {
+						nameClean = wire.AppendJSONString(nil, clean)
+					}
+				}
+			}
+		}
+
+		setStrictFalse := false
+		var oneOfBacking [8]int
+		oneOfOffsets := oneOfBacking[:0]
+		if strictIdx < 0 {
+			setStrictFalse = true
+		} else {
+			sRaw := obj.Fields[strictIdx].ValRaw(raw)
+			switch {
+			case bytes.Equal(sRaw, codexRawFalse):
+			case bytes.Equal(sRaw, codexRawTrue):
+				if paramsIdx < 0 {
+					setStrictFalse = true
+				} else {
+					pf := &obj.Fields[paramsIdx]
+					pRaw := raw[pf.ValStart:pf.ValEnd]
+					if len(pRaw) == 0 || pRaw[0] != '{' {
+						setStrictFalse = true
+					} else {
+						bad, sOK := inspectRawStrictSchema(raw, pf.ValStart, pf.ValEnd, 0, &oneOfOffsets)
+						if !sOK {
+							return nil, false, false, false
+						}
+						if bad {
+							setStrictFalse = true
+							oneOfOffsets = oneOfOffsets[:0]
+						}
+					}
+				}
+			default:
+				setStrictFalse = true
+			}
+		}
+
+		if nameClean == nil && !setStrictFalse && len(oneOfOffsets) == 0 {
+			return raw, false, hasSearch, true
+		}
+		if nameClean == nil && !setStrictFalse && len(oneOfOffsets) > 0 {
+			cp := make([]byte, len(raw))
+			copy(cp, raw)
+			for _, off := range oneOfOffsets {
+				cp[off] = 'a'
+				cp[off+1] = 'n'
+				cp[off+2] = 'y'
+			}
+			return cp, true, hasSearch, true
+		}
+		var opsBacking [3]wire.SpliceOp
+		ops := opsBacking[:0]
+		if nameClean != nil {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: nameClean})
+		}
+		if setStrictFalse {
+			if strictIdx >= 0 {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: strictIdx, Key: "strict", RawValue: codexRawFalse})
+			} else {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "strict", RawValue: codexRawFalse})
+			}
+		} else if len(oneOfOffsets) > 0 {
+			pf := &obj.Fields[paramsIdx]
+			pCopy := make([]byte, pf.ValEnd-pf.ValStart)
+			copy(pCopy, raw[pf.ValStart:pf.ValEnd])
+			for _, off := range oneOfOffsets {
+				rel := off - pf.ValStart
+				pCopy[rel] = 'a'
+				pCopy[rel+1] = 'n'
+				pCopy[rel+2] = 'y'
+			}
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: paramsIdx, Key: "parameters", RawValue: pCopy})
+		}
+		return obj.Splice(ops...), true, hasSearch, true
+	default:
+		return raw, false, false, true
+	}
+}
+
+func rewriteSingleCodexToolRaw(raw []byte) (out []byte, changed bool, hasSearch bool, ok bool) {
+	if len(raw) == 0 || raw[0] != '{' {
+		return raw, false, false, true
+	}
+	key := sha256.Sum256(raw)
+	if e, hit := globalCodexToolCache.get(key); hit {
+		if e.outBytes == nil {
+			return raw, false, e.declaresSearch, true
+		}
+		return e.outBytes, true, e.declaresSearch, true
+	}
+
+	if fastOut, fastChg, fastSearch, handled := rewriteSingleCodexToolRawFast(raw); handled {
+		var cached []byte
+		if fastChg {
+			cached = fastOut
+		}
+		globalCodexToolCache.put(&codexToolCacheEntry{
+			key:            key,
+			outBytes:       cached,
+			declaresSearch: fastSearch,
+			bytes:          len(cached) + 96,
+		})
+		return fastOut, fastChg, fastSearch, true
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tm map[string]any
+	if dec.Decode(&tm) != nil || tm == nil {
+		return nil, false, false, false
+	}
+
+	hasSearch = declaresSearch([]any{tm})
+	modified := false
+	var fixToolObj func(o map[string]any)
+	fixToolObj = func(o map[string]any) {
+		switch o["type"] {
+		case "function":
+			if n, ok := o["name"].(string); ok {
+				if c := CodexToolName(n); c != n {
+					o["name"] = c
+					modified = true
+				}
+			}
+			if fixStrictTool(o) {
+				modified = true
+			}
+		case "custom":
+			if n, ok := o["name"].(string); ok {
+				if c := CodexToolName(n); c != n {
+					o["name"] = c
+					modified = true
+				}
+			}
+		case "namespace":
+			nested, _ := o["tools"].([]any)
+			for _, subRaw := range nested {
+				if sub, ok := subRaw.(map[string]any); ok {
+					fixToolObj(sub)
+				}
+			}
+		}
+	}
+	fixToolObj(tm)
+
+	var outBytes []byte
+	if modified {
+		var eOK bool
+		outBytes, eOK = encodeCodexJSON(tm)
+		if !eOK {
+			return nil, false, false, false
+		}
+	}
+	globalCodexToolCache.put(&codexToolCacheEntry{
+		key:            key,
+		outBytes:       outBytes,
+		declaresSearch: hasSearch,
+		bytes:          len(outBytes) + 96,
+	})
+	if !modified {
+		return raw, false, hasSearch, true
+	}
+	return outBytes, true, hasSearch, true
+}
+
+func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, changed bool, count int, hasSearch bool, ok bool) {
+	arrKey := sha256.Sum256(toolsRaw)
+	if e, hit := globalCodexToolsArrayCache.get(arrKey); hit {
+		if e.outBytes == nil {
+			return toolsRaw, false, e.count, e.declaresSearch, true
+		}
+		return e.outBytes, true, e.count, e.declaresSearch, true
+	}
+
+	var spanBacking [64]wire.Span
+	spans, sOK := wire.ScanArraySpansBuf(toolsRaw, spanBacking[:0])
+	if !sOK {
+		return nil, false, 0, false, false
+	}
+	count = len(spans)
+	if count == 0 {
+		return toolsRaw, false, 0, false, true
+	}
+	var rewritten [][]byte
+	for i, sp := range spans {
+		elRaw := toolsRaw[sp.Start:sp.End]
+		elOut, elChg, elSearch, elOK := rewriteSingleCodexToolRaw(elRaw)
+		if !elOK {
+			return nil, false, 0, false, false
+		}
+		if elSearch {
+			hasSearch = true
+		}
+		if elChg {
+			if rewritten == nil {
+				rewritten = make([][]byte, count)
+				for j := range i {
+					rewritten[j] = toolsRaw[spans[j].Start:spans[j].End]
+				}
+			}
+			rewritten[i] = elOut
+		} else if rewritten != nil {
+			rewritten[i] = elRaw
+		}
+	}
+	if rewritten == nil {
+		globalCodexToolsArrayCache.put(&codexToolCacheEntry{
+			key:            arrKey,
+			outBytes:       nil,
+			declaresSearch: hasSearch,
+			count:          count,
+			bytes:          96,
+		})
+		return toolsRaw, false, count, hasSearch, true
+	}
+	totalLen := 2 + count
+	for _, b := range rewritten {
+		totalLen += len(b)
+	}
+	buf := make([]byte, 0, totalLen)
+	buf = append(buf, '[')
+	for i, b := range rewritten {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, b...)
+	}
+	buf = append(buf, ']')
+	globalCodexToolsArrayCache.put(&codexToolCacheEntry{
+		key:            arrKey,
+		outBytes:       buf,
+		declaresSearch: hasSearch,
+		count:          count,
+		bytes:          len(buf) + 96,
+	})
+	return buf, true, count, hasSearch, true
+}
+
+func rewriteResponsesBodySlow(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return body, RequestHeaderMeta{}, false
 	}
@@ -720,7 +2704,7 @@ func declaresSearch(tools []any) bool {
 }
 
 func CodexToolName(name string) string {
-	if codexNameOKRE.MatchString(name) {
+	if isValidCodexNameBytes([]byte(name)) {
 		return name
 	}
 	b := []byte(name)
@@ -815,48 +2799,28 @@ func rewriteCodexToolStrict(m map[string]any) {
 	}
 }
 
-func fixStrictTool(t map[string]any) {
+func fixStrictTool(t map[string]any) bool {
 	s, ok := t["strict"].(bool)
 	if !ok {
 		t["strict"] = false
-		return
+		return true
 	}
 	if !s {
-		return
+		return false
 	}
 	params, _ := t["parameters"].(map[string]any)
 	if params == nil {
 		t["strict"] = false
-		return
+		return true
 	}
-	if hasKey(params, "oneOf") {
-		asAny, ok := oneOfAsAnyOf(params).(map[string]any)
-		if ok && !hasUnsupportedStrictKeyword(asAny) {
-			t["parameters"] = asAny
-			return
-		}
+	hasOneOf, hasBadOther := inspectStrictSchema(params)
+	if hasBadOther {
 		t["strict"] = false
-		return
+		return true
 	}
-	if hasUnsupportedStrictKeyword(params) {
-		t["strict"] = false
-	}
-}
-
-func hasKey(v any, key string) bool {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, c := range x {
-			if k == key || hasKey(c, key) {
-				return true
-			}
-		}
-	case []any:
-		for _, c := range x {
-			if hasKey(c, key) {
-				return true
-			}
-		}
+	if hasOneOf {
+		renameOneOfInPlace(params)
+		return true
 	}
 	return false
 }
@@ -865,82 +2829,102 @@ var (
 	schemaMaps        = []string{"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"}
 	schemaOne         = []string{"items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedProperties", "unevaluatedItems", "contentSchema"}
 	schemaList        = []string{"anyOf", "oneOf", "allOf", "prefixItems"}
+	schemaOneAndList  = append(append([]string(nil), schemaOne...), schemaList...)
 	strictBadKeywords = map[string]bool{"allOf": true, "not": true, "if": true, "then": true, "else": true, "uniqueItems": true, "minProperties": true, "maxProperties": true, "patternProperties": true, "oneOf": true}
 )
 
-func oneOfAsAnyOf(s any) any {
+func renameOneOfInPlace(s any) {
 	switch x := s.(type) {
 	case []any:
-		out := make([]any, len(x))
-		for i, c := range x {
-			out[i] = oneOfAsAnyOf(c)
+		for _, c := range x {
+			renameOneOfInPlace(c)
 		}
-		return out
 	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, v := range x {
-			out[k] = v
-		}
 		for _, k := range schemaMaps {
 			if m, ok := x[k].(map[string]any); ok {
-				c := make(map[string]any, len(m))
-				for n, sub := range m {
-					c[n] = oneOfAsAnyOf(sub)
+				for _, sub := range m {
+					renameOneOfInPlace(sub)
 				}
-				out[k] = c
 			}
 		}
-		for _, k := range append(append([]string(nil), schemaOne...), schemaList...) {
+		for _, k := range schemaOneAndList {
 			if v, ok := x[k]; ok {
-				out[k] = oneOfAsAnyOf(v)
+				renameOneOfInPlace(v)
 			}
 		}
-		if v, hasOne := out["oneOf"]; hasOne {
-			if _, hasAny := out["anyOf"]; !hasAny {
-				out["anyOf"] = v
-				delete(out, "oneOf")
+		if v, hasOne := x["oneOf"]; hasOne {
+			if _, hasAny := x["anyOf"]; !hasAny {
+				x["anyOf"] = v
+				delete(x, "oneOf")
 			}
 		}
-		return out
-	default:
-		return s
 	}
 }
 
-func hasUnsupportedStrictKeyword(v any) bool {
+func inspectStrictSchema(v any) (hasOneOf bool, hasBadOther bool) {
 	switch x := v.(type) {
 	case []any:
 		for _, c := range x {
-			if hasUnsupportedStrictKeyword(c) {
-				return true
+			o, b := inspectStrictSchema(c)
+			if b {
+				return false, true
+			}
+			if o {
+				hasOneOf = true
 			}
 		}
 	case map[string]any:
+		_, hasAnyOf := x["anyOf"]
 		for k, c := range x {
+			if k == "oneOf" {
+				if hasAnyOf {
+					return false, true
+				}
+				hasOneOf = true
+				continue
+			}
 			if strictBadKeywords[k] {
-				return true
+				return false, true
 			}
 			if k == "pattern" {
 				if p, ok := c.(string); ok && lookaroundRE.MatchString(p) {
-					return true
+					return false, true
 				}
 			}
 		}
 		if x["type"] == "object" {
 			if ap, ok := x["additionalProperties"].(bool); !ok || ap {
-				return true
+				return false, true
 			}
 			if props, ok := x["properties"].(map[string]any); ok && len(props) > 0 {
 				reqList, _ := x["required"].([]any)
-				reqSet := make(map[string]bool, len(reqList))
-				for _, r := range reqList {
-					if rs, ok := r.(string); ok {
-						reqSet[rs] = true
-					}
+				if len(reqList) < len(props) {
+					return false, true
 				}
-				for name := range props {
-					if !reqSet[name] {
-						return true
+				if len(props) <= 8 {
+					for name := range props {
+						found := false
+						for _, r := range reqList {
+							if rs, ok := r.(string); ok && rs == name {
+								found = true
+								break
+							}
+						}
+						if !found {
+							return false, true
+						}
+					}
+				} else {
+					reqSet := make(map[string]bool, len(reqList))
+					for _, r := range reqList {
+						if rs, ok := r.(string); ok {
+							reqSet[rs] = true
+						}
+					}
+					for name := range props {
+						if !reqSet[name] {
+							return false, true
+						}
 					}
 				}
 			}
@@ -948,19 +2932,29 @@ func hasUnsupportedStrictKeyword(v any) bool {
 		for _, k := range schemaMaps {
 			if m, ok := x[k].(map[string]any); ok {
 				for _, sub := range m {
-					if hasUnsupportedStrictKeyword(sub) {
-						return true
+					o, b := inspectStrictSchema(sub)
+					if b {
+						return false, true
+					}
+					if o {
+						hasOneOf = true
 					}
 				}
 			}
 		}
-		for _, k := range append(append([]string(nil), schemaOne...), schemaList...) {
-			if sub, ok := x[k]; ok && hasUnsupportedStrictKeyword(sub) {
-				return true
+		for _, k := range schemaOneAndList {
+			if sub, ok := x[k]; ok {
+				o, b := inspectStrictSchema(sub)
+				if b {
+					return false, true
+				}
+				if o {
+					hasOneOf = true
+				}
 			}
 		}
 	}
-	return false
+	return hasOneOf, false
 }
 
 func CodexGoesOnCredits(has, unlimited bool, balance string) bool {

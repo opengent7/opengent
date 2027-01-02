@@ -3,6 +3,9 @@ package chatgpt
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -136,4 +139,202 @@ func TestRewriteResponsesBodyWithMetaMatchesApplyRequestHeaders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodexRewriteFastVsSlowDifferentialParity(t *testing.T) {
+	longID := strings.Repeat("call_long_id_", 8)
+	veryLongBadName := strings.Repeat("bad:tool name/", 6)
+	manyProps := `{"a":{"type":"string"},"b":{"type":"string"},"c":{"type":"string"},"d":{"type":"string"},"e":{"type":"string"},"f":{"type":"string"},"g":{"type":"string"},"h":{"type":"string"},"i":{"type":"string"}}`
+	manyReqAll := `["a","b","c","d","e","f","g","h","i"]`
+	manyReqMissing := `["a","b","c","d","e","f","g","h"]`
+
+	cases := []struct {
+		name          string
+		raw           string
+		modelOverride string
+	}{
+		{
+			name: "full_gpt62_oneof_orphan_longid_badname_websearch_ultra",
+			raw: `{
+				"model": "gpt-6.2-sol",
+				"instructions": "Be terse.",
+				"temperature": 0.4,
+				"max_output_tokens": 500,
+				"previous_response_id": "resp_prev",
+				"user": "u1",
+				"safety_identifier": "s1",
+				"prompt_cache_options": {"mode": "explicit"},
+				"service_tier": "fast",
+				"stream": false,
+				"input": [
+					{"type": "message", "role": "system", "id": "msg_1", "status": "completed", "content": [{"type": "input_text", "text": "sys"}]},
+					{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+					{"type": "item_reference", "id": "ref_1"},
+					{"type": "function_call", "call_id": "` + longID + `", "name": "` + veryLongBadName + `", "arguments": "{}"},
+					{"type": "function_call_output", "call_id": "` + longID + `", "output": "ok"},
+					{"type": "function_call_output", "call_id": "", "id": "keep_empty", "output": "empty_cid"},
+					{"type": "function_call_output", "call_id": null, "id": "keep_null", "output": "null_cid"},
+					{"type": "function_call_output", "call_id": 123, "name": "numcid", "output": "num_cid"},
+					{"type": "function_call_output", "call_id": "orphan_1", "name": "shell", "output": "done"},
+					{"type": "local_shell_call", "call_id": "sh_1", "action": {}},
+					{"type": "function_call_output", "call_id": "sh_1", "output": "shell_ok"},
+					{"type": "custom_tool_call", "call_id": "ct_1", "name": "", "input": "patch"},
+					{"type": "web_search_call", "status": "completed"}
+				],
+				"tools": [
+					{"type": "function", "name": "` + veryLongBadName + `", "strict": true, "parameters": {"type": "object", "properties": {"x": {"oneOf": [{"type": "string"}, {"oneOf": [{"type": "number"}, {"type": "boolean"}]}]}}, "required": ["x"], "additionalProperties": false}},
+					{"type": "function", "name": "oneof_and_anyof", "strict": true, "parameters": {"type": "object", "oneOf": [{"type": "string"}], "anyOf": [{"type": "number"}], "properties": {"a": {"type": "string"}}, "required": ["a"], "additionalProperties": false}},
+					{"type": "function", "name": "oneof_with_allof", "strict": true, "parameters": {"type": "object", "properties": {"x": {"oneOf": [{"type": "string"}]}, "y": {"allOf": [{"type": "string"}]}}, "required": ["x", "y"], "additionalProperties": false}},
+					{"type": "function", "name": "lookaround_pat", "strict": true, "parameters": {"type": "object", "properties": {"x": {"type": "string", "pattern": "(?=abc)"}}, "required": ["x"], "additionalProperties": false}},
+					{"type": "function", "name": "many_props_valid", "strict": true, "parameters": {"type": "object", "properties": ` + manyProps + `, "required": ` + manyReqAll + `, "additionalProperties": false}},
+					{"type": "function", "name": "many_props_missing_req", "strict": true, "parameters": {"type": "object", "properties": ` + manyProps + `, "required": ` + manyReqMissing + `, "additionalProperties": false}},
+					{"type": "function", "name": "missing_strict", "parameters": {"type": "object"}},
+					{"type": "function", "name": "strict_false", "strict": false, "parameters": {"type": "object", "allOf": []}},
+					{"type": "namespace", "name": "ns1", "tools": [{"type": "function", "name": "bad:ns", "strict": true, "parameters": {"type": "object", "properties": {"k": {"oneOf": [{"type": "string"}]}}, "required": ["k"], "additionalProperties": false}}]}
+				],
+				"tool_choice": {"type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": "` + veryLongBadName + `"}]},
+				"reasoning": {"effort": "ultra"}
+			}`,
+		},
+		{
+			name: "codex_own_body_preserves_ids_and_reasoning_encrypted",
+			raw: `{
+				"model": "gpt-5.4",
+				"client_metadata": {"x-codex-installation-id": "inst_1"},
+				"input": [
+					{"id": "m1", "type": "message", "role": "user", "status": "completed", "content": [{"type": "input_text", "text": "hello"}]},
+					{"id": "r1", "type": "reasoning", "encrypted_content": "enc_data", "summary": []},
+					{"id": "r2", "type": "reasoning", "summary": []}
+				],
+				"reasoning": {"effort": "none"},
+				"include": ["reasoning.encrypted_content"]
+			}`,
+		},
+		{
+			name: "lite_mode_all_turns_web_search_without_tools_sets_tool_choice_none",
+			raw: `{
+				"model": "gpt-6.2-sol",
+				"reasoning": {"context": "all_turns", "effort": "medium"},
+				"input": [
+					{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "search"}]},
+					{"type": "web_search_call", "status": "completed"}
+				]
+			}`,
+		},
+		{
+			name: "additional_tools_appends_cached_search",
+			raw: `{
+				"model": "gpt-5.4",
+				"input": [
+					{"type": "additional_tools", "role": "developer", "tools": [{"type": "function", "name": "bad:name", "strict": true, "parameters": {"type": "object", "properties": {}, "additionalProperties": false}}]},
+					{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "search"}]},
+					{"type": "web_search_call", "status": "completed"}
+				]
+			}`,
+		},
+		{
+			name: "string_input_and_model_override_and_invalid_tier",
+			raw: `{
+				"model": 123,
+				"service_tier": "invalid_tier",
+				"prompt_cache_key": 999,
+				"input": "hello world",
+				"tool_choice": ""
+			}`,
+			modelOverride: "gpt-6.2-sol",
+		},
+		{
+			name: "instructions_matching_default_first_line_kept_as_instructions_on_gpt54",
+			raw: `{
+				"model": "gpt-5.4",
+				"instructions": "` + DefaultInstructions + `\nExtra line.",
+				"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}]
+			}`,
+		},
+		{
+			name: "escaped_and_case_conflict_keys_fallback",
+			raw: `{
+				"\u006dodel": "gpt-5.4",
+				"MODEL": "gpt-6.2-sol",
+				"input": "hi"
+			}`,
+		},
+		{
+			name: "invalid_json_passthrough",
+			raw:  `{broken`,
+		},
+	}
+
+	decodeAny := func(t *testing.T, b []byte) (any, bool) {
+		t.Helper()
+		var v any
+		dec := json.NewDecoder(strings.NewReader(string(b)))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		return v, true
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for pass := range 2 {
+				gotOut, gotMeta, gotOK := RewriteResponsesBodyWithMeta([]byte(tc.raw), tc.modelOverride)
+				wantOut, wantMeta, wantOK := rewriteResponsesBodySlow([]byte(tc.raw), tc.modelOverride)
+				if gotOK != wantOK || gotMeta != wantMeta {
+					t.Fatalf("pass %d: meta mismatch: got=(%+v, %v) want=(%+v, %v)", pass, gotMeta, gotOK, wantMeta, wantOK)
+				}
+				gv, gValid := decodeAny(t, gotOut)
+				wv, wValid := decodeAny(t, wantOut)
+				if gValid != wValid {
+					t.Fatalf("pass %d: JSON validity mismatch: got=%v want=%v\ngot=%s\nwant=%s", pass, gValid, wValid, gotOut, wantOut)
+				}
+				if !gValid {
+					if string(gotOut) != string(wantOut) {
+						t.Fatalf("pass %d: invalid JSON passthrough diverged", pass)
+					}
+					continue
+				}
+				if !reflect.DeepEqual(gv, wv) {
+					t.Fatalf("pass %d: semantic mismatch:\n got=%s\nwant=%s", pass, gotOut, wantOut)
+				}
+			}
+		})
+	}
+
+	t.Run("concurrent_warm_and_cold_cache_race_free", func(t *testing.T) {
+		warm := buildBenchCodexBodyWith100Tools(10, 20, 777)
+		wantOut, wantMeta, wantOK := rewriteResponsesBodySlow(warm, "")
+		wv, _ := decodeAny(t, wantOut)
+		var wg sync.WaitGroup
+		for g := range 8 {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := range 10 {
+					body := warm
+					if i%3 == 0 {
+						body = buildBenchCodexBodyWith100Tools(4, 5, 1000+id*100+i)
+					}
+					out, meta, ok := RewriteResponsesBodyWithMeta(body, "")
+					if !ok || len(out) == 0 {
+						t.Errorf("goroutine %d iter %d failed", id, i)
+						return
+					}
+					if i%3 != 0 {
+						if meta != wantMeta || ok != wantOK {
+							t.Errorf("meta mismatch: %+v vs %+v", meta, wantMeta)
+							return
+						}
+						gv, gValid := decodeAny(t, out)
+						if !gValid || !reflect.DeepEqual(gv, wv) {
+							t.Errorf("warm output mismatch")
+							return
+						}
+					}
+				}
+			}(g)
+		}
+		wg.Wait()
+	})
 }
