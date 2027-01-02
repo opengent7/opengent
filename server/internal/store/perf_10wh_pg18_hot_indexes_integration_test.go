@@ -674,6 +674,7 @@ type explainPlanNode struct {
 	ActualLoops       float64           `json:"Actual Loops"`
 	SharedHitBlocks   int64             `json:"Shared Hit Blocks"`
 	SharedReadBlocks  int64             `json:"Shared Read Blocks"`
+	HeapFetches       int64             `json:"Heap Fetches"`
 	TempReadBlocks    int64             `json:"Temp Read Blocks"`
 	TempWrittenBlocks int64             `json:"Temp Written Blocks"`
 	SortSpaceType     string            `json:"Sort Space Type"`
@@ -686,14 +687,24 @@ type explainResult struct {
 }
 
 type explainSummary struct {
-	ExecutionMs   float64
-	SharedBuffers int64
-	TempBlocks    int64
-	TopNodes      string
-	HasSeqScan    map[string]bool
-	HasDiskSort   bool
-	IndexesUsed   map[string]bool
-	RawText       string
+	ExecutionMs               float64
+	SharedBuffers             int64
+	TempBlocks                int64
+	TopNodes                  string
+	HasSeqScan                map[string]bool
+	HasDiskSort               bool
+	IndexesUsed               map[string]bool
+	IndexOnlyHeapFetches      map[string]int64
+	IndexOnlyHeapFetchCredit  map[string]int64
+	TotalIndexOnlyHeapFetches int64
+	RawText                   string
+}
+
+type benchCaseExpectation struct {
+	name         string
+	noSeqTables  []string
+	wantAnyIndex []string
+	maxBuffers   int64
 }
 
 func walkExplainNode(n explainPlanNode, sum *explainSummary, nodes *[]string) {
@@ -709,6 +720,19 @@ func walkExplainNode(n explainPlanNode, sum *explainSummary, nodes *[]string) {
 		if n.NodeType == "Seq Scan" && n.RelationName != "" {
 			sum.HasSeqScan[n.RelationName] = true
 		}
+		if n.NodeType == "Index Only Scan" && n.IndexName != "" && n.HeapFetches > 0 {
+			sum.IndexOnlyHeapFetches[n.IndexName] += n.HeapFetches
+			sum.TotalIndexOnlyHeapFetches += n.HeapFetches
+			var childBuffers int64
+			for _, child := range n.Plans {
+				if child.ActualLoops > 0 {
+					childBuffers += max(int64(0), child.SharedHitBlocks) + max(int64(0), child.SharedReadBlocks)
+				}
+			}
+			nodeBuffers := max(int64(0), n.SharedHitBlocks) + max(int64(0), n.SharedReadBlocks)
+			selfBuffers := max(int64(0), nodeBuffers-childBuffers)
+			sum.IndexOnlyHeapFetchCredit[n.IndexName] += min(n.HeapFetches, selfBuffers)
+		}
 		if strings.EqualFold(n.SortSpaceType, "Disk") {
 			sum.HasDiskSort = true
 		}
@@ -716,6 +740,73 @@ func walkExplainNode(n explainPlanNode, sum *explainSummary, nodes *[]string) {
 	for _, child := range n.Plans {
 		walkExplainNode(child, sum, nodes)
 	}
+}
+
+func summarizeExplainResult(res explainResult, raw string) explainSummary {
+	sum := explainSummary{
+		ExecutionMs:              res.ExecutionTime,
+		SharedBuffers:            res.Plan.SharedHitBlocks + res.Plan.SharedReadBlocks,
+		TempBlocks:               res.Plan.TempReadBlocks + res.Plan.TempWrittenBlocks,
+		HasSeqScan:               map[string]bool{},
+		IndexesUsed:              map[string]bool{},
+		IndexOnlyHeapFetches:     map[string]int64{},
+		IndexOnlyHeapFetchCredit: map[string]int64{},
+		RawText:                  raw,
+	}
+	var nodes []string
+	walkExplainNode(res.Plan, &sum, &nodes)
+	if len(nodes) > 4 {
+		nodes = nodes[:4]
+	}
+	sum.TopNodes = strings.Join(nodes, " -> ")
+	return sum
+}
+
+func creditedIndexOnlyBuffers(got explainSummary, wantAnyIndex []string) (rawHeapFetches, credit int64) {
+	seen := make(map[string]struct{}, len(wantAnyIndex))
+	for _, idxName := range wantAnyIndex {
+		if idxName == "" {
+			continue
+		}
+		if _, dup := seen[idxName]; dup {
+			continue
+		}
+		seen[idxName] = struct{}{}
+		rawHeapFetches += got.IndexOnlyHeapFetches[idxName]
+		credit += got.IndexOnlyHeapFetchCredit[idxName]
+	}
+	return rawHeapFetches, min(credit, max(int64(0), got.SharedBuffers))
+}
+
+func checkExplainBenchCase(exp benchCaseExpectation, got explainSummary) []string {
+	var errs []string
+	for _, tbl := range exp.noSeqTables {
+		if got.HasSeqScan[tbl] {
+			errs = append(errs, fmt.Sprintf("%s AFTER still did Seq Scan on %s (plan: %s)", exp.name, tbl, got.TopNodes))
+		}
+	}
+	if len(exp.wantAnyIndex) > 0 {
+		matched := false
+		for _, idxName := range exp.wantAnyIndex {
+			if got.IndexesUsed[idxName] {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			errs = append(errs, fmt.Sprintf("%s AFTER did not use any expected index %v (used=%v, plan=%s)", exp.name, exp.wantAnyIndex, got.IndexesUsed, got.TopNodes))
+		}
+	}
+	if got.HasDiskSort {
+		errs = append(errs, fmt.Sprintf("%s AFTER spilled sort to disk (temp=%d, plan: %s)", exp.name, got.TempBlocks, got.TopNodes))
+	}
+	rawHF, credit := creditedIndexOnlyBuffers(got, exp.wantAnyIndex)
+	adjustedBuffers := max(int64(0), got.SharedBuffers-credit)
+	if adjustedBuffers > exp.maxBuffers {
+		errs = append(errs, fmt.Sprintf("%s AFTER buffers=%d (adjusted=%d, heap_fetches=%d, credited=%d) exceeds cap=%d (time=%.3fms, plan=%s)",
+			exp.name, got.SharedBuffers, adjustedBuffers, rawHF, credit, exp.maxBuffers, got.ExecutionMs, got.TopNodes))
+	}
+	return errs
 }
 
 func runPreparedExplain(ctx context.Context, t *testing.T, tx pgx.Tx, stmtName, prepareSQL, executeSQL string) explainSummary {
@@ -749,22 +840,7 @@ func runPreparedExplain(ctx context.Context, t *testing.T, tx pgx.Tx, stmtName, 
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || len(parsed) == 0 {
 		t.Fatalf("unmarshal explain %s: %v\nraw=%s", stmtName, err, raw)
 	}
-	res := parsed[0]
-	sum := explainSummary{
-		ExecutionMs:   res.ExecutionTime,
-		SharedBuffers: res.Plan.SharedHitBlocks + res.Plan.SharedReadBlocks,
-		TempBlocks:    res.Plan.TempReadBlocks + res.Plan.TempWrittenBlocks,
-		HasSeqScan:    map[string]bool{},
-		IndexesUsed:   map[string]bool{},
-		RawText:       raw,
-	}
-	var nodes []string
-	walkExplainNode(res.Plan, &sum, &nodes)
-	if len(nodes) > 4 {
-		nodes = nodes[:4]
-	}
-	sum.TopNodes = strings.Join(nodes, " -> ")
-	return sum
+	return summarizeExplainResult(parsed[0], raw)
 }
 
 func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
@@ -788,6 +864,9 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = adminConn.Close(context.Background()) })
 
+	if _, err := adminConn.Exec(ctx, `SET synchronous_commit = on`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := adminConn.Exec(ctx, `SELECT set_config('app.platform_scope', 'on', false)`); err != nil {
 		t.Fatal(err)
 	}
@@ -1611,28 +1690,13 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 			t.Fatalf("after %s: %v", tc.name, err)
 		}
 		got := afterResults[i]
-		for _, tbl := range tc.noSeqTables {
-			if got.HasSeqScan[tbl] {
-				t.Errorf("%s AFTER still did Seq Scan on %s (plan: %s)", tc.name, tbl, got.TopNodes)
-			}
-		}
-		if len(tc.wantAnyIndex) > 0 {
-			matched := false
-			for _, idxName := range tc.wantAnyIndex {
-				if got.IndexesUsed[idxName] {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				t.Errorf("%s AFTER did not use any expected index %v (used=%v, plan=%s)", tc.name, tc.wantAnyIndex, got.IndexesUsed, got.TopNodes)
-			}
-		}
-		if got.HasDiskSort {
-			t.Errorf("%s AFTER spilled sort to disk (temp=%d, plan: %s)", tc.name, got.TempBlocks, got.TopNodes)
-		}
-		if got.SharedBuffers > tc.maxBuffers {
-			t.Errorf("%s AFTER buffers=%d exceeds cap=%d (time=%.3fms, plan=%s)", tc.name, got.SharedBuffers, tc.maxBuffers, got.ExecutionMs, got.TopNodes)
+		for _, errMsg := range checkExplainBenchCase(benchCaseExpectation{
+			name:         tc.name,
+			noSeqTables:  tc.noSeqTables,
+			wantAnyIndex: tc.wantAnyIndex,
+			maxBuffers:   tc.maxBuffers,
+		}, got) {
+			t.Error(errMsg)
 		}
 	}
 
@@ -1659,9 +1723,768 @@ func TestPerf10WHPG18ExplainAnalyzeBenchmarks(t *testing.T) {
 		}
 		after := afterResults[i]
 		speedup := before.ExecutionMs / max(after.ExecutionMs, 0.001)
-		fmt.Fprintf(&report, "  %-44s | buffers %7d -> %5d | temp %4d -> %2d | %8.3fms -> %6.3fms (%6.1fx) | AFTER: %s\n",
+		hfSuffix := ""
+		if after.TotalIndexOnlyHeapFetches > 0 {
+			hfSuffix = fmt.Sprintf(" (heap_fetches=%d)", after.TotalIndexOnlyHeapFetches)
+		}
+		fmt.Fprintf(&report, "  %-44s | buffers %7d -> %5d | temp %4d -> %2d | %8.3fms -> %6.3fms (%6.1fx) | AFTER: %s%s\n",
 			tc.name, before.SharedBuffers, after.SharedBuffers, before.TempBlocks, after.TempBlocks,
-			before.ExecutionMs, after.ExecutionMs, speedup, after.TopNodes)
+			before.ExecutionMs, after.ExecutionMs, speedup, after.TopNodes, hfSuffix)
 	}
 	t.Log(report.String())
+}
+
+func TestPerf10WHPG18ExplainHeapFetchCrediting(t *testing.T) {
+	t.Parallel()
+
+	rawJSON := `[{
+		"Plan": {
+			"Node Type": "Index Only Scan",
+			"Index Name": "agent_instances_tunnel_egress",
+			"Relation Name": "agent_instances",
+			"Actual Rows": 50,
+			"Actual Loops": 1,
+			"Shared Hit Blocks": 1660,
+			"Shared Read Blocks": 3,
+			"Heap Fetches": 2400,
+			"Plans": [
+				{
+					"Node Type": "Result",
+					"Actual Rows": 1,
+					"Actual Loops": 1,
+					"Shared Hit Blocks": 0,
+					"Shared Read Blocks": 0
+				}
+			]
+		},
+		"Execution Time": 0.838
+	}]`
+	var parsed []explainResult
+	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil || len(parsed) != 1 {
+		t.Fatalf("unmarshal sample explain json: %v", err)
+	}
+	parsedSum := summarizeExplainResult(parsed[0], rawJSON)
+	if parsedSum.SharedBuffers != 1663 {
+		t.Fatalf("parsed SharedBuffers = %d, want 1663", parsedSum.SharedBuffers)
+	}
+	if parsedSum.IndexOnlyHeapFetches["agent_instances_tunnel_egress"] != 2400 {
+		t.Fatalf("parsed IndexOnlyHeapFetches = %v, want 2400", parsedSum.IndexOnlyHeapFetches)
+	}
+	if parsedSum.TotalIndexOnlyHeapFetches != 2400 {
+		t.Fatalf("parsed TotalIndexOnlyHeapFetches = %d, want 2400", parsedSum.TotalIndexOnlyHeapFetches)
+	}
+	if parsedSum.IndexOnlyHeapFetchCredit["agent_instances_tunnel_egress"] != 1663 {
+		t.Fatalf("parsed IndexOnlyHeapFetchCredit = %v, want 1663", parsedSum.IndexOnlyHeapFetchCredit)
+	}
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_json_sample",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+		maxBuffers:   1200,
+	}, parsedSum); len(errs) != 0 {
+		t.Fatalf("expected dirty-VM sample to pass, got errs=%v", errs)
+	}
+
+	matrix := []struct {
+		name           string
+		plan           explainPlanNode
+		exp            benchCaseExpectation
+		wantTotalHF    int64
+		wantRawHF      int64
+		wantCredit     int64
+		wantErrCount   int
+		wantErrSubstrs []string
+	}{
+		{
+			name: "expected_index_only_clean_under_cap",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 66,
+				HeapFetches:     0,
+			},
+			exp: benchCaseExpectation{
+				name:         "clean_ok",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   200,
+			},
+			wantTotalHF:  0,
+			wantRawHF:    0,
+			wantCredit:   0,
+			wantErrCount: 0,
+		},
+		{
+			name: "expected_index_only_clean_over_cap_fails",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 250,
+				HeapFetches:     0,
+			},
+			exp: benchCaseExpectation{
+				name:         "clean_over",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=250 (adjusted=250, heap_fetches=0, credited=0) exceeds cap=200"},
+		},
+		{
+			name: "expected_index_only_dirty_vm_credited",
+			plan: explainPlanNode{
+				NodeType:         "Index Only Scan",
+				IndexName:        "idx_expected",
+				RelationName:     "tbl",
+				ActualLoops:      1,
+				SharedHitBlocks:  1500,
+				SharedReadBlocks: 163,
+				HeapFetches:      5050,
+			},
+			exp: benchCaseExpectation{
+				name:         "dirty_ok",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:  5050,
+			wantRawHF:    5050,
+			wantCredit:   1663,
+			wantErrCount: 0,
+		},
+		{
+			name: "expected_index_only_excess_non_heap_fetch_buffers_fails",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     500,
+			},
+			exp: benchCaseExpectation{
+				name:         "excess_non_hf",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    500,
+			wantRawHF:      500,
+			wantCredit:     500,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2000 (adjusted=1500, heap_fetches=500, credited=500) exceeds cap=1200"},
+		},
+		{
+			name: "index_scan_never_credited",
+			plan: explainPlanNode{
+				NodeType:        "Index Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     2000,
+			},
+			exp: benchCaseExpectation{
+				name:         "index_scan",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2000 (adjusted=2000, heap_fetches=0, credited=0) exceeds cap=1200"},
+		},
+		{
+			name: "bitmap_heap_scan_never_credited",
+			plan: explainPlanNode{
+				NodeType:        "Bitmap Heap Scan",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     2000,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Bitmap Index Scan",
+						IndexName:       "idx_expected",
+						ActualLoops:     1,
+						SharedHitBlocks: 100,
+						HeapFetches:     2000,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "bitmap_scan",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2000 (adjusted=2000, heap_fetches=0, credited=0) exceeds cap=1200"},
+		},
+		{
+			name: "seq_scan_never_credited_and_fails_noseq",
+			plan: explainPlanNode{
+				NodeType:        "Seq Scan",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     2000,
+			},
+			exp: benchCaseExpectation{
+				name:         "seq_scan",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   3,
+			wantErrSubstrs: []string{"Seq Scan on tbl", "did not use any expected index", "adjusted=2000"},
+		},
+		{
+			name: "wrong_index_only_scan_never_credited",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_wrong",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     2000,
+			},
+			exp: benchCaseExpectation{
+				name:         "wrong_idx",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    2000,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   2,
+			wantErrSubstrs: []string{"did not use any expected index", "adjusted=2000, heap_fetches=0, credited=0"},
+		},
+		{
+			name: "unexpected_sibling_index_only_scan_not_credited",
+			plan: explainPlanNode{
+				NodeType:        "Nested Loop",
+				ActualLoops:     1,
+				SharedHitBlocks: 2050,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 50,
+						HeapFetches:     0,
+					},
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_unexpected",
+						RelationName:    "other",
+						ActualLoops:     1,
+						SharedHitBlocks: 2000,
+						HeapFetches:     2000,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "unexpected_sibling",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    2000,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"adjusted=2050, heap_fetches=0, credited=0"},
+		},
+		{
+			name: "zero_loops_index_only_scan_ignored",
+			plan: explainPlanNode{
+				NodeType:        "Append",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     0,
+						SharedHitBlocks: 2000,
+						HeapFetches:     2000,
+					},
+					{
+						NodeType:        "Index Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 2000,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "zero_loops",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"adjusted=2000, heap_fetches=0, credited=0"},
+		},
+		{
+			name: "excess_heap_fetches_capped_to_node_self_buffers_no_sibling_subsidy",
+			plan: explainPlanNode{
+				NodeType:        "Nested Loop",
+				ActualLoops:     1,
+				SharedHitBlocks: 3100,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 100,
+						HeapFetches:     5000,
+					},
+					{
+						NodeType:        "Index Scan",
+						IndexName:       "idx_other",
+						RelationName:    "other",
+						ActualLoops:     1,
+						SharedHitBlocks: 3000,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "no_sibling_subsidy",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    5000,
+			wantRawHF:      5000,
+			wantCredit:     100,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=3100 (adjusted=3000, heap_fetches=5000, credited=100) exceeds cap=1200"},
+		},
+		{
+			name: "initplan_child_buffers_excluded_from_index_only_self_credit",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2600,
+				HeapFetches:     5000,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Aggregate",
+						ActualLoops:     1,
+						SharedHitBlocks: 2500,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "initplan_excluded",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    5000,
+			wantRawHF:      5000,
+			wantCredit:     100,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2600 (adjusted=2500, heap_fetches=5000, credited=100) exceeds cap=1200"},
+		},
+		{
+			name: "two_nodes_same_index_no_cross_node_subsidy",
+			plan: explainPlanNode{
+				NodeType:        "Append",
+				ActualLoops:     1,
+				SharedHitBlocks: 2050,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 50,
+						HeapFetches:     2000,
+					},
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 2000,
+						HeapFetches:     0,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "same_idx_two_nodes",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    2000,
+			wantRawHF:      2000,
+			wantCredit:     50,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2050 (adjusted=2000, heap_fetches=2000, credited=50) exceeds cap=1200"},
+		},
+		{
+			name: "duplicate_want_index_not_double_credited",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     700,
+			},
+			exp: benchCaseExpectation{
+				name:         "dup_want",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected", "idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    700,
+			wantRawHF:      700,
+			wantCredit:     700,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"buffers=2000 (adjusted=1300, heap_fetches=700, credited=700) exceeds cap=1200"},
+		},
+		{
+			name: "empty_want_index_never_credits",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_any",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     2000,
+			},
+			exp: benchCaseExpectation{
+				name:       "empty_want",
+				maxBuffers: 1200,
+			},
+			wantTotalHF:    2000,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"adjusted=2000, heap_fetches=0, credited=0"},
+		},
+		{
+			name: "disk_sort_still_fails_with_dirty_vm_credit",
+			plan: explainPlanNode{
+				NodeType:        "Sort",
+				SortSpaceType:   "Disk",
+				ActualLoops:     1,
+				SharedHitBlocks: 1600,
+				TempReadBlocks:  10,
+				Plans: []explainPlanNode{
+					{
+						NodeType:        "Index Only Scan",
+						IndexName:       "idx_expected",
+						RelationName:    "tbl",
+						ActualLoops:     1,
+						SharedHitBlocks: 1600,
+						HeapFetches:     2000,
+					},
+				},
+			},
+			exp: benchCaseExpectation{
+				name:         "disk_sort",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    2000,
+			wantRawHF:      2000,
+			wantCredit:     1600,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"spilled sort to disk"},
+		},
+		{
+			name: "negative_heap_fetches_ignored",
+			plan: explainPlanNode{
+				NodeType:        "Index Only Scan",
+				IndexName:       "idx_expected",
+				RelationName:    "tbl",
+				ActualLoops:     1,
+				SharedHitBlocks: 2000,
+				HeapFetches:     -500,
+			},
+			exp: benchCaseExpectation{
+				name:         "neg_hf",
+				noSeqTables:  []string{"tbl"},
+				wantAnyIndex: []string{"idx_expected"},
+				maxBuffers:   1200,
+			},
+			wantTotalHF:    0,
+			wantRawHF:      0,
+			wantCredit:     0,
+			wantErrCount:   1,
+			wantErrSubstrs: []string{"adjusted=2000, heap_fetches=0, credited=0"},
+		},
+	}
+
+	for _, tc := range matrix {
+		t.Run(tc.name, func(t *testing.T) {
+			got := summarizeExplainResult(explainResult{Plan: tc.plan, ExecutionTime: 1.0}, "")
+			if got.TotalIndexOnlyHeapFetches != tc.wantTotalHF {
+				t.Errorf("TotalIndexOnlyHeapFetches = %d, want %d", got.TotalIndexOnlyHeapFetches, tc.wantTotalHF)
+			}
+			rawHF, credit := creditedIndexOnlyBuffers(got, tc.exp.wantAnyIndex)
+			if rawHF != tc.wantRawHF || credit != tc.wantCredit {
+				t.Errorf("creditedIndexOnlyBuffers = (raw=%d, credit=%d), want (raw=%d, credit=%d)",
+					rawHF, credit, tc.wantRawHF, tc.wantCredit)
+			}
+			errs := checkExplainBenchCase(tc.exp, got)
+			if len(errs) != tc.wantErrCount {
+				t.Fatalf("len(errs) = %d, want %d; errs=%v", len(errs), tc.wantErrCount, errs)
+			}
+			joined := strings.Join(errs, "\n")
+			for _, sub := range tc.wantErrSubstrs {
+				if !strings.Contains(joined, sub) {
+					t.Errorf("expected error substring %q in %q", sub, joined)
+				}
+			}
+		})
+	}
+}
+
+func TestPerf10WHPG18IndexOnlyDirtyVM(t *testing.T) {
+	t.Parallel()
+	s, dbURL := startPostgres(t)
+	ctx := context.Background()
+	tenantA, _, userA := seed(t, s)
+	projA1 := ids.New(ids.Project)
+	rtvID := ids.New(ids.RuntimeVersion)
+	tgtID := ids.New(ids.Target)
+	nodeID := ids.New(ids.Node)
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	adminConn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("connect admin: %v", err)
+	}
+	t.Cleanup(func() { _ = adminConn.Close(context.Background()) })
+
+	if _, err := adminConn.Exec(ctx, `SET synchronous_commit = on`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adminConn.Exec(ctx, `SELECT set_config('app.platform_scope', 'on', false)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'P1', 'p1')`, []any{projA1, tenantA}},
+		{`INSERT INTO runtime_versions (id, version, image_ref, t3_version, status, is_default) VALUES ($1, '1.0.0', 'ghcr.io/opengent/rt@sha256:0000000000000000000000000000000000000000000000000000000000000001', '1.0.0', 'published', true)`, []any{rtvID}},
+		{`INSERT INTO execution_targets (id, tenant_id, name, type, role, access_mode) VALUES ($1, $2, 'tgt', 'docker', 'instances', 'agent')`, []any{tgtID, tenantA}},
+		{`INSERT INTO target_nodes (id, tenant_id, target_id, hostname, firewall_healthy, firewall_status) VALUES ($1, $2, $3, 'node-1', true, 'healthy')`, []any{nodeID, tenantA, tgtID}},
+	} {
+		if _, err := adminConn.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			t.Fatalf("seed metadata: %v", err)
+		}
+	}
+
+	holdConn, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("connect hold: %v", err)
+	}
+	t.Cleanup(func() { _ = holdConn.Close(context.Background()) })
+
+	holdTx, err := holdConn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatalf("begin hold tx: %v", err)
+	}
+	holdOpen := true
+	t.Cleanup(func() {
+		if holdOpen {
+			_ = holdTx.Rollback(context.Background())
+		}
+	})
+	var tenantCount int
+	if err := holdTx.QueryRow(ctx, `SELECT count(*) FROM tenants`).Scan(&tenantCount); err != nil {
+		t.Fatalf("pin OldestXmin snapshot: %v", err)
+	}
+
+	if _, err := adminConn.Exec(ctx, `ALTER TABLE agent_instances DISABLE TRIGGER agent_instances_events`); err != nil {
+		t.Fatalf("disable trigger: %v", err)
+	}
+	if _, err := adminConn.Exec(ctx, `
+		INSERT INTO agent_instances (
+			id, tenant_id, project_id, owner_id, name, state, target_id, node_id, instance_class,
+			cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, tunnel_cert_serial,
+			pinned, environment_id_status, environment_id_run_op_id, created_at, last_active_at
+		)
+		SELECT
+			'ins_' || lpad(g::text, 6, '0'),
+			$1, $2, $3,
+			'inst-' || g::text,
+			CASE WHEN g % 2 = 0 THEN 'purged' ELSE 'running' END,
+			$4,
+			CASE WHEN g % 2 = 0 OR g <= 100 THEN NULL ELSE $5 END,
+			'standard',
+			1000, 1073741824, 10737418240, $6, 'img',
+			CASE
+				WHEN g % 2 = 0 AND g % 10 = 0 THEN 'stale_cert_' || g::text
+				WHEN g % 2 = 1 AND g <= 100 THEN 'cert_' || g::text
+				ELSE ''
+			END,
+			false, 'applied', NULL, $7::timestamptz - interval '1 day', $7::timestamptz
+		FROM generate_series(1, 15000) AS g
+	`, tenantA, projA1, userA, tgtID, nodeID, rtvID, now); err != nil {
+		t.Fatalf("seed 15k agent_instances: %v", err)
+	}
+	if _, err := adminConn.Exec(ctx, `ALTER TABLE agent_instances ENABLE TRIGGER agent_instances_events`); err != nil {
+		t.Fatalf("enable trigger: %v", err)
+	}
+	if _, err := adminConn.Exec(ctx, `VACUUM (DISABLE_PAGE_SKIPPING, FREEZE, ANALYZE) agent_instances`); err != nil {
+		t.Fatalf("vacuum with pinned OldestXmin: %v", err)
+	}
+
+	var dirtyPages, dirtyAllVis int32
+	if err := adminConn.QueryRow(ctx, `SELECT relpages, relallvisible FROM pg_class WHERE relname = 'agent_instances'`).Scan(&dirtyPages, &dirtyAllVis); err != nil {
+		t.Fatalf("query dirty relallvisible: %v", err)
+	}
+	if dirtyPages < 500 || dirtyAllVis != 0 {
+		t.Fatalf("expected non-all-visible table under pinned OldestXmin, got relpages=%d relallvisible=%d", dirtyPages, dirtyAllVis)
+	}
+
+	tunnelEgressSQL := `
+		SELECT id, tenant_id, project_id FROM agent_instances
+		WHERE node_id IS NULL AND tunnel_cert_serial <> '' AND state = ANY($1::text[])
+		ORDER BY id`
+	tunnelEgressExec := `(ARRAY['running','starting','waking']::text[])`
+	pScope := Scope{Platform: true, ReadOnly: true}
+	const tightCap int64 = 200
+
+	var dirty explainSummary
+	if err := s.WithScopeTx(ctx, pScope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		dirty = runPreparedExplain(ctx, t, tx, "dirty_6a", tunnelEgressSQL, tunnelEgressExec)
+		return nil
+	}); err != nil {
+		t.Fatalf("explain dirty 6a: %v", err)
+	}
+	if !dirty.IndexesUsed["agent_instances_tunnel_egress"] {
+		t.Fatalf("expected Index Only Scan on agent_instances_tunnel_egress, got plan=%s", dirty.TopNodes)
+	}
+	if dirty.IndexOnlyHeapFetches["agent_instances_tunnel_egress"] == 0 {
+		t.Fatalf("expected nonzero Heap Fetches under pinned OldestXmin, got %+v", dirty.IndexOnlyHeapFetches)
+	}
+	if dirty.SharedBuffers <= tightCap {
+		t.Fatalf("expected raw dirty SharedBuffers (%d) > tightCap (%d) to reproduce flake", dirty.SharedBuffers, tightCap)
+	}
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_dirty_vm",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+		maxBuffers:   tightCap,
+	}, dirty); len(errs) != 0 {
+		t.Fatalf("dirty-VM Index Only Scan should pass with Heap Fetches credit, got errs=%v", errs)
+	}
+
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_wrong_index",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_reclaim_unpinned_id"},
+		maxBuffers:   tightCap,
+	}, dirty); len(errs) != 2 {
+		t.Fatalf("wrong expected index must fail both index and buffer checks, got errs=%v", errs)
+	}
+
+	var degradedSeq explainSummary
+	if err := s.WithScopeTx(ctx, pScope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_indexscan = off; SET LOCAL enable_indexonlyscan = off; SET LOCAL enable_bitmapscan = off`); err != nil {
+			return err
+		}
+		degradedSeq = runPreparedExplain(ctx, t, tx, "dirty_6a_seq", tunnelEgressSQL, tunnelEgressExec)
+		return nil
+	}); err != nil {
+		t.Fatalf("explain degraded seq scan: %v", err)
+	}
+	if !degradedSeq.HasSeqScan["agent_instances"] || degradedSeq.TotalIndexOnlyHeapFetches != 0 {
+		t.Fatalf("expected Seq Scan with 0 Index Only Heap Fetches, got seq=%v hf=%d plan=%s",
+			degradedSeq.HasSeqScan, degradedSeq.TotalIndexOnlyHeapFetches, degradedSeq.TopNodes)
+	}
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_degraded_seq",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+		maxBuffers:   tightCap,
+	}, degradedSeq); len(errs) != 3 {
+		t.Fatalf("degraded Seq Scan must fail seq, index, and buffer checks, got errs=%v", errs)
+	}
+
+	if err := holdTx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback hold tx: %v", err)
+	}
+	holdOpen = false
+	if _, err := adminConn.Exec(ctx, `VACUUM (DISABLE_PAGE_SKIPPING, FREEZE, ANALYZE) agent_instances`); err != nil {
+		t.Fatalf("clean vacuum: %v", err)
+	}
+	var cleanPages, cleanAllVis int32
+	if err := adminConn.QueryRow(ctx, `SELECT relpages, relallvisible FROM pg_class WHERE relname = 'agent_instances'`).Scan(&cleanPages, &cleanAllVis); err != nil {
+		t.Fatalf("query clean relallvisible: %v", err)
+	}
+	if cleanAllVis != cleanPages {
+		t.Fatalf("expected 100%% all-visible after releasing OldestXmin, got relpages=%d relallvisible=%d", cleanPages, cleanAllVis)
+	}
+
+	var clean explainSummary
+	if err := s.WithScopeTx(ctx, pScope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		clean = runPreparedExplain(ctx, t, tx, "clean_6a", tunnelEgressSQL, tunnelEgressExec)
+		return nil
+	}); err != nil {
+		t.Fatalf("explain clean 6a: %v", err)
+	}
+	if clean.TotalIndexOnlyHeapFetches != 0 {
+		t.Fatalf("expected 0 Heap Fetches on clean VM, got %d", clean.TotalIndexOnlyHeapFetches)
+	}
+	if clean.SharedBuffers == 0 || clean.SharedBuffers >= tightCap {
+		t.Fatalf("expected clean SharedBuffers in (0, %d), got %d", tightCap, clean.SharedBuffers)
+	}
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_clean_ok",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+		maxBuffers:   tightCap,
+	}, clean); len(errs) != 0 {
+		t.Fatalf("clean VM Index Only Scan should pass, got errs=%v", errs)
+	}
+	if errs := checkExplainBenchCase(benchCaseExpectation{
+		name:         "6a_clean_tighter_cap",
+		noSeqTables:  []string{"agent_instances"},
+		wantAnyIndex: []string{"agent_instances_tunnel_egress"},
+		maxBuffers:   clean.SharedBuffers - 1,
+	}, clean); len(errs) != 1 {
+		t.Fatalf("excess non-heap-fetch buffers on clean VM must still fail, got errs=%v", errs)
+	}
+	t.Logf("dirty VM (allvis=%d/%d): buffers=%d heap_fetches=%d; clean VM (allvis=%d/%d): buffers=%d heap_fetches=%d",
+		dirtyAllVis, dirtyPages, dirty.SharedBuffers, dirty.TotalIndexOnlyHeapFetches,
+		cleanAllVis, cleanPages, clean.SharedBuffers, clean.TotalIndexOnlyHeapFetches)
 }
