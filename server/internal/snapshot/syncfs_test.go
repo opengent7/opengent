@@ -626,3 +626,240 @@ func TestRestoreDeepTreeLRUEvictionAndReset(t *testing.T) {
 	}
 	checkRestoreFile(t, filepath.Join(leafPath, "leaf.txt"), "deep-leaf")
 }
+
+func TestUnpackRejectsFileThenDirConflict(t *testing.T) {
+	mtime := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	buildConflictTar := func(t *testing.T, cachedParent bool) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		writeDir := func(name string) {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o700, ModTime: mtime}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeReg := func(name, body string) {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(body)), ModTime: mtime}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeDir("home/")
+		writeDir("workspace/")
+		if cachedParent {
+			writeDir("workspace/sub/")
+			writeReg("workspace/sub/keep.txt", "keep")
+			writeReg("workspace/sub/a", "regular-file")
+			writeDir("workspace/sub/a/")
+		} else {
+			writeReg("workspace/a", "regular-file")
+			writeDir("workspace/a/")
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	for _, layout := range []struct {
+		name         string
+		cachedParent bool
+	}{
+		{name: "top_level_file_then_dir", cachedParent: false},
+		{name: "cached_parent_file_then_dir", cachedParent: true},
+	} {
+		archive := buildConflictTar(t, layout.cachedParent)
+		for _, mode := range []struct {
+			name     string
+			bulkSync bool
+		}{
+			{name: "bulk_sync_false_entries", bulkSync: true},
+			{name: "fallback_sync_true_entries", bulkSync: false},
+		} {
+			t.Run(layout.name+"/"+mode.name, func(t *testing.T) {
+				dst := restoreRoots(t)
+				policy := restoreSyncStrategy{
+					bulkSync: mode.bulkSync,
+					syncFS:   func(int) error { return nil },
+				}
+				if err := restoreArchiveWithStrategy(bytes.NewReader(archive), dst, nil, policy); err == nil {
+					t.Fatal("expected file-then-dir conflict to fail unpack")
+				}
+			})
+		}
+	}
+}
+
+func TestRestoreMtimePrecisionMatrix(t *testing.T) {
+	cases := []struct {
+		name  string
+		mtime time.Time
+	}{
+		{name: "pre_epoch_whole_second", mtime: time.Unix(-10, 0).UTC()},
+		{name: "pre_epoch_us_aligned", mtime: time.Unix(-1, 999999000).UTC()},
+		{name: "epoch_zero", mtime: time.Unix(0, 0).UTC()},
+		{name: "positive_us_aligned", mtime: time.Unix(1_700_000_000, 123456000).UTC()},
+		{name: "positive_sub_us", mtime: time.Unix(1_700_000_000, 123456789).UTC()},
+	}
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dirTime := time.Unix(1_700_000_000, 0).UTC()
+	for _, d := range []string{"home/", "workspace/"} {
+		if err := tw.WriteHeader(&tar.Header{Name: d, Typeflag: tar.TypeDir, Mode: 0o700, ModTime: dirTime}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range cases {
+		body := []byte(tc.name)
+		if err := tw.WriteHeader(&tar.Header{
+			Name:     "workspace/" + tc.name + ".txt",
+			Typeflag: tar.TypeReg,
+			Mode:     0o600,
+			Size:     int64(len(body)),
+			ModTime:  tc.mtime,
+			Format:   tar.FormatPAX,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []struct {
+		name     string
+		bulkSync bool
+	}{
+		{name: "bulk_sync", bulkSync: true},
+		{name: "sync_entries", bulkSync: false},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			dst := restoreRoots(t)
+			policy := restoreSyncStrategy{
+				bulkSync: mode.bulkSync,
+				syncFS:   func(int) error { return nil },
+			}
+			if err := restoreArchiveWithStrategy(bytes.NewReader(buf.Bytes()), dst, nil, policy); err != nil {
+				t.Fatalf("restoreArchiveWithStrategy: %v", err)
+			}
+			for _, tc := range cases {
+				info, err := os.Stat(filepath.Join(dst["workspace"], tc.name+".txt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !info.ModTime().Equal(tc.mtime) {
+					t.Fatalf("%s: got mtime %v (unix=%d, ns=%d), want %v (unix=%d, ns=%d)",
+						tc.name,
+						info.ModTime().UTC(), info.ModTime().Unix(), info.ModTime().Nanosecond(),
+						tc.mtime, tc.mtime.Unix(), tc.mtime.Nanosecond())
+				}
+			}
+		})
+	}
+}
+
+type fakeModeFileInfo struct {
+	mode fs.FileMode
+}
+
+func (f fakeModeFileInfo) Name() string       { return "fake" }
+func (f fakeModeFileInfo) Size() int64        { return 0 }
+func (f fakeModeFileInfo) Mode() fs.FileMode  { return f.mode }
+func (f fakeModeFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeModeFileInfo) IsDir() bool        { return false }
+func (f fakeModeFileInfo) Sys() any           { return nil }
+
+func TestCreateModeProberScopeAndStatFailure(t *testing.T) {
+	t.Run("distinct_modes_across_roots_and_parent_dirs", func(t *testing.T) {
+		var currentMode fs.FileMode
+		statCalls := 0
+		prober := newCreateModeProber(func(*os.File) (fs.FileInfo, error) {
+			statCalls++
+			return fakeModeFileInfo{mode: currentMode}, nil
+		})
+
+		currentMode = 0o600
+		if !prober.matchesCreated("home", ".", nil, 0o600) {
+			t.Fatal("home/. created 0600 should match 0600")
+		}
+		if !prober.matchesCreated("home", ".", nil, 0o600) {
+			t.Fatal("cached home/. should match 0600 without re-stat")
+		}
+		if statCalls != 1 {
+			t.Fatalf("statCalls = %d, want 1", statCalls)
+		}
+
+		currentMode = 0o640
+		if prober.matchesCreated("workspace", ".", nil, 0o600) {
+			t.Fatal("workspace/. created 0640 must NOT match 0600 from home/.")
+		}
+		if !prober.matchesCreated("workspace", ".", nil, 0o640) {
+			t.Fatal("workspace/. created 0640 should match 0640")
+		}
+
+		currentMode = 0o600
+		if !prober.matchesCreated("workspace", "subA", nil, 0o600) {
+			t.Fatal("workspace/subA created 0600 should match 0600")
+		}
+		currentMode = 0o644
+		if prober.matchesCreated("workspace", "subB", nil, 0o600) {
+			t.Fatal("workspace/subB created 0644 must NOT match 0600 from workspace/subA")
+		}
+		if statCalls != 4 {
+			t.Fatalf("statCalls = %d, want 4 (one per distinct (top, parentDir))", statCalls)
+		}
+	})
+
+	t.Run("failed_stat_never_marks_probed_and_never_skips_chmod", func(t *testing.T) {
+		failStat := true
+		statCalls := 0
+		prober := newCreateModeProber(func(*os.File) (fs.FileInfo, error) {
+			statCalls++
+			if failStat {
+				return nil, errors.New("stat failed")
+			}
+			return fakeModeFileInfo{mode: 0o600}, nil
+		})
+
+		if prober.matchesCreated("home", ".", nil, 0o000) {
+			t.Fatal("failed Stat must never match 0000")
+		}
+		if prober.matchesCreated("home", ".", nil, 0o600) {
+			t.Fatal("failed Stat must never match 0600")
+		}
+		if statCalls != 2 {
+			t.Fatalf("statCalls = %d, want 2 (failed probe must not cache)", statCalls)
+		}
+
+		failStat = false
+		if !prober.matchesCreated("home", ".", nil, 0o600) {
+			t.Fatal("subsequent successful Stat should cache and match 0600")
+		}
+		if prober.matchesCreated("home", ".", nil, 0o000) {
+			t.Fatal("cached 0600 must not match 0000")
+		}
+		if statCalls != 3 {
+			t.Fatalf("statCalls = %d, want 3", statCalls)
+		}
+	})
+
+	t.Run("special_bits_always_require_chmod", func(t *testing.T) {
+		prober := newCreateModeProber(func(*os.File) (fs.FileInfo, error) {
+			return fakeModeFileInfo{mode: 0o600 | fs.ModeSetgid}, nil
+		})
+		for _, target := range []fs.FileMode{0o600 | fs.ModeSticky, 0o600 | fs.ModeSetuid, 0o600 | fs.ModeSetgid} {
+			if prober.matchesCreated("home", "dir", nil, target) {
+				t.Fatalf("special bit target %v must never skip Chmod", target)
+			}
+		}
+		if prober.matchesCreated("home", "dir", nil, 0o600) {
+			t.Fatal("actual mode with setgid bit must not match plain 0600")
+		}
+	})
+}

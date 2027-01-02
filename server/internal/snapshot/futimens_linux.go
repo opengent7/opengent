@@ -20,7 +20,10 @@ func setFileMtime(root *os.Root, rel string, f *os.File, mtime time.Time) error 
 	if rawFD > math.MaxInt {
 		return root.Chtimes(rel, mtime, mtime)
 	}
-	ts := unix.NsecToTimespec(mtime.UnixNano())
+	ts := unix.Timespec{
+		Sec:  mtime.Unix(),
+		Nsec: int64(mtime.Nanosecond()),
+	}
 	times := [2]unix.Timespec{ts, ts}
 	var errno unix.Errno
 	for {

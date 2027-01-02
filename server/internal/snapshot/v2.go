@@ -1307,6 +1307,13 @@ func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePl
 	})
 }
 
+func validateFetchRange(pack string, offset, length uint64) (int64, int64, error) {
+	if length == 0 || offset > math.MaxInt64 || length > math.MaxInt64 || length > uint64(math.MaxInt64)-offset {
+		return 0, 0, fmt.Errorf("read pack %s: invalid byte range [%d, +%d)", pack, offset, length)
+	}
+	return int64(offset), int64(length), nil
+}
+
 func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {
 	entries := x.Entries
 	if len(entries) == 0 {
@@ -1333,7 +1340,12 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 		})
 		defer stopAbort()
 		e := entries[0]
-		rc, err := fetch(ctx, e.Pack, int64(e.Offset), int64(e.Length)) //nolint:gosec // 偏移来自已认证的索引
+		off, length, err := validateFetchRange(e.Pack, e.Offset, uint64(e.Length))
+		if err != nil {
+			triggerAbort(err)
+			return err
+		}
+		rc, err := fetch(ctx, e.Pack, off, length)
 		if err != nil {
 			rerr := fmt.Errorf("read pack %s: %w", e.Pack, err)
 			triggerAbort(rerr)
@@ -1464,11 +1476,12 @@ func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEnt
 					}
 					mu.Unlock()
 				}
-				if b.offset > math.MaxInt64 || b.length > math.MaxInt64 {
-					fail(fmt.Errorf("read pack %s: range exceeds int64", b.pack))
+				off, length, err := validateFetchRange(b.pack, b.offset, b.length)
+				if err != nil {
+					fail(err)
 					return
 				}
-				rc, err := fetch(runCtx, b.pack, int64(b.offset), int64(b.length))
+				rc, err := fetch(runCtx, b.pack, off, length)
 				if err != nil {
 					fail(fmt.Errorf("read pack %s: %w", b.pack, err))
 					return

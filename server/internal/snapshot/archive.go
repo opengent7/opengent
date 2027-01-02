@@ -1189,6 +1189,38 @@ func finishUnpackDirsParallel(dirs []unpackDirTime) error {
 	return nil
 }
 
+type createModeProber struct {
+	statFn func(*os.File) (fs.FileInfo, error)
+	modes  map[rootCacheKey]fs.FileMode
+}
+
+func newCreateModeProber(statFn func(*os.File) (fs.FileInfo, error)) *createModeProber {
+	if statFn == nil {
+		statFn = func(f *os.File) (fs.FileInfo, error) { return f.Stat() }
+	}
+	return &createModeProber{
+		statFn: statFn,
+		modes:  map[rootCacheKey]fs.FileMode{},
+	}
+}
+
+func (p *createModeProber) matchesCreated(top, parentDir string, f *os.File, target fs.FileMode) bool {
+	if target&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 {
+		return false
+	}
+	key := rootCacheKey{top: top, dir: parentDir}
+	if known, ok := p.modes[key]; ok {
+		return known == target
+	}
+	info, err := p.statFn(f)
+	if err != nil {
+		return false
+	}
+	actual := info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	p.modes[key] = actual
+	return actual == target
+}
+
 func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 	opened := map[string]*os.Root{}
 	madeDirs := map[string]map[string]struct{}{}
@@ -1242,8 +1274,7 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 
 	var dirs []unpackDirTime
 	copyBuf := make([]byte, archiveCopyBuf)
-	probedCreateMode := false
-	var defaultCreateMode fs.FileMode
+	modeProber := newCreateModeProber(nil)
 	ensureDir := func(top string, root *os.Root, dir string) error {
 		if dir == "." || dir == "" {
 			return nil
@@ -1258,17 +1289,13 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 		}
 		parentDir := path.Dir(dir)
 		if parentDir == "." || parentDir == "" {
-			if err := root.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-				if merr := root.MkdirAll(dir, 0o700); merr != nil {
-					return merr
-				}
+			if err := root.Mkdir(dir, 0o700); err == nil {
+				seen[dir] = struct{}{}
+				return nil
 			}
-			seen[dir] = struct{}{}
-			return nil
-		}
-		if _, ok := seen[parentDir]; ok {
+		} else if _, ok := seen[parentDir]; ok {
 			if pr := rootCache.get(top, parentDir); pr != nil {
-				if err := pr.Mkdir(path.Base(dir), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
+				if err := pr.Mkdir(path.Base(dir), 0o700); err == nil {
 					seen[dir] = struct{}{}
 					return nil
 				}
@@ -1345,12 +1372,6 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 			if err != nil {
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
-			if created && !probedCreateMode {
-				probedCreateMode = true
-				if info, serr := f.Stat(); serr == nil {
-					defaultCreateMode = info.Mode() & (fs.ModePerm | fs.ModeSticky)
-				}
-			}
 			if hdr.Size > 0 {
 				written, err := io.CopyBuffer(f, io.LimitReader(tr, hdr.Size), copyBuf)
 				if err != nil {
@@ -1362,7 +1383,7 @@ func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 					return fmt.Errorf("%s: %w", hdr.Name, io.ErrUnexpectedEOF)
 				}
 			}
-			if !created || mode != defaultCreateMode {
+			if !created || !modeProber.matchesCreated(top, parentDir, f, mode) {
 				if err := f.Chmod(mode); err != nil {
 					return errors.Join(err, f.Close())
 				}

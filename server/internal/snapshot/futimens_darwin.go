@@ -15,7 +15,7 @@ func setFileMtime(root *os.Root, rel string, f *os.File, mtime time.Time) error 
 	if mtime.IsZero() {
 		return nil
 	}
-	if mtime.Nanosecond()%1000 != 0 {
+	if mtime.Unix() < 0 || mtime.Nanosecond()%1000 != 0 {
 		return root.Chtimes(rel, mtime, mtime)
 	}
 	rawFD := f.Fd()
@@ -23,7 +23,10 @@ func setFileMtime(root *os.Root, rel string, f *os.File, mtime time.Time) error 
 		return root.Chtimes(rel, mtime, mtime)
 	}
 	fd := int(rawFD)
-	tv := unix.NsecToTimeval(mtime.UnixNano())
+	tv := unix.Timeval{
+		Sec:  mtime.Unix(),
+		Usec: int32(mtime.Nanosecond() / 1000), //nolint:gosec // Nanosecond() is bounded in [0, 999_999_999]
+	}
 	times := []unix.Timeval{tv, tv}
 	var err error
 	for {

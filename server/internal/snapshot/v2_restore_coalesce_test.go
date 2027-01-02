@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -426,4 +427,107 @@ func TestV2RestoreCoalesceRuntimeEdgeCases(t *testing.T) {
 			t.Fatalf("expected >=3x GET reduction on uniform 15-gen fragmented incremental: got %d, rawSpans=%d", gets.Load(), rawSpans)
 		}
 	})
+}
+
+func TestV2RestoreFetchRangeValidationMatrix(t *testing.T) {
+	t.Run("validateFetchRange_boundaries", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			offset  uint64
+			length  uint64
+			wantOK  bool
+			wantOff int64
+			wantLen int64
+		}{
+			{name: "zero_length_at_zero", offset: 0, length: 0, wantOK: false},
+			{name: "zero_length_nonzero_off", offset: 128, length: 0, wantOK: false},
+			{name: "normal_range", offset: 1024, length: 4096, wantOK: true, wantOff: 1024, wantLen: 4096},
+			{name: "max_valid_end_exact", offset: math.MaxInt64 - 1, length: 1, wantOK: true, wantOff: math.MaxInt64 - 1, wantLen: 1},
+			{name: "max_int64_offset_len_1_overflows_end", offset: math.MaxInt64, length: 1, wantOK: false},
+			{name: "crosses_max_int64", offset: math.MaxInt64 - 4, length: 16, wantOK: false},
+			{name: "unsigned_wraparound", offset: math.MaxUint64, length: 16, wantOK: false},
+			{name: "unsigned_near_wraparound", offset: math.MaxUint64 - 4, length: 16, wantOK: false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				off, length, err := validateFetchRange("pack-test", tc.offset, tc.length)
+				if tc.wantOK {
+					if err != nil || off != tc.wantOff || length != tc.wantLen {
+						t.Fatalf("validateFetchRange(%d, %d) = (%d, %d, %v), want (%d, %d, nil)",
+							tc.offset, tc.length, off, length, err, tc.wantOff, tc.wantLen)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatalf("validateFetchRange(%d, %d) succeeded with (%d, %d), want error",
+						tc.offset, tc.length, off, length)
+				}
+			})
+		}
+	})
+
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := DeriveKeys(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	invalidEntries := []struct {
+		name  string
+		entry IndexEntry
+	}{
+		{name: "max_int64_len_1", entry: IndexEntry{Pack: "p0", Offset: math.MaxInt64, Length: 1, PlainLength: 1}},
+		{name: "crosses_max_int64", entry: IndexEntry{Pack: "p0", Offset: math.MaxInt64 - 4, Length: 16, PlainLength: 16}},
+		{name: "unsigned_wraparound", entry: IndexEntry{Pack: "p0", Offset: math.MaxUint64, Length: 16, PlainLength: 16}},
+		{name: "zero_length", entry: IndexEntry{Pack: "p0", Offset: 0, Length: 0, PlainLength: 0}},
+	}
+
+	for _, tc := range invalidEntries {
+		t.Run("single_entry/"+tc.name, func(t *testing.T) {
+			var fetchCalls atomic.Int64
+			var aborts atomic.Int64
+			err := RestoreContextWithOptions(context.Background(), io.Discard, &Index{Entries: []IndexEntry{tc.entry}}, keys,
+				func(_ context.Context, _ string, _, _ int64) (io.ReadCloser, error) {
+					fetchCalls.Add(1)
+					return nil, errors.New("fetcher must not be called")
+				},
+				RestoreOptions{OnAbort: func(error) { aborts.Add(1) }},
+			)
+			if err == nil {
+				t.Fatal("expected invalid range error on single-entry restore")
+			}
+			if fetchCalls.Load() != 0 {
+				t.Fatalf("fetchCalls = %d, want 0", fetchCalls.Load())
+			}
+			if aborts.Load() != 1 {
+				t.Fatalf("OnAbort calls = %d, want 1", aborts.Load())
+			}
+		})
+
+		t.Run("batched_entries/"+tc.name, func(t *testing.T) {
+			var fetchCalls atomic.Int64
+			var aborts atomic.Int64
+			e2 := tc.entry
+			e2.Pack = "p1"
+			err := RestoreContextWithOptions(context.Background(), io.Discard, &Index{Entries: []IndexEntry{tc.entry, e2}}, keys,
+				func(_ context.Context, _ string, _, _ int64) (io.ReadCloser, error) {
+					fetchCalls.Add(1)
+					return nil, errors.New("fetcher must not be called")
+				},
+				RestoreOptions{OnAbort: func(error) { aborts.Add(1) }},
+			)
+			if err == nil {
+				t.Fatal("expected invalid range error on batched restore")
+			}
+			if fetchCalls.Load() != 0 {
+				t.Fatalf("fetchCalls = %d, want 0", fetchCalls.Load())
+			}
+			if aborts.Load() != 1 {
+				t.Fatalf("OnAbort calls = %d, want 1", aborts.Load())
+			}
+		})
+	}
 }
