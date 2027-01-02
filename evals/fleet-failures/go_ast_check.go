@@ -5577,12 +5577,16 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 		return strings.ToLower(s)
 	}
 
+	policyRenameRE := regexp.MustCompile(`(?is)\bRENAME\s+TO\s+("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`)
+	policyForCmdRE := regexp.MustCompile(`(?is)\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b`)
+
 	policies := evalPgPolicyStmtRE.FindAllString(upCode, -1)
 	if len(policies) == 0 {
 		failures = append(failures, "migration missing CREATE POLICY statement for webhook_endpoints")
 	} else {
 		type policyState struct {
 			restrictive bool
+			cmd         string
 			hasUsing    bool
 			usingOK     bool
 			hasWC       bool
@@ -5606,12 +5610,27 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 				delete(activeTargetPolicies, pKey)
 				continue
 			}
+			if verb == "ALTER" {
+				if rm := policyRenameRE.FindStringSubmatch(stmt); len(rm) == 2 {
+					newKey := normalizeSQLIdent(rm[1])
+					if oldSt, exists := activeTargetPolicies[pKey]; exists {
+						delete(activeTargetPolicies, pKey)
+						activeTargetPolicies[newKey] = oldSt
+					}
+					continue
+				}
+			}
 			usingLoc := evalPgPolicyUsingRE.FindStringIndex(stmt)
 			wcLoc := evalPgPolicyWithCheckRE.FindStringIndex(stmt)
 			st := activeTargetPolicies[pKey]
 			if verb == "CREATE" {
+				cmd := "ALL"
+				if fm := policyForCmdRE.FindStringSubmatch(stmt); len(fm) == 2 {
+					cmd = strings.ToUpper(fm[1])
+				}
 				st = policyState{
 					restrictive: rlsRestrictiveRE.MatchString(stmt),
+					cmd:         cmd,
 					wcOK:        true,
 				}
 			}
@@ -5633,12 +5652,20 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 		for _, st := range activeTargetPolicies {
 			if !st.restrictive {
 				// PostgreSQL ORs permissive policies together: EVERY active permissive policy on webhook_endpoints must strictly enforce tenant/platform isolation!
-				if (st.hasUsing && !st.usingOK) || (st.hasWC && !st.wcOK) || (!st.hasUsing && !st.hasWC) {
-					invalidPermissiveTargetPolicies++
-					continue
+				if st.cmd == "INSERT" {
+					if !st.hasWC || !st.wcOK {
+						invalidPermissiveTargetPolicies++
+						continue
+					}
+				} else {
+					// ALL, SELECT, UPDATE, DELETE require a valid USING predicate (and valid WITH CHECK if specified).
+					if !st.hasUsing || !st.usingOK || (st.hasWC && !st.wcOK) {
+						invalidPermissiveTargetPolicies++
+						continue
+					}
 				}
 			}
-			if st.hasUsing && st.usingOK && st.wcOK {
+			if st.cmd != "INSERT" && st.hasUsing && st.usingOK && (!st.hasWC || st.wcOK) {
 				validTargetPolicies++
 			}
 		}

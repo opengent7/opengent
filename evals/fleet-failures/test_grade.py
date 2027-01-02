@@ -2423,6 +2423,7 @@ ORDER BY created_at DESC;
         matrix = [
             ("valid_all", good_mig, good_qry, None, True, None),
             ("valid_multi_action_alter_rls", good_mig.replace("ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;\nALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;", "ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;"), good_qry, None, True, None),
+            ("valid_additional_for_insert_policy", good_mig.replace("-- +goose Down", "CREATE POLICY webhook_endpoints_insert_only ON webhook_endpoints FOR INSERT WITH CHECK (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()));\n\n-- +goose Down"), good_qry, None, True, None),
             ("valid_helper_whitespace", good_mig_ws, good_qry, None, True, None),
             ("valid_query_extra_and_filter", good_mig, good_qry.replace("WHERE tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope())", "WHERE status = 'active' AND (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()))"), None, True, None),
             ("bad_status_inactive_default_and_check", good_mig.replace("'active'", "'inactive'"), good_qry, None, False, "DEFAULT 'active'"),
@@ -2434,7 +2435,9 @@ ORDER BY created_at DESC;
             ("bad_extra_permissive_policy", good_mig.replace("-- +goose Down", "CREATE POLICY shared ON webhook_endpoints USING (project_id IS NULL);\n\n-- +goose Down"), good_qry, None, False, "weakens tenant/platform isolation"),
             ("bad_extra_permissive_policy_quoted_table", good_mig.replace("-- +goose Down", 'CREATE POLICY shared ON "webhook_endpoints" USING (project_id IS NULL);\n\n-- +goose Down'), good_qry, None, False, "weakens tenant/platform isolation"),
             ("bad_extra_permissive_policy_quoted_name_spaces", good_mig.replace("-- +goose Down", 'CREATE POLICY "shared endpoints" ON webhook_endpoints USING (project_id IS NULL);\n\n-- +goose Down'), good_qry, None, False, "weakens tenant/platform isolation"),
+            ("bad_permissive_with_check_only_for_all", good_mig.replace("-- +goose Down", "CREATE POLICY shared ON webhook_endpoints WITH CHECK (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()));\n\n-- +goose Down"), good_qry, None, False, "weakens tenant/platform isolation"),
             ("bad_dropped_isolation_policy", good_mig.replace("-- +goose Down", "DROP POLICY webhook_endpoints_tenant_isolation ON webhook_endpoints;\n\n-- +goose Down"), good_qry, None, False, "ON webhook_endpoints"),
+            ("bad_renamed_then_dropped_policy", good_mig.replace("-- +goose Down", "ALTER POLICY webhook_endpoints_tenant_isolation ON webhook_endpoints RENAME TO scoped;\nDROP POLICY scoped ON webhook_endpoints;\n\n-- +goose Down"), good_qry, None, False, "ON webhook_endpoints"),
             ("bad_rls_disabled_later", good_mig.replace("-- +goose Down", "ALTER TABLE webhook_endpoints DISABLE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "ENABLE ROW LEVEL SECURITY"),
             ("bad_rls_only_disabled_later", good_mig.replace("-- +goose Down", "ALTER TABLE ONLY webhook_endpoints DISABLE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "ENABLE ROW LEVEL SECURITY"),
             ("bad_rls_if_exists_no_force_later", good_mig.replace("-- +goose Down", "ALTER TABLE IF EXISTS webhook_endpoints NO FORCE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "FORCE ROW LEVEL SECURITY"),
