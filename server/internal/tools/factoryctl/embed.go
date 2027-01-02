@@ -36,6 +36,7 @@ var upstreamFS embed.FS
 const upstreamBaseURL = "https://open-factory-spec.local/schemas/"
 
 type compiledSchemas struct {
+	cacheKey       [sha256.Size]byte
 	factory        *jsonschema.Schema
 	worker         *jsonschema.Schema
 	automation     *jsonschema.Schema
@@ -126,7 +127,7 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 		return s, nil
 	}
 
-	out := &compiledSchemas{}
+	out := &compiledSchemas{cacheKey: cacheKey}
 	var cerr error
 	if out.factory, cerr = compile(upstreamBaseURL + "factory.schema.json"); cerr != nil {
 		return nil, cerr
