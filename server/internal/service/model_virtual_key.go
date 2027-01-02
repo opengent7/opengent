@@ -176,35 +176,154 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 	if projectID == "" {
 		return nil, invalidArgument("project_id", errors.New("project_id is required"))
 	}
-	var out []ModelKeyModel
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		role, err := projectRole(ctx, q, tenantID, projectID, userID)
-		if err != nil {
-			return err
-		}
-		if err := authz.CanProject(p, role, authz.ProjectRead); err != nil {
-			return err
-		}
-		if role == "" {
+
+	readScope := store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}
+	preAuthorized := authz.CanProject(p, "", authz.ProjectRead) == nil
+
+	if preAuthorized {
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
 			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); err != nil {
 				return notFoundOr(err, "project")
 			}
-		}
-		routes, err := listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, virtualKeyGatewayProtocols)
+			return nil
+		})
+	} else {
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			role, err := projectRole(ctx, q, tenantID, projectID, userID)
+			if err != nil {
+				return err
+			}
+			return authz.CanProject(p, role, authz.ProjectRead)
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var groups []sqlc.ListInstanceModelRoutesRow
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		got, err := q.ListInstanceModelRoutes(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		for _, proto := range virtualKeyGatewayProtocols {
-			for _, m := range routes.Models[proto] {
-				out = append(out, ModelKeyModel{
-					Protocol: proto, Slug: m.Slug, Name: m.Name,
-					RouteGroupID: routes.RouteGroupBySlug[m.Slug],
-				})
-			}
-		}
+		groups = got
 		return nil
-	})
-	return out, err
+	}); err != nil {
+		return nil, err
+	}
+
+	allowed, providerIDs, err := parseProjectRouteGroups(groups, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if len(providerIDs) == 0 {
+		return nil, nil
+	}
+
+	repeatableScope := readScope
+	repeatableScope.RepeatableRead = true
+
+	var (
+		providers []sqlc.ListModelRouteProvidersRow
+		entries   []sqlc.ListModelRouteCatalogEntriesRow
+		accounts  []sqlc.ListModelRouteAccountsRow
+	)
+	if err := withScopeReadBatch(ctx, s.store, repeatableScope,
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+			if err != nil {
+				return err
+			}
+			providers = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+			if err != nil {
+				return err
+			}
+			entries = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+			if err != nil {
+				return err
+			}
+			accounts = got
+			return nil
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	routes := assembleProjectGatewayRoutes(
+		allowed,
+		projectID,
+		virtualKeyGatewayProtocols,
+		providers,
+		entries,
+		accounts,
+		domain.ModelGatewayDefaultModels{},
+		domain.ModelGatewayDefaultModels{},
+	)
+	if len(routes.Models) == 0 {
+		return nil, nil
+	}
+
+	var (
+		rawPolicy       []byte
+		rawProjDefaults []byte
+		hasProjDefaults bool
+	)
+	if err := withScopeReadBatch(ctx, s.store, repeatableScope,
+		func(q *sqlc.Queries) error {
+			got, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			rawPolicy = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
+				TenantID: tenantID, ID: projectID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			rawProjDefaults = got
+			hasProjDefaults = true
+			return nil
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	var tenantDef, projDef domain.ModelGatewayDefaultModels
+	if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
+		tenantDef = pol.ModelGatewayDefaultModels
+	}
+	if hasProjDefaults {
+		if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProjDefaults); derr == nil {
+			projDef = parsed
+		}
+	}
+	reorderModelsByDefaults(routes.Models, tenantDef, projDef)
+
+	var out []ModelKeyModel
+	for _, proto := range virtualKeyGatewayProtocols {
+		for _, m := range routes.Models[proto] {
+			out = append(out, ModelKeyModel{
+				Protocol: proto, Slug: m.Slug, Name: m.Name,
+				RouteGroupID: routes.RouteGroupBySlug[m.Slug],
+			})
+		}
+	}
+	return out, nil
 }
 
 func (s *ModelVirtualKeyService) ListTenant(ctx context.Context, f ModelVirtualKeyFilter, pageSize int, pageToken string) (*ModelVirtualKeyPage, error) {
