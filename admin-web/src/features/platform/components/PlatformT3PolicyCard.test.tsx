@@ -4,11 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import {
-  isValidSupportUrl,
-  parseManagedSettingValue,
-  PlatformT3PolicyCard,
-} from "~/features/platform/components/PlatformT3PolicyCard";
+import { isValidSupportUrl } from "~/features/agents/t3PolicyValidation";
+import { PlatformT3PolicyCard } from "~/features/platform/components/PlatformT3PolicyCard";
 import {
   checkSupportUrlControls,
   supportUrlCases,
@@ -56,19 +53,6 @@ it("applies the shared support URL contract to platform save", async () => {
 describe("PlatformT3PolicyCard helpers", () => {
   it.each(supportUrlCases)("$name", ({ raw, valid }) => {
     expect(isValidSupportUrl(raw)).toBe(valid);
-  });
-
-  it.each([
-    ['"auto"', { ok: true, value: "auto" }],
-    ["false", { ok: true, value: false }],
-    ["120", { ok: true, value: 120 }],
-    ['{"a":1}', { ok: true, value: { a: 1 } }],
-    ["", { ok: false }],
-    ["   ", { ok: false }],
-    ["{bad", { ok: false }],
-    ["auto", { ok: false }],
-  ] as const)("parseManagedSettingValue(%j)", (input, expected) => {
-    expect(parseManagedSettingValue(input)).toEqual(expected);
   });
 });
 

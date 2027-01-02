@@ -116,8 +116,5 @@ func (e ClientVersionEvidence) MeetsMinimum(minimum string) (bool, error) {
 	if err != nil {
 		return true, nil
 	}
-	if client == nil {
-		return false, ErrInvalidVersion
-	}
 	return !client.LessThan(minVersion), nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,7 +191,7 @@ func (s *Server) Get(name string) *Sandbox {
 		return nil
 	}
 	c := *sb
-	c.Files = mapsClone(sb.Files)
+	c.Files = maps.Clone(sb.Files)
 	return &c
 }
 
@@ -227,7 +228,7 @@ func (s *Server) Session(name string) (SessionState, bool) {
 	}
 	ss := sb.Session
 	return SessionState{
-		ID: ss.id, Mounted: ss.mounted, InitRunning: ss.initRunning, InitEnv: mapsClone(ss.initEnv),
+		ID: ss.id, Mounted: ss.mounted, InitRunning: ss.initRunning, InitEnv: maps.Clone(ss.initEnv),
 		Tokens: slices.Clone(ss.tokens), StateDir: ss.stateDir, PolicyUpdates: ss.policyUpdates, Policy: ss.policy, Timeout: ss.timeout,
 	}, true
 }
@@ -253,17 +254,6 @@ func (s *Server) DeleteSnapshotsOutOfBand(name string) {
 	if sb, ok := s.sandboxes[name]; ok {
 		sb.CurrentSnapshot = ""
 	}
-}
-
-func mapsClone[K comparable, V any](m map[K]V) map[K]V {
-	if m == nil {
-		return nil
-	}
-	out := make(map[K]V, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -754,7 +744,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 		if s.OnInit != nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			ss.cancel = cancel
-			info := Session{Sandbox: sb.Name, ID: ss.id, Env: mapsClone(env), IdentityDir: filepath.Join(ss.stateDir, "identity")}
+			info := Session{Sandbox: sb.Name, ID: ss.id, Env: maps.Clone(env), IdentityDir: filepath.Join(ss.stateDir, "identity")}
 			go s.OnInit(ctx, info)
 		}
 	case marker == "# opengent:vercel-token":
@@ -800,7 +790,7 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
 	_ = enc.Encode(map[string]any{"command": rec})
-	done := mapsClone(rec)
+	done := maps.Clone(rec)
 	done["exitCode"] = exit
 	_ = enc.Encode(map[string]any{"command": done})
 }

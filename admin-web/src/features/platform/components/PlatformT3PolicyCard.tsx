@@ -30,8 +30,8 @@ import {
 } from "~/features/agents/t3ManagedSettings";
 import {
   handleSupportUrlPaste,
+  isValidSupportUrl,
   trimSupportUrl,
-  isValidSupportUrl as validateSupportUrl,
 } from "~/features/agents/t3PolicyValidation";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, platformT3PolicyQuery } from "~/features/platform/api";
@@ -63,20 +63,6 @@ type ManagedSettingDraft = {
   valueText: string;
   locked: boolean;
 };
-
-export const isValidSupportUrl = validateSupportUrl;
-
-export function parseManagedSettingValue(
-  raw: string,
-): { ok: true; value: unknown } | { ok: false } {
-  const trimmed = raw.trim();
-  if (trimmed === "") return { ok: false };
-  try {
-    return { ok: true, value: JSON.parse(trimmed) };
-  } catch {
-    return { ok: false };
-  }
-}
 
 function serializeManagedSettings(
   settings: Record<string, T3ManagedSettingRule>,

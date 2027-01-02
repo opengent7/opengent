@@ -67,10 +67,6 @@ function looksLikeSkillSource(raw: string): boolean {
   return false;
 }
 
-function byteLength(s: string): number {
-  return new TextEncoder().encode(s).byteLength;
-}
-
 export function SkillDialogBody({
   tenant,
   projectId,
@@ -365,7 +361,7 @@ function SkillCreateDialog({
   );
 
   const zipTooBig = zipFile !== null && zipFile.size > MAX_ZIP;
-  const contentTooBig = byteLength(manualContent) > MAX_CONTENT_BYTES;
+  const contentTooBig = new TextEncoder().encode(manualContent).byteLength > MAX_CONTENT_BYTES;
   const manualValid =
     CAPABILITY_NAME_RE.test(manualName.trim()) &&
     manualDesc.length <= CAPABILITY_DESCRIPTION_MAX &&

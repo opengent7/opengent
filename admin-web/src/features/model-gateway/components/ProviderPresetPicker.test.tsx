@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -266,7 +266,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       truncated: boolean;
       checked_at: string;
     }) => void;
-    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(
+    const fetchSpy = vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(
       () =>
         new Promise((resolve) => {
           resolveAnthropicFetch = resolve;
@@ -277,18 +277,20 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const picker = await screen.findByTestId("provider-preset-picker");
     await user.click(within(picker).getByRole("button", { name: /Anthropic/ }));
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
 
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
 
-    resolveAnthropicFetch({
-      items: [{ id: "claude-stale-from-anthropic" }],
-      truncated: false,
-      checked_at: "2026-12-05T10:00:00Z",
+    await act(async () => {
+      resolveAnthropicFetch({
+        items: [{ id: "claude-stale-from-anthropic" }],
+        truncated: false,
+        checked_at: "2026-12-05T10:00:00Z",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    await waitFor(() => {
-      expect(screen.queryByText("claude-stale-from-anthropic")).not.toBeInTheDocument();
-    });
+    expect(screen.queryByText("claude-stale-from-anthropic")).not.toBeInTheDocument();
   });
 
   it("disables Fetch Models and passes fetch_models=false + recommended model candidates on detect when preset sets fetch_models=false (P2-6)", async () => {
@@ -361,7 +363,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     }) => void;
     let rejectAnthFetch!: (err: Error) => void;
     let callCount = 0;
-    vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(() => {
+    const fetchSpy = vi.spyOn(api.modelGateway, "fetchUpstreamModels").mockImplementation(() => {
       callCount += 1;
       if (callCount === 1) {
         return new Promise((resolve) => {
@@ -377,24 +379,28 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const picker = await screen.findByTestId("provider-preset-picker");
     await user.click(within(picker).getByRole("button", { name: /OpenRouter/ }));
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
 
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
 
-    resolveChatFetch({
-      items: [{ id: "chat-only-stale-model" }],
-      truncated: false,
-      checked_at: "2026-12-05T10:00:00Z",
+    await act(async () => {
+      resolveChatFetch({
+        items: [{ id: "chat-only-stale-model" }],
+        truncated: false,
+        checked_at: "2026-12-05T10:00:00Z",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => {
-      expect(screen.queryByText("chat-only-stale-model")).not.toBeInTheDocument();
-    });
+    expect(screen.queryByText("chat-only-stale-model")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
     await user.click(screen.getByRole("button", { name: "OpenAI 兼容" }));
-    rejectAnthFetch(new Error("stale anthropic failure"));
-    await waitFor(() => {
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => {
+      rejectAnthFetch(new Error("stale anthropic failure"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("clears draft API key when moving from manual same-origin URL into a preset, switching plans, or clearing preset (P2-1)", async () => {

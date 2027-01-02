@@ -20,11 +20,6 @@ type Server struct {
 	modelInfo any
 }
 
-type Call struct {
-	Method string
-	Path   string
-}
-
 func New(apiKey string) *Server {
 	s := &Server{
 		apiKey:  apiKey,
@@ -80,19 +75,6 @@ func (s *Server) SetModelInfo(v any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.modelInfo = v
-}
-
-func (s *Server) SetFailStatus(path string, status int) {
-	s.FailManagement(path, status)
-}
-
-func (s *Server) Calls() []Call {
-	reqs := s.Requests()
-	out := make([]Call, len(reqs))
-	for i, r := range reqs {
-		out[i] = Call{Method: r.Method, Path: r.Path}
-	}
-	return out
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {

@@ -114,12 +114,11 @@ func TestUsageMetering(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/usage/daily", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/usage/daily?tz=Mars/Base", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodGet, "/usage/daily?days=91", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
-	other := c.do(http.MethodGet, "/usage/daily?days=2", nil, bearer(w.memberB), tenantHeader(w.slugB))
-	if other.status == http.StatusOK {
-		for _, it := range other.body["items"].([]any) {
-			if it.(map[string]any)["wake_count"].(float64) != 0 {
-				t.Fatalf("tenant B sees tenant A's usage: %v", other.body)
-			}
+	other := c.do(http.MethodGet, "/usage/daily?days=2", nil, bearer(w.super), tenantHeader(w.slugB))
+	expect(t, other, http.StatusOK, "")
+	for _, it := range other.body["items"].([]any) {
+		if it.(map[string]any)["wake_count"].(float64) != 0 {
+			t.Fatalf("tenant B sees tenant A's usage: %v", other.body)
 		}
 	}
 

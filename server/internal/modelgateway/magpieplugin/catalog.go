@@ -83,7 +83,7 @@ func (c *CatalogClient) List(ctx context.Context, query string) ([]domain.Magpie
 
 func (c *CatalogClient) load(ctx context.Context) ([]domain.MagpiePluginCatalogEntry, bool) {
 	if strings.EqualFold(c.customURL, "off") {
-		return curatedFallbackCatalog(), false
+		return []domain.MagpiePluginCatalogEntry{}, false
 	}
 	c.mu.Lock()
 	if len(c.cached) > 0 && time.Since(c.fetched) < catalogCacheTTL {
@@ -109,7 +109,7 @@ func (c *CatalogClient) load(ctx context.Context) ([]domain.MagpiePluginCatalogE
 			return items, true
 		}
 	}
-	return curatedFallbackCatalog(), false
+	return []domain.MagpiePluginCatalogEntry{}, false
 }
 
 func (c *CatalogClient) fetchURL(ctx context.Context, rawURL string) ([]domain.MagpiePluginCatalogEntry, bool) {
@@ -177,8 +177,4 @@ func sanitizeHTTPSURL(raw string) string {
 		return ""
 	}
 	return u.String()
-}
-
-func curatedFallbackCatalog() []domain.MagpiePluginCatalogEntry {
-	return []domain.MagpiePluginCatalogEntry{}
 }

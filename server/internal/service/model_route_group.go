@@ -275,15 +275,6 @@ type catalogMemberKey struct {
 	backendRouteRef string
 }
 
-func batchLookupCatalogForShare(
-	ctx context.Context,
-	q *sqlc.Queries,
-	tenantID string,
-	members []domain.RouteMember,
-) (map[string]sqlc.ModelGatewayProvider, map[catalogMemberKey]sqlc.ModelCatalogEntry, error) {
-	return batchLookupCatalog(ctx, q, tenantID, members, true)
-}
-
 func batchLookupCatalog(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -418,7 +409,7 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 	for _, r := range existingRows {
 		existingIDs[r.ID] = true
 	}
-	providersByID, entriesByKey, err := batchLookupCatalogForShare(ctx, q, tenantID, members)
+	providersByID, entriesByKey, err := batchLookupCatalog(ctx, q, tenantID, members, true)
 	if err != nil {
 		return nil, nil, err
 	}

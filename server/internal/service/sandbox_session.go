@@ -255,9 +255,6 @@ func (s *SandboxSessionService) restartingByTarget(ctx context.Context, targets 
 	if err != nil {
 		return nil, fmt.Errorf("count restarting instances: %w", err)
 	}
-	if out == nil {
-		out = map[string]int{}
-	}
 	return out, nil
 }
 

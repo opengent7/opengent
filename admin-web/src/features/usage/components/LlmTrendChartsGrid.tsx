@@ -86,7 +86,6 @@ export type LlmTrendPoint = {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost: number;
-  cost_usd: number;
 };
 
 export function bucketTrendSeries<T extends TrendSeriesPoint>(
@@ -168,7 +167,6 @@ function buildLlmTrendSeries(
           cache_read_tokens: cacheReadTokens,
           cache_write_tokens: cacheWriteTokens,
           cost: costUsd,
-          cost_usd: costUsd,
         };
       })
     : (daily ?? []).map((day, idx) => {
@@ -190,7 +188,6 @@ function buildLlmTrendSeries(
           cache_read_tokens: cacheReadTokens,
           cache_write_tokens: cacheWriteTokens,
           cost: costUsd,
-          cost_usd: costUsd,
         };
       });
   return bucketTrendSeries(raw, MAX_CHART_BUCKETS) as LlmTrendPoint[];

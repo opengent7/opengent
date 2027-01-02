@@ -268,31 +268,31 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, args ...any)
 		m.routeLoads.Add(1)
 		m.mu.Lock()
 		hook := m.beforeRouteLoad
+		routeErr := m.routeErr
+		rev := m.routeRevisionID
+		strategyBytes := append([]byte(nil), m.routeStrategyRaw...)
+		members := append([]byte(nil), m.routeMembersRaw...)
+		allowedProjs := append([]string(nil), m.routeAllowedProjs...)
 		m.mu.Unlock()
 		if hook != nil {
 			hook(ctx)
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.routeErr != nil {
-			return genericSingleRow{err: m.routeErr}
+		if routeErr != nil {
+			return genericSingleRow{err: routeErr}
 		}
-		rev := m.routeRevisionID
 		if rev == "" {
 			rev = "mrr_v1"
 		}
-		strategyBytes := m.routeStrategyRaw
 		if len(strategyBytes) == 0 {
 			strategyBytes, _ = json.Marshal(domain.RouteStrategySnapshot{Strategy: domain.RouteStrategyOrder})
 		}
-		members := m.routeMembersRaw
 		if len(members) == 0 {
 			members, _ = json.Marshal([]domain.RouteMember{{
 				ProviderID: "mgw_1", BackendModel: "gpt-4o", Protocol: domain.GatewayProtocolChat, Priority: 1, Weight: 1,
 			}})
 		}
 		return genericSingleRow{vals: []any{
-			"mrg_1", m.routeAllowedProjs, "inherit", rev, strategyBytes, members,
+			"mrg_1", allowedProjs, "inherit", rev, strategyBytes, members,
 		}}
 
 	case strings.Contains(query, "-- name: GetModelGatewaySettings"):
@@ -305,18 +305,23 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, args ...any)
 		m.credLoads.Add(1)
 		m.mu.Lock()
 		hook := m.beforeCredLoad
+		credErr := m.credErr
+		secretID := m.secretID
+		secretEnc := append([]byte(nil), m.secretEnc...)
+		boundDest := m.boundDest
+		aadVersion := m.aadVersion
+		secretUpdatedAt := m.secretUpdatedAt
+		providerUpdatedAt := m.providerUpdatedAt
 		m.mu.Unlock()
 		if hook != nil {
 			hook(ctx)
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.credErr != nil {
-			return genericSingleRow{err: m.credErr}
+		if credErr != nil {
+			return genericSingleRow{err: credErr}
 		}
 		return genericSingleRow{vals: []any{
-			m.secretID, m.secretEnc, m.boundDest, m.aadVersion,
-			ts(m.secretUpdatedAt), ts(m.providerUpdatedAt),
+			secretID, secretEnc, boundDest, aadVersion,
+			ts(secretUpdatedAt), ts(providerUpdatedAt),
 			domain.AccountAuthAPIKey, "", int64(1),
 			pgtype.Timestamptz{},
 			"openai",
@@ -362,27 +367,33 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, args ...any)
 		m.provLoads.Add(1)
 		m.mu.Lock()
 		hook := m.beforeProvLoad
+		provErr := m.provErr
+		providerUpdatedAt := m.providerUpdatedAt
+		legacySecretID := m.legacySecretID
+		legacyProvAllowed := append([]string(nil), m.legacyProvAllowed...)
+		legacyProvKeyEnc := append([]byte(nil), m.legacyProvKeyEnc...)
+		legacyKeyAllowed := append([]string(nil), m.legacyKeyAllowed...)
+		legacyBoundDest := m.legacyBoundDest
+		legacyAadVersion := m.legacyAadVersion
 		m.mu.Unlock()
 		if hook != nil {
 			hook(ctx)
 		}
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if m.provErr != nil {
-			return genericSingleRow{err: m.provErr}
+		if provErr != nil {
+			return genericSingleRow{err: provErr}
 		}
-		now := ts(m.providerUpdatedAt)
+		now := ts(providerUpdatedAt)
 		return genericSingleRow{vals: []any{
 			"mdp_1", "tnt_1", domain.ModelProviderOpenAI, "OpenAI", "https://api.openai.com/v1",
 			[]byte(nil), "9999", []byte("[]"),
 			pgtype.Text{},
 			now, now,
-			pgtype.Text{String: m.legacySecretID, Valid: true},
-			m.legacyProvAllowed, "secret",
+			pgtype.Text{String: legacySecretID, Valid: true},
+			legacyProvAllowed, "secret",
 			pgtype.Bool{},
 			"", int64(0), false,
 			pgtype.Timestamptz{},
-			m.legacyProvKeyEnc, m.legacyKeyAllowed, m.legacyBoundDest, m.legacyAadVersion,
+			legacyProvKeyEnc, legacyKeyAllowed, legacyBoundDest, legacyAadVersion,
 		}}
 	}
 	return genericSingleRow{err: pgx.ErrNoRows}
@@ -2530,6 +2541,9 @@ func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
 		if rt2.RevisionID != "mrr_fresh_v2" {
 			t.Fatalf("caller 2 received expired snapshot %q, want mrr_fresh_v2", rt2.RevisionID)
 		}
+		if loads := st.routeLoads.Load(); loads < 2 {
+			t.Fatalf("expected expired singleflight result to trigger fresh reload (routeLoads=%d, want >= 2)", loads)
+		}
 	})
 
 	t.Run("ModelCredentialAtVersion", func(t *testing.T) {
@@ -2596,6 +2610,9 @@ func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
 		}
 		if v2 != "sk-fresh-v2" {
 			t.Fatalf("caller 2 received expired credential %q, want sk-fresh-v2", v2)
+		}
+		if loads := st.credLoads.Load(); loads < 2 {
+			t.Fatalf("expected expired singleflight result to trigger fresh reload (credLoads=%d, want >= 2)", loads)
 		}
 	})
 
@@ -2664,6 +2681,9 @@ func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
 		}
 		if k2 != "sk-legacy-fresh-v2" {
 			t.Fatalf("caller 2 received expired /p/ key %q, want sk-legacy-fresh-v2", k2)
+		}
+		if loads := st.provLoads.Load(); loads < 2 {
+			t.Fatalf("expected expired singleflight result to trigger fresh reload (provLoads=%d, want >= 2)", loads)
 		}
 	})
 }

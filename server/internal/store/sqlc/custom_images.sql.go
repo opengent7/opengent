@@ -1568,31 +1568,6 @@ func (q *Queries) GetUsableCustomImageBuild(ctx context.Context, arg GetUsableCu
 	return i, err
 }
 
-const insertImageBuildLog = `-- name: InsertImageBuildLog :execrows
-INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk) VALUES ($1, $2, $3, $4)
-ON CONFLICT (build_id, seq) DO NOTHING
-`
-
-type InsertImageBuildLogParams struct {
-	TenantID string
-	BuildID  string
-	Seq      int32
-	Chunk    []byte
-}
-
-func (q *Queries) InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertImageBuildLog,
-		arg.TenantID,
-		arg.BuildID,
-		arg.Seq,
-		arg.Chunk,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const insertImageBuildUsage = `-- name: InsertImageBuildUsage :exec
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, kind, started_at, cpu_millis, memory_bytes, value)
 VALUES ($1, $2, $3, $4, $5,

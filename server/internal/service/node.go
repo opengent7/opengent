@@ -558,9 +558,6 @@ func prepareReconcileStatuses(instances []*tunnelv1.InstanceStatus) (idsList, st
 
 func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
 	reported, states, details := prepareReconcileStatuses(r.GetInstances())
-	if reported == nil {
-		reported = []string{}
-	}
 	if states == nil {
 		states = []string{}
 	}

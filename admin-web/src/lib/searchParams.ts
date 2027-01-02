@@ -84,10 +84,6 @@ export function parseEnum<const T extends readonly string[]>(
   return fallback;
 }
 
-export function parseLiteral<const T extends string>(literal: T, value: unknown, fallback: T): T {
-  return value === literal ? literal : fallback;
-}
-
 export function parseBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }

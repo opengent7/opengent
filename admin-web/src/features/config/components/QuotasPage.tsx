@@ -151,7 +151,6 @@ type Row = {
   email?: string;
   limits?: QuotaLimits;
   usage?: Usage;
-  error?: unknown;
 };
 
 function usageColumns(

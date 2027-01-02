@@ -19,23 +19,19 @@ func TestCreateAndRebuildIdempotencyFingerprintN1Compatibility(t *testing.T) {
 		AgentVersions                                     map[string]string `json:",omitempty"`
 	}{"demo", "prj_1", "standard-2c4g", "tgt_1", "usr_1", nil, "", false, nil})
 
-	newCreateFalseFP := idempotencyFingerprint(struct {
-		Name, ProjectID, InstanceClass, TargetID, OwnerID string
-		SecretIDs                                         []string
-		CustomImageID                                     string            `json:",omitempty"`
-		UseStandardImage                                  bool              `json:",omitempty"`
-		AgentVersions                                     map[string]string `json:",omitempty"`
-		AllowTargetFallback                               bool              `json:",omitempty"`
-	}{"demo", "prj_1", "standard-2c4g", "tgt_1", "usr_1", nil, "", false, nil, false})
+	newCreateFalseFP := createInstanceFingerprint("demo", CreateInstanceInput{
+		ProjectID:           "prj_1",
+		InstanceClass:       "standard-2c4g",
+		TargetID:            "tgt_1",
+		AllowTargetFallback: false,
+	}, "usr_1")
 
-	newCreateTrueFP := idempotencyFingerprint(struct {
-		Name, ProjectID, InstanceClass, TargetID, OwnerID string
-		SecretIDs                                         []string
-		CustomImageID                                     string            `json:",omitempty"`
-		UseStandardImage                                  bool              `json:",omitempty"`
-		AgentVersions                                     map[string]string `json:",omitempty"`
-		AllowTargetFallback                               bool              `json:",omitempty"`
-	}{"demo", "prj_1", "standard-2c4g", "tgt_1", "usr_1", nil, "", false, nil, true})
+	newCreateTrueFP := createInstanceFingerprint("demo", CreateInstanceInput{
+		ProjectID:           "prj_1",
+		InstanceClass:       "standard-2c4g",
+		TargetID:            "tgt_1",
+		AllowTargetFallback: true,
+	}, "usr_1")
 
 	if legacyCreateFP != newCreateFalseFP {
 		t.Fatalf("Create fingerprint broke N-1 compatibility when AllowTargetFallback=false: %s != %s", legacyCreateFP, newCreateFalseFP)

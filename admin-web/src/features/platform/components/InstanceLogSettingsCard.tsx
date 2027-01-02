@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { HelpTip } from "~/components/HelpTip";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
@@ -22,15 +21,11 @@ import {
   secretEnvSettingsKey,
   secretEnvSettingsQuery,
 } from "~/features/platform/components/SecretEnvSettingsCard";
-import {
-  QuerySettingsCard,
-  SettingsCardForm,
-} from "~/features/platform/components/SettingsCardForm";
+import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["InstanceLogSettings"];
 type SecretEnvSettings = components["schemas"]["SecretEnvSettings"];
-type InstanceLogFormProps = { settings: Settings };
 
 export const instanceLogSettingsKey = () => [...platformKeys.all, "instance-log-settings"] as const;
 
@@ -198,56 +193,6 @@ function PlatformSecurityOptionsForm({
             })
           )}
         </div>
-      </FieldGroup>
-    </SettingsCardForm>
-  );
-}
-
-export function InstanceLogSettingsCard() {
-  const { t } = useTranslation("visibilitySwitches");
-  const query = useQuery(instanceLogSettingsQuery());
-  return (
-    <QuerySettingsCard title={t("instanceLogs.title")} query={query}>
-      {(settings) => <InstanceLogForm key={String(settings.redact_secrets)} settings={settings} />}
-    </QuerySettingsCard>
-  );
-}
-
-function InstanceLogForm({ settings }: InstanceLogFormProps) {
-  const { t } = useTranslation(["visibilitySwitches", "settings"]);
-  const [redact, setRedact] = useState(settings.redact_secrets);
-  const dirty = redact !== settings.redact_secrets;
-  const save = useApiMutation({
-    mutationFn: () => api.platform.updateInstanceLogSettings({ body: { redact_secrets: redact } }),
-    invalidate: [instanceLogSettingsKey()],
-    success: t("settings:saved"),
-    toastError: false,
-  });
-  return (
-    <SettingsCardForm
-      canSave={dirty}
-      canReset={dirty}
-      saving={save.isPending}
-      error={save.error}
-      onSave={() => save.mutate()}
-      onReset={() => {
-        setRedact(settings.redact_secrets);
-        save.reset();
-      }}
-    >
-      <FieldGroup>
-        <p className="text-xs text-muted-foreground">
-          {t("visibilitySwitches:instanceLogs.description")}
-        </p>
-        <Field orientation="horizontal">
-          <Switch id="instance-log-redact" checked={redact} onCheckedChange={setRedact} />
-          <div className="flex items-center gap-1.5">
-            <FieldLabel htmlFor="instance-log-redact">
-              {t("visibilitySwitches:instanceLogs.redactSecrets")}
-            </FieldLabel>
-            <HelpTip content={t("visibilitySwitches:instanceLogs.redactSecretsHelp")} />
-          </div>
-        </Field>
       </FieldGroup>
     </SettingsCardForm>
   );

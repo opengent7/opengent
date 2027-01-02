@@ -844,9 +844,6 @@ func (s *ImageBuildService) queryBuildQueueStatus(ctx context.Context, tenantID,
 	}
 	status := variantretry.QueueUnknown
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		if q == nil {
-			return nil
-		}
 		cur, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: tenantID, ID: buildID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			status = variantretry.QueueNotQueued
@@ -868,9 +865,6 @@ func (s *ImageBuildService) queryBuildQueueStatus(ctx context.Context, tenantID,
 }
 
 func (s *ImageBuildService) pruneVariantFails(ctx context.Context, now time.Time) {
-	if s == nil {
-		return
-	}
 	for _, ref := range s.variantRetries.ExpireAndListIdle(now) {
 		if s.queryBuildQueueStatus(ctx, ref.TenantID, ref.BuildID) == variantretry.QueueNotQueued {
 			s.clearVariantFail(ref.BuildID)

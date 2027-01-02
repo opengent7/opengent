@@ -317,9 +317,6 @@ func StartDeviceSignin(ctx context.Context, client *http.Client, ep Endpoints, n
 			secs = int(v)
 		}
 	}
-	if secs < 1 {
-		secs = 5
-	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}

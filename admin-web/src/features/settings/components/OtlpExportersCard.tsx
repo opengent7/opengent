@@ -458,7 +458,6 @@ function OtlpExporterDialog({
                   <Switch
                     id="otlp-bodies"
                     checked={includeBodies}
-                    disabled={!platformOtlpBodiesAllowed && !includeBodies}
                     onCheckedChange={setIncludeBodies}
                   />
                 </div>

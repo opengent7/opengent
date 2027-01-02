@@ -205,27 +205,6 @@ func (db *benchSweepFakeDB) Query(_ context.Context, query string, args ...any) 
 		}
 		return &sweepIdleStructRows[sqlc.ListStuckDeletingInstanceCandidatesRow]{rows: out}, nil
 
-	case strings.Contains(query, "ListStuckDeletingInstances"):
-		afterAt, _ := args[0].(pgtype.Timestamptz)
-		afterID, _ := args[1].(pgtype.Text)
-		maxRows := int(args[2].(int32))
-		var out []sqlc.AgentInstance
-		for _, inst := range db.stuckInstances {
-			if afterAt.Valid && afterID.Valid {
-				if inst.StateChangedAt.Time.Before(afterAt.Time) {
-					continue
-				}
-				if inst.StateChangedAt.Time.Equal(afterAt.Time) && inst.ID <= afterID.String {
-					continue
-				}
-			}
-			out = append(out, inst)
-			if len(out) >= maxRows {
-				break
-			}
-		}
-		return &sweepIdleStructRows[sqlc.AgentInstance]{rows: out}, nil
-
 	default:
 		return nil, fmt.Errorf("benchSweepFakeDB unexpected Query: %s", query)
 	}

@@ -80,10 +80,6 @@ func DefaultAlertHTTPClient() *http.Client {
 	return sharedAlertHTTPClient()
 }
 
-func defaultAlertHTTPClient() *http.Client {
-	return sharedAlertHTTPClient()
-}
-
 func truncateRunes(s string, maxRunes int) string {
 	s = strings.TrimSpace(s)
 	if utf8.RuneCountInString(s) <= maxRunes {
@@ -161,7 +157,7 @@ func SendAlertChannel(
 	}
 
 	if client == nil {
-		client = defaultAlertHTTPClient()
+		client = DefaultAlertHTTPClient()
 	}
 
 	targetURL := cfg.URL

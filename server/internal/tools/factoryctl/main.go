@@ -349,13 +349,7 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "flag provided but not defined:") {
-		return errors.New("unknown command-line flag")
-	}
 	if name := safeRegisteredFlagNameFromError(fs, msg); name != "" {
-		if strings.Contains(msg, "needs an argument") {
-			return fmt.Errorf("flag -%s requires an argument", name)
-		}
 		return fmt.Errorf("invalid value for flag -%s", name)
 	}
 	return errors.New("invalid command-line flags")

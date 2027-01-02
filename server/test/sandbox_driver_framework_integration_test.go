@@ -132,11 +132,29 @@ func TestSandboxDriverOptionsAPI(t *testing.T) {
 	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["field"] != "sandbox.options" {
 		t.Fatalf("options error details: %v", r.body)
 	}
-	for _, drv := range []string{"vercel", "daytona"} {
-		expect(t, create(drv, map[string]any{
-			"driver": drv, "hosting": "saas", "endpoint": "https://api.example.com", "max_concurrency": 2, "region": "us", "data_processor": "x",
-			"acknowledge_data_processing": true, "options": map[string]any{"team_id": "team_1", "project_id": "prj_1"},
-		}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r = create("vercel-unreg", map[string]any{
+		"driver": "vercel", "hosting": "saas", "endpoint": "https://api.example.com", "max_concurrency": 2, "region": "us", "data_processor": "x",
+		"acknowledge_data_processing": true, "options": map[string]any{"team_id": "team_1", "project_id": "prj_1"},
+	})
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["field"] != "sandbox.driver" {
+		t.Fatalf("unregistered vercel driver error details: %v", r.body)
+	}
+	r = create("daytona-bad-opts", map[string]any{
+		"driver": "daytona", "hosting": "saas", "endpoint": "https://api.example.com", "max_concurrency": 2, "region": "us", "data_processor": "x",
+		"acknowledge_data_processing": true, "options": map[string]any{"team_id": "team_1", "project_id": "prj_1"},
+	})
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["field"] != "sandbox.options" {
+		t.Fatalf("daytona options error details: %v", r.body)
+	}
+	r = create("vercel-missing-opts", map[string]any{
+		"driver": "vercel", "hosting": "saas", "endpoint": "https://api.example.com", "max_concurrency": 2, "region": "us", "data_processor": "x",
+		"acknowledge_data_processing": true, "options": map[string]any{"team_id": "team_1"},
+	})
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	if d := r.body["error"].(map[string]any)["details"].(map[string]any); d["field"] != "sandbox.options" {
+		t.Fatalf("vercel missing project_id error details: %v", r.body)
 	}
 
 	r = create("osb", map[string]any{"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 2, "options": map[string]any{}})

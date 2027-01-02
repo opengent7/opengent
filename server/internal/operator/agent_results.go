@@ -766,11 +766,6 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	return canPend, preservePendPersisted, nil
 }
 
-type durablePromoCandidate struct {
-	instanceID string
-	entry      *trackedOperatorResult
-}
-
 func (a *Agent) persistPromotedDurableStopsIndividually(ctx, lctx context.Context, items []settledStopPromo) {
 	for _, item := range items {
 		if ctx.Err() != nil {
@@ -808,7 +803,7 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 		return
 	}
 	a.mu.Lock()
-	candidates := make([]durablePromoCandidate, 0, len(items))
+	candidateIDs := make([]string, 0, len(items))
 	candidateSet := make(map[string]*trackedOperatorResult, len(items))
 	for _, item := range items {
 		if item.instanceID == "" || item.opID == "" {
@@ -837,11 +832,11 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 			requireDurableStopAck: true,
 		}
 		if _, dup := candidateSet[item.instanceID]; !dup {
-			candidates = append(candidates, durablePromoCandidate{instanceID: item.instanceID, entry: cand})
+			candidateIDs = append(candidateIDs, item.instanceID)
 		}
 		candidateSet[item.instanceID] = cand
 	}
-	if len(candidates) == 0 {
+	if len(candidateIDs) == 0 {
 		a.mu.Unlock()
 		a.storeMu.Unlock()
 		return
@@ -854,7 +849,7 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
 			return
 		}
-		a.logger.Warn("build batched durable operator stop snapshot failed; keeping pending until next reconcile", "count", len(candidates), "error", berr)
+		a.logger.Warn("build batched durable operator stop snapshot failed; keeping pending until next reconcile", "count", len(candidateIDs), "error", berr)
 		return
 	}
 	if serr := a.resultStore.Save(lctx, snap); serr != nil {
@@ -863,12 +858,12 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
 			return
 		}
-		a.logger.Warn("persist batched durable operator stop results failed; keeping pending until next reconcile", "count", len(candidates), "error", serr)
+		a.logger.Warn("persist batched durable operator stop results failed; keeping pending until next reconcile", "count", len(candidateIDs), "error", serr)
 		return
 	}
 	a.mu.Lock()
-	for _, c := range candidates {
-		a.putResultLocked(c.instanceID, candidateSet[c.instanceID], true)
+	for _, id := range candidateIDs {
+		a.putResultLocked(id, candidateSet[id], true)
 	}
 	drifted := a.reconcileSavedSnapshotLocked(snap, "")
 	a.mu.Unlock()

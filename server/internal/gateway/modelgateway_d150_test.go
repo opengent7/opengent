@@ -222,8 +222,16 @@ func TestD150GatewayProbeBlocksCloudflareCrossTenantAndVertexProjectChange(t *te
 		ProviderID:  "mgw_saved",
 		ChatBaseURL: srv.URL + "/v1/acct-b/gw1/openai/v1",
 	})
+	if rCF.Code != http.StatusOK {
+		t.Fatalf("detectProtocols status = %d, want 200 (body=%s)", rCF.Code, rCF.Body.String())
+	}
 	var dRes ProtocolDetectResult
-	_ = json.Unmarshal(rCF.Body.Bytes(), &dRes)
+	if err := json.Unmarshal(rCF.Body.Bytes(), &dRes); err != nil {
+		t.Fatalf("unmarshal detectProtocols response: %v (body=%s)", err, rCF.Body.String())
+	}
+	if len(dRes.Results) == 0 {
+		t.Fatalf("expected non-empty detectProtocols results, got empty: %s", rCF.Body.String())
+	}
 	for _, it := range dRes.Results {
 		if it.OK || it.ErrorClass != domain.GatewayTestBadRequest {
 			t.Fatalf("cross-tenant path prefix probe must fail closed with bad_request, got %+v", dRes.Results)
@@ -242,8 +250,13 @@ func TestD150GatewayProbeBlocksCloudflareCrossTenantAndVertexProjectChange(t *te
 		ProviderID:     "mgw_saved",
 		UpstreamConfig: domain.UpstreamCloudConfig{GCPProjectID: "evil-proj", GCPLocation: "us-central1"},
 	})
+	if rVtx.Code != http.StatusOK {
+		t.Fatalf("fetchModels status = %d, want 200 (body=%s)", rVtx.Code, rVtx.Body.String())
+	}
 	var vRes ModelDiscoveryResult
-	_ = json.Unmarshal(rVtx.Body.Bytes(), &vRes)
+	if err := json.Unmarshal(rVtx.Body.Bytes(), &vRes); err != nil {
+		t.Fatalf("unmarshal fetchModels response: %v (body=%s)", err, rVtx.Body.String())
+	}
 	if vRes.ErrorClass != domain.GatewayTestBadRequest {
 		t.Fatalf("Vertex project change probe must fail closed with bad_request, got %+v", vRes)
 	}

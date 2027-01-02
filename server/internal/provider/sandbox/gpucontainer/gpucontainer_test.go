@@ -329,6 +329,10 @@ func TestBothGPUContainerDriversLifecycleTmpfsAndContracts(t *testing.T) {
 		t.Fatalf("DeliverToken with non-tmpfs runtime dir = %v, want ErrTmpfsMountVerificationFailed", err)
 	}
 	mu.Lock()
+	vastHandle := domain.GPUDriverVastAI + "_" + vastInst.ID
+	if _, sent := deliveredTokens[vastHandle]; sent {
+		t.Fatalf("DeliverToken sent token to handle %q despite failed tmpfs verification", vastHandle)
+	}
 	if _, sent := deliveredTokens[vastInst.ID]; sent {
 		t.Fatal("DeliverToken sent token despite failed tmpfs verification")
 	}

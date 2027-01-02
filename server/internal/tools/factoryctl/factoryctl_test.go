@@ -6388,7 +6388,12 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		var sp SchedulePlanOutput
-		_ = json.Unmarshal(spOut.Bytes(), &sp)
+		if err := json.Unmarshal(spOut.Bytes(), &sp); err != nil {
+			t.Fatalf("R21 P2-15 schedule-plan JSON unmarshal failed: %v (output=%q)", err, spOut.String())
+		}
+		if len(sp.Diffs) == 0 || len(sp.Diffs) != len(planBase.Expected) {
+			t.Fatalf("R21 P2-15 expected %d schedule-plan diffs, got %d (%+v)", len(planBase.Expected), len(sp.Diffs), sp.Diffs)
+		}
 		for _, d := range sp.Diffs {
 			if d.Status != "drift" || d.ActualProjectID != "B" {
 				t.Fatalf("R21 P2-15 expected drift with actualProjectId=B under --project-id A, got %+v", d)

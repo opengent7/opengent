@@ -136,22 +136,18 @@ var sharedMCPOAuthHTTPClient = sync.OnceValue(func() *http.Client {
 	}
 })
 
-func defaultMCPOAuthHTTPClient() *http.Client {
-	return sharedMCPOAuthHTTPClient()
-}
-
 func (s *CapabilityService) oauthClient() *http.Client {
 	if s.oauthHTTPClient != nil {
 		return s.oauthHTTPClient
 	}
-	return defaultMCPOAuthHTTPClient()
+	return sharedMCPOAuthHTTPClient()
 }
 
 func (s *CredentialService) oauthClient() *http.Client {
 	if s.oauthHTTPClient != nil {
 		return s.oauthHTTPClient
 	}
-	return defaultMCPOAuthHTTPClient()
+	return sharedMCPOAuthHTTPClient()
 }
 
 func randomURLSafe(n int) (string, error) {

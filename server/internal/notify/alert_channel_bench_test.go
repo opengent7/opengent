@@ -13,7 +13,7 @@ import (
 func BenchmarkDefaultAlertHTTPClient(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		c := defaultAlertHTTPClient()
+		c := DefaultAlertHTTPClient()
 		if c == nil {
 			b.Fatal("nil client")
 		}

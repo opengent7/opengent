@@ -297,7 +297,7 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 			return err
 		}
 		if oa := cfg.Remote.OAuth; oa != nil && oa.EffectiveTokenScope() == domain.MCPOAuthTokenScopeShared {
-			authHdr, plan, err := s.loadMCPOAuthHeader(ctx, q, r.TenantID, r.ID, r.Scope, r.ProjectID, r.ProjectID, "", cfg.Remote.URL, oa, true)
+			authHdr, plan, err := s.loadMCPOAuthHeaderForProbe(ctx, q, r.TenantID, r.ID, r.Scope, r.ProjectID, cfg.Remote.URL, oa)
 			if err != nil {
 				return err
 			}
@@ -507,19 +507,12 @@ func (s *CredentialService) buildMCPHeaders(
 	return out, nil
 }
 
-func (s *CredentialService) resolveMCPHeaders(
-	ctx context.Context, q *sqlc.Queries, tenantID string, vals []domain.MCPValue,
-	allowed func(sqlc.Secret) bool, deniedErr error,
-) ([]gateway.MCPHeader, error) {
+func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
 	secretsByID, err := loadSecretsByIDs(ctx, q, tenantID, vals)
 	if err != nil {
 		return nil, fmt.Errorf("load mcp secrets: %w", err)
 	}
-	return s.buildMCPHeaders(vals, secretsByID, allowed, deniedErr)
-}
-
-func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
-	return s.resolveMCPHeaders(ctx, q, tenantID, vals, func(sec sqlc.Secret) bool {
+	return s.buildMCPHeaders(vals, secretsByID, func(sec sqlc.Secret) bool {
 		return referencedSecretAllowed(sec, scope, projectID)
 	}, gateway.ErrMCPMissingSecret)
 }
@@ -591,29 +584,6 @@ func (s *CredentialService) loadOptionalSecretForProject(ctx context.Context, te
 	return val, nil
 }
 
-func (s *CredentialService) resolveOptionalSecretForProject(ctx context.Context, q *sqlc.Queries, tenantID, projectID, secretID string) (string, error) {
-	if secretID == "" {
-		return "", nil
-	}
-	sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: tenantID, ID: secretID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", gateway.ErrCredentialDenied
-	}
-	if err != nil {
-		return "", fmt.Errorf("load mcp secret %s: %w", secretID, err)
-	}
-	if !mcpSecretAllowedForProject(sec, projectID) {
-		return "", gateway.ErrCredentialDenied
-	}
-	plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
-	if err != nil {
-		return "", fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
-	}
-	val := string(plain)
-	clear(plain)
-	return val, nil
-}
-
 func (s *CredentialService) resolveOptionalSecretForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID, secretID string) (string, error) {
 	if secretID == "" {
 		return "", nil
@@ -635,30 +605,23 @@ func (s *CredentialService) resolveOptionalSecretForScope(ctx context.Context, q
 	return val, nil
 }
 
-func (s *CredentialService) loadMCPOAuthHeader(
-	ctx context.Context, q *sqlc.Queries, tenantID, mcpID, scope, serverProjectID, callerProjectID, tokenUserID, remoteURL string,
-	oa *domain.MCPRemoteOAuth, forProbe bool,
+func (s *CredentialService) loadMCPOAuthHeaderForProbe(
+	ctx context.Context, q *sqlc.Queries, tenantID, mcpID, scope, serverProjectID, remoteURL string,
+	oa *domain.MCPRemoteOAuth,
 ) (string, *mcpOAuthRefreshPlan, error) {
-	missingErr := gateway.ErrCredentialDenied
-	if forProbe {
-		missingErr = gateway.ErrMCPMissingSecret
-	}
 	tok, err := q.GetMCPOAuthToken(ctx, sqlc.GetMCPOAuthTokenParams{
 		TenantID:    tenantID,
 		McpServerID: mcpID,
-		UserID:      tokenUserID,
+		UserID:      "",
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, missingErr
+		return "", nil, gateway.ErrMCPMissingSecret
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("load mcp oauth token %s: %w", mcpID, err)
 	}
-	return s.prepareMCPOAuthHeader(tok, tenantID, mcpID, tokenUserID, remoteURL, oa, missingErr, func(secretID string) (string, error) {
-		if forProbe {
-			return s.resolveOptionalSecretForScope(ctx, q, tenantID, scope, serverProjectID, secretID)
-		}
-		return s.resolveOptionalSecretForProject(ctx, q, tenantID, callerProjectID, secretID)
+	return s.prepareMCPOAuthHeader(tok, tenantID, mcpID, "", remoteURL, oa, gateway.ErrMCPMissingSecret, func(secretID string) (string, error) {
+		return s.resolveOptionalSecretForScope(ctx, q, tenantID, scope, serverProjectID, secretID)
 	})
 }
 

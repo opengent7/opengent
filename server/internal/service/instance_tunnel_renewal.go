@@ -188,7 +188,7 @@ func verifyTopologyBindingClaim(ctx context.Context, q *sqlc.Queries, instanceID
 		if !targetID.Valid || targetID.String == "" || !nodeID.Valid || nodeID.String == "" {
 			return errInstanceTunnelClosed
 		}
-		want := "node:" + targetID.String + ":" + nodeID.String + ":" + formatInt32(dataGeneration)
+		want := "node:" + targetID.String + ":" + nodeID.String + ":" + strconv.FormatInt(int64(dataGeneration), 10)
 		if claim != want {
 			return errInstanceTunnelClosed
 		}
@@ -196,10 +196,6 @@ func verifyTopologyBindingClaim(ctx context.Context, q *sqlc.Queries, instanceID
 	default:
 		return errInstanceTunnelClosed
 	}
-}
-
-func formatInt32(v int32) string {
-	return strconv.FormatInt(int64(v), 10)
 }
 
 func matchesTunnelRequest(cert *x509.Certificate, id, expectedBinding string, csr *x509.CertificateRequest, now time.Time) bool {

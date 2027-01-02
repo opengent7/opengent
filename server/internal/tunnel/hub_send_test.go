@@ -3,6 +3,8 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -69,54 +71,50 @@ func TestHubRequiresInPlaceIdentityRepairCapability(t *testing.T) {
 }
 
 func TestHubSendSyncRejectsDowngradedSessionBeforeStreamWrite(t *testing.T) {
-	h := NewHub(HubConfig{})
-	s := &session{nodeID: "nod_sync", send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{})}
-	s.durableStopAck.Store(true)
-	h.sessions["nod_sync"] = s
-
-	precedingBlocked := make(chan struct{})
-	releasePreceding := make(chan struct{})
-	stopWrites := 0
-	laterDelivered := make(chan string, 1)
-
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		for q := range s.send {
-			if q.msg.GetEnsure() != nil {
-				if q.msg.GetEnsure().GetOperationId() == "op_block.1" {
-					close(precedingBlocked)
-					<-releasePreceding
-					continue
-				}
-				laterDelivered <- q.msg.GetEnsure().GetOperationId()
-				continue
-			}
-			if stop := q.msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
-				if q.done != nil {
-					q.done <- ErrExplicitRejection
-				}
-				continue
-			}
-			if q.msg.GetStop() != nil {
-				stopWrites++
-			}
-			if q.done != nil {
-				q.done <- nil
-			}
-		}
+	nodeID := propNodeID(99)
+	handler := newPropNodeHandler()
+	h := NewHub(HubConfig{
+		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Handler:           handler,
+		HeartbeatInterval: time.Second,
+	})
+	cs := newPropControlStream(nodeID, "S1", 1, true)
+	go func() { cs.connectDone <- h.Connect(cs) }()
+	select {
+	case <-cs.helloAck:
+	case err := <-cs.connectDone:
+		t.Fatalf("Hub.Connect failed before HelloAck: %v", err)
+	case <-time.After(propWaitTimeout):
+		t.Fatal("HelloAck timeout")
+	}
+	defer func() {
+		cs.closeClient()
+		_ = cs.waitConnectDone(t, "S1 close")
+		cs.cancelCtx()
 	}()
 
-	if err := h.Send(context.Background(), "nod_sync", &tunnelv1.ControlMessage{
+	h.mu.RLock()
+	s := h.sessions[nodeID]
+	h.mu.RUnlock()
+	if s == nil {
+		t.Fatalf("expected active session for %s", nodeID)
+	}
+
+	held := cs.armHoldSend()
+	if err := h.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{OperationId: "op_block.1"}},
 	}); err != nil {
 		t.Fatalf("enqueue blocking ensure: %v", err)
 	}
-	<-precedingBlocked
+	select {
+	case <-held:
+	case <-time.After(propWaitTimeout):
+		t.Fatal("timed out waiting for preceding Ensure to block stream.Send")
+	}
 
 	stopErrCh := make(chan error, 1)
 	go func() {
-		stopErrCh <- h.Send(context.Background(), "nod_sync", &tunnelv1.ControlMessage{
+		stopErrCh <- h.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
 			Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 				OperationId: "op_auto.1", InstanceId: "ins_1", RequireDurableStopAck: true,
 			}},
@@ -134,33 +132,50 @@ func TestHubSendSyncRejectsDowngradedSessionBeforeStreamWrite(t *testing.T) {
 		t.Fatalf("Hub.Send(require_durable_stop_ack=true) returned prematurely before stream write: %v", err)
 	default:
 	}
+
 	s.durableStopAck.Store(false)
-	close(releasePreceding)
+	cs.sendMu.Lock()
+	gate := cs.holdSend
+	cs.holdSend = nil
+	cs.sendMu.Unlock()
+	if gate != nil {
+		close(gate)
+	}
 
 	select {
 	case err := <-stopErrCh:
-		if !errors.Is(err, ErrExplicitRejection) {
-			t.Fatalf("Hub.Send after pre-write downgrade = %v, want ErrExplicitRejection", err)
+		if !errors.Is(err, ErrExplicitRejection) || !errors.Is(err, ErrDurableStopAckRequired) {
+			t.Fatalf("Hub.Send after pre-write downgrade = %v, want ErrExplicitRejection+ErrDurableStopAckRequired", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(propWaitTimeout):
 		t.Fatal("timed out waiting for Hub.Send rejection")
 	}
-	if err := h.Send(context.Background(), "nod_sync", &tunnelv1.ControlMessage{
+
+	if err := h.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{OperationId: "op_later.1"}},
 	}); err != nil {
 		t.Fatalf("send later message: %v", err)
 	}
-	select {
-	case got := <-laterDelivered:
-		if got != "op_later.1" {
-			t.Fatalf("later message = %q, want op_later.1", got)
+
+	seenBlock := false
+	seenLater := false
+	for !seenLater {
+		select {
+		case msg := <-cs.ctrlCh:
+			if msg.GetStop() != nil {
+				t.Fatalf("downgraded session must write 0 Stop frames to stream, got %+v", msg.GetStop())
+			}
+			switch msg.GetEnsure().GetOperationId() {
+			case "op_block.1":
+				seenBlock = true
+			case "op_later.1":
+				seenLater = true
+			}
+		case <-time.After(propWaitTimeout):
+			t.Fatal("later message was not delivered")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("later message was not delivered")
 	}
-	close(s.send)
-	<-writerDone
-	if stopWrites != 0 {
-		t.Fatalf("downgraded session must write 0 Stop frames to stream, got %d", stopWrites)
+	if !seenBlock {
+		t.Fatal("expected blocking ensure frame to be observed before later ensure")
 	}
 }

@@ -130,7 +130,6 @@ type targetQueue struct {
 	key           string
 	tenantID      string
 	client        *http.Client
-	tenant        bool
 	batches       []targetBatch
 	head          int
 	queuedEvents  int
@@ -1035,7 +1034,6 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 			key:      key,
 			tenantID: tenantID,
 			client:   e.tenantClient,
-			tenant:   true,
 		}
 		e.targets[key] = q
 	}

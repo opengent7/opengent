@@ -30,13 +30,11 @@ type batchCountingDB struct {
 	node            sqlc.TargetNode
 	nodeErr         error
 	recoveryTenants []string
-	hasTenantDue    bool
 	failOnSubstring string
 	failErr         error
 	rtt             time.Duration
 	onQuery         func(query string, args []any)
 	poolDueFn       func(asOf time.Time) []string
-	tenantDueFn     func(asOf time.Time) bool
 
 	queries     atomic.Int64
 	wireRTTs    atomic.Int64
@@ -88,7 +86,7 @@ func (d *batchCountingDB) Query(ctx context.Context, query string, args ...any) 
 	if err := d.maybeFail(ctx, query, args); err != nil {
 		return nil, err
 	}
-	if (strings.Contains(query, "ListPoolNodeRecoveryTenants") || strings.Contains(query, "ListNodeRecoveryTenants")) && d.poolDueFn != nil && len(args) >= 2 {
+	if strings.Contains(query, "ListNodeRecoveryTenants") && d.poolDueFn != nil && len(args) >= 2 {
 		if asOf, ok := args[1].(pgtype.Timestamptz); ok {
 			return &batchStringRows{items: d.poolDueFn(asOf.Time)}, nil
 		}
@@ -123,14 +121,6 @@ func (d *batchCountingDB) QueryRow(ctx context.Context, query string, args ...an
 			return nodeResultRow{err: d.nodeErr}
 		}
 		return nodeResultRow{value: d.node}
-	}
-	if strings.Contains(query, "HasTenantNodeRecoveryInstances") {
-		if d.tenantDueFn != nil && len(args) >= 3 {
-			if asOf, ok := args[2].(pgtype.Timestamptz); ok {
-				return singleValueRow{val: d.tenantDueFn(asOf.Time)}
-			}
-		}
-		return singleValueRow{val: d.hasTenantDue}
 	}
 	if strings.Contains(query, "RecordNodeInstanceActualState") {
 		if d.nodeErr != nil {

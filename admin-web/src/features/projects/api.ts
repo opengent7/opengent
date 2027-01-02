@@ -126,9 +126,7 @@ type CoalesceBucket = {
   epoch: number;
   tenant: string;
   key: string;
-  ids: Set<string>;
   waiters: BucketWaiter[];
-  flushed: boolean;
   batchAc?: AbortController;
 };
 
@@ -148,7 +146,6 @@ function flushMemberBucket(bucket: CoalesceBucket): void {
   if (buckets.get(bucket.key) === bucket) {
     buckets.delete(bucket.key);
   }
-  bucket.flushed = true;
 
   const liveWaiters = bucket.waiters.filter((w) => !w.aborted && !w.signal?.aborted);
   if (liveWaiters.length === 0) {
@@ -237,14 +234,10 @@ function enqueueMemberBatch(
         epoch,
         tenant,
         key,
-        ids: new Set(),
         waiters: [],
-        flushed: false,
       };
       buckets.set(key, bucket);
     }
-
-    for (const id of missingIds) bucket.ids.add(id);
 
     const waiter: BucketWaiter = {
       ids: missingIds,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -742,7 +743,7 @@ func instanceTunnelIdentityValid(row sqlc.ListInstanceTunnelIdentitiesByIDsRow, 
 		if !row.TargetID.Valid || row.TargetID.String == "" || !row.NodeID.Valid || row.NodeID.String == "" {
 			return false
 		}
-		want := "node:" + row.TargetID.String + ":" + row.NodeID.String + ":" + formatInt32(row.DataGeneration)
+		want := "node:" + row.TargetID.String + ":" + row.NodeID.String + ":" + strconv.FormatInt(int64(row.DataGeneration), 10)
 		return bindingClaim == want
 	default:
 		return false

@@ -750,8 +750,6 @@ type Querier interface {
 	// 防火墙转换可能在重连后重放；审计日志是只追加的 episode 事件去重依据。
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	HasQuarantinedSourceLease(ctx context.Context, arg HasQuarantinedSourceLeaseParams) (bool, error)
-	// 租户专属节点对账后检查是否存在到期可恢复实例，避免无异常实例时额外开启恢复事务。
-	HasTenantNodeRecoveryInstances(ctx context.Context, arg HasTenantNodeRecoveryInstancesParams) (bool, error)
 	// 在实例行锁内校验预写排空持有者是否仍归当前同步任务独占（未被释放任务抢占或删除，D-126）。
 	HasUnclaimedCapabilityDrainHolder(ctx context.Context, arg HasUnclaimedCapabilityDrainHolderParams) (bool, error)
 	HasUnfinishedNodeMigrationLeaseForNode(ctx context.Context, arg HasUnfinishedNodeMigrationLeaseForNodeParams) (bool, error)
@@ -766,7 +764,6 @@ type Querier interface {
 	// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
 	InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error
 	InsertEvalTrialPayload(ctx context.Context, arg InsertEvalTrialPayloadParams) (EvalTrialPayload, error)
-	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)
 	InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error
 	// 同租户内多镜像共用的层按 ORDER BY 仅计入 custom_image_id 最小的镜像，使合计与配额口径一致。
 	// scope: platform 用量汇总任务跨租户采样自定义镜像层存储占用。
@@ -1088,8 +1085,6 @@ type Querier interface {
 	ListPolicyTenantIDs(ctx context.Context) ([]string, error)
 	// scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
-	// scope: platform 共享池节点对账后仅列出存在到期可恢复实例的租户，避免为空闲租户逐一开启恢复事务。
-	ListPoolNodeRecoveryTenants(ctx context.Context, arg ListPoolNodeRecoveryTenantsParams) ([]string, error)
 	ListPoolTargetIDs(ctx context.Context) ([]string, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	ListProjectModelGatewayDefaultsByIDs(ctx context.Context, arg ListProjectModelGatewayDefaultsByIDsParams) ([]ListProjectModelGatewayDefaultsByIDsRow, error)
@@ -1163,9 +1158,6 @@ type Querier interface {
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
 	// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例，并在单次只读查询中预取活跃 purge 操作、失败历史与 River 作业状态，避免对健康运行中或退避期内的实例开启无谓写事务与行锁。
 	ListStuckDeletingInstanceCandidates(ctx context.Context, arg ListStuckDeletingInstanceCandidatesParams) ([]ListStuckDeletingInstanceCandidatesRow, error)
-	// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例（含无活跃操作或活跃 purge 作业可能已被 River 丢弃的实例），
-	// 避免队首 100+ 退避中实例饿死后续可执行候选。
-	ListStuckDeletingInstances(ctx context.Context, arg ListStuckDeletingInstancesParams) ([]AgentInstance, error)
 	ListSubagents(ctx context.Context, tenantID string) ([]Subagent, error)
 	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
@@ -1442,8 +1434,6 @@ type Querier interface {
 	MarkNodeFirewallUnknown(ctx context.Context, arg MarkNodeFirewallUnknownParams) (int64, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
-	// scope: platform 共享池节点对账时一次性将本节点未上报实例标记为 missing，避免按租户循环。
-	MarkPoolNodeUnreportedInstancesMissing(ctx context.Context, arg MarkPoolNodeUnreportedInstancesMissingParams) error
 	// scope: credential 兑换注册令牌后标为已使用。
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	MarkRuntimeRolloutInstanceSuperseded(ctx context.Context, arg MarkRuntimeRolloutInstanceSupersededParams) (int64, error)
@@ -1456,7 +1446,6 @@ type Querier interface {
 	MarkSubscriptionAccountError(ctx context.Context, arg MarkSubscriptionAccountErrorParams) (ModelGatewayAccount, error)
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	MarkTenantRunningInstancesModelRestartRequired(ctx context.Context, arg MarkTenantRunningInstancesModelRestartRequiredParams) ([]MarkTenantRunningInstancesModelRestartRequiredRow, error)
-	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	// 当前租户在库中已提交的最大事件位置（空表返回 0），用于续传游标失效或超出当前库序列（如恢复旧备份）时重设内部续传位置。
 	MaxTenantEventSeq(ctx context.Context, tenantID string) (int64, error)
 	// scope: platform 校验外部后端地址是否已由其他租户登记。
@@ -1546,9 +1535,6 @@ type Querier interface {
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	RecordEphemeralLeaseVerifiedAttempt(ctx context.Context, arg RecordEphemeralLeaseVerifiedAttemptParams) (int64, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
-	// 节点只能更新放置在自身上的实例，防止跨节点改写。
-	// 统一异常恢复谓词 needs_recovery(s, d) := (s = 'stopped' OR (s = 'running' AND d = 'identity_missing'))。
-	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error
 	RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error
 	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
@@ -1574,11 +1560,6 @@ type Querier interface {
 	RecordOperationNodeResultWithProof(ctx context.Context, arg RecordOperationNodeResultWithProofParams) (RecordOperationNodeResultWithProofRow, error)
 	// scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
 	RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error)
-	// scope: platform 共享池节点上报单个实例状态时按节点归属一次性更新，避免遍历池节点上的全部租户。
-	// 节点只能更新放置在自身上的实例，且校验目标节点属于平台资源池，防止跨节点或跨租户改写。
-	RecordPoolNodeInstanceActualState(ctx context.Context, arg RecordPoolNodeInstanceActualStateParams) (int64, error)
-	// scope: platform 共享池节点对账时通过 UNNEST 一次性批量更新本节点全部租户实例的实际状态，消除 O(T*I) 查询风暴。
-	RecordPoolNodeInstancesActualStateBatch(ctx context.Context, arg RecordPoolNodeInstancesActualStateBatchParams) (int64, error)
 	RecordReplayDuplicateHit(ctx context.Context, arg RecordReplayDuplicateHitParams) (ReplayVerificationSession, error)
 	RecordReplayFallbackAttempt(ctx context.Context, arg RecordReplayFallbackAttemptParams) (ReplayVerificationSession, error)
 	RecordReplayT3Restart(ctx context.Context, arg RecordReplayT3RestartParams) (ReplayVerificationSession, error)
@@ -1587,8 +1568,6 @@ type Querier interface {
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
 	// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error)
-	// 租户专属节点对账时批量更新本节点上该租户实例的实际状态，保留租户与节点双重归属校验。
-	RecordTenantNodeInstancesActualStateBatch(ctx context.Context, arg RecordTenantNodeInstancesActualStateBatchParams) (int64, error)
 	// 仅记录创建时已写入同 target_id 的唤醒样本：旧版本操作未记录容量等待，不纳入样本。
 	RecordWakeSample(ctx context.Context, arg RecordWakeSampleParams) error
 	ReleaseInstancePlatformEgressLease(ctx context.Context, arg ReleaseInstancePlatformEgressLeaseParams) error
