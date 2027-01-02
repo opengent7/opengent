@@ -53,14 +53,14 @@ type vertexTokenEntry struct {
 }
 
 type vertexTokenCache struct {
-	mu      sync.Mutex
-	entries map[string]vertexTokenEntry
+	mu      sync.RWMutex
+	entries map[[sha256.Size]byte]vertexTokenEntry
 	sf      singleflight.Group
 }
 
-func (c *vertexTokenCache) get(key string, now time.Time) (string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *vertexTokenCache) get(key [sha256.Size]byte, now time.Time) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	if c.entries == nil {
 		return "", false
 	}
@@ -71,11 +71,11 @@ func (c *vertexTokenCache) get(key string, now time.Time) (string, bool) {
 	return e.token, true
 }
 
-func (c *vertexTokenCache) set(key, token string, expiry, now time.Time) {
+func (c *vertexTokenCache) set(key [sha256.Size]byte, token string, expiry, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
-		c.entries = make(map[string]vertexTokenEntry)
+		c.entries = make(map[[sha256.Size]byte]vertexTokenEntry)
 	}
 	if len(c.entries) >= 256 {
 		for k, v := range c.entries {
@@ -84,14 +84,15 @@ func (c *vertexTokenCache) set(key, token string, expiry, now time.Time) {
 			}
 		}
 		if len(c.entries) >= 256 {
-			var oldestKey string
+			var oldestKey [sha256.Size]byte
+			hasOldest := false
 			var oldestExp time.Time
 			for k, v := range c.entries {
-				if oldestKey == "" || v.expiry.Before(oldestExp) {
-					oldestKey, oldestExp = k, v.expiry
+				if !hasOldest || v.expiry.Before(oldestExp) {
+					oldestKey, oldestExp, hasOldest = k, v.expiry, true
 				}
 			}
-			if oldestKey != "" {
+			if hasOldest {
 				delete(c.entries, oldestKey)
 			}
 		}
@@ -1634,6 +1635,27 @@ func allowedVertexTokenURI(raw string) bool {
 	return host == "oauth2.googleapis.com" || host == "www.googleapis.com"
 }
 
+func vertexTokenCacheKey(tenantID, trimmed string) [sha256.Size]byte {
+	h := sha256.New()
+	var buf [256]byte
+	for s := tenantID; len(s) > 0; {
+		n := copy(buf[:], s)
+		_, _ = h.Write(buf[:n])
+		s = s[n:]
+	}
+	buf[0] = 0
+	_, _ = h.Write(buf[:1])
+	for s := trimmed; len(s) > 0; {
+		n := copy(buf[:], s)
+		_, _ = h.Write(buf[:n])
+		s = s[n:]
+	}
+	clear(buf[:])
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
 func (p *Plugin) vertexAccessToken(ctx context.Context, tenantID, rawCred string) (string, error) {
 	trimmed := strings.TrimSpace(rawCred)
 	if trimmed == "" {
@@ -1642,25 +1664,26 @@ func (p *Plugin) vertexAccessToken(ctx context.Context, tenantID, rawCred string
 	if !strings.HasPrefix(trimmed, "{") {
 		return trimmed, nil
 	}
-	var sa gcpServiceAccount
-	if err := json.Unmarshal([]byte(trimmed), &sa); err != nil || sa.ClientEmail == "" || sa.PrivateKey == "" {
-		return "", modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
-	}
-	tokenURI := strings.TrimSpace(sa.TokenURI)
-	if tokenURI == "" {
-		tokenURI = vertexDefaultTokenURI
-	} else if !allowedVertexTokenURI(tokenURI) {
-		return "", modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
-	}
-	cacheKey := sha256Hex([]byte(tenantID + "\x00" + trimmed))
+	cacheKey := vertexTokenCacheKey(tenantID, trimmed)
 	now := p.clock.Now().UTC()
 	if tok, ok := p.vertexTokens.get(cacheKey, now); ok {
 		return tok, nil
 	}
-	v, err, _ := p.vertexTokens.sf.Do(cacheKey, func() (any, error) {
+	sfKey := hex.EncodeToString(cacheKey[:])
+	v, err, _ := p.vertexTokens.sf.Do(sfKey, func() (any, error) {
 		now := p.clock.Now().UTC()
 		if tok, ok := p.vertexTokens.get(cacheKey, now); ok {
 			return tok, nil
+		}
+		var sa gcpServiceAccount
+		if err := json.Unmarshal([]byte(trimmed), &sa); err != nil || sa.ClientEmail == "" || sa.PrivateKey == "" {
+			return "", modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
+		}
+		tokenURI := strings.TrimSpace(sa.TokenURI)
+		if tokenURI == "" {
+			tokenURI = vertexDefaultTokenURI
+		} else if !allowedVertexTokenURI(tokenURI) {
+			return "", modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		}
 		privKey, err := parseRSAPrivateKey(sa.PrivateKey)
 		if err != nil {

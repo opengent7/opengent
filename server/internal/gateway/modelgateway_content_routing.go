@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -49,6 +50,20 @@ type contentRouteOutcome struct {
 	Confidence string
 }
 
+func contentRoutingMaxLastUserBytes(rt ModelRoute) int {
+	if rt.ContentRouting != nil {
+		for _, r := range rt.ContentRouting.Rules {
+			if len(r.Keywords) > 0 {
+				return -1
+			}
+		}
+	}
+	if rt.DecisionTarget != nil {
+		return contentroute.MaxDecisionExcerptBytes
+	}
+	return 0
+}
+
 func (g *ModelGateway) applyContentRoutingWithFeatures(
 	ctx context.Context,
 	p *CredentialProxy,
@@ -66,13 +81,28 @@ func (g *ModelGateway) applyContentRoutingWithFeatures(
 		return ordered, reqBody, contentRouteOutcome{}, false
 	}
 	var features contentroute.Features
+	maxLastUser := contentRoutingMaxLastUserBytes(rt)
 	switch {
 	case precomputed != nil:
 		features = *precomputed
 	case len(topFields) > 0:
-		features = contentroute.ExtractFeaturesFromFields(proto, reqBody, topFields)
+		if pf, cr, ok := mgpolicy.ExtractFeaturesFromFieldsForContentRoute(proto, reqBody, topFields, maxLastUser); ok {
+			features = contentroute.Features{
+				HasTools:     pf.HasTools,
+				HasImages:    pf.HasImages,
+				MessageChars: cr.MessageChars,
+				LastUserText: cr.LastUserText,
+			}
+		}
 	default:
-		features = contentroute.ExtractFeatures(proto, reqBody)
+		if pf, cr, ok := mgpolicy.ExtractFeaturesForContentRoute(proto, reqBody, maxLastUser); ok {
+			features = contentroute.Features{
+				HasTools:     pf.HasTools,
+				HasImages:    pf.HasImages,
+				MessageChars: cr.MessageChars,
+				LastUserText: cr.LastUserText,
+			}
+		}
 	}
 	var outcome contentRouteOutcome
 	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
