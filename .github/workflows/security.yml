@@ -23,7 +23,7 @@ env:
   GITLEAKS_VERSION: 8.30.1
 
 jobs:
-  # PR 与 main 推送均按改动语言筛选 CodeQL 矩阵，避免无关提交重复跑 9 分钟 Go CodeQL autobuild；每周定时与其他未知事件保守全量 4 语言。
+  # PR 与 main 推送均按改动语言筛选 CodeQL 矩阵，避免无关提交重复跑 Go CodeQL 手动构建分析；每周定时与其他未知事件保守全量 4 语言。
   changes:
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest') || vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     permissions:
@@ -32,11 +32,7 @@ jobs:
     outputs:
       has_codeql: ${{ steps.matrix.outputs.has_codeql }}
       codeql_matrix: ${{ steps.matrix.outputs.codeql_matrix }}
-      cache_week: ${{ steps.cache-bucket.outputs.week }}
     steps:
-      - name: resolve weekly cache bucket
-        id: cache-bucket
-        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         if: github.event_name == 'push'
         with:
@@ -91,7 +87,7 @@ jobs:
             --arg py "$RUN_PY" \
             --arg act "$RUN_ACTIONS" '
             [
-              (if $go == "true" then {language: "go", "build-mode": "autobuild"} else empty end),
+              (if $go == "true" then {language: "go", "build-mode": "manual"} else empty end),
               (if $js == "true" then {language: "javascript-typescript", "build-mode": "none"} else empty end),
               (if $py == "true" then {language: "python", "build-mode": "none"} else empty end),
               (if $act == "true" then {language: "actions", "build-mode": "none"} else empty end)
@@ -164,15 +160,6 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: restore Go build cache
-        if: matrix.language == 'go'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache_week }}
-          restore-keys: |
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
@@ -188,6 +175,23 @@ jobs:
               - sdk/python/opengent/_resources.py
               - sdk/typescript/src/gen
               - admin-web/src/routeTree.gen.ts
+      # 显式构建默认 Linux 可编译包（server、sdk/go 与独立 evals/fleet-failures）替代 autobuild，消除误触根目录 make help、go get -v 与工具依赖下载；
+      # 使用隔离的空 GOCACHE、关闭 GOENV 并清空 GOCACHEPROG，确保编译器追踪覆盖默认 Linux 可构建包且不被外部缓存跳过。
+      - name: build Go modules for CodeQL
+        if: matrix.language == 'go'
+        run: |
+          set -euo pipefail
+          tmp_gocache=$(mktemp -d)
+          trap 'rm -rf "$tmp_gocache"' EXIT
+          unset GOCACHEPROG
+          export GOENV=off
+          export GOCACHE="$tmp_gocache"
+          (cd server && go build -mod=readonly ./...)
+          (cd sdk/go && go build -mod=readonly ./...)
+          (cd evals/fleet-failures && go build -o /dev/null ./go_ast_check.go)
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
+          # 仅关闭 MRVA 离线数据库归档上传（每次 push 节省 ~53s Go + ~54s JS 打包耗时）；
+          # 保留 SARIF 代码扫描告警上传（upload 默认 always）以及 Go/JS/Python 增量 overlay 分析资格。
+          upload-database: false

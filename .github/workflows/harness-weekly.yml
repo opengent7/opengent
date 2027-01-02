@@ -1,9 +1,9 @@
 # 隔离周期深度巡检工作流（D-144 M5；不进入 PR 必需检查 ci-ok，绝不污染日常内循环）。
-# 每周一 04:17（北京时间）及手动触发时运行：
-#   1) 离线快速基线与双轨事实盘点（make harness-fast / make harness-inventory）
-#   2) 跨组件故障模型校验（Track C3 -race）
-#   3) 全量限时 Go Fuzz（scripts/go-fuzz.sh，默认每目标 15s）
-#   4) 诊断模式死代码报告（make harness-deadcode；仅产出诊断事实，不自动删除代码）
+# 每周一 04:17（北京时间）及手动触发时并行运行 4 组独立深度巡检：
+#   1) harness-audit：离线快速基线与双轨事实盘点（make harness-fast / make harness-inventory）
+#   2) fault-models：跨组件故障模型校验（Track C3 -race，3 模型并行）
+#   3) fuzz-sweep：全量限时 Go Fuzz（scripts/go-fuzz.sh，默认每目标 15s）
+#   4) deadcode-report：诊断模式死代码报告（make harness-deadcode；仅产出诊断事实，不自动删除代码）
 name: harness-weekly
 
 on:
@@ -26,43 +26,118 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deep-sweep:
+  harness-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
-
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-
-      - name: Harness CLI self-tests & fast audit
+          node-version: "26"
+      - name: Harness CLI self-tests, fast audit and inventory
         run: |
           node --test scripts/harness-audit.test.mjs
           make harness-fast
+          make harness-inventory
 
-      - name: Dual-track harness inventory
-        run: make harness-inventory
-
-      - name: Track C3 cross-component fault models (-race)
+  fault-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go race build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+      - name: Track C3 cross-component fault models (-race, parallel)
         run: |
-          cd server
-          go test -race -count=1 ./internal/provider/faulty -run '^TestLifecycleDrainToStopFencingModel$'
-          go test -race -count=1 ./internal/tunnel -run '^TestTunnelSessionHandoffFaultModel$'
-          go test -race -count=1 ./internal/gateway -run '^TestModelGatewayAttemptLedgerDifferentialModel$'
+          set -euo pipefail
+          log_dir="$RUNNER_TEMP/fault-models"
+          mkdir -p "$log_dir"
+          names=()
+          pids=()
+          start() {
+            local name=$1
+            shift
+            names+=("$name")
+            (cd server && "$@") >"$log_dir/$name.log" 2>&1 &
+            pids+=("$!")
+          }
+          start drain-fencing go test -race -count=1 ./internal/provider/faulty -run '^TestLifecycleDrainToStopFencingModel$'
+          start tunnel-handoff go test -race -count=1 ./internal/tunnel -run '^TestTunnelSessionHandoffFaultModel$'
+          start gateway-ledger go test -race -count=1 ./internal/gateway -run '^TestModelGatewayAttemptLedgerDifferentialModel$'
+          status=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::[PASS] $name"
+              cat "$log_dir/$name.log"
+              echo "::endgroup::"
+            else
+              echo "::error::fault model '$name' failed (exit $rc)"
+              cat "$log_dir/$name.log"
+              [ "$status" -eq 0 ] && status=$rc
+            fi
+          done
+          exit "$status"
 
+  fuzz-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: Timed Go fuzzing sweep
         env:
           FUZZTIME: ${{ inputs.fuzz_time || '15s' }}
+          FUZZ_JOBS: "2"
         run: |
           if [[ ! "$FUZZTIME" =~ ^[0-9]+(s|m|h)$ ]]; then
             echo "Invalid fuzz_time: must match ^[0-9]+(s|m|h)$" >&2
@@ -70,6 +145,27 @@ jobs:
           fi
           FUZZTIME="$FUZZTIME" make fuzz
 
+  deadcode-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: Diagnose-only deadcode scavenger report (non-blocking)
         continue-on-error: true
         run: make harness-deadcode
