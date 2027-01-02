@@ -164,6 +164,14 @@ test("TypeScript checker scales linearly on literal-heavy slash-free sources", (
   assert.ok(elapsedMs < 2000, `expected linear-time scan (<2000ms), took ${elapsedMs.toFixed(1)}ms`);
 });
 
-test("Python checker skips commentless files cleanly", () => {
+test("Python checker preserves tokenization error contract on commentless malformed sources", () => {
   assert.deepEqual(checkPythonSource("sdk/python/opengent/plain.py", "x = 1 + 2\n"), []);
+  assert.throws(
+    () => checkPythonSource("sdk/python/opengent/unclosed_paren.py", "x = (\n"),
+    /TokenError/,
+  );
+  assert.throws(
+    () => checkPythonSource("sdk/python/opengent/unclosed_str.py", 'x = """abc'),
+    /TokenError/,
+  );
 });

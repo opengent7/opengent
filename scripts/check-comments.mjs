@@ -358,8 +358,6 @@ DIRECTIVE_RES = [
 ]
 
 def check_source(path, raw):
-    if '#' not in raw:
-        return []
     head = '\\n'.join(raw.splitlines()[:15])
     if GENERATED_RE.search(head):
         return []
@@ -435,14 +433,8 @@ export function checkPythonSource(filePath, content) {
 }
 
 function checkPythonFiles(files) {
-  const candidates = [];
-  for (const f of files) {
-    if (fs.readFileSync(f, "utf8").includes("#")) {
-      candidates.push(f);
-    }
-  }
-  if (candidates.length === 0) return [];
-  const stdout = execFileSync("python3", ["-c", PYTHON_CHECKER_SRC, ...candidates], {
+  if (files.length === 0) return [];
+  const stdout = execFileSync("python3", ["-c", PYTHON_CHECKER_SRC, ...files], {
     encoding: "utf8",
   });
   return JSON.parse(stdout);
