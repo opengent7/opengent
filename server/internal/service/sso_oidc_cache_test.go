@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -514,18 +516,76 @@ func TestSSOOIDCCachePreservesSSRFGuardsAndZeroSecretStorage(t *testing.T) {
 		t.Fatal("OIDC cache allowed redirect to metadata address")
 	}
 
+	var underLimitURL string
+	underLimit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		pad := strings.Repeat("a", (1<<20)-4096)
+		_, _ = fmt.Fprintf(w,
+			`{"issuer":%q,"authorization_endpoint":"%s/authorize","token_endpoint":"%s/token","jwks_uri":"%s/jwks","padding":%q}`,
+			underLimitURL, underLimitURL, underLimitURL, underLimitURL, pad,
+		)
+	}))
+	underLimitURL = underLimit.URL
+	defer underLimit.Close()
+	if _, err := devSvc.oidcProvider(context.Background(), underLimit.URL); err != nil {
+		t.Fatalf("OIDC cache rejected valid <1 MiB discovery response: %v", err)
+	}
+
+	var oversizedURL string
 	oversized := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"issuer":"`)
-		_, _ = io.CopyN(w, strings.NewReader(strings.Repeat("a", 1<<20)), 1<<20)
-		_, _ = io.WriteString(w, `"}`)
+		pad := strings.Repeat("a", (1<<20)+64)
+		_, _ = fmt.Fprintf(w,
+			`{"issuer":%q,"authorization_endpoint":"%s/authorize","token_endpoint":"%s/token","jwks_uri":"%s/jwks","padding":%q}`,
+			oversizedURL, oversizedURL, oversizedURL, oversizedURL, pad,
+		)
 	}))
+	oversizedURL = oversized.URL
 	defer oversized.Close()
 	if _, err := devSvc.oidcProvider(context.Background(), oversized.URL); err == nil {
-		t.Fatal("OIDC cache allowed >1 MiB discovery response")
+		t.Fatal("OIDC cache allowed valid-issuer >1 MiB discovery response")
 	}
-	if len(devSvc.oidcProviders.entries) != 0 {
-		t.Fatalf("rejected issuers must never populate cache, len=%d", len(devSvc.oidcProviders.entries))
+	if len(devSvc.oidcProviders.entries) != 1 {
+		t.Fatalf("rejected oversized issuer must never populate cache, len=%d want 1", len(devSvc.oidcProviders.entries))
+	}
+
+	var redirectTargetHits atomic.Int64
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirectTargetHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"keys":[]}`)
+	}))
+	defer redirectTarget.Close()
+
+	jwksInitIDP := newFakeOIDCServer(t, 0, 0)
+	jwksInitIDP.mu.Lock()
+	jwksInitIDP.jwksRedirectURL = redirectTarget.URL
+	jwksInitIDP.mu.Unlock()
+	initSvc, initProv := newBenchOIDCService(t, jwksInitIDP.server.URL)
+	if _, err := initSvc.oidcIdentity(context.Background(), "acme", initProv, sqlc.OidcLoginState{CodeVerifier: "v", Nonce: "n1"}, "n1"); err == nil {
+		t.Fatal("initial JWKS fetch must use guarded HTTP client and reject redirects")
+	}
+	if got := redirectTargetHits.Load(); got != 0 {
+		t.Fatalf("redirect target received %d hits during initial JWKS fetch, want 0", got)
+	}
+
+	jwksRotIDP := newFakeOIDCServer(t, 0, 0)
+	rotSvc, rotProv := newBenchOIDCService(t, jwksRotIDP.server.URL)
+	if _, err := rotSvc.oidcIdentity(context.Background(), "acme", rotProv, sqlc.OidcLoginState{CodeVerifier: "v", Nonce: "n1"}, "n1"); err != nil {
+		t.Fatalf("initial callback before rotation failed: %v", err)
+	}
+	jwksRotIDP.rotateKey(t, "key-redirect-test")
+	jwksRotIDP.mu.Lock()
+	jwksRotIDP.jwksRedirectURL = redirectTarget.URL
+	jwksRotIDP.mu.Unlock()
+	if _, err := rotSvc.oidcIdentity(context.Background(), "acme", rotProv, sqlc.OidcLoginState{CodeVerifier: "v", Nonce: "n2"}, "n2"); err == nil {
+		t.Fatal("rotated JWKS refresh must use guarded HTTP client and reject redirects")
+	}
+	if got := redirectTargetHits.Load(); got != 0 {
+		t.Fatalf("redirect target received %d hits during rotated JWKS refresh, want 0", got)
+	}
+	if got := jwksRotIDP.jwksHits.Load(); got < 2 {
+		t.Fatalf("expected rotated JWKS refresh attempt on IdP, jwksHits = %d", got)
 	}
 }
 

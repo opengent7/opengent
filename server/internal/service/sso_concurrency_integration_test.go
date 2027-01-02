@@ -257,7 +257,7 @@ func BenchmarkSSOConcurrentLoginsPG18(b *testing.B) {
 					return nil
 				})
 			}()
-			<-lockHeld
+			waitForAdminLock(b, lockHeld, lockErr, lockRelease)
 			start := make(chan struct{})
 			var wg sync.WaitGroup
 			errCh := make(chan error, workers)
@@ -301,6 +301,20 @@ func BenchmarkSSOConcurrentLoginsPG18(b *testing.B) {
 	})
 }
 
+func waitForAdminLock(tb testing.TB, lockHeld <-chan struct{}, lockErr <-chan error, release chan struct{}) {
+	tb.Helper()
+	select {
+	case <-lockHeld:
+		return
+	case err := <-lockErr:
+		close(release)
+		tb.Fatalf("admin lock holder failed before acquiring lock: %v", err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		tb.Fatal("timed out waiting for admin lock holder")
+	}
+}
+
 func (f *ssoPGFixture) memberRoleStatus(t *testing.T, userID string) (role, status string, exists bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -339,7 +353,7 @@ func TestSSOSyncMembershipBoundaryMatrixPG18(t *testing.T) {
 				return nil
 			})
 		}()
-		<-lockHeld
+		waitForAdminLock(t, lockHeld, lockErr, releaseLock)
 		defer func() {
 			close(releaseLock)
 			if err := <-lockErr; err != nil {
@@ -461,7 +475,7 @@ func TestSSOSyncMembershipBoundaryMatrixPG18(t *testing.T) {
 				return nil
 			})
 		}()
-		<-lockHeld
+		waitForAdminLock(t, lockHeld, lockErr, releaseLock)
 		verifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resExisting, err := f.svc.VerifyEmail(verifyCtx, existingTok, "")
 		cancel()

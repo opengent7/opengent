@@ -49,6 +49,7 @@ type fakeOIDCServer struct {
 	email            string
 	groups           []string
 	onDiscoveryStart func(ctx context.Context)
+	jwksRedirectURL  string
 	failDiscovery    atomic.Bool
 }
 
@@ -99,6 +100,13 @@ func newFakeOIDCServer(tb testing.TB, discoveryDelay, jwksDelay time.Duration) *
 			})
 		case "/jwks":
 			f.jwksHits.Add(1)
+			f.mu.RLock()
+			redirectTo := f.jwksRedirectURL
+			f.mu.RUnlock()
+			if redirectTo != "" {
+				http.Redirect(w, r, redirectTo, http.StatusFound)
+				return
+			}
 			if f.jwksDelay > 0 {
 				select {
 				case <-time.After(f.jwksDelay):
