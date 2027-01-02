@@ -223,11 +223,29 @@ func (q *Queries) ListRuntimeVerifications(ctx context.Context, arg ListRuntimeV
 }
 
 const listUnfinishedRuntimeVerifications = `-- name: ListUnfinishedRuntimeVerifications :many
-SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id, v.metadata_revision FROM runtime_verifications v
-WHERE ($1::text = '' OR v.id > $1)
-  AND (v.status IN ('pending', 'running') OR EXISTS (
-      SELECT 1 FROM agent_instances i WHERE i.tenant_id = v.tenant_id AND i.id = v.instance_id AND i.state <> 'purged'))
-ORDER BY v.id LIMIT $2
+SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id, v.metadata_revision
+FROM (
+    SELECT u.id
+    FROM (
+        SELECT rv.id
+        FROM runtime_verifications rv
+        WHERE rv.status IN ('pending', 'running')
+          AND ($1::text = '' OR rv.id > $1)
+        UNION
+        SELECT rv.id
+        FROM agent_instances i
+        JOIN runtime_verifications rv
+          ON rv.tenant_id = i.tenant_id
+         AND rv.instance_id = i.id
+         AND rv.instance_id IS NOT NULL
+        WHERE i.state <> 'purged'
+          AND ($1::text = '' OR rv.id > $1)
+    ) u
+    ORDER BY u.id
+    LIMIT $2
+) c
+JOIN runtime_verifications v ON v.id = c.id
+ORDER BY v.id
 `
 
 type ListUnfinishedRuntimeVerificationsParams struct {

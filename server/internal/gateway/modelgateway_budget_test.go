@@ -2628,12 +2628,13 @@ func TestBudgetGuardConcurrentChaosAndRaceStress(t *testing.T) {
 			for _, pid := range projects {
 				key := budgetScopeKey{tenantID: tid, scopeID: pid}
 				sh := &guard.proj.shards[guard.proj.shardIndex(key)]
-				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey), func() (any, error) { return nil, nil })
+				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey, false), func() (any, error) { return nil, nil })
 			}
 			for _, vk := range vks {
 				key := budgetScopeKey{tenantID: tid, scopeID: tid + "_" + vk}
 				sh := &guard.vk.shards[guard.vk.shardIndex(key)]
-				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey), func() (any, error) { return nil, nil })
+				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey, false), func() (any, error) { return nil, nil })
+				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey, true), func() (any, error) { return nil, nil })
 			}
 		}
 		if dayCursor.Year() == endNow.Year() && dayCursor.YearDay() == endNow.YearDay() {

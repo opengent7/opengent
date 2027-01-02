@@ -358,7 +358,7 @@ SELECT DISTINCT b.base_image_ref, b.platform
 FROM custom_image_builds b
 JOIN custom_images img ON img.tenant_id = b.tenant_id AND img.id = b.custom_image_id
 JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
-WHERE b.tenant_id = @tenant_id AND b.runtime_version_id = @runtime_version_id AND b.image_ref = @image_ref
+WHERE b.tenant_id = @tenant_id AND b.runtime_version_id = @runtime_version_id AND b.image_ref = @image_ref AND b.image_ref <> ''
   AND (img.project_id IS NULL OR img.project_id = @project_id::text)
   AND (b.project_id IS NULL OR b.project_id = @project_id::text)
   AND u.runtime_status IN ('published', 'deprecated')

@@ -92,6 +92,69 @@ func (d *modelBudgetFakeDB) Query(_ context.Context, sql string, _ ...any) (pgx.
 func (d *modelBudgetFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	d.queries.Add(1)
 	switch {
+	case strings.Contains(sql, "name: GetProjectLLMBudgetAndUsage :one"):
+		d.budgetCalls.Add(1)
+		if len(args) != 5 {
+			return modelBudgetRow{err: fmt.Errorf("GetProjectLLMBudgetAndUsage args len=%d, want 5", len(args))}
+		}
+		dayStart, _ := args[0].(pgtype.Timestamptz)
+		tenantID := fmt.Sprint(args[1])
+		projectID := fmt.Sprint(args[2])
+		monthStart, _ := args[3].(pgtype.Timestamptz)
+		before, _ := args[4].(pgtype.Timestamptz)
+		key := modelBudgetProjectKey{tenantID: tenantID, projectID: projectID}
+
+		d.mu.Lock()
+		d.recordedBudgetParams = append(d.recordedBudgetParams, sqlc.GetProjectLLMBudgetParams{
+			TenantID:  tenantID,
+			ProjectID: projectID,
+		})
+		d.mu.Unlock()
+
+		if d.budgetErr != nil {
+			return modelBudgetRow{err: d.budgetErr}
+		}
+		d.mu.Lock()
+		b, ok := d.projectBudgets[key]
+		u := d.projectUsages[key]
+		d.mu.Unlock()
+		if !ok {
+			return modelBudgetRow{err: pgx.ErrNoRows}
+		}
+		hasAnyLimit := b.BudgetUsdDaily.Valid || b.BudgetUsdMonthly.Valid || b.BudgetTokensDaily.Valid
+		if !hasAnyLimit {
+			return modelBudgetRow{val: sqlc.GetProjectLLMBudgetAndUsageRow{
+				BudgetUsdDaily:    b.BudgetUsdDaily,
+				BudgetUsdMonthly:  b.BudgetUsdMonthly,
+				BudgetTokensDaily: b.BudgetTokensDaily,
+			}}
+		}
+		d.projectUsageCalls.Add(1)
+		effMonthStart := monthStart
+		if !b.BudgetUsdMonthly.Valid && dayStart.Valid && monthStart.Valid && dayStart.Time.After(monthStart.Time) {
+			effMonthStart = dayStart
+		}
+		d.mu.Lock()
+		d.recordedProjectUsageParams = append(d.recordedProjectUsageParams, modelBudgetRecordedProjectUsageQuery{
+			dayStart:   dayStart,
+			monthStart: effMonthStart,
+			tenantID:   tenantID,
+			projectID:  projectID,
+			before:     before,
+		})
+		d.mu.Unlock()
+		if d.projectUsageErr != nil {
+			return modelBudgetRow{err: d.projectUsageErr}
+		}
+		return modelBudgetRow{val: sqlc.GetProjectLLMBudgetAndUsageRow{
+			BudgetUsdDaily:    b.BudgetUsdDaily,
+			BudgetUsdMonthly:  b.BudgetUsdMonthly,
+			BudgetTokensDaily: b.BudgetTokensDaily,
+			UsdDaily:          u.UsdDaily,
+			UsdMonthly:        u.UsdMonthly,
+			TokensDaily:       u.TokensDaily,
+		}}
+
 	case strings.Contains(sql, "name: GetProjectLLMBudget :one"):
 		d.budgetCalls.Add(1)
 		if len(args) != 2 {
@@ -507,15 +570,15 @@ func TestGetProjectBudgetAndUsage_ZeroLimitsAreNonNil(t *testing.T) {
 					t.Fatalf("projectUsageCalls = %d, want 1", got)
 				}
 				if mode.usesBatch {
-					if got := base.batchCalls.Load(); got != 2 {
-						t.Fatalf("batchCalls = %d, want 2", got)
+					if got := base.batchCalls.Load(); got != 1 {
+						t.Fatalf("batchCalls = %d, want 1", got)
 					}
-					if got := base.rtts.Load(); got != 2 {
-						t.Fatalf("rtts = %d, want 2", got)
+					if got := base.rtts.Load(); got != 1 {
+						t.Fatalf("rtts = %d, want 1", got)
 					}
 				} else {
-					if got := base.withScopeCalls.Load(); got != 2 {
-						t.Fatalf("withScopeCalls = %d, want 2", got)
+					if got := base.withScopeCalls.Load(); got != 1 {
+						t.Fatalf("withScopeCalls = %d, want 1", got)
 					}
 				}
 			})
@@ -603,18 +666,18 @@ func TestGetProjectBudgetAndUsage_LimitsAndAsOf(t *testing.T) {
 				}
 
 				if mode.usesBatch {
-					if got := base.batchCalls.Load(); got != 2 {
-						t.Fatalf("batchCalls = %d, want 2", got)
+					if got := base.batchCalls.Load(); got != 1 {
+						t.Fatalf("batchCalls = %d, want 1", got)
 					}
-					if got := base.rtts.Load(); got != 2 {
-						t.Fatalf("rtts = %d, want 2", got)
+					if got := base.rtts.Load(); got != 1 {
+						t.Fatalf("rtts = %d, want 1", got)
 					}
-					if len(base.batchScopes) != 2 || base.batchScopes[0] != (store.Scope{TenantID: "tnt_1", ReadOnly: true}) || base.batchScopes[1] != (store.Scope{TenantID: "tnt_1", ReadOnly: true}) {
-						t.Fatalf("batchScopes = %+v, want 2x {TenantID:tnt_1 ReadOnly:true}", base.batchScopes)
+					if len(base.batchScopes) != 1 || base.batchScopes[0] != (store.Scope{TenantID: "tnt_1", ReadOnly: true}) {
+						t.Fatalf("batchScopes = %+v, want 1x {TenantID:tnt_1 ReadOnly:true}", base.batchScopes)
 					}
 				} else {
-					if got := base.withScopeCalls.Load(); got != 2 {
-						t.Fatalf("withScopeCalls = %d, want 2", got)
+					if got := base.withScopeCalls.Load(); got != 1 {
+						t.Fatalf("withScopeCalls = %d, want 1", got)
 					}
 				}
 			})
@@ -676,11 +739,8 @@ func TestGetProjectBudgetAndUsage_Errors(t *testing.T) {
 			if !errors.Is(err, usageErr) {
 				t.Fatalf("err = %v, want %v", err, usageErr)
 			}
-			if lim.BudgetUSDDaily == nil || *lim.BudgetUSDDaily != 10.0 {
-				t.Fatalf("lim.BudgetUSDDaily = %v, want 10.0", lim.BudgetUSDDaily)
-			}
-			if usage != (gateway.BudgetWindowUsage{}) {
-				t.Fatalf("expected zero usage on usage error, got %+v", usage)
+			if lim != (gateway.BudgetLimit{}) || usage != (gateway.BudgetWindowUsage{}) {
+				t.Fatalf("expected zero lim/usage on combined query error, got lim=%+v usage=%+v", lim, usage)
 			}
 			if got := db.budgetCalls.Load(); got != 1 {
 				t.Fatalf("budgetCalls = %d, want 1", got)
@@ -689,12 +749,12 @@ func TestGetProjectBudgetAndUsage_Errors(t *testing.T) {
 				t.Fatalf("projectUsageCalls = %d, want 1", got)
 			}
 			if mode.usesBatch {
-				if got := base.batchCalls.Load(); got != 2 {
-					t.Fatalf("batchCalls = %d, want 2", got)
+				if got := base.batchCalls.Load(); got != 1 {
+					t.Fatalf("batchCalls = %d, want 1", got)
 				}
 			} else {
-				if got := base.withScopeCalls.Load(); got != 2 {
-					t.Fatalf("withScopeCalls = %d, want 2", got)
+				if got := base.withScopeCalls.Load(); got != 1 {
+					t.Fatalf("withScopeCalls = %d, want 1", got)
 				}
 			}
 		})

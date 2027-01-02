@@ -1,9 +1,11 @@
 package handler
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -12,6 +14,37 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/service"
 )
+
+type exportCSVStreamResponse struct {
+	disposition string
+	stream      func(io.Writer) error
+}
+
+func (r exportCSVStreamResponse) writeCSV(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", r.disposition)
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	return r.stream(httpResponseFlushWriter{
+		Writer: w,
+		flush: func() error {
+			err := rc.Flush()
+			if errors.Is(err, http.ErrNotSupported) {
+				return nil
+			}
+			return err
+		},
+	})
+}
+
+func (r exportCSVStreamResponse) VisitExportUsageReportResponse(w http.ResponseWriter) error {
+	return r.writeCSV(w)
+}
+
+func (r exportCSVStreamResponse) VisitExportLlmUsageReportResponse(w http.ResponseWriter) error {
+	return r.writeCSV(w)
+}
 
 func usageReportInput(groupBy string, from, to *openapi_types.Date, tz, projectID *string, pageSize *int, pageToken *string) service.UsageReportInput {
 	return service.UsageReportInput{
@@ -48,15 +81,18 @@ func (a *API) GetUsageReport(ctx context.Context, req gen.GetUsageReportRequestO
 }
 
 func (a *API) ExportUsageReport(ctx context.Context, req gen.ExportUsageReportRequestObject) (gen.ExportUsageReportResponseObject, error) {
+	reqCtx := requestContext(ctx)
 	p := req.Params
-	body, r, err := a.Usage.ExportCSV(ctx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
+	prep, err := a.Usage.PrepareExportCSV(reqCtx, usageReportInput(string(p.GroupBy), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf(`attachment; filename="usage-%s-%s-%s.csv"`, r.GroupBy, r.From.Format(time.DateOnly), r.To.Format(time.DateOnly))
-	return gen.ExportUsageReport200TextcsvResponse{
-		Body: bytes.NewReader(body), ContentLength: int64(len(body)),
-		Headers: gen.ExportUsageReport200ResponseHeaders{ContentDisposition: &name},
+	name := fmt.Sprintf(`attachment; filename="usage-%s-%s-%s.csv"`, prep.GroupBy, prep.From.Format(time.DateOnly), prep.To.Format(time.DateOnly))
+	return exportCSVStreamResponse{
+		disposition: name,
+		stream: func(w io.Writer) error {
+			return a.Usage.WritePreparedExportCSV(reqCtx, prep, w)
+		},
 	}, nil
 }
 

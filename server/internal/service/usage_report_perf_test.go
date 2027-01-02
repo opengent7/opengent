@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -49,6 +50,12 @@ func (db *usageReportPerfDB) Query(ctx context.Context, query string, args ...an
 		return nil, err
 	}
 	switch {
+	case strings.Contains(query, "-- name: UsageReportPage :many"):
+		skipPage := args[6].(bool)
+		afterKey := args[7].(pgtype.Text)
+		afterRunning := args[8].(pgtype.Float8)
+		pageLimit := args[9].(pgtype.Int8)
+		return &usageReportsUsagePageRows{rows: emulateUsageReportPage(db.usageRows, skipPage, afterKey, afterRunning, pageLimit)}, nil
 	case strings.Contains(query, "-- name: UsageReport :many"):
 		return &usageReportsUsageRows{rows: db.usageRows}, nil
 	case strings.Contains(query, "-- name: LLMUsageReport :many"):
