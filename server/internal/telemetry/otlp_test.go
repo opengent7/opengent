@@ -673,3 +673,427 @@ func TestBuildTracesAndMetricsEquivalence64And512Spans(t *testing.T) {
 		})
 	}
 }
+
+func TestExporterParallelPlatformWorkersBoundedAndDrains(t *testing.T) {
+	t.Parallel()
+
+	const (
+		totalEvents = 2048
+		batchSize   = 64
+		rtt         = 40 * time.Millisecond
+	)
+	var (
+		delivered atomic.Int64
+		inFlight  atomic.Int64
+		peakInFly atomic.Int64
+	)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			spans := countRequestSpans(r)
+			cur := inFlight.Add(1)
+			for {
+				prev := peakInFly.Load()
+				if cur <= prev || peakInFly.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			if err := sleepCtx(r.Context(), rtt); err != nil {
+				return nil, err
+			}
+			delivered.Add(spans)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}),
+	}
+
+	exp := NewExporter(ExporterOptions{
+		PlatformTarget: &Target{
+			Endpoint:     "https://platform-parallel.example.com",
+			ServiceName:  "opengent-gateway",
+			ExportTraces: true,
+		},
+		BatchSize:      batchSize,
+		FlushInterval:  5 * time.Millisecond,
+		PlatformClient: client,
+	})
+	now := time.Now().UTC()
+	for i := range totalEvents {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_pp_%d", i),
+			TenantID:   "tnt_1",
+			Status:     "ok",
+			StatusCode: 200,
+			OccurredAt: now,
+		}))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, exp.Close(ctx))
+
+	require.Equal(t, int64(totalEvents), delivered.Load())
+	require.Equal(t, int64(0), exp.platformDropped.Load())
+	require.Greater(t, peakInFly.Load(), int64(1), "platform workers must run in parallel")
+	require.LessOrEqual(t, peakInFly.Load(), int64(otlpMaxPlatformWorkers), "platform workers must not exceed cap")
+
+	exp.platformMu.Lock()
+	require.Equal(t, 0, exp.platformQ.activeWorkers)
+	require.Equal(t, 0, exp.platformQ.queuedEvents)
+	exp.platformMu.Unlock()
+}
+
+func TestExporterParallelPerTargetWorkersBoundedAndDrains(t *testing.T) {
+	t.Parallel()
+
+	const (
+		totalEvents = 1024
+		batchSize   = 64
+		rtt         = 40 * time.Millisecond
+	)
+	var (
+		delivered atomic.Int64
+		inFlight  atomic.Int64
+		peakInFly atomic.Int64
+	)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			spans := countRequestSpans(r)
+			cur := inFlight.Add(1)
+			for {
+				prev := peakInFly.Load()
+				if cur <= prev || peakInFly.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			if err := sleepCtx(r.Context(), rtt); err != nil {
+				return nil, err
+			}
+			delivered.Add(spans)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}),
+	}
+
+	exp := NewExporter(ExporterOptions{
+		TenantLoader: &staticBatchLoader{targets: map[string][]Target{
+			"tnt_hot": {{
+				ID:           "exp_hot",
+				Endpoint:     "https://hot-tenant.example.com/tnt_hot",
+				ServiceName:  "opengent-gateway",
+				ExportTraces: true,
+			}},
+		}},
+		BatchSize:     batchSize,
+		FlushInterval: 5 * time.Millisecond,
+		TenantClient:  client,
+	})
+	now := time.Now().UTC()
+	for i := range totalEvents {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_pt_%d", i),
+			TenantID:   "tnt_hot",
+			Status:     "ok",
+			StatusCode: 200,
+			OccurredAt: now,
+		}))
+		if (i+1)%batchSize == 0 {
+			time.Sleep(8 * time.Millisecond)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, exp.Close(ctx))
+
+	require.Equal(t, int64(totalEvents), delivered.Load())
+	require.Equal(t, int64(0), exp.tenantTargetDropped.Load())
+	require.Greater(t, peakInFly.Load(), int64(1), "per-target workers must run in parallel")
+	require.LessOrEqual(t, peakInFly.Load(), int64(otlpMaxWorkersPerTarget), "per-target workers must not exceed cap")
+
+	exp.targetsMu.Lock()
+	require.Empty(t, exp.targets)
+	require.Equal(t, 0, exp.activeTenantWorkers)
+	exp.targetsMu.Unlock()
+}
+
+func TestExporterPerTargetBackoffStopsConcurrentSpawningAndRecovers(t *testing.T) {
+	t.Parallel()
+
+	var (
+		failMode  atomic.Bool
+		attempts  atomic.Int64
+		inFlight  atomic.Int64
+		peakInFly atomic.Int64
+		delivered atomic.Int64
+	)
+	failMode.Store(true)
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			spans := countRequestSpans(r)
+			attempts.Add(1)
+			cur := inFlight.Add(1)
+			for {
+				prev := peakInFly.Load()
+				if cur <= prev || peakInFly.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			if err := sleepCtx(r.Context(), 15*time.Millisecond); err != nil {
+				return nil, err
+			}
+			if failMode.Load() {
+				return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+			}
+			delivered.Add(spans)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}),
+	}
+
+	exp := NewExporter(ExporterOptions{
+		TenantLoader: &staticBatchLoader{targets: map[string][]Target{
+			"tnt_bo": {{
+				ID:           "exp_bo",
+				Endpoint:     "https://bo.example.com/tnt_bo",
+				ServiceName:  "opengent-gateway",
+				ExportTraces: true,
+			}},
+		}},
+		BatchSize:     4,
+		FlushInterval: 5 * time.Millisecond,
+		TenantClient:  client,
+	})
+	now := time.Now().UTC()
+	key := "tenant:tnt_bo:exp_bo"
+
+	for round := range otlpBackoffThreshold {
+		for i := range 4 {
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:  fmt.Sprintf("lrq_bo_fail_%d_%d", round, i),
+				TenantID:   "tnt_bo",
+				OccurredAt: now,
+			}))
+		}
+		wantAttempts := int64(round + 1)
+		require.Eventually(t, func() bool {
+			return attempts.Load() >= wantAttempts
+		}, 2*time.Second, 2*time.Millisecond)
+		if round == 0 {
+			require.Eventually(t, func() bool {
+				capAfter1, skipAfter1 := exp.targetConcurrencyCap(key, time.Now())
+				return !skipAfter1 && capAfter1 == 1
+			}, 2*time.Second, 2*time.Millisecond, "degraded target with failures > 0 must cap concurrency to 1")
+		}
+	}
+
+	require.Eventually(t, func() bool {
+		return exp.shouldSkipTarget(key, time.Now())
+	}, 2*time.Second, 2*time.Millisecond)
+
+	attemptsAtBackoff := attempts.Load()
+	for i := range 32 {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_bo_skip_%d", i),
+			TenantID:   "tnt_bo",
+			OccurredAt: now,
+		}))
+	}
+	time.Sleep(40 * time.Millisecond)
+	require.Equal(t, attemptsAtBackoff, attempts.Load(), "backed-off target must not spawn workers or send requests")
+
+	failMode.Store(false)
+	exp.backoffMu.Lock()
+	st := exp.backoff[key]
+	st.skipUntil = time.Now().Add(-time.Second)
+	exp.backoff[key] = st
+	exp.backoffMu.Unlock()
+
+	for i := range 4 {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_bo_probe_%d", i),
+			TenantID:   "tnt_bo",
+			OccurredAt: now,
+		}))
+	}
+	require.Eventually(t, func() bool {
+		return delivered.Load() >= 4
+	}, 2*time.Second, 2*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		capRecovered, skipRecovered := exp.targetConcurrencyCap(key, time.Now())
+		return !skipRecovered && capRecovered == otlpMaxWorkersPerTarget
+	}, 2*time.Second, 2*time.Millisecond, "recovered target must regain full per-target concurrency")
+
+	peakInFly.Store(0)
+	for i := range 32 {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_bo_rec_%d", i),
+			TenantID:   "tnt_bo",
+			OccurredAt: now,
+		}))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, exp.Close(ctx))
+
+	require.Equal(t, int64(36), delivered.Load())
+	require.Greater(t, peakInFly.Load(), int64(1), "recovered target should scale back up concurrently")
+	exp.targetsMu.Lock()
+	require.Empty(t, exp.targets)
+	require.Equal(t, 0, exp.activeTenantWorkers)
+	exp.targetsMu.Unlock()
+}
+
+func TestExporterInvalidateTenantCancelsAllConcurrentWorkersAtomically(t *testing.T) {
+	t.Parallel()
+
+	var (
+		cfgMu          sync.RWMutex
+		endpoint       = "https://stale-conc.example.com/tnt_mc"
+		staleInFlight  atomic.Int64
+		staleCanceled  atomic.Int64
+		staleCompleted atomic.Int64
+		freshDelivered atomic.Int64
+		otherDelivered atomic.Int64
+		allInFlight    = make(chan struct{})
+		allOnce        sync.Once
+	)
+	loader := &fakeBatchLoader{
+		batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+			cfgMu.RLock()
+			ep := endpoint
+			cfgMu.RUnlock()
+			out := make(map[string][]Target, len(ids))
+			for _, tid := range ids {
+				if tid == "tnt_mc" {
+					out[tid] = []Target{{ID: "exp_mc", Endpoint: ep, ExportTraces: true}}
+				} else {
+					out[tid] = []Target{{ID: "exp_" + tid, Endpoint: "https://other.example.com/" + tid, ExportTraces: true}}
+				}
+			}
+			return out, nil
+		},
+	}
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			spans := countRequestSpans(r)
+			switch r.URL.Host {
+			case "stale-conc.example.com":
+				if staleInFlight.Add(1) >= int64(otlpMaxWorkersPerTarget) {
+					allOnce.Do(func() { close(allInFlight) })
+				}
+				<-r.Context().Done()
+				staleCanceled.Add(1)
+				return nil, r.Context().Err()
+			case "fresh-conc.example.com":
+				freshDelivered.Add(spans)
+			default:
+				otherDelivered.Add(spans)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+		}),
+	}
+
+	exp := NewExporter(ExporterOptions{
+		TenantLoader:  loader,
+		BatchSize:     4,
+		FlushInterval: 5 * time.Millisecond,
+		TenantClient:  client,
+	})
+
+	now := time.Now().UTC()
+	const staleEvents = (otlpMaxWorkersPerTarget + 2) * 4
+	for i := range staleEvents {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_mc_stale_%d", i),
+			TenantID:   "tnt_mc",
+			OccurredAt: now,
+		}))
+	}
+	for i := range 16 {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_other_%d", i),
+			TenantID:   fmt.Sprintf("tnt_other_%d", i%4),
+			OccurredAt: now,
+		}))
+	}
+
+	select {
+	case <-allInFlight:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected %d concurrent workers in flight, observed %d", otlpMaxWorkersPerTarget, staleInFlight.Load())
+	}
+
+	require.Eventually(t, func() bool {
+		exp.targetsMu.Lock()
+		defer exp.targetsMu.Unlock()
+		q := exp.targets["tenant:tnt_mc:exp_mc"]
+		return q != nil && q.queuedEvents == 8
+	}, 2*time.Second, 1*time.Millisecond)
+
+	cfgMu.Lock()
+	endpoint = "https://fresh-conc.example.com/tnt_mc"
+	cfgMu.Unlock()
+	exp.InvalidateTenant("tnt_mc")
+
+	require.Eventually(t, func() bool {
+		return staleCanceled.Load() == int64(otlpMaxWorkersPerTarget) && exp.tenantInvalidatedDropped.Load() == int64(staleEvents)
+	}, 3*time.Second, 2*time.Millisecond)
+
+	require.Equal(t, int64(0), staleCompleted.Load())
+	exp.backoffMu.Lock()
+	require.Empty(t, exp.backoff)
+	exp.backoffMu.Unlock()
+
+	for i := range 4 {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_mc_fresh_%d", i),
+			TenantID:   "tnt_mc",
+			OccurredAt: now,
+		}))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, exp.Close(ctx))
+
+	require.Equal(t, int64(4), freshDelivered.Load())
+	require.Equal(t, int64(16), otherDelivered.Load())
+	exp.cancelsMu.Lock()
+	require.Empty(t, exp.activeTenantCancels)
+	exp.cancelsMu.Unlock()
+	exp.targetsMu.Lock()
+	require.Empty(t, exp.targets)
+	require.Equal(t, 0, exp.activeTenantWorkers)
+	exp.targetsMu.Unlock()
+}
+
+func TestExporterSharedTransportKeepAliveAndSSRF(t *testing.T) {
+	t.Parallel()
+
+	defTr, _ := http.DefaultTransport.(*http.Transport)
+	var origMaxIdle, origPerHost int
+	if defTr != nil {
+		origMaxIdle = defTr.MaxIdleConns
+		origPerHost = defTr.MaxIdleConnsPerHost
+	}
+	tr := newOTLPBaseTransport()
+	require.Equal(t, otlpMaxIdleConns, tr.MaxIdleConns)
+	require.Equal(t, otlpMaxIdleConnsPerHost, tr.MaxIdleConnsPerHost)
+	if defTr != nil {
+		require.NotSame(t, defTr, tr)
+		require.Equal(t, origMaxIdle, defTr.MaxIdleConns)
+		require.Equal(t, origPerHost, defTr.MaxIdleConnsPerHost)
+	}
+	require.NotSame(t, sharedPlatformHTTPClient(), sharedTenantHTTPClient())
+
+	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer loopSrv.Close()
+	_, errClass, err := ProbeOTLP(t.Context(), sharedTenantHTTPClient(), loopSrv.URL, nil)
+	require.Error(t, err)
+	require.Equal(t, "network_error", errClass)
+}

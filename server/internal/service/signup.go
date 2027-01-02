@@ -114,9 +114,9 @@ func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 		return invalidArgument("password", err)
 	}
 	locale := i18n.Resolve(in.Locale)
-	hash, err := s.hasher.Hash(in.Password)
+	hash, err := s.hasher.HashContext(ctx, in.Password)
 	if err != nil {
-		return err
+		return passwordHashError("hash signup password", err)
 	}
 	token, tokenHash, err := auth.NewOpaqueToken(signupTokenPrefix)
 	if err != nil {

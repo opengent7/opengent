@@ -18,6 +18,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
@@ -707,4 +708,253 @@ func TestExchangeNativeAuthorizationAccountLockMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAuthServiceLoginContextCancellationAndTimingParity(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	hasher, err := auth.NewHasher(auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, auth.WithMaxConcurrent(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pwHash, err := hasher.Hash("CorrectPassword-123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name         string
+		userFound    bool
+		passwordHash pgtype.Text
+		lockedUntil  pgtype.Timestamptz
+	}{
+		{name: "known_user", userFound: true, passwordHash: pgtype.Text{String: pwHash, Valid: true}},
+		{name: "unknown_user", userFound: false},
+		{name: "db_locked_user", userFound: true, passwordHash: pgtype.Text{String: pwHash, Valid: true}, lockedUntil: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true}},
+		{name: "sso_user_no_local_password", userFound: true, passwordHash: pgtype.Text{Valid: false}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var auditCalls int
+			db := mockQueryDB{
+				queryRow: func(query string, _ ...any) pgx.Row {
+					switch {
+					case strings.Contains(query, "-- name: GetUserByEmail "):
+						if !tc.userFound {
+							return funcRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
+						}
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = "usr_1"
+							*dest[1].(*string) = "u@example.com"
+							*dest[3].(*pgtype.Text) = tc.passwordHash
+							*dest[4].(*string) = "active"
+							*dest[15].(*pgtype.Timestamptz) = tc.lockedUntil
+							return nil
+						}}
+					case strings.Contains(query, "-- name: GetSSORoute "):
+						return funcRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
+					default:
+						t.Fatalf("unexpected queryRow: %s", query)
+						return nil
+					}
+				},
+				exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+					if strings.Contains(query, "-- name: InsertAuditLog ") {
+						auditCalls++
+						return pgconn.NewCommandTag("INSERT 0 1"), nil
+					}
+					t.Fatalf("unexpected exec on canceled login: %s", query)
+					return pgconn.NewCommandTag(""), nil
+				},
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			db.queryRow = func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetUserByEmail "):
+					if !tc.userFound {
+						return funcRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "usr_1"
+						*dest[1].(*string) = "u@example.com"
+						*dest[3].(*pgtype.Text) = tc.passwordHash
+						*dest[4].(*string) = "active"
+						*dest[15].(*pgtype.Timestamptz) = tc.lockedUntil
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetSSORoute "):
+					cancel()
+					return funcRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
+				default:
+					t.Fatalf("unexpected queryRow: %s", query)
+					return nil
+				}
+			}
+			svc := NewAuthService(
+				authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+				hasher,
+				nil,
+				ratelimit.NewMemory(100, time.Minute, fixedClock(now)),
+				audit.NewRecorder(fixedClock(now)),
+				fixedClock(now),
+				AuthConfig{LockoutThreshold: 3, LockoutDuration: 15 * time.Minute},
+			)
+
+			_, err := svc.Login(ctx, LoginInput{Email: "u@example.com", Password: "CorrectPassword-123!"})
+			if errs.From(err).Code != errs.CodeUnavailable {
+				t.Fatalf("Login(canceled) code = %q (err=%v), want UNAVAILABLE", errs.From(err).Code, err)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Login(canceled) err = %v, want context.Canceled", err)
+			}
+			if auditCalls != 0 {
+				t.Fatalf("canceled Login must not record failure audit log, got %d", auditCalls)
+			}
+		})
+	}
+}
+
+func TestAuthServiceChangePasswordAndHashCallersContextCancellation(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	hasher, err := auth.NewHasher(auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}, auth.WithMaxConcurrent(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pwHash, err := hasher.Hash("CorrectPassword-123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	t.Run("change_password_verify_canceled", func(t *testing.T) {
+		db := mockQueryDB{
+			queryRow: func(query string, _ ...any) pgx.Row {
+				if strings.Contains(query, "-- name: GetUser ") {
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "usr_1"
+						*dest[1].(*string) = "u@example.com"
+						*dest[3].(*pgtype.Text) = pgtype.Text{String: pwHash, Valid: true}
+						*dest[4].(*string) = "active"
+						return nil
+					}}
+				}
+				t.Fatalf("unexpected queryRow: %s", query)
+				return nil
+			},
+		}
+		svc := NewAuthService(
+			authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+			hasher,
+			nil,
+			ratelimit.NewMemory(100, time.Minute, fixedClock(now)),
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			AuthConfig{LockoutThreshold: 3, LockoutDuration: 15 * time.Minute},
+		)
+		err := svc.ChangePassword(canceledCtx, auth.Identity{UserID: "usr_1", SessionID: "ses_1", Email: "u@example.com"}, "CorrectPassword-123!", "BrandNewPass-456!")
+		if errs.From(err).Code != errs.CodeUnavailable || !errors.Is(err, context.Canceled) {
+			t.Fatalf("ChangePassword(canceled) = %v (code=%q), want UNAVAILABLE + Canceled", err, errs.From(err).Code)
+		}
+	})
+
+	t.Run("tenant_create_hash_canceled", func(t *testing.T) {
+		svc := NewTenantService(nil, nil, hasher, nil)
+		ctx := auth.WithIdentity(canceledCtx, auth.Identity{UserID: "usr_sa", SessionID: "ses_1", IsSuperAdmin: true})
+		_, err := svc.Create(ctx, CreateTenantInput{
+			Name:       "Acme Corp",
+			Slug:       "acme-corp",
+			AdminEmail: "admin@acme.test",
+			AdminName:  "Admin",
+		})
+		if errs.From(err).Code != errs.CodeUnavailable || !errors.Is(err, context.Canceled) {
+			t.Fatalf("TenantService.Create(canceled) = %v (code=%q), want UNAVAILABLE + Canceled", err, errs.From(err).Code)
+		}
+	})
+
+	t.Run("signup_request_hash_canceled", func(t *testing.T) {
+		svc := NewSignupService(nil, hasher, nil, fixedClock(now), nil, nil, nil, config.Signup{Mode: config.SignupOpen}, nil)
+		err := svc.Request(canceledCtx, SignupInput{
+			Email:      "new@acme.test",
+			Name:       "New User",
+			Password:   "StrongPassword-123!",
+			TenantName: "Acme",
+			TenantSlug: "acme-new",
+		})
+		if errs.From(err).Code != errs.CodeUnavailable || !errors.Is(err, context.Canceled) {
+			t.Fatalf("SignupService.Request(canceled) = %v (code=%q), want UNAVAILABLE + Canceled", err, errs.From(err).Code)
+		}
+	})
+
+	t.Run("member_accept_hash_canceled", func(t *testing.T) {
+		invToken := auth.InvitationTokenPrefix + "testtoken123456"
+		acceptCtx, cancelAccept := context.WithCancel(context.Background())
+		defer cancelAccept()
+		db := mockQueryDB{
+			queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetInvitationByTokenHash "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "inv_1"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "invitee@acme.test"
+						*dest[3].(*string) = "member"
+						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
+						*dest[12].(*string) = "Acme"
+						*dest[13].(*string) = "acme"
+						*dest[14].(*string) = domain.TenantActive
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetUserByEmail "):
+					cancelAccept()
+					return funcRow{scan: func(_ ...any) error { return pgx.ErrNoRows }}
+				default:
+					t.Fatalf("unexpected queryRow: %s", query)
+					return nil
+				}
+			},
+		}
+		svc := NewMemberService(authTestStore{instanceErrorStore{q: sqlc.New(db)}}, audit.NewRecorder(fixedClock(now)), hasher, fixedClock(now), nil, nil, nil, nil)
+		_, err := svc.Accept(acceptCtx, AcceptInput{
+			Token:    invToken,
+			Name:     "New Member",
+			Password: "StrongPassword-123!",
+		})
+		if errs.From(err).Code != errs.CodeUnavailable || !errors.Is(err, context.Canceled) {
+			t.Fatalf("MemberService.Accept(canceled) = %v (code=%q), want UNAVAILABLE + Canceled", err, errs.From(err).Code)
+		}
+	})
+
+	t.Run("change_password_dummy_verify_canceled", func(t *testing.T) {
+		db := mockQueryDB{
+			queryRow: func(query string, _ ...any) pgx.Row {
+				if strings.Contains(query, "-- name: GetUser ") {
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "usr_sso"
+						*dest[1].(*string) = "sso@example.com"
+						*dest[3].(*pgtype.Text) = pgtype.Text{Valid: false}
+						*dest[4].(*string) = "active"
+						return nil
+					}}
+				}
+				t.Fatalf("unexpected queryRow: %s", query)
+				return nil
+			},
+		}
+		svc := NewAuthService(
+			authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+			hasher,
+			nil,
+			ratelimit.NewMemory(100, time.Minute, fixedClock(now)),
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			AuthConfig{LockoutThreshold: 3, LockoutDuration: 15 * time.Minute},
+		)
+		err := svc.ChangePassword(canceledCtx, auth.Identity{UserID: "usr_sso", SessionID: "ses_1", Email: "sso@example.com"}, "OldPassword-123!", "BrandNewPass-456!")
+		if errs.From(err).Code != errs.CodeUnavailable || !errors.Is(err, context.Canceled) {
+			t.Fatalf("ChangePassword(sso, canceled) = %v (code=%q), want UNAVAILABLE + Canceled", err, errs.From(err).Code)
+		}
+	})
 }
