@@ -674,6 +674,8 @@ type Querier interface {
 	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
 	// scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
+	// scope: platform Runtime 灰度周期任务以单行 EXISTS 探针判定各清扫阶段是否存在待处理数据。
+	GetRuntimeRolloutSweepDiscovery(ctx context.Context) (GetRuntimeRolloutSweepDiscoveryRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
 	GetRuntimeVersionByImageRef(ctx context.Context, imageRef string) (RuntimeVersion, error)
