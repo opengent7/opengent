@@ -244,14 +244,289 @@ func (s *EgressService) invalidateOnLeaseLoss(ctx context.Context, inst provider
 	})
 }
 
+func (s *EgressService) instanceEgressRulesReadBatch(ctx context.Context, tenantID, projectID string, now time.Time) ([]egress.Rule, error) {
+	projects := []string{}
+	if projectID != "" {
+		projects = append(projects, projectID)
+	}
+	var (
+		rows            []sqlc.EgressRule
+		settings        []sqlc.EgressPresetSetting
+		modelProviders  []sqlc.ListModelProviderEndpointsRow
+		overrides       []sqlc.RuntimeCliOverride
+		rawPkgSettings  []byte
+		rawTenantPolicy []byte
+		agents          []sqlc.AgentDefinition
+		tenantAgents    []sqlc.TenantAgent
+		versions        []sqlc.AgentVersion
+		tenantProviders []sqlc.TenantProvider
+		runtimes        []sqlc.ListEgressPackageRuntimesRow
+		targets         []sqlc.ListEgressPackageTargetsRow
+	)
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{TenantID: tenantID, ProjectIds: projects})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			settings, qerr = q.ListEgressPresetSettings(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			modelProviders, qerr = q.ListModelProviderEndpoints(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			overrides, qerr = q.ListRuntimeCLIOverrides(ctx)
+			if qerr != nil {
+				return qerr
+			}
+			if overrides == nil {
+				overrides = []sqlc.RuntimeCliOverride{}
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rawPkgSettings, qerr = q.GetAgentPackageSettings(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rawTenantPolicy, qerr = q.GetTenantAgentPackagePolicy(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			agents, qerr = q.ListAgentDefinitions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tenantAgents, qerr = q.ListTenantAgents(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			versions, qerr = q.ListAllAgentVersions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tenantProviders, qerr = q.ListTenantProviders(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			runtimes, qerr = q.ListEgressPackageRuntimes(ctx, tenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			targets, qerr = q.ListEgressPackageTargets(ctx, tenantID)
+			return qerr
+		},
+	); err != nil {
+		return nil, err
+	}
+	enabled := make(map[string]bool, len(settings))
+	for _, st := range settings {
+		enabled[st.Preset] = st.Enabled
+	}
+	var domains []string
+	for _, preset := range domain.EgressPresets {
+		isEnabled := true
+		if e, ok := enabled[preset.Key]; ok {
+			isEnabled = e
+		}
+		if !isEnabled {
+			continue
+		}
+		presetDomains := slices.Clone(preset.Domains)
+		if preset.Key == domain.PresetModelProviders {
+			for _, provider := range modelProviders {
+				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
+					continue
+				}
+				if d := domain.ModelProviderDomain(provider.Type, provider.BaseUrl); d != "" && !slices.Contains(presetDomains, d) {
+					presetDomains = append(presetDomains, d)
+				}
+			}
+		}
+		if preset.Key == domain.PresetAgentPackages {
+			pkgSettings, err := domain.ParseAgentPackageSettings(rawPkgSettings)
+			if err != nil {
+				return nil, err
+			}
+			tenantPolicy, err := domain.ParseTenantAgentPackagePolicy(rawTenantPolicy)
+			if err != nil {
+				return nil, err
+			}
+			registry := s.npmRegistry
+			if registry == "" {
+				registry = DefaultNPMRegistry
+			}
+			managed := domain.EffectiveAgentCLISource(pkgSettings, tenantPolicy) == domain.AgentCLISourceManaged
+			catalog := buildAgentDeliveryCatalog(agents, tenantAgents, versions, overrides)
+			hosts, err := deliveryPackageDomainsFromData(registry, overrides, catalog, managed, tenantProviders, runtimes, targets)
+			if err != nil {
+				return nil, err
+			}
+			for _, host := range hosts {
+				if !slices.Contains(presetDomains, host) {
+					presetDomains = append(presetDomains, host)
+				}
+			}
+		}
+		domains = append(domains, presetDomains...)
+	}
+	var rules []domain.EgressRule
+	for _, r := range rows {
+		if !r.ProjectID.Valid || r.ProjectID.String == projectID {
+			rules = append(rules, ruleFromRow(r))
+		}
+	}
+	return domain.BuildEgressPolicy(rules, domains, now).Rules, nil
+}
+
+func desiredPlatformEgress(mode string, rules []egress.Rule, addrs []string, spec provider.EgressSpec) (provider.NativeEgress, string, error) {
+	desired := domain.MinimalPlatformEgress(addrs, spec)
+	var translateErr error
+	if mode == domain.SandboxEgressModePlatform {
+		pol, _, terr := domain.TranslatePlatformEgress(rules, addrs, spec)
+		if terr == nil {
+			desired = pol
+		} else {
+			translateErr = terr
+		}
+	}
+	return desired, desired.Digest(), translateErr
+}
+
+func (s *EgressService) filterPlatformEgressRows(ctx context.Context, rows []sqlc.ListPlatformEgressInstancesRow, now time.Time, cache *egressSweepCache) []sqlc.ListPlatformEgressInstancesRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	type rowCheck struct {
+		candidate bool
+		spec      provider.EgressSpec
+		addrs     []string
+	}
+	checks := make([]rowCheck, len(rows))
+	addrCache := map[string][]string{}
+	addrErrCache := map[string]bool{}
+	specCache := map[string]provider.EgressSpec{}
+	specMissCache := map[string]bool{}
+	tenantProjects := map[string][]string{}
+	tenantProjectSet := map[string]map[string]struct{}{}
+	candidates := 0
+
+	for i, r := range rows {
+		if r.EgressMode != domain.SandboxEgressModePlatform || !r.HasState || r.AppliedDigest == "" || r.PendingDigest != "" || r.Driver == "" {
+			continue
+		}
+		spec, ok := specCache[r.Driver]
+		if !ok {
+			if specMissCache[r.Driver] {
+				continue
+			}
+			spec, ok = s.platformDriver.EgressSpecOf(r.Driver)
+			if !ok {
+				specMissCache[r.Driver] = true
+				continue
+			}
+			specCache[r.Driver] = spec
+		}
+		addrs, ok := addrCache[r.PlatformEntry]
+		if !ok {
+			if addrErrCache[r.PlatformEntry] {
+				continue
+			}
+			var err error
+			addrs, err = s.platformAddrList(r.PlatformEntry)
+			if err != nil {
+				addrErrCache[r.PlatformEntry] = true
+				continue
+			}
+			addrCache[r.PlatformEntry] = addrs
+		}
+		checks[i] = rowCheck{candidate: true, spec: spec, addrs: addrs}
+		candidates++
+		set := tenantProjectSet[r.TenantID]
+		if set == nil {
+			set = map[string]struct{}{}
+			tenantProjectSet[r.TenantID] = set
+		}
+		if _, exists := set[r.ProjectID]; !exists {
+			set[r.ProjectID] = struct{}{}
+			tenantProjects[r.TenantID] = append(tenantProjects[r.TenantID], r.ProjectID)
+		}
+	}
+	if candidates == 0 {
+		return rows
+	}
+	if cache == nil {
+		cache = newEgressSweepCache(s, now)
+	}
+	cache.preloadTenants(ctx, tenantProjects)
+
+	type digestKey struct {
+		tenantID      string
+		projectID     string
+		driver        string
+		platformEntry string
+	}
+	type digestResult struct {
+		digest string
+		ok     bool
+	}
+	digests := make(map[digestKey]digestResult, len(tenantProjects))
+	out := make([]sqlc.ListPlatformEgressInstancesRow, 0, len(rows)-candidates)
+	for i, r := range rows {
+		if !checks[i].candidate {
+			out = append(out, r)
+			continue
+		}
+		key := digestKey{
+			tenantID:      r.TenantID,
+			projectID:     r.ProjectID,
+			driver:        r.Driver,
+			platformEntry: r.PlatformEntry,
+		}
+		res, cached := digests[key]
+		if !cached {
+			rules, err := cache.platformEgressRules(r.TenantID, r.ProjectID)
+			if err == nil {
+				_, dig, _ := desiredPlatformEgress(r.EgressMode, rules, checks[i].addrs, checks[i].spec)
+				res = digestResult{digest: dig, ok: true}
+			}
+			digests[key] = res
+		}
+		if res.ok && r.AppliedDigest == res.digest {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 func (s *EgressService) SyncEgressRetry(ctx context.Context, now time.Time) (time.Duration, error) {
-	err := s.SyncEgress(ctx, now)
-	retry, perr := s.SyncPlatformEgress(ctx, now)
-	return retry, errors.Join(err, perr)
+	cache := newEgressSweepCache(s, now)
+	err := s.syncEgress(ctx, now, cache)
+	retry, perr := s.syncPlatformEgressWithCache(ctx, now, cache)
+	var retryAfter time.Duration
+	if retry {
+		retryAfter = PlatformEgressRetryInterval
+	}
+	return retryAfter, errors.Join(err, perr)
 }
 
 func (s *EgressService) SyncPlatformEgress(ctx context.Context, now time.Time) (time.Duration, error) {
-	retry, err := s.syncPlatformEgress(ctx, now)
+	retry, err := s.syncPlatformEgressWithCache(ctx, now, nil)
 	if retry {
 		return PlatformEgressRetryInterval, err
 	}
@@ -272,6 +547,17 @@ func (s *EgressService) ListPlatformEgressTargets(ctx context.Context) ([]lifecy
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list platform egress instances: %w", err)
+	}
+	if len(rows) == 0 {
+		return []lifecycle.PlatformEgressTarget{}, nil
+	}
+	now := time.Now()
+	if s.clock != nil {
+		now = s.clock.Now()
+	}
+	rows = s.filterPlatformEgressRows(ctx, rows, now, nil)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	targets := make([]lifecycle.PlatformEgressTarget, 0, len(rows))
 	for _, r := range rows {
@@ -299,7 +585,11 @@ func (s *EgressService) SyncPlatformEgressInstance(ctx context.Context, tenantID
 			if err != nil {
 				return err
 			}
-			row, found = sqlc.ListPlatformEgressInstancesRow(r), true
+			row = sqlc.ListPlatformEgressInstancesRow{
+				ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,
+				TargetID: r.TargetID, PlatformEntry: r.PlatformEntry, EgressMode: r.EgressMode,
+			}
+			found = true
 			return nil
 		}
 	} else {
@@ -312,7 +602,11 @@ func (s *EgressService) SyncPlatformEgressInstance(ctx context.Context, tenantID
 			if err != nil {
 				return err
 			}
-			row, found = sqlc.ListPlatformEgressInstancesRow(r), true
+			row = sqlc.ListPlatformEgressInstancesRow{
+				ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,
+				TargetID: r.TargetID, PlatformEntry: r.PlatformEntry, EgressMode: r.EgressMode,
+			}
+			found = true
 			return nil
 		}
 	}
@@ -334,6 +628,10 @@ func (s *EgressService) SyncPlatformEgressInstance(ctx context.Context, tenantID
 }
 
 func (s *EgressService) syncPlatformEgress(ctx context.Context, now time.Time) (bool, error) {
+	return s.syncPlatformEgressWithCache(ctx, now, nil)
+}
+
+func (s *EgressService) syncPlatformEgressWithCache(ctx context.Context, now time.Time, cache *egressSweepCache) (bool, error) {
 	if s.platformDriver == nil {
 		return false, nil
 	}
@@ -347,6 +645,10 @@ func (s *EgressService) syncPlatformEgress(ctx context.Context, now time.Time) (
 		return nil
 	}); err != nil {
 		return false, fmt.Errorf("list platform egress instances: %w", err)
+	}
+	rows = s.filterPlatformEgressRows(ctx, rows, now, cache)
+	if len(rows) == 0 {
+		return false, nil
 	}
 	const maxPlatformSyncConcurrency = 8
 	var (
@@ -528,17 +830,7 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 		if err != nil {
 			return false, err
 		}
-		desired := domain.MinimalPlatformEgress(addrs, spec)
-		var translateErr error
-		if r.EgressMode == domain.SandboxEgressModePlatform {
-			pol, _, terr := domain.TranslatePlatformEgress(rules, addrs, spec)
-			if terr == nil {
-				desired = pol
-			} else {
-				translateErr = terr
-			}
-		}
-		digest := desired.Digest()
+		desired, digest, translateErr := desiredPlatformEgress(r.EgressMode, rules, addrs, spec)
 		if !forceApply && haveState && state.AppliedDigest == digest && pendingDigest == "" {
 			if r.EgressMode != domain.SandboxEgressModePlatform && desired.Minimal {
 				return false, s.withTenant(ctx, r.TenantID, func(q *sqlc.Queries) error {
@@ -601,21 +893,12 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			leaseVer++
 			var drifted bool
 			if r.EgressMode == domain.SandboxEgressModePlatform {
-				if checkErr := s.withTenant(ctx, r.TenantID, func(q *sqlc.Queries) error {
-					latestRules, lerr := s.instanceEgressRules(ctx, q, r.TenantID, r.ProjectID, now)
-					if lerr != nil {
-						return lerr
-					}
-					latestDesired := domain.MinimalPlatformEgress(addrs, spec)
-					if lp, _, lterr := domain.TranslatePlatformEgress(latestRules, addrs, spec); lterr == nil {
-						latestDesired = lp
-					}
-					if latestDesired.Digest() != digest {
-						drifted = true
-					}
-					return nil
-				}); checkErr != nil {
+				latestRules, checkErr := s.instanceEgressRulesReadBatch(ctx, r.TenantID, r.ProjectID, now)
+				if checkErr != nil {
 					return false, checkErr
+				}
+				if _, latestDigest, _ := desiredPlatformEgress(r.EgressMode, latestRules, addrs, spec); latestDigest != digest {
+					drifted = true
 				}
 			}
 			if drifted {
