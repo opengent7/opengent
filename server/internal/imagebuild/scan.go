@@ -2,6 +2,9 @@ package imagebuild
 
 import (
 	"archive/tar"
+	"bytes"
+	"cmp"
+	"container/heap"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,23 +162,782 @@ func TrivyArgs(input, output, cacheDir string, timeout time.Duration, javaDB boo
 	return args
 }
 
-type trivyReport struct {
-	Results []struct {
-		Target          string `json:"Target"`
-		Type            string `json:"Type"`
-		Vulnerabilities []struct {
-			VulnerabilityID  string `json:"VulnerabilityID"`
-			PkgName          string `json:"PkgName"`
-			InstalledVersion string `json:"InstalledVersion"`
-			FixedVersion     string `json:"FixedVersion"`
-			Severity         string `json:"Severity"`
-			Status           string `json:"Status"`
-			Title            string `json:"Title"`
-			Layer            struct {
-				DiffID string `json:"DiffID"`
-			} `json:"Layer"`
-		} `json:"Vulnerabilities"`
-	} `json:"Results"`
+const maxJSONSkipDepth = 10000
+
+type trivyVuln struct {
+	VulnerabilityID  string `json:"VulnerabilityID"`
+	PkgName          string `json:"PkgName"`
+	InstalledVersion string `json:"InstalledVersion"`
+	FixedVersion     string `json:"FixedVersion"`
+	Severity         string `json:"Severity"`
+	Status           string `json:"Status"`
+	Title            string `json:"Title"`
+	Layer            struct {
+		DiffID string `json:"DiffID"`
+	} `json:"Layer"`
+}
+
+type trivyResultMeta struct {
+	target string
+	typ    string
+}
+
+type trivyHeapItem struct {
+	base    bool
+	sevRank int
+	id      string
+	seq     uint64
+	meta    *trivyResultMeta
+	vuln    *tunnelv1.ImageVulnerability
+}
+
+func trivyKeyLess(base bool, sevRank int, id string, seq uint64, b *trivyHeapItem) bool {
+	if base != b.base {
+		return !base
+	}
+	if sevRank != b.sevRank {
+		return sevRank > b.sevRank
+	}
+	if id != b.id {
+		return id < b.id
+	}
+	return seq < b.seq
+}
+
+type trivyVulnHeap []trivyHeapItem
+
+func (h trivyVulnHeap) Len() int { return len(h) }
+
+func (h trivyVulnHeap) Less(i, j int) bool {
+	return trivyKeyLess(h[j].base, h[j].sevRank, h[j].id, h[j].seq, &h[i])
+}
+
+func (h trivyVulnHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+
+func (h *trivyVulnHeap) Push(x any) { *h = append(*h, x.(trivyHeapItem)) }
+
+func (h *trivyVulnHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	old[n-1] = trivyHeapItem{}
+	*h = old[:n-1]
+	return item
+}
+
+type trivyScanState struct {
+	baseSet     map[string]struct{}
+	heap        trivyVulnHeap
+	total       int64
+	seq         uint64
+	seenResults bool
+}
+
+func (s *trivyScanState) reset() {
+	clear(s.heap)
+	s.heap = s.heap[:0]
+	s.total = 0
+	s.seq = 0
+}
+
+func (s *trivyScanState) dropResultVulns(meta *trivyResultMeta, count int) {
+	s.total -= int64(count)
+	n := 0
+	for i := range s.heap {
+		if s.heap[i].meta != meta {
+			s.heap[n] = s.heap[i]
+			n++
+		}
+	}
+	clear(s.heap[n:])
+	s.heap = s.heap[:n]
+	heap.Init(&s.heap)
+}
+
+func (s *trivyScanState) addVuln(v *trivyVuln, meta *trivyResultMeta) {
+	seq := s.seq
+	s.seq++
+	s.total++
+	base := false
+	if v.Layer.DiffID != "" && len(s.baseSet) > 0 {
+		_, base = s.baseSet[v.Layer.DiffID]
+	}
+	sev := domain.NormalizeSeverity(v.Severity)
+	sevRank := domain.SeverityRank(sev)
+	id := clip(v.VulnerabilityID, 64)
+	if len(s.heap) < MaxReportedVulns {
+		s.heap = append(s.heap, trivyHeapItem{
+			base:    base,
+			sevRank: sevRank,
+			id:      id,
+			seq:     seq,
+			meta:    meta,
+			vuln: &tunnelv1.ImageVulnerability{
+				Id:        id,
+				Pkg:       clip(v.PkgName, 256),
+				Installed: clip(v.InstalledVersion, 128),
+				Fixed:     clip(v.FixedVersion, 256),
+				Severity:  sev,
+				Status:    clip(v.Status, 32),
+				Base:      base,
+				Title:     clip(v.Title, 200),
+			},
+		})
+		heap.Fix(&s.heap, len(s.heap)-1)
+		return
+	}
+	worst := &s.heap[0]
+	if !trivyKeyLess(base, sevRank, id, seq, worst) {
+		return
+	}
+	dst := worst.vuln
+	dst.Id = id
+	dst.Pkg = clip(v.PkgName, 256)
+	dst.Installed = clip(v.InstalledVersion, 128)
+	dst.Fixed = clip(v.FixedVersion, 256)
+	dst.Severity = sev
+	dst.Status = clip(v.Status, 32)
+	dst.Base = base
+	dst.Target = ""
+	dst.Type = ""
+	dst.Title = clip(v.Title, 200)
+	worst.base = base
+	worst.sevRank = sevRank
+	worst.id = id
+	worst.seq = seq
+	worst.meta = meta
+	heap.Fix(&s.heap, 0)
+}
+
+type rawTrivyVuln struct {
+	id        []byte
+	pkg       []byte
+	installed []byte
+	fixed     []byte
+	severity  []byte
+	status    []byte
+	title     []byte
+	diffID    []byte
+}
+
+func equalFoldASCII(b []byte, target string) bool {
+	if len(b) != len(target) {
+		return false
+	}
+	for i := range len(target) {
+		c := b[i]
+		t := target[i]
+		if c == t {
+			continue
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if t >= 'a' && t <= 'z' {
+			t -= 'a' - 'A'
+		}
+		if c != t {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeSeverityBytes(b []byte) (string, int) {
+	switch len(b) {
+	case 8:
+		if equalFoldASCII(b, domain.SeverityCritical) {
+			return domain.SeverityCritical, 4
+		}
+	case 4:
+		if equalFoldASCII(b, domain.SeverityHigh) {
+			return domain.SeverityHigh, 3
+		}
+	case 6:
+		if equalFoldASCII(b, domain.SeverityMedium) {
+			return domain.SeverityMedium, 2
+		}
+	case 3:
+		if equalFoldASCII(b, domain.SeverityLow) {
+			return domain.SeverityLow, 1
+		}
+	}
+	return domain.SeverityUnknown, 0
+}
+
+func compareBytesString(b []byte, s string) int {
+	n := min(len(b), len(s))
+	for i := range n {
+		if b[i] != s[i] {
+			if b[i] < s[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return cmp.Compare(len(b), len(s))
+}
+
+func trivyKeyLessBytes(base bool, sevRank int, id []byte, seq uint64, b *trivyHeapItem) bool {
+	if base != b.base {
+		return !base
+	}
+	if sevRank != b.sevRank {
+		return sevRank > b.sevRank
+	}
+	if c := compareBytesString(id, b.id); c != 0 {
+		return c < 0
+	}
+	return seq < b.seq
+}
+
+func clipASCIIBytes(b []byte, n int) string {
+	if len(b) > n {
+		b = b[:n]
+	}
+	return string(b)
+}
+
+func (s *trivyScanState) addRawVuln(rv *rawTrivyVuln, meta *trivyResultMeta) {
+	seq := s.seq
+	s.seq++
+	s.total++
+	base := false
+	if len(rv.diffID) > 0 && len(s.baseSet) > 0 {
+		_, base = s.baseSet[string(rv.diffID)]
+	}
+	sev, sevRank := normalizeSeverityBytes(rv.severity)
+	rawID := rv.id
+	if len(rawID) > 64 {
+		rawID = rawID[:64]
+	}
+	if len(s.heap) < MaxReportedVulns {
+		id := string(rawID)
+		s.heap = append(s.heap, trivyHeapItem{
+			base:    base,
+			sevRank: sevRank,
+			id:      id,
+			seq:     seq,
+			meta:    meta,
+			vuln: &tunnelv1.ImageVulnerability{
+				Id:        id,
+				Pkg:       clipASCIIBytes(rv.pkg, 256),
+				Installed: clipASCIIBytes(rv.installed, 128),
+				Fixed:     clipASCIIBytes(rv.fixed, 256),
+				Severity:  sev,
+				Status:    clipASCIIBytes(rv.status, 32),
+				Base:      base,
+				Title:     clipASCIIBytes(rv.title, 200),
+			},
+		})
+		heap.Fix(&s.heap, len(s.heap)-1)
+		return
+	}
+	worst := &s.heap[0]
+	if !trivyKeyLessBytes(base, sevRank, rawID, seq, worst) {
+		return
+	}
+	id := string(rawID)
+	dst := worst.vuln
+	dst.Id = id
+	dst.Pkg = clipASCIIBytes(rv.pkg, 256)
+	dst.Installed = clipASCIIBytes(rv.installed, 128)
+	dst.Fixed = clipASCIIBytes(rv.fixed, 256)
+	dst.Severity = sev
+	dst.Status = clipASCIIBytes(rv.status, 32)
+	dst.Base = base
+	dst.Target = ""
+	dst.Type = ""
+	dst.Title = clipASCIIBytes(rv.title, 200)
+	worst.base = base
+	worst.sevRank = sevRank
+	worst.id = id
+	worst.seq = seq
+	worst.meta = meta
+	heap.Fix(&s.heap, 0)
+}
+
+func skipJSONSpaces(data []byte, i int) int {
+	for i < len(data) {
+		switch data[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func scanPlainASCIIString(data []byte, i int) ([]byte, int, bool) {
+	if i >= len(data) || data[i] != '"' {
+		return nil, i, false
+	}
+	i++
+	start := i
+	for i < len(data) {
+		c := data[i]
+		if c == '"' {
+			return data[start:i], i + 1, true
+		}
+		if c == '\\' || c < 0x20 || c >= 0x80 {
+			return nil, i, false
+		}
+		i++
+	}
+	return nil, i, false
+}
+
+func skipRawJSONString(data []byte, i int) (int, bool) {
+	if i >= len(data) || data[i] != '"' {
+		return i, false
+	}
+	i++
+	for i < len(data) {
+		c := data[i]
+		if c == '"' {
+			return i + 1, true
+		}
+		if c == '\\' {
+			i += 2
+			continue
+		}
+		i++
+	}
+	return i, false
+}
+
+func skipRawJSONValue(data []byte, i int) (int, bool) {
+	i = skipJSONSpaces(data, i)
+	if i >= len(data) {
+		return i, false
+	}
+	switch data[i] {
+	case '"':
+		return skipRawJSONString(data, i)
+	case '{', '[':
+		depth := 1
+		i++
+		for i < len(data) && depth > 0 {
+			switch data[i] {
+			case '"':
+				var ok bool
+				i, ok = skipRawJSONString(data, i)
+				if !ok {
+					return i, false
+				}
+			case '{', '[':
+				depth++
+				i++
+			case '}', ']':
+				depth--
+				i++
+			default:
+				i++
+			}
+		}
+		return i, depth == 0
+	default:
+		for i < len(data) {
+			switch data[i] {
+			case ',', '}', ']', ' ', '\t', '\r', '\n':
+				return i, true
+			default:
+				i++
+			}
+		}
+		return i, true
+	}
+}
+
+func scanRawStringOrNull(data []byte, i int, dst *[]byte) (int, bool) {
+	i = skipJSONSpaces(data, i)
+	if i >= len(data) {
+		return i, false
+	}
+	if data[i] == '"' {
+		val, next, ok := scanPlainASCIIString(data, i)
+		if !ok {
+			return next, false
+		}
+		*dst = val
+		return next, true
+	}
+	if i+4 <= len(data) && string(data[i:i+4]) == "null" {
+		return i + 4, true
+	}
+	return i, false
+}
+
+func parseRawLayerObject(data []byte, i int, diffID *[]byte) (int, bool) {
+	i = skipJSONSpaces(data, i)
+	if i >= len(data) {
+		return i, false
+	}
+	if i+4 <= len(data) && string(data[i:i+4]) == "null" {
+		return i + 4, true
+	}
+	if data[i] != '{' {
+		return i, false
+	}
+	i = skipJSONSpaces(data, i+1)
+	if i < len(data) && data[i] == '}' {
+		return i + 1, true
+	}
+	for {
+		key, next, ok := scanPlainASCIIString(data, i)
+		if !ok {
+			return next, false
+		}
+		i = skipJSONSpaces(data, next)
+		if i >= len(data) || data[i] != ':' {
+			return i, false
+		}
+		i++
+		if equalFoldASCII(key, "DiffID") {
+			i, ok = scanRawStringOrNull(data, i, diffID)
+		} else {
+			i, ok = skipRawJSONValue(data, i)
+		}
+		if !ok {
+			return i, false
+		}
+		i = skipJSONSpaces(data, i)
+		if i >= len(data) {
+			return i, false
+		}
+		if data[i] == '}' {
+			return i + 1, true
+		}
+		if data[i] != ',' {
+			return i, false
+		}
+		i = skipJSONSpaces(data, i+1)
+	}
+}
+
+func parseTrivyVulnFast(data []byte, out *rawTrivyVuln) bool {
+	i := skipJSONSpaces(data, 0)
+	if i >= len(data) || data[i] != '{' {
+		return false
+	}
+	i = skipJSONSpaces(data, i+1)
+	if i < len(data) && data[i] == '}' {
+		return skipJSONSpaces(data, i+1) == len(data)
+	}
+	for {
+		key, next, ok := scanPlainASCIIString(data, i)
+		if !ok {
+			return false
+		}
+		i = skipJSONSpaces(data, next)
+		if i >= len(data) || data[i] != ':' {
+			return false
+		}
+		i++
+		switch len(key) {
+		case 15:
+			if equalFoldASCII(key, "VulnerabilityID") {
+				i, ok = scanRawStringOrNull(data, i, &out.id)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 7:
+			if equalFoldASCII(key, "PkgName") {
+				i, ok = scanRawStringOrNull(data, i, &out.pkg)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 16:
+			if equalFoldASCII(key, "InstalledVersion") {
+				i, ok = scanRawStringOrNull(data, i, &out.installed)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 12:
+			if equalFoldASCII(key, "FixedVersion") {
+				i, ok = scanRawStringOrNull(data, i, &out.fixed)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 8:
+			if equalFoldASCII(key, "Severity") {
+				i, ok = scanRawStringOrNull(data, i, &out.severity)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 6:
+			if equalFoldASCII(key, "Status") {
+				i, ok = scanRawStringOrNull(data, i, &out.status)
+			} else {
+				i, ok = skipRawJSONValue(data, i)
+			}
+		case 5:
+			switch {
+			case equalFoldASCII(key, "Title"):
+				i, ok = scanRawStringOrNull(data, i, &out.title)
+			case equalFoldASCII(key, "Layer"):
+				i, ok = parseRawLayerObject(data, i, &out.diffID)
+			default:
+				i, ok = skipRawJSONValue(data, i)
+			}
+		default:
+			i, ok = skipRawJSONValue(data, i)
+		}
+		if !ok {
+			return false
+		}
+		i = skipJSONSpaces(data, i)
+		if i >= len(data) {
+			return false
+		}
+		if data[i] == '}' {
+			return skipJSONSpaces(data, i+1) == len(data)
+		}
+		if data[i] != ',' {
+			return false
+		}
+		i = skipJSONSpaces(data, i+1)
+	}
+}
+
+type trivyVulnStreamHook struct {
+	state *trivyScanState
+	meta  *trivyResultMeta
+	raw   rawTrivyVuln
+	slow  trivyVuln
+}
+
+func (h *trivyVulnStreamHook) UnmarshalJSON(data []byte) error {
+	h.raw = rawTrivyVuln{}
+	if parseTrivyVulnFast(data, &h.raw) {
+		h.state.addRawVuln(&h.raw, h.meta)
+		return nil
+	}
+	h.slow = trivyVuln{}
+	if err := json.Unmarshal(data, &h.slow); err != nil {
+		return err
+	}
+	h.state.addVuln(&h.slow, h.meta)
+	return nil
+}
+
+func (s *trivyScanState) finish() *tunnelv1.ImageScanResult {
+	out := &tunnelv1.ImageScanResult{
+		Ok:        true,
+		Total:     int32(min(s.total, int64(1<<30))), //nolint:gosec // 已限制范围
+		Truncated: s.total > MaxReportedVulns,
+	}
+	if len(s.heap) == 0 {
+		return out
+	}
+	slices.SortFunc(s.heap, func(a, b trivyHeapItem) int {
+		if a.base != b.base {
+			if a.base {
+				return 1
+			}
+			return -1
+		}
+		if d := b.sevRank - a.sevRank; d != 0 {
+			return d
+		}
+		if c := strings.Compare(a.id, b.id); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.seq, b.seq)
+	})
+	all := make([]*tunnelv1.ImageVulnerability, len(s.heap))
+	for i := range s.heap {
+		item := &s.heap[i]
+		item.vuln.Target = item.meta.target
+		item.vuln.Type = item.meta.typ
+		all[i] = item.vuln
+	}
+	out.Vulnerabilities = all
+	return out
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	if d != '{' && d != '[' {
+		return fmt.Errorf("unexpected json delimiter %q", d)
+	}
+	depth := 1
+	for depth > 0 {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '{', '[':
+				depth++
+				if depth > maxJSONSkipDepth {
+					return errors.New("json nesting depth exceeded")
+				}
+			case '}', ']':
+				depth--
+			}
+		}
+	}
+	return nil
+}
+
+func (s *trivyScanState) parseRootObject(dec *json.Decoder) error {
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return fmt.Errorf("expected object key, got %v", tok)
+		}
+		if strings.EqualFold(key, "Results") {
+			if err := s.parseResultsField(dec); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := skipJSONValue(dec); err != nil {
+			return err
+		}
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('}') {
+		return fmt.Errorf("expected closing object delimiter, got %v", tok)
+	}
+	return nil
+}
+
+func (s *trivyScanState) parseResultsField(dec *json.Decoder) error {
+	if s.seenResults {
+		s.reset()
+	}
+	s.seenResults = true
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok == nil {
+		return nil
+	}
+	if tok != json.Delim('[') {
+		return fmt.Errorf("expected Results array, got %v", tok)
+	}
+	for dec.More() {
+		if err := s.parseResultElem(dec); err != nil {
+			return err
+		}
+	}
+	tok, err = dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim(']') {
+		return fmt.Errorf("expected closing array delimiter, got %v", tok)
+	}
+	return nil
+}
+
+func (s *trivyScanState) parseResultElem(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok == nil {
+		return nil
+	}
+	if tok != json.Delim('{') {
+		return fmt.Errorf("expected Result object, got %v", tok)
+	}
+	meta := &trivyResultMeta{}
+	seenVulns := false
+	resultCount := 0
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return fmt.Errorf("expected object key, got %v", tok)
+		}
+		switch {
+		case strings.EqualFold(key, "Target"):
+			if err := dec.Decode(&meta.target); err != nil {
+				return err
+			}
+		case strings.EqualFold(key, "Type"):
+			if err := dec.Decode(&meta.typ); err != nil {
+				return err
+			}
+		case strings.EqualFold(key, "Vulnerabilities"):
+			if seenVulns {
+				s.dropResultVulns(meta, resultCount)
+			}
+			seenVulns = true
+			n, err := s.parseVulnsField(dec, meta)
+			if err != nil {
+				return err
+			}
+			resultCount = n
+		default:
+			if err := skipJSONValue(dec); err != nil {
+				return err
+			}
+		}
+	}
+	tok, err = dec.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('}') {
+		return fmt.Errorf("expected closing object delimiter, got %v", tok)
+	}
+	meta.target = clip(meta.target, 256)
+	meta.typ = clip(meta.typ, 32)
+	return nil
+}
+
+func (s *trivyScanState) parseVulnsField(dec *json.Decoder, meta *trivyResultMeta) (int, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, err
+	}
+	if tok == nil {
+		return 0, nil
+	}
+	if tok != json.Delim('[') {
+		return 0, fmt.Errorf("expected Vulnerabilities array, got %v", tok)
+	}
+	hook := trivyVulnStreamHook{state: s, meta: meta}
+	hp := any(&hook)
+	count := 0
+	for dec.More() {
+		if err := dec.Decode(hp); err != nil {
+			return 0, err
+		}
+		count++
+	}
+	tok, err = dec.Token()
+	if err != nil {
+		return 0, err
+	}
+	if tok != json.Delim(']') {
+		return 0, fmt.Errorf("expected closing array delimiter, got %v", tok)
+	}
+	return count, nil
 }
 
 func clip(s string, n int) string {
@@ -185,41 +947,43 @@ func clip(s string, n int) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-func ParseTrivyReport(raw []byte, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
-	var rep trivyReport
-	if err := json.Unmarshal(raw, &rep); err != nil {
+func ParseTrivyReportReader(r io.Reader, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
+	dec := json.NewDecoder(r)
+	dec.UseNumber()
+
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, err
 	}
-	out := &tunnelv1.ImageScanResult{Ok: true}
-	var all []*tunnelv1.ImageVulnerability
-	for _, res := range rep.Results {
-		for _, v := range res.Vulnerabilities {
-			all = append(all, &tunnelv1.ImageVulnerability{
-				Id: clip(v.VulnerabilityID, 64), Pkg: clip(v.PkgName, 256), Installed: clip(v.InstalledVersion, 128),
-				Fixed: clip(v.FixedVersion, 256), Severity: domain.NormalizeSeverity(v.Severity), Status: clip(v.Status, 32),
-				Base:   v.Layer.DiffID != "" && slices.Contains(baseDiffIDs, v.Layer.DiffID),
-				Target: clip(res.Target, 256), Type: clip(res.Type, 32), Title: clip(v.Title, 200),
-			})
+	var state trivyScanState
+	if len(baseDiffIDs) > 0 {
+		state.baseSet = make(map[string]struct{}, len(baseDiffIDs))
+		for _, id := range baseDiffIDs {
+			state.baseSet[id] = struct{}{}
 		}
 	}
-	slices.SortStableFunc(all, func(a, b *tunnelv1.ImageVulnerability) int {
-		if a.GetBase() != b.GetBase() {
-			if a.GetBase() {
-				return 1
-			}
-			return -1
+
+	switch tok {
+	case nil:
+	case json.Delim('{'):
+		if err := state.parseRootObject(dec); err != nil {
+			return nil, err
 		}
-		if d := domain.SeverityRank(b.GetSeverity()) - domain.SeverityRank(a.GetSeverity()); d != 0 {
-			return d
-		}
-		return strings.Compare(a.GetId(), b.GetId())
-	})
-	out.Total = int32(min(len(all), 1<<30)) //nolint:gosec // 已限制范围
-	if len(all) > MaxReportedVulns {
-		all, out.Truncated = all[:MaxReportedVulns], true
+	default:
+		return nil, fmt.Errorf("unexpected root token %v", tok)
 	}
-	out.Vulnerabilities = all
-	return out, nil
+
+	if extra, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("unexpected trailing token %v", extra)
+	}
+	return state.finish(), nil
+}
+
+func ParseTrivyReport(raw []byte, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
+	return ParseTrivyReportReader(bytes.NewReader(raw), baseDiffIDs)
 }
 
 func DiffIDs(img v1.Image) ([]string, error) {

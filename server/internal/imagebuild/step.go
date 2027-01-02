@@ -586,8 +586,10 @@ func storeBaseCacheContext(ctx context.Context, root, ref, platform string, img 
 	if err := writePublic(filepath.Join(tmp, Digest), []byte(b.Digest)); err != nil {
 		return err
 	}
-	if idx, err := BaseIndex(ctx, img); err == nil {
-		_ = SaveBaseIndex(filepath.Join(tmp, BaseIndexFile), b.Digest, platform, idx)
+	if localImg, err := openLayoutImage(filepath.Join(tmp, Layout), filepath.Join(tmp, Digest)); err == nil {
+		if idx, err := BaseIndex(ctx, localImg); err == nil {
+			_ = SaveBaseIndex(filepath.Join(tmp, BaseIndexFile), b.Digest, platform, idx)
+		}
 	}
 	dst := filepath.Join(root, "base", cacheKey(ref, platform))
 	if err := os.Rename(tmp, dst); err != nil {
@@ -705,6 +707,40 @@ func check(ctx context.Context, a stepArgs, log io.Writer) error {
 	return nil
 }
 
+var errScanReportTooLarge = errors.New("scan report too large")
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func parseScanReportWithLimit(r io.Reader, limit int64, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
+	cr := &countingReader{r: io.LimitReader(r, limit+1)}
+	br := bufio.NewReaderSize(cr, 64<<10)
+	res, err := ParseTrivyReportReader(br, baseDiffIDs)
+	if cr.n > limit {
+		return nil, errScanReportTooLarge
+	}
+	if err != nil {
+		return nil, err
+	}
+	var probe [1]byte
+	n, probeErr := br.Read(probe[:])
+	if n > 0 || cr.n > limit {
+		return nil, errScanReportTooLarge
+	}
+	if probeErr != nil && !errors.Is(probeErr, io.EOF) {
+		return nil, probeErr
+	}
+	return res, nil
+}
+
 func scanResult(a stepArgs, baseDiffIDs []string, log io.Writer) *tunnelv1.ImageScanResult {
 	failed := func(msg string) *tunnelv1.ImageScanResult {
 		_, _ = fmt.Fprintf(log, "[scan] scan failed: %s\n", msg)
@@ -727,12 +763,8 @@ func scanResult(a stepArgs, baseDiffIDs []string, log io.Writer) *tunnelv1.Image
 	if err != nil {
 		return failed("the scanner failed")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxScanReport+1))
+	res, err := parseScanReportWithLimit(f, maxScanReport, baseDiffIDs)
 	_ = f.Close()
-	if err != nil || len(raw) > maxScanReport {
-		return failed("the scan report could not be read")
-	}
-	res, err := ParseTrivyReport(raw, baseDiffIDs)
 	if err != nil {
 		return failed("the scan report could not be read")
 	}
