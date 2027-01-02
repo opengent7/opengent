@@ -46,6 +46,13 @@ func (f *countingWalFile) Sync() error {
 	return f.walFile.Sync()
 }
 
+func (f *countingWalFile) Stat() (os.FileInfo, error) {
+	if sf, ok := f.walFile.(interface{ Stat() (os.FileInfo, error) }); ok {
+		return sf.Stat()
+	}
+	return nil, os.ErrInvalid
+}
+
 func (fs *countingOSWalFS) OpenFile(name string, flag int, perm os.FileMode) (walFile, error) {
 	f, err := fs.osWalFS.OpenFile(name, flag, perm)
 	if err != nil {

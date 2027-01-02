@@ -27,6 +27,7 @@ const (
 	maxStopsPerInstance         = 64
 	maxOpsPerInstance           = 64
 	opStateFileName             = "node-op-state.json"
+	opStateV2FileName           = "node-op-state.v2.json"
 	opStateWALFileName          = "node-op-state.wal"
 	opStateCheckpointVersion    = 2
 	walFrameHeaderSize          = 20
@@ -532,6 +533,8 @@ type opTracker struct {
 	walRecords           int
 	walBaseSynced        bool
 	walBasePath          string
+	v2Active             bool
+	v2SentinelWritten    bool
 	walFileSyncedDir     bool
 	walNeedsReset        bool
 	walHasPendingTrunc   bool

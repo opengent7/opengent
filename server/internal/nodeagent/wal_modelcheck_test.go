@@ -139,7 +139,7 @@ func (fs *crashFS) OpenFile(name string, flag int, _ os.FileMode) (walFile, erro
 	} else if flag&os.O_TRUNC != 0 {
 		fs.volatileInodes[ino] = nil
 	}
-	return &crashFile{fs: fs, path: name, inode: ino}, nil
+	return &crashFile{fs: fs, path: name, inode: ino, flag: flag}, nil
 }
 
 func (fs *crashFS) Rename(oldpath, newpath string) error {
@@ -179,6 +179,10 @@ func (fs *crashFS) Truncate(name string, size int64) error {
 		fs.volatileInodes[ino] = nil
 	} else if int(size) < len(cur) {
 		fs.volatileInodes[ino] = append([]byte(nil), cur[:size]...)
+	} else if int(size) > len(cur) {
+		grown := make([]byte, int(size))
+		copy(grown, cur)
+		fs.volatileInodes[ino] = grown
 	}
 	return nil
 }
@@ -199,25 +203,40 @@ type crashFile struct {
 	fs     *crashFS
 	path   string
 	inode  int
+	flag   int
 	closed bool
 }
 
-func (f *crashFile) Write(p []byte) (int, error) {
-	if err := f.fs.recordStep("Write", f.path); err != nil {
-		return 0, err
-	}
+func (f *crashFile) FileSize() (int64, error) {
 	if f.closed {
 		return 0, os.ErrClosed
+	}
+	return int64(len(f.fs.volatileInodes[f.inode])), nil
+}
+
+func (f *crashFile) Write(p []byte) (int, error) {
+	err := f.fs.recordStep("Write", f.path)
+	if f.closed {
+		return 0, os.ErrClosed
+	}
+	if err != nil {
+		if f.fs.dirtyOnWriteErr {
+			f.fs.volatileInodes[f.inode] = append(f.fs.volatileInodes[f.inode], p...)
+		}
+		return 0, err
 	}
 	f.fs.volatileInodes[f.inode] = append(f.fs.volatileInodes[f.inode], p...)
 	return len(p), nil
 }
 
 func (f *crashFile) WriteAt(p []byte, off int64) (int, error) {
-	err := f.fs.recordStep("WriteAt", f.path)
 	if f.closed {
 		return 0, os.ErrClosed
 	}
+	if f.flag&os.O_APPEND != 0 {
+		return 0, os.ErrInvalid
+	}
+	err := f.fs.recordStep("WriteAt", f.path)
 	if err != nil {
 		if f.fs.dirtyOnWriteErr {
 			f.applyWriteAt(p, off)

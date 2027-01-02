@@ -88,43 +88,64 @@ func TestDeltaWALCrashFSModelChecker(t *testing.T) {
 			t.Fatalf("%s clean ProcessRestart = %s (%v), want S_new", mode, out, err)
 		}
 
+		walPath := filepath.Join(dir, opStateWALFileName)
+		commitWriteStep := 0
+		writeAtCount := 0
+		for _, sc := range trace {
+			if sc.op == "WriteAt" && sc.path == walPath {
+				writeAtCount++
+				if writeAtCount == 2 {
+					commitWriteStep = sc.step
+				}
+			}
+		}
+		if commitWriteStep == 0 {
+			t.Fatalf("%s trace missing txCommit WriteAt: %+v", mode, trace)
+		}
+
 		for cutAfter := 0; cutAfter <= len(trace); cutAfter++ {
-			fs, tr := seedDeltaWALCrashFS(t, dir, mode, sInit)
-			var captured *crashFS
-			if cutAfter == 0 {
-				captured = fs.clone()
-			}
-			fs.inject = func(step int, _, _ string) error {
-				if step == cutAfter+1 && captured == nil {
+			for _, asyncFlushWAL := range []bool{false, true} {
+				fs, tr := seedDeltaWALCrashFS(t, dir, mode, sInit)
+				var captured *crashFS
+				if cutAfter == 0 {
 					captured = fs.clone()
-					return errInjectedEIO
 				}
-				if captured != nil {
-					return errInjectedEIO
+				fs.inject = func(step int, _, _ string) error {
+					if step == cutAfter+1 && captured == nil {
+						captured = fs.clone()
+						return errInjectedEIO
+					}
+					if captured != nil {
+						return errInjectedEIO
+					}
+					return nil
 				}
-				return nil
-			}
-			_ = tr.begin("ins_mc", "stop", "op_new_2.1", 5)
-			if captured == nil {
-				captured = fs.clone()
-			}
-			out, rerr := classifyRecovery(captured.powerCut(), dir, sOld, sNew)
-			totalPowerCuts++
-			if out == walOutcomeTorn || out == walOutcomeCorrupted {
-				t.Fatalf("%s power-cut after step %d/%d = %s (%v)", mode, cutAfter, len(trace), out, rerr)
-			}
-			if cutAfter == 0 && out != walOutcomeOld {
-				t.Fatalf("%s power-cut at step 0 = %s, want S_old", mode, out)
-			}
-			if cutAfter == len(trace) && out != walOutcomeNew {
-				t.Fatalf("%s power-cut at step %d = %s, want S_new", mode, cutAfter, out)
+				_ = tr.begin("ins_mc", "stop", "op_new_2.1", 5)
+				if captured == nil {
+					captured = fs.clone()
+				}
+				if asyncFlushWAL {
+					captured.asyncFlushFile(walPath)
+				}
+				out, rerr := classifyRecovery(captured.powerCut(), dir, sOld, sNew)
+				totalPowerCuts++
+				if out == walOutcomeTorn || out == walOutcomeCorrupted {
+					t.Fatalf("%s power-cut after step %d/%d (asyncFlush=%v) = %s (%v)", mode, cutAfter, len(trace), asyncFlushWAL, out, rerr)
+				}
+				if cutAfter < commitWriteStep && out != walOutcomeOld {
+					t.Fatalf("%s power-cut before txCommit WriteAt (step %d < %d, asyncFlush=%v) = %s, want S_old",
+						mode, cutAfter, commitWriteStep, asyncFlushWAL, out)
+				}
+				if cutAfter == len(trace) && out != walOutcomeNew {
+					t.Fatalf("%s power-cut at step %d = %s, want S_new", mode, cutAfter, out)
+				}
 			}
 		}
 
 		for failAt := 1; failAt <= len(trace); failAt++ {
 			for _, burst := range []int{1, 2, 3, 4, 8, 1000} {
 				for _, dirtyWrite := range []bool{false, true} {
-					if dirtyWrite && trace[failAt-1].op != "WriteAt" {
+					if dirtyWrite && trace[failAt-1].op != "WriteAt" && trace[failAt-1].op != "Write" {
 						continue
 					}
 					fs, tr := seedDeltaWALCrashFS(t, dir, mode, sInit)
@@ -168,24 +189,34 @@ func TestDeltaWALCrashFSModelChecker(t *testing.T) {
 					}
 
 					if burst < 1000 {
-						prOut, prErr := classifyRecovery(fs.processRestart(), dir, sOld, sNew)
-						if prOut == walOutcomeTorn {
-							t.Fatalf("%s EIO(step=%d %s, burst=%d, dirty=%v) ProcessRestart = TORN: %v",
-								mode, failAt, trace[failAt-1].op, burst, dirtyWrite, prErr)
-						}
-						if berr == nil {
-							if prOut != walOutcomeNew {
-								t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but ProcessRestart = %s, want S_new",
-									mode, failAt, trace[failAt-1].op, burst, prOut)
+						flushed := fs.clone()
+						flushed.asyncFlushFile(walPath)
+						for _, rk := range []struct {
+							label string
+							next  *crashFS
+						}{
+							{"ProcessRestart", fs.processRestart()},
+							{"AsyncFlushPowerCut", flushed.powerCut()},
+						} {
+							prOut, prErr := classifyRecovery(rk.next, dir, sOld, sNew)
+							if prOut == walOutcomeTorn {
+								t.Fatalf("%s EIO(step=%d %s, burst=%d, dirty=%v) %s = TORN: %v",
+									mode, failAt, trace[failAt-1].op, burst, dirtyWrite, rk.label, prErr)
 							}
-						} else {
-							if prOut == walOutcomeNew {
-								t.Fatalf("%s SILENT COMMIT on ProcessRestart! EIO(step=%d %s, burst=%d, dirty=%v) err=%v corrupted=%v",
-									mode, failAt, trace[failAt-1].op, burst, dirtyWrite, berr, tr.corrupted)
-							}
-							if !tr.corrupted && prOut != walOutcomeOld {
-								t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v ProcessRestart = %s, want S_old",
-									mode, failAt, trace[failAt-1].op, burst, berr, prOut)
+							if berr == nil {
+								if prOut != walOutcomeNew {
+									t.Fatalf("%s EIO(step=%d %s, burst=%d) returned nil but %s = %s, want S_new",
+										mode, failAt, trace[failAt-1].op, burst, rk.label, prOut)
+								}
+							} else {
+								if prOut == walOutcomeNew {
+									t.Fatalf("%s SILENT COMMIT on %s! EIO(step=%d %s, burst=%d, dirty=%v) err=%v corrupted=%v",
+										mode, rk.label, failAt, trace[failAt-1].op, burst, dirtyWrite, berr, tr.corrupted)
+								}
+								if !tr.corrupted && prOut != walOutcomeOld {
+									t.Fatalf("%s EIO(step=%d %s, burst=%d) non-corrupted err=%v %s = %s, want S_old",
+										mode, failAt, trace[failAt-1].op, burst, berr, rk.label, prOut)
+								}
 							}
 						}
 					}
@@ -220,11 +251,11 @@ func TestDeltaWALTxPreparedAdversarialRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := fs.OpenFile(walPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		f, err := fs.OpenFile(walPath, os.O_RDWR, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.Write(prep); err != nil {
+		if _, err := f.WriteAt(prep, tr.walBytes); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Sync(); err != nil {
@@ -359,7 +390,7 @@ func TestDeltaWALCompactionPostRenameSyncDirFailClosed(t *testing.T) {
 
 	renamedCheckpoint := false
 	fs.inject = func(_ int, op, path string) error {
-		if op == "Rename" && strings.HasSuffix(path, "->"+filepath.Join(dir, opStateFileName)) {
+		if op == "Rename" && strings.HasSuffix(path, "->"+filepath.Join(dir, opStateV2FileName)) {
 			renamedCheckpoint = true
 			return nil
 		}
@@ -429,7 +460,11 @@ func TestDeltaWALTruncatedTailEveryByteOffset(t *testing.T) {
 	}
 	wantBeforeTail := clonePersistedState(trackerSnapshot(tr))
 
-	stateBytes, err := os.ReadFile(filepath.Join(baseDir, opStateFileName))
+	stateBytes, err := os.ReadFile(filepath.Join(baseDir, opStateV2FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentinelBytes, err := os.ReadFile(filepath.Join(baseDir, opStateFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +487,10 @@ func TestDeltaWALTruncatedTailEveryByteOffset(t *testing.T) {
 
 	for cut := 1; cut < len(tailFrame); cut++ {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, opStateFileName), stateBytes, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, opStateV2FileName), stateBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, opStateFileName), sentinelBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		truncated := append(append([]byte(nil), walBefore...), tailFrame[:cut]...)
@@ -487,7 +525,10 @@ func TestDeltaWALTruncatedTailEveryByteOffset(t *testing.T) {
 	}
 
 	dirZero := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dirZero, opStateFileName), stateBytes, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dirZero, opStateV2FileName), stateBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirZero, opStateFileName), sentinelBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	zeroTail := append(append([]byte(nil), walBefore...), make([]byte, 64)...)
@@ -526,7 +567,7 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ckpt, err := os.ReadFile(filepath.Join(dir, opStateFileName))
+		ckpt, err := os.ReadFile(filepath.Join(dir, opStateV2FileName))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -554,7 +595,10 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 				lenOff := offsets[idx] + 8 + bit/8
 				corrupted[lenOff] ^= byte(1 << (bit % 8))
 				dir := t.TempDir()
-				if err := os.WriteFile(filepath.Join(dir, opStateFileName), baseCkpt, 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, opStateV2FileName), baseCkpt, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, opStateFileName), opStateV2SentinelBytes, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(dir, opStateWALFileName), corrupted, 0o600); err != nil {
@@ -764,7 +808,10 @@ func TestDeltaWALCorruptionFailClosedMatrix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if !tc.omitCkpt {
-				if err := os.WriteFile(filepath.Join(dir, opStateFileName), tc.ckpt, 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, opStateV2FileName), tc.ckpt, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, opStateFileName), opStateV2SentinelBytes, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -803,7 +850,7 @@ func TestDeltaWALCheckpointEpochTamperAndStaleWALProvenance(t *testing.T) {
 		if err := tr.begin("ins_b", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
 			t.Fatal(err)
 		}
-		ckptPath := filepath.Join(dir, opStateFileName)
+		ckptPath := filepath.Join(dir, opStateV2FileName)
 		walPath := filepath.Join(dir, opStateWALFileName)
 		origCkpt, err := os.ReadFile(ckptPath)
 		if err != nil {
@@ -943,7 +990,13 @@ func TestDeltaWALLegacyUpgradeAndTxRecovery(t *testing.T) {
 		}
 		op2 := ids.New(ids.Operation) + ".1"
 		if err := tr.begin("ins_legacy", "stop", op2, 8); err != nil {
-			t.Fatalf("delta append on legacy checkpoint: %v", err)
+			t.Fatalf("bootstrap v2 on legacy checkpoint: %v", err)
+		}
+		if err := tr.record("ins_legacy", "stop", op2, 8, &tunnelv1.OperationResult{OperationId: op2, Ok: true}); err != nil {
+			t.Fatalf("delta append on upgraded checkpoint: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, opStateV2FileName)); err != nil {
+			t.Fatalf("expected v2 checkpoint file created on upgrade: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, opStateWALFileName)); err != nil {
 			t.Fatalf("expected delta WAL file created on upgrade: %v", err)
@@ -1372,7 +1425,7 @@ func TestReconcileStoppedBatchFullCapacityOversizedFallback(t *testing.T) {
 			t.Fatalf("tags[%d] = %q, want %q", i, tag, want)
 		}
 	}
-	ckptInfo, err := os.Stat(filepath.Join(dir, opStateFileName))
+	ckptInfo, err := os.Stat(filepath.Join(dir, opStateV2FileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1643,6 +1696,354 @@ func TestMarkDeliveredBatchReconcileBatchAndRuntimeTokenCoalesce(t *testing.T) {
 		}
 		if tok := reloaded.runtimeTokenFor("ins_coal", opCoal); tok != "ctr-coalesced-1" {
 			t.Fatalf("reloaded runtimeTokenFor = %q, want ctr-coalesced-1", tok)
+		}
+	})
+}
+
+type blockTruncateOSWalFS struct {
+	osWalFS
+}
+
+func (blockTruncateOSWalFS) Truncate(string, int64) error {
+	return errInjectedEIO
+}
+
+type writeAtFailTrackingFile struct {
+	syncCalls int
+}
+
+func (f *writeAtFailTrackingFile) Write([]byte) (int, error)          { return 0, errInjectedEIO }
+func (f *writeAtFailTrackingFile) WriteAt([]byte, int64) (int, error) { return 0, errInjectedEIO }
+func (f *writeAtFailTrackingFile) Sync() error {
+	f.syncCalls++
+	return nil
+}
+func (f *writeAtFailTrackingFile) Close() error { return nil }
+
+func TestRevertTxCommitRealOSFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	tr := newOpTracker()
+	if err := tr.loadFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.begin("ins_os_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.begin("ins_os_2", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	walPath := filepath.Join(dir, opStateWALFileName)
+	f, err := os.OpenFile(walPath, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	prevSize := st.Size()
+	nextSeq := tr.walSeq + 1
+	prepRaw, err := encodeWALDeltaFrameWithFlags(walFlagTxPrepared, walDeltaFrame{
+		Epoch: tr.walEpoch,
+		Seq:   nextSeq,
+		Ops: []walDeltaOp{{
+			InstanceID: "ins_os_uncommitted",
+			Record:     &instanceOpRecord{MaxFenceSeq: 99, LastOpBase: "op_os"},
+			TouchOrder: true,
+		}},
+	})
+	if err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	commitRaw, err := encodeWALTxCommitFrame(tr.walEpoch, nextSeq)
+	if err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	commitOff := prevSize + int64(len(prepRaw))
+	if _, err := f.WriteAt(prepRaw, prevSize); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(commitRaw, commitOff); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+
+	tr.mu.Lock()
+	restored := tr.revertTxCommitLocked(blockTruncateOSWalFS{}, f, dir, walPath, prevSize, commitOff, tr.walEpoch, nextSeq)
+	tr.mu.Unlock()
+	if restored {
+		t.Fatal("expected restored=false when Truncate is blocked")
+	}
+
+	raw, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(raw)) < commitOff+4 {
+		t.Fatalf("unexpected wal size %d < %d", len(raw), commitOff+4)
+	}
+	if !bytes.Equal(raw[commitOff:commitOff+4], []byte{0xff, 0xff, 0xff, 0xff}) {
+		t.Fatalf("real os.File WriteAt did not invalidate commit magic at %d: got %x", commitOff, raw[commitOff:commitOff+4])
+	}
+
+	_ = os.Remove(walAbortPath(walPath))
+	reloaded := newOpTracker()
+	if err := reloaded.loadFromDir(dir); err == nil || !reloaded.isCorrupted() {
+		t.Fatalf("invalidated commit frame on real os.File must fail closed: err=%v corrupted=%v", err, reloaded.isCorrupted())
+	}
+
+	t.Run("failed_writeAt_does_not_sync_uninvalidated_commit_frame", func(t *testing.T) {
+		fs := newCrashFS()
+		fs.inject = func(_ int, _, _ string) error { return errInjectedEIO }
+		tf := &writeAtFailTrackingFile{}
+		tk := newOpTracker()
+		tk.fs = fs
+		tk.mu.Lock()
+		_ = tk.revertTxCommitLocked(fs, tf, "/fail-sync", "/fail-sync/node-op-state.wal", 0, 100, 1, 1)
+		tk.mu.Unlock()
+		if tf.syncCalls != 0 {
+			t.Fatalf("revertTxCommitLocked called Sync() %d times after failed WriteAt, want 0", tf.syncCalls)
+		}
+	})
+}
+
+func TestCrashFSFidelityOAppendAndTruncateZeroExtend(t *testing.T) {
+	t.Parallel()
+
+	fs := newCrashFS()
+	f, err := fs.OpenFile("/fidelity.wal", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("x"), 0); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("crashFS WriteAt on O_APPEND file returned %v, want os.ErrInvalid", err)
+	}
+	_ = f.Close()
+
+	if err := fs.Truncate("/fidelity.wal", 8); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fs.ReadFile("/fidelity.wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{'a', 'b', 'c', 0, 0, 0, 0, 0}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("crashFS Truncate zero-extend = %x, want %x", got, want)
+	}
+}
+
+func TestDeltaWALAbortMarkerProcessRestartThenPowerCutNoResurrection(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/abort-restart-powercut"
+	walPath := filepath.Join(dir, opStateWALFileName)
+	abortPath := walAbortPath(walPath)
+	sInit := makeModelState("op_base_1", 1, "")
+	fs, tr := seedDeltaWALCrashFS(t, dir, "existing_checkpoint_with_wal", sInit)
+	sOld := clonePersistedState(trackerSnapshot(tr))
+	commitSeq := tr.walSeq + 1
+	commitEpoch := tr.walEpoch
+	if err := tr.begin("ins_mc", "stop", "op_aborted_b32.1", 5); err != nil {
+		t.Fatal(err)
+	}
+	sNew := clonePersistedState(trackerSnapshot(tr))
+
+	abortRaw, err := json.Marshal(walTxCommitMarker{Epoch: commitEpoch, Seq: commitSeq})
+	if err != nil {
+		t.Fatal(err)
+	}
+	af, err := fs.OpenFile(abortPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := af.Write(abortRaw); err != nil {
+		t.Fatal(err)
+	}
+	if err := af.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	_ = af.Close()
+	if err := fs.SyncDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	durableSeed := fs.powerCut()
+
+	rec1FS := durableSeed.clone()
+	sawTruncate := false
+	rec1FS.inject = func(_ int, op, path string) error {
+		if op == "Truncate" && path == walPath {
+			sawTruncate = true
+			return nil
+		}
+		if sawTruncate && op == "Sync" && path == walPath {
+			return errInjectedEIO
+		}
+		return nil
+	}
+	r1 := newOpTracker()
+	r1.fs = rec1FS
+	if err := r1.loadFromDir(dir); err == nil {
+		t.Fatal("expected Recovery 1 to fail when Sync after Truncate returns EIO")
+	}
+	if !sawTruncate {
+		t.Fatal("Recovery 1 did not execute Truncate on WAL")
+	}
+
+	afterRec1Restart := rec1FS.processRestart()
+
+	rec2TraceFS := afterRec1Restart.clone()
+	r2Full := newOpTracker()
+	r2Full.fs = rec2TraceFS
+	if err := r2Full.loadFromDir(dir); err != nil {
+		t.Fatalf("Recovery 2 baseline failed: %v", err)
+	}
+	if !statesEqual(trackerSnapshot(r2Full), sOld) {
+		t.Fatal("Recovery 2 did not recover S_old")
+	}
+	if out, rerr := classifyRecovery(rec2TraceFS.powerCut(), dir, sOld, sNew); out != walOutcomeOld {
+		t.Fatalf("PowerCut after Recovery 2 = %s (%v), want S_old (aborted tx resurrected!)", out, rerr)
+	}
+
+	rec2Steps := len(rec2TraceFS.trace)
+	for cut := 0; cut <= rec2Steps; cut++ {
+		r2FS := afterRec1Restart.clone()
+		var snap *crashFS
+		if cut == 0 {
+			snap = r2FS.clone()
+		}
+		r2FS.inject = func(step int, _, _ string) error {
+			if step == cut+1 && snap == nil {
+				snap = r2FS.clone()
+				return errInjectedEIO
+			}
+			if snap != nil {
+				return errInjectedEIO
+			}
+			return nil
+		}
+		r2 := newOpTracker()
+		r2.fs = r2FS
+		_ = r2.loadFromDir(dir)
+		if snap == nil {
+			snap = r2FS.clone()
+		}
+		if out, rerr := classifyRecovery(snap.powerCut(), dir, sOld, sNew); out != walOutcomeOld {
+			t.Fatalf("ProcessRestart->Recovery2(cut=%d/%d)->PowerCut = %s (%v), want S_old", cut, rec2Steps, out, rerr)
+		}
+	}
+}
+
+type legacy014bfbed6PersistedOpState struct {
+	Instances         map[string]*instanceOpRecord `json:"instances,omitempty"`
+	Order             []string                     `json:"order,omitempty"`
+	DeletedTombstones map[string]deletedTombstone  `json:"deleted_tombstones,omitempty"`
+	TombstoneOrder    []string                     `json:"tombstone_order,omitempty"`
+}
+
+func loadAs014bfbed6Binary(dir string) (legacy014bfbed6PersistedOpState, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, opStateFileName))
+	if os.IsNotExist(err) {
+		return legacy014bfbed6PersistedOpState{}, nil
+	}
+	if err != nil {
+		return legacy014bfbed6PersistedOpState{}, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return legacy014bfbed6PersistedOpState{}, errors.New("top-level JSON value must be an object")
+	}
+	var st legacy014bfbed6PersistedOpState
+	if err := json.Unmarshal(trimmed, &st); err != nil {
+		return legacy014bfbed6PersistedOpState{}, err
+	}
+	return st, nil
+}
+
+func TestDeltaWALDowngradeTo014bfbed6FailsClosed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("legacy_upgrade_active_wal_before_compaction_fails_closed_on_downgrade", func(t *testing.T) {
+		dir := t.TempDir()
+		op1 := ids.New(ids.Operation)
+		legacy := `{
+  "instances": {
+    "ins_fence_keep": {
+      "max_fence_seq": 42,
+      "last_ensure_op_base": "` + op1 + `",
+      "last_op_base": "` + op1 + `",
+      "max_attempt_by_op": {"` + op1 + `": 1},
+      "op_order": ["` + op1 + `"]
+    }
+  },
+  "order": ["ins_fence_keep"]
+}`
+		if err := os.WriteFile(filepath.Join(dir, opStateFileName), []byte(legacy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tr := newOpTracker()
+		if err := tr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		op2 := ids.New(ids.Operation) + ".1"
+		if err := tr.begin("ins_fence_keep", "stop", op2, 43); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.record("ins_fence_keep", "stop", op2, 43, &tunnelv1.OperationResult{OperationId: op2, Ok: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, opStateWALFileName)); err != nil {
+			t.Fatalf("expected active WAL before compaction: %v", err)
+		}
+
+		if st, err := loadAs014bfbed6Binary(dir); err == nil {
+			t.Fatalf("014bfbed6 downgrade silently loaded state %+v instead of failing closed", st)
+		}
+	})
+
+	t.Run("after_v2_checkpoint_compaction_fails_closed_on_downgrade", func(t *testing.T) {
+		dir := t.TempDir()
+		tr := newOpTracker()
+		tr.walCompactMaxRecords = 2
+		if err := tr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 5 {
+			op := ids.New(ids.Operation) + ".1"
+			if err := tr.begin(fmt.Sprintf("ins_cmp_%d", i), "ensure", op, uint64(i+1)); err != nil { //nolint:gosec // small constant
+				t.Fatal(err)
+			}
+		}
+		if tr.walEpoch < 2 {
+			t.Fatalf("expected compaction epoch >= 2, got %d", tr.walEpoch)
+		}
+		if st, err := loadAs014bfbed6Binary(dir); err == nil {
+			t.Fatalf("014bfbed6 downgrade after compaction silently loaded state %+v instead of failing closed", st)
+		}
+	})
+
+	t.Run("sentinel_without_v2_checkpoint_fails_closed_in_v2_reader", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, opStateFileName), opStateV2SentinelBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tr := newOpTracker()
+		if err := tr.loadFromDir(dir); err == nil || !tr.isCorrupted() {
+			t.Fatalf("v2 sentinel without v2 checkpoint must fail closed: err=%v corrupted=%v", err, tr.isCorrupted())
 		}
 	})
 }
