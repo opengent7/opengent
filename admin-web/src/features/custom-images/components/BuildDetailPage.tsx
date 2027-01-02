@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RocketIcon } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BackLink } from "~/components/BackLink";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary, type LazyPanelLoader } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -22,7 +23,7 @@ import {
   revisionsQuery,
 } from "~/features/custom-images/api";
 import { BuildLogViewer } from "~/features/custom-images/components/BuildLogViewer";
-import { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
+import type { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
 import { CancelBuildButton } from "~/features/custom-images/components/CancelBuildButton";
 import {
   PublishRevisionDialog,
@@ -36,9 +37,15 @@ import {
   type FindingSearch,
 } from "~/features/custom-images/search";
 import { useCanManageImage } from "~/features/custom-images/useImageAccess";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { i18n } from "~/i18n";
 import { formatBytes } from "~/lib/format";
+
+const loadBuildScanTab: LazyPanelLoader<ComponentProps<typeof BuildScanTab>> = () =>
+  import("~/features/custom-images/components/BuildScanTab").then((m) => ({
+    default: m.BuildScanTab,
+  }));
 
 type BuildDetailPageProps = {
   tenant: string;
@@ -274,25 +281,27 @@ function BuildView({ tenant, build: b, search, onSearchChange, back }: BuildView
         </TabsList>
         <TabsContent value="overview" keepMounted className="pt-4">
           <div className="grid gap-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
-            <div className="flex flex-col gap-6">
-              <Card>
-                <CardHeader>
-                  <CardTitle>{t("buildInfo")}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-                    {rows.map((r) => (
-                      <div key={r.label} className="contents">
-                        <dt className="text-muted-foreground">{r.label}</dt>
-                        <dd className="min-w-0">{r.value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </CardContent>
-              </Card>
-              <VerificationCard build={b} />
-              <StrippedFilesCard files={b.stripped_files} />
-            </div>
+            {search.tab === "overview" ? (
+              <div className="flex flex-col gap-6">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{t("buildInfo")}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
+                      {rows.map((r) => (
+                        <div key={r.label} className="contents">
+                          <dt className="text-muted-foreground">{r.label}</dt>
+                          <dd className="min-w-0">{r.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </CardContent>
+                </Card>
+                <VerificationCard build={b} />
+                <StrippedFilesCard files={b.stripped_files} />
+              </div>
+            ) : null}
             <div className="flex min-w-0 flex-col">
               <BuildLogViewer
                 tenant={tenant}
@@ -311,13 +320,25 @@ function BuildView({ tenant, build: b, search, onSearchChange, back }: BuildView
           </div>
         </TabsContent>
         <TabsContent value="scan" className="pt-4">
-          <BuildScanTab
-            tenant={tenant}
-            build={b}
-            canManage={canManage}
-            filters={findingFilters(search)}
-            onFiltersChange={(next) => onSearchChange({ ...next, tab: "scan" })}
-          />
+          {search.tab === "scan" ? (
+            <LazyPanelBoundary
+              load={loadBuildScanTab}
+              namespaces={["customImages", "common", "status"]}
+              componentProps={{
+                tenant,
+                build: b,
+                canManage,
+                filters: findingFilters(search),
+                onFiltersChange: (next) => onSearchChange({ ...next, tab: "scan" }),
+              }}
+              fallback={
+                <div className="flex flex-col gap-3" aria-busy="true">
+                  <Skeleton className="h-40" />
+                  <Skeleton className="h-64" />
+                </div>
+              }
+            />
+          ) : null}
         </TabsContent>
       </Tabs>
     </>
@@ -351,8 +372,30 @@ function VerificationCard({ build: b }: { build: CustomImageBuild }) {
   );
 }
 
+const STRIPPED_ROW_HEIGHT = 24;
+const STRIPPED_VIEWPORT_HEIGHT = 288;
+const STRIPPED_VIRTUAL_THRESHOLD = 50;
+
 function StrippedFilesCard({ files }: { files: string[] }) {
   const { t } = useTranslation("customImages");
+  const {
+    range,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(
+    files.length,
+    STRIPPED_ROW_HEIGHT,
+    STRIPPED_VIEWPORT_HEIGHT,
+    STRIPPED_VIRTUAL_THRESHOLD,
+  );
+  const visibleFiles = enabled ? files.slice(range.startIndex, range.endIndex) : files;
+  let widestFile = "";
+  if (enabled) {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i]!;
+      if (f.length > widestFile.length) widestFile = f;
+    }
+  }
   return (
     <Card>
       <CardHeader>
@@ -360,13 +403,41 @@ function StrippedFilesCard({ files }: { files: string[] }) {
       </CardHeader>
       <CardContent>
         {files.length > 0 ? (
-          <ul className="flex flex-col gap-1 font-mono text-xs" aria-label={t("strippedFiles")}>
-            {files.map((f) => (
-              <li key={f} className="break-all">
-                {f}
-              </li>
-            ))}
-          </ul>
+          enabled ? (
+            <div ref={scroller} className="max-h-72 overflow-auto">
+              <div
+                aria-hidden="true"
+                data-slot="stripped-files-width-anchor"
+                className="pointer-events-none invisible h-0 w-max overflow-hidden font-mono text-xs whitespace-nowrap select-none"
+              >
+                {widestFile}
+              </div>
+              {range.topSpacer > 0 ? (
+                <div aria-hidden="true" style={{ height: range.topSpacer }} />
+              ) : null}
+              <ul
+                className="flex min-w-max flex-col font-mono text-xs"
+                aria-label={t("strippedFiles")}
+              >
+                {visibleFiles.map((f) => (
+                  <li key={f} title={f} className="h-6 shrink-0 leading-6 whitespace-nowrap">
+                    {f}
+                  </li>
+                ))}
+              </ul>
+              {range.bottomSpacer > 0 ? (
+                <div aria-hidden="true" style={{ height: range.bottomSpacer }} />
+              ) : null}
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-1 font-mono text-xs" aria-label={t("strippedFiles")}>
+              {files.map((f) => (
+                <li key={f} className="break-all">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          )
         ) : (
           <p className="text-sm text-muted-foreground">{t("strippedFilesNone")}</p>
         )}

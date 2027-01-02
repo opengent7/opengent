@@ -183,4 +183,15 @@ describe("ImageSettingsCard (unified metadata + verification)", () => {
       },
     });
   });
+
+  it("skips tenantProjectsQuery for project-scoped images whose verification project is locked", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.projects, "listMembers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+
+    renderCard(PROJECT_IMAGE);
+    expect(await screen.findByLabelText("名称")).toHaveValue("Python Dev");
+    expect(listProjects).not.toHaveBeenCalled();
+  });
 });

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { VersionsSheet } from "~/features/capabilities/components/VersionsSheet";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 function makeVersion(version: number, findingsCount = 3) {
   return {
@@ -196,5 +196,45 @@ describe("VersionsSheet", () => {
     expect(await screen.findByText("v120")).toBeVisible();
     expect(screen.queryByText("v21")).toBeNull();
     expect(screen.queryByText("Finding v119 #0")).toBeNull();
+  });
+
+  it("paginates 5,000 variable-height wrapping findings without fixed-height spacers and reaches Finding #4999", async () => {
+    const user = userEvent.setup();
+    const version = makeVersion(1, 5000);
+    version.scan_report.findings[0] = {
+      ...version.scan_report.findings[0]!,
+      path: `${"very/deep/nested/directory/".repeat(5)}file_0.ts`,
+      message: `Finding v1 #0 ${"wrapping detail text ".repeat(12)}`,
+    };
+    vi.spyOn(api.skills, "listVersions").mockResolvedValue({
+      items: [version],
+    } as never);
+
+    renderWithQueryClient(
+      <VersionsSheet
+        tenant="acme"
+        kind="skill"
+        id="sk_1"
+        name="demo"
+        current={1}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText(/Finding v1 #0/)).toBeVisible();
+    const dialog = screen.getByRole("dialog");
+    const lis = dialog.querySelectorAll("li");
+    expect(lis).toHaveLength(30);
+    expect(screen.queryByText("Finding v1 #4999")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
+    expect(await screen.findByText("Finding v1 #30")).toBeVisible();
+    expect(screen.queryByText(/Finding v1 #0/)).toBeNull();
+
+    const searchInput = screen.getByRole("textbox", {
+      name: i18n.t("common:search.placeholderGeneric"),
+    });
+    await fillInput(user, searchInput, "4999");
+    expect(await screen.findByText("Finding v1 #4999", {}, { timeout: 2000 })).toBeVisible();
   });
 });

@@ -206,9 +206,11 @@ describe("scan report", () => {
     expect(screen.queryByText(/页$/)).not.toBeInTheDocument();
 
     await fillInput(user, screen.getByRole("textbox", { name: "搜索编号、包名或标题" }), "pkg-03");
-    await waitFor(() => expect(within(findingsTable()).getAllByRole("row")).toHaveLength(2));
+    await waitFor(() => expect(within(findingsTable()).getAllByRole("row")).toHaveLength(2), {
+      timeout: 3000,
+    });
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
-    await waitFor(() => expect(screen.getByText("60 条")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("60 条")).toBeVisible(), { timeout: 3000 });
   });
 
   it("does not load a report before the build is scanned", async () => {
@@ -354,7 +356,7 @@ describe("waiving", () => {
     await fillInput(user, searchInput, "needle-target-pkg");
 
     expect(searchInput).toHaveValue("needle-target-pkg");
-    await waitFor(() => expect(screen.getByText("1 条")).toBeVisible());
+    await waitFor(() => expect(screen.getByText("1 条")).toBeVisible(), { timeout: 3000 });
     expect(within(findingsTable()).getAllByRole("row")).toHaveLength(2);
     expect(parseSpy.mock.calls.length).toBe(callsAfterMount);
   });

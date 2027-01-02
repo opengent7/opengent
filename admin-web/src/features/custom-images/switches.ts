@@ -80,6 +80,19 @@ export function switchesOf(v: TenantImagePolicyView): TenantImageSwitches {
   };
 }
 
+export function switchesEqual(a: TenantImageSwitches, b: TenantImageSwitches): boolean {
+  return (
+    a.build_before_approval === b.build_before_approval &&
+    a.secret_scan_scope === b.secret_scan_scope &&
+    a.verification_mode === b.verification_mode &&
+    a.require_tenant_image_verification === b.require_tenant_image_verification &&
+    a.blocked_runtime_action === b.blocked_runtime_action &&
+    Object.is(a.blocked_runtime_grace_hours, b.blocked_runtime_grace_hours) &&
+    a.upgrade_when_image_not_ready === b.upgrade_when_image_not_ready &&
+    a.revision_rollout === b.revision_rollout
+  );
+}
+
 export function clampSwitchesToFloor<T extends TenantImageSwitches>(
   s: T,
   floor: ImagePolicySwitchFloor,

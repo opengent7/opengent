@@ -1,5 +1,5 @@
 import { DownloadIcon } from "~/components/icons";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -70,7 +70,12 @@ function readViewportMetrics(el: HTMLElement): ViewportMetrics {
   return { viewportHeight, lineHeight, charsPerRow };
 }
 
-export function BuildLogViewer({ tenant, buildId, paused = false, onEnded }: BuildLogViewerProps) {
+export const BuildLogViewer = memo(function BuildLogViewer({
+  tenant,
+  buildId,
+  paused = false,
+  onEnded,
+}: BuildLogViewerProps) {
   const { t } = useTranslation("customImages");
   const log = useBuildLog(tenant, buildId, { paused });
   const [autoScroll, setAutoScroll] = useState(true);
@@ -269,4 +274,4 @@ export function BuildLogViewer({ tenant, buildId, paused = false, onEnded }: Bui
       </CardContent>
     </Card>
   );
-}
+});

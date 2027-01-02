@@ -24,3 +24,41 @@ export type Severity = (typeof SEVERITIES)[number];
 
 export const FINDING_SORTS = ["severity", "package", "id"] as const;
 export type FindingSort = (typeof FINDING_SORTS)[number];
+
+export const SELECTABLE_RUNTIME_PROVIDERS = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+] as const;
+
+export type SelectableRuntimeProvider = (typeof SELECTABLE_RUNTIME_PROVIDERS)[number];
+
+export type ProvidersMode = "default" | "custom";
+
+export type SpecFormValues = {
+  baseVersion: 1 | 2;
+  providersMode: ProvidersMode;
+  providers: SelectableRuntimeProvider[];
+  apt: string;
+  npm: string;
+  pip: string;
+  pathPrepend: string;
+  env: { name: string; value: string }[];
+  files: { path: string; mode: string; content: string }[];
+  run: { command: string }[];
+};
+
+export const EMPTY_SPEC_FORM: SpecFormValues = {
+  baseVersion: 1,
+  providersMode: "default",
+  providers: [],
+  apt: "",
+  npm: "",
+  pip: "",
+  pathPrepend: "",
+  env: [],
+  files: [],
+  run: [],
+};

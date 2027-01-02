@@ -15,9 +15,11 @@ import {
   type CustomImageRevision,
   customImageKeys,
   imagePolicyQuery,
+  projectImagesInvalidationKey,
 } from "~/features/custom-images/api";
 import { blockingBuildId, imageErrorMessage } from "~/features/custom-images/errors";
 import { REVISION_ROLLOUTS, type RevisionRollout } from "~/features/custom-images/switches";
+import { instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export function revisionPublishable(r: Pick<CustomImageRevision, "approval_status">): boolean {
@@ -71,7 +73,17 @@ export function PublishRevisionDialog({
         path: { custom_image: image.id },
         body: { revision: n, ...(rollout ? { rollout } : {}) },
       }),
-    invalidate: [customImageKeys.all(tenant)],
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.detail(tenant, image.id), exact: true },
+      { queryKey: customImageKeys.lists(tenant) },
+      { queryKey: customImageKeys.instances(tenant, image.id) },
+      { queryKey: projectImagesInvalidationKey(tenant, image) },
+      { queryKey: instanceKeys.lists(tenant) },
+      {
+        queryKey: [...instanceKeys.all(tenant), "detail"],
+        predicate: ({ queryKey }) => queryKey.length === 5,
+      },
+    ],
     success: (_img, n) => t("publish.done", { n }),
     toastError: false,
   });
@@ -148,7 +160,11 @@ export function DeprecateImageButton({ tenant, image }: DeprecateImageButtonProp
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
       }),
-    invalidate: [customImageKeys.all(tenant)],
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.detail(tenant, image.id), exact: true },
+      { queryKey: customImageKeys.lists(tenant) },
+      { queryKey: projectImagesInvalidationKey(tenant, image) },
+    ],
     success: t("deprecate.done"),
     toastError: false,
   });

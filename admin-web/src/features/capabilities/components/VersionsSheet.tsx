@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { DebouncedSearchInput } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -19,6 +20,9 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { capKeys } from "~/features/capabilities/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
+
+const FINDINGS_PAGINATION_THRESHOLD = 50;
+const FINDINGS_PAGE_SIZE = 30;
 
 type Source = components["schemas"]["PackageSource"];
 type ScanStatus = components["schemas"]["SkillScanStatus"];
@@ -199,35 +203,7 @@ function VersionsSheetBody({
                   </span>
                 </button>
                 {findingsExpanded ? (
-                  <ul className="flex flex-col gap-1">
-                    {v.scan_report.findings.map((f) => (
-                      <li
-                        key={`${f.rule_id}:${f.path}:${f.line ?? 0}:${f.message}`}
-                        className="flex flex-col gap-0.5 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge
-                            variant={
-                              f.severity === "critical" || f.severity === "high"
-                                ? "destructive"
-                                : "outline"
-                            }
-                            className="px-1 py-0 text-xs"
-                          >
-                            {t(`capabilities:scan.severity.${f.severity}`)}
-                          </Badge>
-                          <span className="font-mono text-muted-foreground">
-                            {f.path}
-                            {f.line ? `:${f.line}` : ""}
-                          </span>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {f.rule_id}
-                          </span>
-                        </div>
-                        <span>{f.message}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <VersionFindingsList findings={v.scan_report.findings} />
                 ) : null}
               </div>
             ) : null}
@@ -244,6 +220,129 @@ function VersionsSheetBody({
         >
           {t("common:actions.showMore")}
         </Button>
+      ) : null}
+    </div>
+  );
+}
+
+type Finding = ScanReport["findings"][number];
+
+function matchesFindingSearch(f: Finding, needle: string): boolean {
+  return (
+    f.rule_id.toLowerCase().includes(needle) ||
+    f.path.toLowerCase().includes(needle) ||
+    f.message.toLowerCase().includes(needle) ||
+    f.severity.toLowerCase().includes(needle)
+  );
+}
+
+function VersionFindingsList({ findings }: { findings: readonly Finding[] }) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const paginated = findings.length > FINDINGS_PAGINATION_THRESHOLD;
+  const needle = paginated ? search.trim().toLowerCase() : "";
+  const filtered = needle ? findings.filter((f) => matchesFindingSearch(f, needle)) : findings;
+  const totalPages = paginated ? Math.max(1, Math.ceil(filtered.length / FINDINGS_PAGE_SIZE)) : 1;
+  const safePage = Math.min(page, totalPages - 1);
+  const pageStart = paginated ? safePage * FINDINGS_PAGE_SIZE : 0;
+  const pageItems = paginated
+    ? filtered.slice(pageStart, pageStart + FINDINGS_PAGE_SIZE)
+    : filtered;
+
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage);
+    if (listRef.current) {
+      listRef.current.scrollTop = 0;
+    }
+  };
+
+  const renderItems = (items: readonly Finding[]) => (
+    <ul className="flex flex-col gap-1.5">
+      {items.map((f, idx) => (
+        <li
+          // oxlint-disable-next-line react/no-array-index-key -- Scan findings lack a unique ID and identical messages can repeat on a line.
+          key={`${pageStart + idx}:${f.rule_id}:${f.path}:${f.line ?? 0}`}
+          className="flex flex-col gap-0.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge
+              variant={
+                f.severity === "critical" || f.severity === "high" ? "destructive" : "outline"
+              }
+              className="px-1 py-0 text-xs"
+            >
+              {t(`capabilities:scan.severity.${f.severity}`)}
+            </Badge>
+            <span className="font-mono break-all text-muted-foreground">
+              {f.path}
+              {f.line ? `:${f.line}` : ""}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground">{f.rule_id}</span>
+          </div>
+          <span className="break-words">{f.message}</span>
+        </li>
+      ))}
+    </ul>
+  );
+
+  if (!paginated) return renderItems(pageItems);
+
+  return (
+    <div className="flex flex-col gap-2 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <DebouncedSearchInput
+          value={search || undefined}
+          onCommit={(next) => {
+            setSearch(next ?? "");
+            setPage(0);
+          }}
+          className="w-52"
+          placeholder={t("common:search.placeholderGeneric")}
+          aria-label={t("common:search.placeholderGeneric")}
+          clearSize="icon-xs"
+        />
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {t("common:table.showingOf", {
+            shown: pageItems.length,
+            total: filtered.length,
+          })}
+        </span>
+      </div>
+      <div ref={listRef} className="max-h-72 overflow-y-auto pr-1">
+        {pageItems.length === 0 ? (
+          <p className="py-3 text-center text-xs text-muted-foreground">
+            {t("common:table.noMatch")}
+          </p>
+        ) : (
+          renderItems(pageItems)
+        )}
+      </div>
+      {totalPages > 1 ? (
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={safePage === 0}
+            onClick={() => goToPage(safePage - 1)}
+          >
+            {t("common:table.prev")}
+          </Button>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {safePage + 1} / {totalPages}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={safePage >= totalPages - 1}
+            onClick={() => goToPage(safePage + 1)}
+          >
+            {t("common:table.next")}
+          </Button>
+        </div>
       ) : null}
     </div>
   );

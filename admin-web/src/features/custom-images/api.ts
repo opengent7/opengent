@@ -64,8 +64,9 @@ export const customImageKeys = {
     [...customImageKeys.detail(tenant, id), "revisions"] as const,
   builds: (tenant: string, id: string) =>
     [...customImageKeys.detail(tenant, id), "builds"] as const,
+  standaloneBuilds: (tenant: string) => [...customImageKeys.all(tenant), "build"] as const,
   build: (tenant: string, buildId: string) =>
-    [...customImageKeys.all(tenant), "build", buildId] as const,
+    [...customImageKeys.standaloneBuilds(tenant), buildId] as const,
   render: (tenant: string, specJSON: string) =>
     [...customImageKeys.all(tenant), "render", specJSON] as const,
   scan: (tenant: string, buildId: string) =>
@@ -73,8 +74,9 @@ export const customImageKeys = {
   recentBuilds: (tenant: string, id: string) =>
     [...customImageKeys.builds(tenant, id), "recent"] as const,
   policy: (tenant: string) => [...customImageKeys.all(tenant), "policy"] as const,
+  projectImagesAll: (tenant: string) => [...customImageKeys.all(tenant), "project-images"] as const,
   projectImages: (tenant: string, project: string) =>
-    [...customImageKeys.all(tenant), "project-images", project] as const,
+    [...customImageKeys.projectImagesAll(tenant), project] as const,
   instances: (tenant: string, id: string) =>
     [...customImageKeys.detail(tenant, id), "instances"] as const,
   cloneSession: (tenant: string, id: string, sessionId: number) =>
@@ -262,6 +264,15 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousPage(customImageKeys.detail(tenant, id)),
   });
+
+export function projectImagesInvalidationKey(
+  tenant: string,
+  image: Pick<CustomImage, "scope" | "project_id">,
+) {
+  return image.scope === "project" && image.project_id
+    ? customImageKeys.projectImages(tenant, image.project_id)
+    : customImageKeys.projectImagesAll(tenant);
+}
 
 export function pendingImageId(inst: Instance): string | null | undefined {
   if (!inst.pending_image) return undefined;

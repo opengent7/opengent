@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import {
   type CustomImage,
   customImageKeys,
   type ImageVerification,
+  projectImagesInvalidationKey,
 } from "~/features/custom-images/api";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { imageMetadataShape } from "~/features/custom-images/schema";
@@ -43,8 +44,11 @@ function verificationFromImage(image: CustomImage): Required<ImageVerification> 
 
 export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSettingsCardProps) {
   const { t } = useTranslation(["customImages", "common"]);
+  const queryClient = useQueryClient();
   const [scopeValid, setScopeValid] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const [openedProjectsTenant, setOpenedProjectsTenant] = useState<string | null>(null);
+  const lastRetriedProjectsErrorRef = useRef(0);
   const [verificationBaseline, setVerificationBaseline] = useState<Required<ImageVerification>>(
     () => verificationFromImage(image),
   );
@@ -71,17 +75,43 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
 
   const fixedProject = image.scope === "project" ? image.project_id : undefined;
   const projectId = fixedProject ?? verification.project_id;
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectsEnabled =
+    fixedProject === undefined &&
+    (openedProjectsTenant === tenant ||
+      Boolean(verification.project_id) ||
+      draftAllowedProjectIds.length > 0);
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: projectsEnabled,
+  });
+  const activateProjects = () => {
+    if (fixedProject !== undefined) return;
+    if (!projectsEnabled) {
+      lastRetriedProjectsErrorRef.current = 0;
+      setOpenedProjectsTenant(tenant);
+      return;
+    }
+    const state = queryClient.getQueryState(tenantProjectsQuery(tenant).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedProjectsErrorRef.current
+    ) {
+      lastRetriedProjectsErrorRef.current = state.errorUpdateCount;
+      void projects.refetch();
+    }
+  };
   const classes = useQuery({
     ...instanceClassesQuery(tenant, projectId || undefined),
     enabled: Boolean(projectId) || !readOnly,
   });
 
+  const allowedProjectIdSet =
+    draftAllowedProjectIds.length > 0 ? new Set(draftAllowedProjectIds) : null;
   const projectOptions = (projects.data ?? [])
     .filter(
       (p) =>
-        p.status === "active" &&
-        (draftAllowedProjectIds.length === 0 || draftAllowedProjectIds.includes(p.id)),
+        p.status === "active" && (allowedProjectIdSet === null || allowedProjectIdSet.has(p.id)),
     )
     .map((p) => ({ value: p.id, label: p.name }));
   const classOptions = [
@@ -104,7 +134,10 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
         ? { instance_class: verification.instance_class }
         : {};
 
-  const verificationDirty = JSON.stringify(verification) !== JSON.stringify(verificationBaseline);
+  const verificationDirty =
+    verification.project_id !== verificationBaseline.project_id ||
+    verification.owner_id !== verificationBaseline.owner_id ||
+    verification.instance_class !== verificationBaseline.instance_class;
   const ownerMissing =
     fixedProject === undefined && verification.project_id !== "" && verification.owner_id === "";
   const verificationValid = !ownerMissing;
@@ -127,7 +160,11 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
           ...(verificationDirty ? { verification: nextVerification } : {}),
         },
       }),
-    invalidate: [customImageKeys.all(tenant), customImageKeys.detail(tenant, image.id)],
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.detail(tenant, image.id), exact: true },
+      { queryKey: customImageKeys.lists(tenant) },
+      { queryKey: projectImagesInvalidationKey(tenant, image) },
+    ],
     success: t("customImages:saved"),
     toastError: false,
     onSuccess: (img) => {
@@ -259,16 +296,32 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
               {fixedProject === undefined ? (
                 <Field>
                   <FieldLabel>{t("customImages:verification.project")}</FieldLabel>
-                  <OptionSelect
-                    label={t("customImages:verification.project")}
-                    value={verification.project_id || undefined}
-                    placeholder={t("customImages:verification.notSet")}
-                    options={projectOptions}
-                    disabled={readOnly || projects.isPending}
-                    onChange={(project_id) =>
-                      setVerification({ project_id, owner_id: "", instance_class: "" })
-                    }
-                  />
+                  <div
+                    onPointerDownCapture={activateProjects}
+                    onClickCapture={activateProjects}
+                    onFocusCapture={activateProjects}
+                    onKeyDownCapture={(e) => {
+                      if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                        activateProjects();
+                      }
+                    }}
+                  >
+                    <OptionSelect
+                      label={t("customImages:verification.project")}
+                      value={verification.project_id || undefined}
+                      placeholder={t("customImages:verification.notSet")}
+                      options={projectOptions}
+                      searchable
+                      loading={projectsEnabled && projects.isFetching}
+                      disabled={readOnly}
+                      onOpenChange={(open) => {
+                        if (open) activateProjects();
+                      }}
+                      onChange={(project_id) =>
+                        setVerification({ project_id, owner_id: "", instance_class: "" })
+                      }
+                    />
+                  </div>
                 </Field>
               ) : null}
 

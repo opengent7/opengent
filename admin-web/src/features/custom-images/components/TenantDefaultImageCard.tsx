@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -37,7 +37,7 @@ type TenantDefaultImageFieldsProps = {
   onChange: (value: string) => void;
 };
 
-export function TenantDefaultImageFields({
+export const TenantDefaultImageFields = memo(function TenantDefaultImageFields({
   tenant,
   images,
   value,
@@ -101,7 +101,7 @@ export function TenantDefaultImageFields({
       </Field>
     </FieldGroup>
   );
-}
+});
 
 type TenantDefaultImageCardProps = {
   tenant: Tenant;
@@ -159,7 +159,7 @@ function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormP
         path: { tenant: tenant.slug },
         body: { default_custom_image_id: value === STANDARD_DEFAULT_IMAGE ? null : value },
       }),
-    invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
+    invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.projectImagesAll(tenant.slug)],
     success: t("customImages:tenantDefault.saved"),
     toastError: false,
     onSuccess: () => setCommitted(value),

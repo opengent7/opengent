@@ -475,11 +475,22 @@ function CreateCustomImageForm({
 
   const initialMeta = presetMeta(initialSelection);
   const [lastAutoMeta, setLastAutoMeta] = useState<AutoFilledMeta>(initialMeta);
-
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), retry: false });
+  const [selectedScope, setSelectedScope] = useState<"tenant" | "project" | null>(() =>
+    project ? "project" : null,
+  );
+  const desiredScope: "tenant" | "project" =
+    selectedScope ?? (scopes.tenantScope && !project ? "tenant" : "project");
+  const projectsEnabled =
+    desiredScope === "project" && !writeBlocked && (accessStatus !== "pending" || Boolean(project));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    retry: false,
+    enabled: projectsEnabled,
+  });
+  const allowedScopeProjectIds = scopes.projectIds === "all" ? null : new Set(scopes.projectIds);
   const projectOptions = (projects.data ?? [])
     .filter((p) => p.status === "active")
-    .filter((p) => scopes.projectIds === "all" || scopes.projectIds.includes(p.id))
+    .filter((p) => allowedScopeProjectIds === null || allowedScopeProjectIds.has(p.id))
     .map((p) => ({ value: p.id, label: p.name }));
   const manageableProjectIds = new Set(projectOptions.map((p) => p.value));
   const [error, setError] = useState<unknown>(null);
@@ -791,7 +802,10 @@ function CreateCustomImageForm({
                           value={[field.value]}
                           onValueChange={(v) => {
                             const next = v[0] as Values["scope"] | undefined;
-                            if (next) field.onChange(next);
+                            if (next) {
+                              setSelectedScope(next);
+                              field.onChange(next);
+                            }
                           }}
                         >
                           <ToggleGroupItem

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -222,5 +222,51 @@ describe("BuildDetailPage", () => {
     });
     expect(await screen.findByText("已结束")).toBeVisible();
     expect(screen.getByRole("log", { name: "构建日志" })).toHaveTextContent("loaded-on-demand");
+  });
+
+  it("unmounts StrippedFilesCard while on Scan tab and scrolls fixed-height windowed 3,000 stripped files to the last item on Overview", async () => {
+    const user = userEvent.setup();
+    const longPath = `/usr/local/lib/${"nested-dir/".repeat(12)}deep-binary`;
+    const stripped = Array.from({ length: 3000 }, (_, i) =>
+      i === 2 ? longPath : `/usr/local/bin/file-${i}`,
+    );
+    vi.spyOn(api.customImages, "getBuild").mockResolvedValue(
+      makeBuild({ status: "succeeded", stripped_files: stripped }),
+    );
+    const stream = makeSseStream();
+    vi.spyOn(api.raw, "GET").mockResolvedValue({ response: stream.response } as never);
+
+    renderBuildPage("scan");
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "漏洞" })).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(
+      document.querySelectorAll(
+        'ul[aria-label="已去除特殊权限（setuid / setgid 或文件能力）的文件"] li',
+      ),
+    ).toHaveLength(0);
+
+    await user.click(screen.getByRole("tab", { name: "概览" }));
+    const list = await screen.findByRole("list", {
+      name: "已去除特殊权限（setuid / setgid 或文件能力）的文件",
+    });
+    const renderedLis = list.querySelectorAll("li");
+    expect(renderedLis.length).toBeGreaterThan(0);
+    expect(renderedLis.length).toBeLessThan(60);
+    expect(renderedLis[0]).toHaveClass("h-6", "whitespace-nowrap");
+    expect(screen.queryByText("/usr/local/bin/file-2999")).toBeNull();
+
+    const scroller = list.parentElement!;
+    const anchor = scroller.querySelector('[data-slot="stripped-files-width-anchor"]');
+    expect(anchor?.textContent).toBe(longPath);
+
+    scroller.scrollTop = 3000 * 24;
+    fireEvent.scroll(scroller);
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+    expect(await screen.findByText("/usr/local/bin/file-2999")).toBeVisible();
+    expect(anchor?.textContent).toBe(longPath);
   });
 });
