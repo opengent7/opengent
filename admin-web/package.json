@@ -10,6 +10,7 @@
     "preview": "vp preview",
     "typecheck": "tsgo --noEmit",
     "typecheck:tsc": "tsc --noEmit",
+    "i18n:types": "node scripts/check-i18n.mjs --write-types",
     "test": "vp test run --passWithNoTests",
     "lint": "vp lint src e2e e2e-live && node scripts/check-i18n.mjs && node ../scripts/check-comments.mjs .",
     "fmt": "vp fmt src e2e e2e-live scripts vite.config.ts playwright.config.ts playwright.live.config.ts",

@@ -29,7 +29,7 @@ pnpm -C admin-web dev        # http://localhost:5180/admin/，/api 代理到 OPE
 4. **路由**：在 `src/routes/` 下新建文件路由（TanStack Router 自动生成 `routeTree.gen.ts`）。筛选、分页等状态用 `validateSearch`（zod）放进 URL；`validateSearch` 用到的取值常量（如标签页列表）放在 `features/<domain>/search.ts` 这类不含组件的模块里，不要从页面组件模块导入——路由定义属于入口包，那样会把整个页面打进入口；`beforeLoad: requireCan("<action>")` 拦截无权限的访问。
 5. **权限**：动作在 `features/access/permissions.ts` 的 `Action` 与 `can` 中定义（按角色和项目判断），组件内用 `useCan(action, { projectId })` 控制按钮显隐。前端只负责体验，鉴权在服务端。
 6. **导航**：在 `features/shell/nav.ts` 的 `TenantRoute` / `PlatformRoute` 与 `TENANT_NAV` / `PLATFORM_NAV` 中加一项（带同一个 `action`），侧边栏与 `⌘K` 命令面板共用这份定义。
-7. **文案**：在 `src/i18n/locales/zh-CN/` 与 `en-US/` 中加同名 JSON（或在已有命名空间中加键），菜单名在 `nav.json`。新命名空间会随该语言的分包自动加载（文案按语言分包，首屏只下载当前语言），只需在 `src/i18n/i18next.d.ts` 登记它的类型。不要在 JSX 中写死文案或颜色。
+7. **文案**：在 `src/i18n/locales/zh-CN/` 与 `en-US/` 中加同名 JSON（或在已有命名空间中加键），菜单名在 `nav.json`。新命名空间会随该语言的分包自动加载（文案按语言分包，首屏只下载当前语言），修改或新增键后执行 `pnpm -C admin-web i18n:types` 同步扁平类型声明 `src/i18n/i18next.d.ts`。不要在 JSX 中写死文案或颜色。
 8. **测试**：组件交互用 Vitest + Testing Library（与组件同目录 `*.test.tsx`）；关键流程补 Playwright 用例（`e2e/`）。新页面在 `e2e/a11yPages.ts` 的 `A11Y_PAGES` 中加一行：由 `e2e/a11y.spec.ts`（浅色）与 `e2e/a11y-dark.spec.ts`（深色）分别用 axe 按 WCAG 2.1 AA 检查渲染后的页面（对比度、可访问名称、ARIA）；只覆盖页面打开后的初始状态，对话框与菜单里的内容要在各自的用例里检查。
 
 ## README 截图
