@@ -2,26 +2,21 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "~/components/icons";
+import { RotateCcwIcon, SearchIcon, UsersIcon } from "~/components/icons";
+import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { platformKeys } from "~/features/platform/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -39,13 +34,70 @@ const USER_STATUSES: readonly PlatformUserStatusFilter[] = ["active", "disabled"
 const MAX_INLINE_TENANT_BADGES = 3;
 const MAX_OVERFLOW_TOOLTIP_ITEMS = 20;
 
+function PlatformUsersToolbar({
+  search,
+  searchInput,
+  onSearchPatch,
+  onReset,
+}: {
+  search: PlatformUsersSearch;
+  searchInput: RefObject<SearchInputHandle | null>;
+  onSearchPatch: (patch: Partial<PlatformUsersSearch>) => void;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation(["platform", "status", "common"]);
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const filtered = Boolean(hasSearchText || search.q || search.status || search.role);
+
+  return (
+    <>
+      <DebouncedSearchInput
+        ref={searchInput}
+        className="w-64"
+        value={search.q}
+        onCommit={(q) => onSearchPatch({ q })}
+        onHasTextChange={setHasSearchText}
+        clearSize="icon-xs"
+        placeholder={t("platform:users.search")}
+        aria-label={t("platform:users.search")}
+      />
+      <FilterSelect
+        label={t("platform:users.status")}
+        allLabel={t("platform:users.allStatuses")}
+        value={search.status}
+        options={USER_STATUSES.map((s) => ({
+          value: s,
+          label: t(`status:member.${s}`),
+        }))}
+        onChange={(s) => onSearchPatch({ status: s as PlatformUserStatusFilter | undefined })}
+      />
+      <FilterSelect
+        label={t("platform:users.role")}
+        allLabel={t("platform:users.allRoles")}
+        value={search.role}
+        options={[
+          { value: "super_admin", label: t("platform:users.superAdmin") },
+          { value: "user", label: t("platform:users.regularUser") },
+        ]}
+        onChange={(r) => onSearchPatch({ role: r as PlatformUserRoleFilter | undefined })}
+      />
+      {filtered ? (
+        <Button variant="ghost" size="sm" onClick={onReset}>
+          <RotateCcwIcon data-icon="inline-start" />
+          {t("common:actions.resetFilters")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "users", "status", "common"]);
   const navigate = useNavigate({ from: "/platform/users" });
   const setSearch = (patch: Partial<PlatformUsersSearch>) =>
-    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
-  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
+    void navigate({ search: (prev) => ({ ...prev, cursor: undefined, ...patch }), replace: true });
+  const searchInput = useRef<SearchInputHandle>(null);
   const isSuperAdmin =
     search.role === "super_admin" ? true : search.role === "user" ? false : undefined;
   const query = useQuery({
@@ -66,7 +118,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   });
   const pagination = useCursorPage(
     search.cursor,
-    (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
+    (c) => void navigate({ search: (prev) => ({ ...prev, cursor: c }), replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     {
@@ -163,9 +215,9 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
       ),
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q || search.status || search.role);
+  const hasCommittedFilter = Boolean(search.q || search.status || search.role);
   const resetFilters = () => {
-    qFilter.clear();
+    searchInput.current?.resetDraft();
     setSearch({ q: undefined, status: undefined, role: undefined });
   };
   return (
@@ -181,59 +233,15 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
         getRowId={(u) => u.id}
         pagination={pagination}
         toolbar={
-          <>
-            <InputGroup className="w-64">
-              <InputGroupInput
-                placeholder={t("platform:users.search")}
-                aria-label={t("platform:users.search")}
-                value={qFilter.text}
-                onChange={(e) => qFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {qFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={qFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
-            <FilterSelect
-              label={t("platform:users.status")}
-              allLabel={t("platform:users.allStatuses")}
-              value={search.status}
-              options={USER_STATUSES.map((s) => ({
-                value: s,
-                label: t(`status:member.${s}`),
-              }))}
-              onChange={(s) => setSearch({ status: s as PlatformUserStatusFilter | undefined })}
-            />
-            <FilterSelect
-              label={t("platform:users.role")}
-              allLabel={t("platform:users.allRoles")}
-              value={search.role}
-              options={[
-                { value: "super_admin", label: t("platform:users.superAdmin") },
-                { value: "user", label: t("platform:users.regularUser") },
-              ]}
-              onChange={(r) => setSearch({ role: r as PlatformUserRoleFilter | undefined })}
-            />
-            {filtered ? (
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                <RotateCcwIcon data-icon="inline-start" />
-                {t("common:actions.resetFilters")}
-              </Button>
-            ) : null}
-          </>
+          <PlatformUsersToolbar
+            search={search}
+            searchInput={searchInput}
+            onSearchPatch={setSearch}
+            onReset={resetFilters}
+          />
         }
         empty={
-          filtered
+          hasCommittedFilter
             ? {
                 icon: SearchIcon,
                 title: t("platform:users.empty"),

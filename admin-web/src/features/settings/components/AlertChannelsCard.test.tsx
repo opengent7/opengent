@@ -126,8 +126,14 @@ describe("AlertChannelsCard", () => {
     expect(listChannels).toHaveBeenCalledWith(
       expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
     );
-    expect(listDeliveries).toHaveBeenCalledWith(
-      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+    expect(listDeliveries).not.toHaveBeenCalled();
+
+    const deliveriesSection = screen.getByTestId("alert-deliveries-section");
+    await user.click(deliveriesSection.querySelector("button")!);
+    await waitFor(() =>
+      expect(listDeliveries).toHaveBeenCalledWith(
+        expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+      ),
     );
 
     setCurrentTenant("tenant-stale");
@@ -186,7 +192,9 @@ describe("AlertChannelsCard", () => {
       created_at: `2026-10-20T08:${String(idx).padStart(2, "0")}:00Z`,
     }));
     vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: [channelWithCreds] });
-    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: deliveries });
+    const listDeliveries = vi
+      .spyOn(api.tenants, "listAlertDeliveries")
+      .mockResolvedValue({ items: deliveries });
     const updateSpy = vi
       .spyOn(api.tenants, "updateAlertChannel")
       .mockResolvedValue({ ...channelWithCreds, url_host: "other.example.net", has_secret: false });
@@ -194,11 +202,12 @@ describe("AlertChannelsCard", () => {
 
     renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
     expect((await screen.findAllByText("Signed Webhook")).length).toBeGreaterThanOrEqual(1);
+    expect(listDeliveries).not.toHaveBeenCalled();
 
     const deliveriesSection = screen.getByTestId("alert-deliveries-section");
     expect(screen.queryByText("budget.threshold.10")).toBeNull();
     await user.click(deliveriesSection.querySelector("button")!);
-    expect(screen.getByText("budget.threshold.10")).toBeVisible();
+    expect(await screen.findByText("budget.threshold.10")).toBeVisible();
     expect(screen.queryByText("budget.threshold.12")).toBeNull();
     await user.click(
       screen.getByRole("button", {

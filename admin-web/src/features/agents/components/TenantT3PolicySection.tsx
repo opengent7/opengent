@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -87,10 +87,28 @@ const RUNTIME_MODE_RANK: Record<T3RuntimeMode, number> = {
 const POLICY_CLIENTS: readonly T3PolicyClient[] = ["desktop", "local-browser", "remote"];
 const TOGGLE_STATES: readonly T3PolicyToggle[] = ["inherit", "enabled", "disabled"];
 
+type ParsedSetting = ReturnType<typeof parseT3ManagedSettingDraft>;
+
 type ManagedSettingRow = {
   key: string;
   valueText: string;
   locked: boolean;
+  parsed: ParsedSetting;
+  valueJson: string;
+};
+
+type PlatformManagedEntry = {
+  key: string;
+  valueJson: string;
+  locked: boolean;
+};
+
+type PolicyBaseline = {
+  rows: ManagedSettingRow[];
+  rowByKey: Map<string, ManagedSettingRow>;
+  allowedKeySet: Set<string>;
+  platformEntries: PlatformManagedEntry[];
+  platformLockedValueJson: Map<string, string>;
 };
 
 type FeatureToggleKey =
@@ -99,16 +117,36 @@ type FeatureToggleKey =
   | "allow_worktree_layout_commands"
   | "allow_linked_environments";
 
+function makeManagedSettingRow(
+  key: string,
+  valueText: string,
+  locked: boolean,
+  effectiveMode: T3RuntimeMode,
+): ManagedSettingRow {
+  const parsed = parseT3ManagedSettingDraft(key, valueText, effectiveMode);
+  return {
+    key,
+    valueText,
+    locked,
+    parsed,
+    valueJson: parsed.ok ? JSON.stringify(parsed.value) : "",
+  };
+}
+
 function toManagedSettingRows(
   settings: Record<string, T3ManagedSettingRule> | undefined,
+  effectiveMode: T3RuntimeMode,
 ): ManagedSettingRow[] {
   return Object.entries(settings ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, rule]) => ({
-      key,
-      valueText: JSON.stringify(rule.value ?? null),
-      locked: Boolean(rule.locked),
-    }));
+    .map(([key, rule]) =>
+      makeManagedSettingRow(
+        key,
+        JSON.stringify(rule.value ?? null),
+        Boolean(rule.locked),
+        effectiveMode,
+      ),
+    );
 }
 
 function effectiveModeFor(
@@ -120,6 +158,58 @@ function effectiveModeFor(
     return { effective: ceiling, clamped: true };
   }
   return { effective: selected, clamped: false };
+}
+
+function buildPolicyBaseline(policy: TenantT3Policy): PolicyBaseline {
+  const effectiveMode = effectiveModeFor(
+    policy.max_runtime_mode,
+    policy.platform_max_runtime_mode_ceiling,
+  ).effective;
+  const rows = toManagedSettingRows(policy.managed_settings, effectiveMode);
+  const rowByKey = new Map(rows.map((r) => [r.key, r]));
+  const allowedKeySet = new Set(policy.allowed_setting_keys);
+  const platformEntries: PlatformManagedEntry[] = [];
+  const platformLockedValueJson = new Map<string, string>();
+  for (const [key, rule] of Object.entries(policy.platform_managed_settings ?? {})) {
+    const valueJson = JSON.stringify(rule.value);
+    const locked = Boolean(rule.locked);
+    platformEntries.push({ key, valueJson, locked });
+    if (locked) {
+      platformLockedValueJson.set(key, valueJson);
+    }
+  }
+  return {
+    rows,
+    rowByKey,
+    allowedKeySet,
+    platformEntries,
+    platformLockedValueJson,
+  };
+}
+
+function clientsEqual(a: readonly T3PolicyClient[], b: readonly T3PolicyClient[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function managedRowsDirty(
+  rows: readonly ManagedSettingRow[],
+  baselineByKey: ReadonlyMap<string, ManagedSettingRow>,
+): boolean {
+  if (rows.length !== baselineByKey.size) return true;
+  for (const row of rows) {
+    const base = baselineByKey.get(row.key);
+    if (!base || base.locked !== row.locked) return true;
+    if (row.parsed.ok && base.parsed.ok) {
+      if (base.valueJson !== row.valueJson) return true;
+    } else if (base.valueText !== row.valueText) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function effectiveToggleFor(
@@ -155,17 +245,214 @@ export function TenantT3PolicySection({ tenant }: { tenant: string }) {
     return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   }
 
-  return (
-    <TenantT3PolicyForm
-      key={tenant + JSON.stringify(query.data)}
-      tenant={tenant}
-      policy={query.data}
-    />
-  );
+  return <TenantT3PolicyForm key={tenant} tenant={tenant} policy={query.data} />;
 }
+
+type TenantManagedSettingRowProps = {
+  row: ManagedSettingRow;
+  isPlatformLocked: boolean;
+  effectiveMode: T3RuntimeMode;
+  onUpdateValue: (key: string, nextText: string, mode: T3RuntimeMode) => void;
+  onUpdateLocked: (key: string, locked: boolean) => void;
+  onRemove: (key: string) => void;
+};
+
+const TenantManagedSettingRow = memo(function TenantManagedSettingRow({
+  row,
+  isPlatformLocked,
+  effectiveMode,
+  onUpdateValue,
+  onUpdateLocked,
+  onRemove,
+}: TenantManagedSettingRowProps) {
+  const { t } = useTranslation("agents");
+  const invalidReason = row.parsed.ok ? undefined : row.parsed.reason;
+  const invalid = invalidReason !== undefined;
+  const label = t(`t3ManagedSettings.keys.${row.key}.label` as never, { defaultValue: row.key });
+  const description = t(`t3ManagedSettings.keys.${row.key}.description` as never, {
+    defaultValue: "",
+  });
+  const errorText =
+    invalidReason === "ceiling"
+      ? t("t3ManagedSettings.exceedsCeiling")
+      : invalidReason === "value"
+        ? t("t3ManagedSettings.invalidValue")
+        : t("t3Policy.managedSettings.invalidJson");
+
+  return (
+    <div
+      data-testid={`t3-managed-setting-${row.key}`}
+      className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3 sm:flex-row sm:items-start sm:justify-between"
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium text-foreground">{label}</span>
+          {description ? (
+            <span className="text-xs text-muted-foreground">{description}</span>
+          ) : null}
+        </div>
+        <div className="flex flex-col gap-1">
+          <T3ManagedSettingValueInput
+            id={`t3-setting-value-${row.key}`}
+            settingKey={row.key}
+            valueText={row.valueText}
+            disabled={isPlatformLocked}
+            maxRuntimeMode={effectiveMode}
+            ariaLabel={t("t3Policy.managedSettings.valueAria", { key: row.key })}
+            invalid={invalid}
+            onChangeText={(nextText) => onUpdateValue(row.key, nextText, effectiveMode)}
+          />
+          {invalid ? (
+            <span id={`setting-error-${row.key}`} className="text-xs text-destructive">
+              {errorText}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-3 pt-1 sm:pt-2">
+        <Field orientation="horizontal" className="w-auto gap-2">
+          <Switch
+            id={`t3-setting-lock-${row.key}`}
+            aria-label={t("t3Policy.managedSettings.lockedAria", { key: row.key })}
+            checked={row.locked}
+            disabled={isPlatformLocked}
+            onCheckedChange={(checked) => onUpdateLocked(row.key, checked)}
+          />
+          <FieldLabel htmlFor={`t3-setting-lock-${row.key}`} className="font-normal">
+            {row.locked
+              ? t("t3Policy.managedSettings.locked")
+              : t("t3Policy.managedSettings.defaultOnly")}
+          </FieldLabel>
+        </Field>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("t3Policy.managedSettings.removeAria", { key: row.key })}
+          onClick={() => onRemove(row.key)}
+        >
+          <Trash2Icon />
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+type TenantManagedSettingsSectionProps = {
+  managedRows: ManagedSettingRow[];
+  allowedSettingKeys: readonly string[];
+  platformEntries: readonly PlatformManagedEntry[];
+  platformLockedValueJson: ReadonlyMap<string, string>;
+  effectiveMode: T3RuntimeMode;
+  hasManagedConflicts: boolean;
+  hasInvalidSettings: boolean;
+  onAddRow: (key: string, mode: T3RuntimeMode) => void;
+  onUpdateValue: (key: string, nextText: string, mode: T3RuntimeMode) => void;
+  onUpdateLocked: (key: string, locked: boolean) => void;
+  onRemove: (key: string) => void;
+};
+
+const TenantManagedSettingsSection = memo(function TenantManagedSettingsSection({
+  managedRows,
+  allowedSettingKeys,
+  platformEntries,
+  platformLockedValueJson,
+  effectiveMode,
+  hasManagedConflicts,
+  hasInvalidSettings,
+  onAddRow,
+  onUpdateValue,
+  onUpdateLocked,
+  onRemove,
+}: TenantManagedSettingsSectionProps) {
+  const { t } = useTranslation("agents");
+  const [selectedNewKey, setSelectedNewKey] = useState("");
+  const usedKeys = new Set(managedRows.map((row) => row.key));
+  const availableSettingKeys = allowedSettingKeys.filter(
+    (key) => !usedKeys.has(key) && !platformLockedValueJson.has(key),
+  );
+  const addKeyCandidate =
+    selectedNewKey && availableSettingKeys.includes(selectedNewKey)
+      ? selectedNewKey
+      : (availableSettingKeys[0] ?? "");
+
+  const settingLabel = (key: string) =>
+    t(`t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
+
+  return (
+    <AdvancedSection
+      title={t("t3Policy.managedSettings.title")}
+      description={t("t3Policy.managedSettings.description")}
+      badge={managedRows.length > 0 ? String(managedRows.length) : undefined}
+      defaultOpen={managedRows.length > 0 || hasManagedConflicts}
+      forceOpen={hasManagedConflicts || hasInvalidSettings}
+      testId="t3-policy-managed-settings-section"
+    >
+      {availableSettingKeys.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <OptionSelect
+            label={t("t3Policy.managedSettings.selectKey")}
+            className="w-full sm:w-72"
+            value={addKeyCandidate}
+            options={availableSettingKeys.map((key) => ({
+              value: key,
+              label: settingLabel(key),
+            }))}
+            onChange={setSelectedNewKey}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!addKeyCandidate}
+            onClick={() => {
+              if (!addKeyCandidate) return;
+              onAddRow(addKeyCandidate, effectiveMode);
+              setSelectedNewKey("");
+            }}
+          >
+            <PlusIcon data-icon="inline-start" />
+            {t("t3Policy.managedSettings.add")}
+          </Button>
+        </div>
+      ) : null}
+
+      {platformEntries.map((entry) => (
+        <p key={entry.key} className="text-xs break-all text-muted-foreground">
+          {t("t3Policy.conflicts.platformSetting", {
+            key: settingLabel(entry.key),
+            value: entry.valueJson,
+            state: entry.locked
+              ? t("t3Policy.managedSettings.locked")
+              : t("t3Policy.managedSettings.defaultOnly"),
+          })}
+        </p>
+      ))}
+      {managedRows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{t("t3Policy.managedSettings.empty")}</p>
+      ) : (
+        <div className="flex flex-col gap-2" data-testid="t3-policy-managed-settings">
+          {managedRows.map((row) => (
+            <TenantManagedSettingRow
+              key={row.key}
+              row={row}
+              isPlatformLocked={platformLockedValueJson.has(row.key)}
+              effectiveMode={effectiveMode}
+              onUpdateValue={onUpdateValue}
+              onUpdateLocked={onUpdateLocked}
+              onRemove={onRemove}
+            />
+          ))}
+        </div>
+      )}
+    </AdvancedSection>
+  );
+});
 
 function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: TenantT3Policy }) {
   const { t } = useTranslation(["agents", "common"]);
+  const [syncedPolicy, setSyncedPolicy] = useState(policy);
+  const [baseline, setBaseline] = useState<PolicyBaseline>(() => buildPolicyBaseline(policy));
   const [organization, setOrganization] = useState(policy.organization);
   const [supportUrl, setSupportUrl] = useState(policy.support_url);
   const [maxRuntimeMode, setMaxRuntimeMode] = useState<T3TenantRuntimeMode>(
@@ -189,33 +476,38 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   const [allowLinkedEnvironments, setAllowLinkedEnvironments] = useState<T3PolicyToggle>(
     policy.allow_linked_environments,
   );
-  const [managedRows, setManagedRows] = useState<ManagedSettingRow[]>(() =>
-    toManagedSettingRows(policy.managed_settings),
-  );
-  const [selectedNewKey, setSelectedNewKey] = useState("");
+  const [managedRows, setManagedRows] = useState<ManagedSettingRow[]>(() => baseline.rows);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
 
+  if (policy !== syncedPolicy) {
+    const nextBaseline = buildPolicyBaseline(policy);
+    setSyncedPolicy(policy);
+    setBaseline(nextBaseline);
+    setOrganization(policy.organization);
+    setSupportUrl(policy.support_url);
+    setMaxRuntimeMode(policy.max_runtime_mode);
+    setClientsTouched(false);
+    setSelectedClients(
+      policy.allowed_clients.length === 0
+        ? [...policy.platform_allowed_clients]
+        : [...policy.allowed_clients],
+    );
+    setAllowWebhookTasks(policy.allow_webhook_tasks);
+    setAllowPreviewTunnel(policy.allow_preview_tunnel);
+    setAllowWorktreeLayoutCommands(policy.allow_worktree_layout_commands);
+    setAllowLinkedEnvironments(policy.allow_linked_environments);
+    setManagedRows(nextBaseline.rows);
+    setSaveError(null);
+  }
+
   const modeOutcome = effectiveModeFor(maxRuntimeMode, policy.platform_max_runtime_mode_ceiling);
 
-  const usedKeys = new Set(managedRows.map((row) => row.key));
-  const availableSettingKeys = policy.allowed_setting_keys.filter(
-    (key) => !usedKeys.has(key) && !policy.platform_managed_settings?.[key]?.locked,
-  );
-  const addKeyCandidate =
-    selectedNewKey && availableSettingKeys.includes(selectedNewKey)
-      ? selectedNewKey
-      : (availableSettingKeys[0] ?? "");
-
-  const parsedSettings: Record<string, T3ManagedSettingRule> = {};
-  const invalidSettingReasons = new Map<string, "json" | "value" | "ceiling">();
+  let invalidSettingsCount = 0;
+  const rowByKey = new Map<string, ManagedSettingRow>();
   for (const row of managedRows) {
-    const parsed = parseT3ManagedSettingDraft(row.key, row.valueText, modeOutcome.effective);
-    if (!parsed.ok) {
-      invalidSettingReasons.set(row.key, parsed.reason);
-    } else {
-      parsedSettings[row.key] = { value: parsed.value, locked: row.locked };
-    }
+    rowByKey.set(row.key, row);
+    if (!row.parsed.ok) invalidSettingsCount += 1;
   }
 
   const supportUrlValid = isValidSupportUrl(supportUrl);
@@ -225,58 +517,54 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
     policy.conflicts?.some((issue) => issue.field === "platform_policy");
   const serializedClients = clientsTouched
     ? serializeClients(selectedClients, policy.platform_allowed_clients)
-    : [...policy.allowed_clients];
+    : policy.allowed_clients;
   const clientsValid =
     serializedClients.length === 0 ||
     (selectedClients.includes("local-browser") &&
       selectedClients.every((client) => policy.platform_allowed_clients.includes(client)));
-  const baselineClients = [...policy.allowed_clients];
 
   const effectiveClientsList: T3PolicyClient[] = selectedClients.filter((c) =>
     policy.platform_allowed_clients.includes(c),
   );
 
-  const nextPayload: UpdateTenantT3PolicyRequest = {
-    organization: organization.trim(),
-    support_url: trimSupportUrl(supportUrl),
-    max_runtime_mode: maxRuntimeMode,
-    allowed_clients: serializedClients,
-    allow_webhook_tasks: allowWebhookTasks,
-    allow_preview_tunnel: allowPreviewTunnel,
-    allow_worktree_layout_commands: allowWorktreeLayoutCommands,
-    allow_linked_environments: allowLinkedEnvironments,
-    managed_settings: parsedSettings,
-  };
+  const trimmedOrg = organization.trim();
+  const trimmedSupportUrl = trimSupportUrl(supportUrl);
+  const dirty =
+    trimmedOrg !== policy.organization ||
+    trimmedSupportUrl !== policy.support_url ||
+    maxRuntimeMode !== policy.max_runtime_mode ||
+    !clientsEqual(serializedClients, policy.allowed_clients) ||
+    allowWebhookTasks !== policy.allow_webhook_tasks ||
+    allowPreviewTunnel !== policy.allow_preview_tunnel ||
+    allowWorktreeLayoutCommands !== policy.allow_worktree_layout_commands ||
+    allowLinkedEnvironments !== policy.allow_linked_environments ||
+    managedRowsDirty(managedRows, baseline.rowByKey);
 
-  const baselinePayload = JSON.stringify({
-    organization: policy.organization,
-    support_url: policy.support_url,
-    max_runtime_mode: policy.max_runtime_mode,
-    allowed_clients: baselineClients,
-    allow_webhook_tasks: policy.allow_webhook_tasks,
-    allow_preview_tunnel: policy.allow_preview_tunnel,
-    allow_worktree_layout_commands: policy.allow_worktree_layout_commands,
-    allow_linked_environments: policy.allow_linked_environments,
-    managed_settings: toManagedSettingRows(policy.managed_settings),
-  });
-  const currentSignature = JSON.stringify({
-    organization: organization.trim(),
-    support_url: trimSupportUrl(supportUrl),
-    max_runtime_mode: maxRuntimeMode,
-    allowed_clients: serializedClients,
-    allow_webhook_tasks: allowWebhookTasks,
-    allow_preview_tunnel: allowPreviewTunnel,
-    allow_worktree_layout_commands: allowWorktreeLayoutCommands,
-    allow_linked_environments: allowLinkedEnvironments,
-    managed_settings: managedRows,
-  });
-  const dirty = currentSignature !== baselinePayload;
+  const buildPayload = (): UpdateTenantT3PolicyRequest => {
+    const parsedSettings: Record<string, T3ManagedSettingRule> = {};
+    for (const row of managedRows) {
+      if (row.parsed.ok) {
+        parsedSettings[row.key] = { value: row.parsed.value, locked: row.locked };
+      }
+    }
+    return {
+      organization: trimmedOrg,
+      support_url: trimmedSupportUrl,
+      max_runtime_mode: maxRuntimeMode,
+      allowed_clients: [...serializedClients],
+      allow_webhook_tasks: allowWebhookTasks,
+      allow_preview_tunnel: allowPreviewTunnel,
+      allow_worktree_layout_commands: allowWorktreeLayoutCommands,
+      allow_linked_environments: allowLinkedEnvironments,
+      managed_settings: parsedSettings,
+    };
+  };
 
   const save = useApiMutation({
     mutationFn: () =>
       api.agents.updateTenantT3Policy({
         headers: { "X-OpenGent-Tenant": tenant },
-        body: nextPayload,
+        body: buildPayload(),
       }),
     invalidate: [tenantT3PolicyKeys.all(tenant)],
     invalidateFilters: () => [
@@ -305,12 +593,12 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   if (!supportUrlValid && policy.support_url) addConflict("support_url", "https_required");
   const lockedKeys = new Set<string>();
   for (const row of managedRows) {
-    if (!policy.allowed_setting_keys.includes(row.key))
+    if (!baseline.allowedKeySet.has(row.key))
       addConflict("managed_settings", "invalid_key", row.key);
-    const rule = policy.platform_managed_settings?.[row.key];
+    const lockedValueJson = baseline.platformLockedValueJson.get(row.key);
     if (
-      rule?.locked &&
-      (!row.locked || JSON.stringify(rule.value) !== JSON.stringify(parsedSettings[row.key]?.value))
+      lockedValueJson !== undefined &&
+      (!row.locked || !row.parsed.ok || lockedValueJson !== row.valueJson)
     ) {
       lockedKeys.add(row.key);
       addConflict("managed_settings", "platform_locked", row.key);
@@ -392,16 +680,17 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
     if (field === "allowed_clients") return !clientsValid;
     if (field === "max_runtime_mode")
       return modeOutcome.clamped || !RUNTIME_MODES.includes(maxRuntimeMode);
-    if (field === "managed_settings")
+    if (field === "managed_settings") {
+      const currentRow = key ? rowByKey.get(key) : undefined;
+      const baseRow = key ? baseline.rowByKey.get(key) : undefined;
       return (
         key &&
-        usedKeys.has(key) &&
+        currentRow !== undefined &&
         (reason === "platform_locked"
           ? lockedKeys.has(key)
-          : reason !== "invalid_value" ||
-            JSON.stringify(policy.managed_settings?.[key]?.value) ===
-              JSON.stringify(parsedSettings[key]?.value))
+          : reason !== "invalid_value" || baseRow?.valueJson === currentRow.valueJson)
       );
+    }
     if (field === "support_url") return !supportUrlValid;
     const toggle = toggleItems.find((item) => item.key === field);
     return (
@@ -411,7 +700,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
     );
   });
   const formValid =
-    supportUrlValid && clientsValid && invalidSettingReasons.size === 0 && unresolved.length === 0;
+    supportUrlValid && clientsValid && invalidSettingsCount === 0 && unresolved.length === 0;
 
   const hasManagedConflicts = conflicts.some((issue) => issue.field === "managed_settings");
   const hasOrgConflicts = conflicts.some(
@@ -420,9 +709,6 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
 
   const settingLabel = (key: string) =>
     t(`agents:t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
-
-  const settingDescription = (key: string) =>
-    t(`agents:t3ManagedSettings.keys.${key}.description` as never, { defaultValue: "" });
 
   const conflictFieldLabel = (field: string) =>
     t(`agents:t3Policy.conflictFields.${field}` as never, { defaultValue: field });
@@ -438,14 +724,37 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
         if (row.key !== "defaultRuntimeMode") return row;
         const checked = parseT3ManagedSettingDraft(row.key, row.valueText, nextEffective);
         if (!checked.ok && checked.reason === "ceiling") {
-          return {
-            ...row,
-            valueText: defaultT3ManagedSettingText("defaultRuntimeMode", nextEffective),
-          };
+          const clampedText = defaultT3ManagedSettingText("defaultRuntimeMode", nextEffective);
+          return makeManagedSettingRow(row.key, clampedText, row.locked, nextEffective);
         }
-        return row;
+        return {
+          ...row,
+          parsed: checked,
+          valueJson: checked.ok ? JSON.stringify(checked.value) : "",
+        };
       }),
     );
+  };
+
+  const handleAddManagedRow = (key: string, mode: T3RuntimeMode) => {
+    const valueText = defaultT3ManagedSettingText(key, mode);
+    setManagedRows((prev) => [...prev, makeManagedSettingRow(key, valueText, true, mode)]);
+  };
+
+  const handleUpdateManagedValue = (key: string, nextText: string, mode: T3RuntimeMode) => {
+    setManagedRows((prev) =>
+      prev.map((item) =>
+        item.key === key ? makeManagedSettingRow(item.key, nextText, item.locked, mode) : item,
+      ),
+    );
+  };
+
+  const handleUpdateManagedLocked = (key: string, locked: boolean) => {
+    setManagedRows((prev) => prev.map((item) => (item.key === key ? { ...item, locked } : item)));
+  };
+
+  const handleRemoveManagedRow = (key: string) => {
+    setManagedRows((prev) => prev.filter((item) => item.key !== key));
   };
 
   const toggleClient = (client: T3PolicyClient, checked: boolean) => {
@@ -473,7 +782,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
     setAllowPreviewTunnel(policy.allow_preview_tunnel);
     setAllowWorktreeLayoutCommands(policy.allow_worktree_layout_commands);
     setAllowLinkedEnvironments(policy.allow_linked_environments);
-    setManagedRows(toManagedSettingRows(policy.managed_settings));
+    setManagedRows(baseline.rows);
     setSaveError(null);
   };
 
@@ -520,7 +829,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                   <p>{t("agents:t3Policy.conflicts.description")}</p>
                   <ul className="mt-2 list-disc pl-5">
                     {conflicts.map((conflict) => (
-                      <li key={JSON.stringify([conflict.field, conflict.key, conflict.reason])}>
+                      <li key={`${conflict.field}:${conflict.key ?? ""}:${conflict.reason}`}>
                         <span>{conflictFieldLabel(conflict.field)}</span>
                         {conflict.key ? ` (${settingLabel(conflict.key)})` : ""}:{" "}
                         {t(("agents:t3Policy.reasons." + conflict.reason) as never, {
@@ -731,7 +1040,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                   <FieldDescription>
                     {t("agents:t3Policy.fields.organizationHelp", {
                       effective:
-                        organization.trim() ||
+                        trimmedOrg ||
                         (policy.organization
                           ? t("agents:t3Policy.conflicts.inherit")
                           : policy.effective_organization),
@@ -761,7 +1070,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                     {supportUrlValid
                       ? t("agents:t3Policy.fields.supportUrlHelp", {
                           effective:
-                            trimSupportUrl(supportUrl) ||
+                            trimmedSupportUrl ||
                             (policy.support_url
                               ? t("agents:t3Policy.conflicts.inherit")
                               : policy.effective_support_url) ||
@@ -773,172 +1082,19 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
               </div>
             </AdvancedSection>
 
-            <AdvancedSection
-              title={t("agents:t3Policy.managedSettings.title")}
-              description={t("agents:t3Policy.managedSettings.description")}
-              badge={managedRows.length > 0 ? String(managedRows.length) : undefined}
-              defaultOpen={managedRows.length > 0 || hasManagedConflicts}
-              forceOpen={hasManagedConflicts || invalidSettingReasons.size > 0}
-              testId="t3-policy-managed-settings-section"
-            >
-              {availableSettingKeys.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <OptionSelect
-                    label={t("agents:t3Policy.managedSettings.selectKey")}
-                    className="w-full sm:w-72"
-                    value={addKeyCandidate}
-                    options={availableSettingKeys.map((key) => ({
-                      value: key,
-                      label: settingLabel(key),
-                    }))}
-                    onChange={setSelectedNewKey}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!addKeyCandidate}
-                    onClick={() => {
-                      if (!addKeyCandidate) return;
-                      setManagedRows((prev) => [
-                        ...prev,
-                        {
-                          key: addKeyCandidate,
-                          valueText: defaultT3ManagedSettingText(
-                            addKeyCandidate,
-                            modeOutcome.effective,
-                          ),
-                          locked: true,
-                        },
-                      ]);
-                      setSelectedNewKey("");
-                    }}
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    {t("agents:t3Policy.managedSettings.add")}
-                  </Button>
-                </div>
-              ) : null}
-
-              {Object.entries(policy.platform_managed_settings ?? {}).map(([key, rule]) => (
-                <p key={key} className="text-xs break-all text-muted-foreground">
-                  {t("agents:t3Policy.conflicts.platformSetting", {
-                    key: settingLabel(key),
-                    value: JSON.stringify(rule.value),
-                    state: rule.locked
-                      ? t("agents:t3Policy.managedSettings.locked")
-                      : t("agents:t3Policy.managedSettings.defaultOnly"),
-                  })}
-                </p>
-              ))}
-              {managedRows.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("agents:t3Policy.managedSettings.empty")}
-                </p>
-              ) : (
-                <div className="flex flex-col gap-2" data-testid="t3-policy-managed-settings">
-                  {managedRows.map((row) => {
-                    const invalidReason = invalidSettingReasons.get(row.key);
-                    const invalid = invalidReason !== undefined;
-                    const label = settingLabel(row.key);
-                    const description = settingDescription(row.key);
-                    const isPlatformLocked = Boolean(
-                      policy.platform_managed_settings?.[row.key]?.locked,
-                    );
-                    const errorText =
-                      invalidReason === "ceiling"
-                        ? t("agents:t3ManagedSettings.exceedsCeiling")
-                        : invalidReason === "value"
-                          ? t("agents:t3ManagedSettings.invalidValue")
-                          : t("agents:t3Policy.managedSettings.invalidJson");
-                    return (
-                      <div
-                        key={row.key}
-                        data-testid={`t3-managed-setting-${row.key}`}
-                        className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3 sm:flex-row sm:items-start sm:justify-between"
-                      >
-                        <div className="flex min-w-0 flex-1 flex-col gap-2">
-                          <div className="flex flex-col gap-0.5">
-                            <span className="text-sm font-medium text-foreground">{label}</span>
-                            {description ? (
-                              <span className="text-xs text-muted-foreground">{description}</span>
-                            ) : null}
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            <T3ManagedSettingValueInput
-                              id={`t3-setting-value-${row.key}`}
-                              settingKey={row.key}
-                              valueText={row.valueText}
-                              disabled={isPlatformLocked}
-                              maxRuntimeMode={modeOutcome.effective}
-                              ariaLabel={t("agents:t3Policy.managedSettings.valueAria", {
-                                key: row.key,
-                              })}
-                              invalid={invalid}
-                              onChangeText={(nextText) =>
-                                setManagedRows((prev) =>
-                                  prev.map((item) =>
-                                    item.key === row.key ? { ...item, valueText: nextText } : item,
-                                  ),
-                                )
-                              }
-                            />
-                            {invalid ? (
-                              <span
-                                id={`setting-error-${row.key}`}
-                                className="text-xs text-destructive"
-                              >
-                                {errorText}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3 pt-1 sm:pt-2">
-                          <Field orientation="horizontal" className="w-auto gap-2">
-                            <Switch
-                              id={`t3-setting-lock-${row.key}`}
-                              aria-label={t("agents:t3Policy.managedSettings.lockedAria", {
-                                key: row.key,
-                              })}
-                              checked={row.locked}
-                              disabled={isPlatformLocked}
-                              onCheckedChange={(checked) =>
-                                setManagedRows((prev) =>
-                                  prev.map((item) =>
-                                    item.key === row.key ? { ...item, locked: checked } : item,
-                                  ),
-                                )
-                              }
-                            />
-                            <FieldLabel
-                              htmlFor={`t3-setting-lock-${row.key}`}
-                              className="font-normal"
-                            >
-                              {row.locked
-                                ? t("agents:t3Policy.managedSettings.locked")
-                                : t("agents:t3Policy.managedSettings.defaultOnly")}
-                            </FieldLabel>
-                          </Field>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("agents:t3Policy.managedSettings.removeAria", {
-                              key: row.key,
-                            })}
-                            onClick={() =>
-                              setManagedRows((prev) => prev.filter((item) => item.key !== row.key))
-                            }
-                          >
-                            <Trash2Icon />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </AdvancedSection>
+            <TenantManagedSettingsSection
+              managedRows={managedRows}
+              allowedSettingKeys={policy.allowed_setting_keys}
+              platformEntries={baseline.platformEntries}
+              platformLockedValueJson={baseline.platformLockedValueJson}
+              effectiveMode={modeOutcome.effective}
+              hasManagedConflicts={hasManagedConflicts}
+              hasInvalidSettings={invalidSettingsCount > 0}
+              onAddRow={handleAddManagedRow}
+              onUpdateValue={handleUpdateManagedValue}
+              onUpdateLocked={handleUpdateManagedLocked}
+              onRemove={handleRemoveManagedRow}
+            />
           </FieldGroup>
         </CardContent>
 
@@ -969,7 +1125,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
             tenant,
             open: previewOpen,
             onOpenChange: setPreviewOpen,
-            draftPolicy: nextPayload,
+            draftPolicy: buildPayload(),
             hasUnsavedChanges: dirty,
             draftValid: formValid,
           }}

@@ -98,6 +98,26 @@ export const suspendedTenantsQuery = () =>
   });
 
 const TENANTS_BY_ID_BATCH = 200;
+export const PLATFORM_BATCH_CONCURRENCY = 6;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await fn(items[current]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
@@ -108,10 +128,8 @@ const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
       for (let i = 0; i < unique.length; i += TENANTS_BY_ID_BATCH) {
         batches.push(unique.slice(i, i + TENANTS_BY_ID_BATCH));
       }
-      const pages = await Promise.all(
-        batches.map((id) =>
-          api.tenants.list({ query: { id, page_size: TENANTS_BY_ID_BATCH }, signal }),
-        ),
+      const pages = await mapWithConcurrency(batches, PLATFORM_BATCH_CONCURRENCY, (id) =>
+        api.tenants.list({ query: { id, page_size: TENANTS_BY_ID_BATCH }, signal }),
       );
       return pages.flatMap((p) => p.items);
     },
@@ -266,17 +284,33 @@ export const runtimeVerificationsQuery = (version: string) =>
       ),
   });
 
-export const verificationProjectsQuery = (tenantId: string) =>
+export const verificationProjectsQuery = (tenantId: string, q = "") =>
   queryOptions({
-    queryKey: [...platformKeys.all, "verification", "projects", tenantId],
+    queryKey: [...platformKeys.all, "verification", "projects", tenantId, q] as const,
     queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.platform.listProjects({
-          query: { tenant_id: tenantId, page_size: 200, page_token },
-          signal,
-        }),
-      ),
+      api.platform.listProjects({
+        query: {
+          tenant_id: tenantId,
+          status: "active",
+          page_size: 20,
+          ...(q ? { q } : {}),
+        },
+        signal,
+      }),
     enabled: Boolean(tenantId),
+    gcTime: LIST_QUERY_GC_TIME_MS,
+  });
+
+export const verificationProjectQuery = (tenantId: string, projectId: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.all, "verification", "project", tenantId, projectId] as const,
+    queryFn: ({ signal }) =>
+      api.projects.get({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        path: { project: projectId },
+        signal,
+      }),
+    enabled: Boolean(tenantId && projectId),
   });
 
 export const verificationMembersQuery = (tenantId: string, q: string) =>
@@ -452,7 +486,9 @@ export const activeRolloutsPollQuery = (
   queryOptions({
     queryKey: platformKeys.rolloutsActive(ids),
     queryFn: ({ signal }) =>
-      Promise.all(ids.map((rollout) => api.runtimes.getRollout({ path: { rollout }, signal }))),
+      mapWithConcurrency(ids, PLATFORM_BATCH_CONCURRENCY, (rollout) =>
+        api.runtimes.getRollout({ path: { rollout }, signal }),
+      ),
     enabled: ids.length > 0,
     initialData: initialData && initialData.length > 0 ? [...initialData] : undefined,
     initialDataUpdatedAt: initialData && initialData.length > 0 ? initialDataUpdatedAt : undefined,

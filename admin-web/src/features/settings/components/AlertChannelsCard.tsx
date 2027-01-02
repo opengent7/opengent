@@ -108,6 +108,8 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const deferredSearch = useDeferredValue(searchText);
   const [typeFilter, setTypeFilter] = useState<AlertChannelType | undefined>();
   const [deliveryChannelFilter, setDeliveryChannelFilter] = useState<string>("__all__");
+  const [deliveriesOpenFor, setDeliveriesOpenFor] = useState<string | null>(null);
+  const deliveriesOpen = deliveriesOpenFor === tenant;
   const [showAllDeliveries, setShowAllDeliveries] = useState(false);
   const items = channels.data?.items ?? [];
   const channelTypeLabels: Record<AlertChannelType, string> = {
@@ -156,12 +158,13 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
     !items.some((ch) => ch.id === deliveryChannelFilter)
       ? "__all__"
       : deliveryChannelFilter;
-  const deliveries = useQuery(
-    alertDeliveriesQuery(
+  const deliveries = useQuery({
+    ...alertDeliveriesQuery(
       tenant,
       activeDeliveryChannelFilter === "__all__" ? undefined : activeDeliveryChannelFilter,
     ),
-  );
+    enabled: deliveriesOpen,
+  });
 
   const tenantHeaders = { "X-OpenGent-Tenant": tenant };
 
@@ -389,14 +392,15 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
             </div>
           )}
 
-          {deliveries.isPending ||
-          deliveries.isError ||
+          {deliveriesOpen ||
+          !deliveries.isSuccess ||
           deliveryRows.length > 0 ||
           activeDeliveryChannelFilter !== "__all__" ? (
             <AdvancedSection
               title={t("settings:alerts.deliveriesTitle")}
               badge={deliveryRows.length > 0 ? String(deliveryRows.length) : undefined}
-              defaultOpen={false}
+              open={deliveriesOpen}
+              onOpenChange={(next) => setDeliveriesOpenFor(next ? tenant : null)}
               testId="alert-deliveries-section"
             >
               {items.length > 1 ? (

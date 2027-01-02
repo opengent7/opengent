@@ -2,26 +2,21 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
+import { FolderKanbanIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
+import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { platformKeys } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -36,13 +31,69 @@ export type PlatformProjectsSearch = {
 type PlatformProjectsPageProps = { search: PlatformProjectsSearch };
 const PROJECT_STATUSES: readonly PlatformProjectStatusFilter[] = ["active", "archived"];
 
+function PlatformProjectsToolbar({
+  search,
+  searchInput,
+  onSearchPatch,
+  onReset,
+}: {
+  search: PlatformProjectsSearch;
+  searchInput: RefObject<SearchInputHandle | null>;
+  onSearchPatch: (patch: Partial<PlatformProjectsSearch>) => void;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation(["platform", "status", "common"]);
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const filtered = Boolean(hasSearchText || search.q || search.tenant || search.status);
+
+  return (
+    <>
+      <DebouncedSearchInput
+        ref={searchInput}
+        className="w-64"
+        value={search.q}
+        onCommit={(q) => onSearchPatch({ q })}
+        onHasTextChange={setHasSearchText}
+        clearSize="icon-xs"
+        placeholder={t("platform:projects.search")}
+        aria-label={t("platform:projects.search")}
+      />
+      <div className="w-48">
+        <TenantPicker
+          label={t("platform:projects.tenant")}
+          placeholder={t("platform:allTenants")}
+          allLabel={t("platform:allTenants")}
+          value={search.tenant}
+          onChange={(tenant) => onSearchPatch({ tenant })}
+        />
+      </div>
+      <FilterSelect
+        label={t("platform:projects.status")}
+        allLabel={t("platform:projects.allStatuses")}
+        value={search.status}
+        options={PROJECT_STATUSES.map((s) => ({
+          value: s,
+          label: t(`status:project.${s}`),
+        }))}
+        onChange={(s) => onSearchPatch({ status: s as PlatformProjectStatusFilter | undefined })}
+      />
+      {filtered ? (
+        <Button variant="ghost" size="sm" onClick={onReset}>
+          <RotateCcwIcon data-icon="inline-start" />
+          {t("common:actions.resetFilters")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "status", "common"]);
   const navigate = useNavigate({ from: "/platform/projects" });
   const setSearch = (patch: Partial<PlatformProjectsSearch>) =>
-    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
-  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
+    void navigate({ search: (prev) => ({ ...prev, cursor: undefined, ...patch }), replace: true });
+  const searchInput = useRef<SearchInputHandle>(null);
   const query = useQuery({
     queryKey: platformKeys.projects(search),
     queryFn: ({ signal }) =>
@@ -61,7 +112,7 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   });
   const pagination = useCursorPage(
     search.cursor,
-    (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
+    (c) => void navigate({ search: (prev) => ({ ...prev, cursor: c }), replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     {
@@ -126,9 +177,9 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
       ),
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q || search.tenant || search.status);
+  const hasCommittedFilter = Boolean(search.q || search.tenant || search.status);
   const resetFilters = () => {
-    qFilter.clear();
+    searchInput.current?.resetDraft();
     setSearch({ q: undefined, tenant: undefined, status: undefined });
   };
   return (
@@ -144,58 +195,15 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
         getRowId={(p) => p.id}
         pagination={pagination}
         toolbar={
-          <>
-            <InputGroup className="w-64">
-              <InputGroupInput
-                placeholder={t("platform:projects.search")}
-                aria-label={t("platform:projects.search")}
-                value={qFilter.text}
-                onChange={(e) => qFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {qFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={qFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
-            <div className="w-48">
-              <TenantPicker
-                label={t("platform:projects.tenant")}
-                placeholder={t("platform:allTenants")}
-                allLabel={t("platform:allTenants")}
-                value={search.tenant}
-                onChange={(tenant) => setSearch({ tenant })}
-              />
-            </div>
-            <FilterSelect
-              label={t("platform:projects.status")}
-              allLabel={t("platform:projects.allStatuses")}
-              value={search.status}
-              options={PROJECT_STATUSES.map((s) => ({
-                value: s,
-                label: t(`status:project.${s}`),
-              }))}
-              onChange={(s) => setSearch({ status: s as PlatformProjectStatusFilter | undefined })}
-            />
-            {filtered ? (
-              <Button variant="ghost" size="sm" onClick={resetFilters}>
-                <RotateCcwIcon data-icon="inline-start" />
-                {t("common:actions.resetFilters")}
-              </Button>
-            ) : null}
-          </>
+          <PlatformProjectsToolbar
+            search={search}
+            searchInput={searchInput}
+            onSearchPatch={setSearch}
+            onReset={resetFilters}
+          />
         }
         empty={
-          filtered
+          hasCommittedFilter
             ? {
                 icon: SearchIcon,
                 title: t("platform:projects.empty"),

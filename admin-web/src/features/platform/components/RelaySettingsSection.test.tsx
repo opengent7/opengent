@@ -100,3 +100,26 @@ it("collapses into a compact notice banner when relay is not configured and list
   );
   await waitFor(() => expect(approve).toHaveBeenCalledWith({ path: { renewal: "rcr_1" } }));
 });
+
+it("skips listRelayCertRenewals when relay is unavailable in auto mode and deduplicates to 1 call when enabled", async () => {
+  vi.spyOn(api.platform, "getRelaySettings").mockResolvedValueOnce({
+    platform_entry_chooser: "tenant_admin",
+    cert_renewal: "auto",
+    relay_available: false,
+  });
+  const listRenewals = vi
+    .spyOn(api.platform, "listRelayCertRenewals")
+    .mockResolvedValue({ items: [] });
+
+  setup();
+  expect(await screen.findByTestId("relay-settings-collapsed")).toBeVisible();
+  expect(listRenewals).not.toHaveBeenCalled();
+
+  vi.spyOn(api.platform, "getRelaySettings").mockResolvedValueOnce({
+    platform_entry_chooser: "tenant_admin",
+    cert_renewal: "auto",
+    relay_available: true,
+  });
+  setup();
+  await waitFor(() => expect(listRenewals).toHaveBeenCalledTimes(1));
+});

@@ -16,6 +16,7 @@ import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -81,7 +82,6 @@ import {
   agentVersionsQuery,
   catalogKeys,
   platformKeys,
-  runtimesQuery,
 } from "~/features/platform/api";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
@@ -136,7 +136,7 @@ export function AgentCatalogPage({
 }: AgentCatalogPageProps = {}) {
   const { t } = useTranslation(["platform", "agents", "nav"]);
   const agents = useQuery(agentsQuery());
-  const runtimes = useQuery(runtimesQuery());
+  const runtimes = useQuery(runtimeCatalogQuery());
   const packageSettings = useQuery(agentPackageSettingsQuery());
   const [localAgent, setLocalAgent] = useState<string | undefined>(selectedAgent);
 
