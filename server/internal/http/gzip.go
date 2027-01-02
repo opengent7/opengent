@@ -246,9 +246,6 @@ func (w *thresholdGzipWriter) decide(compress bool) {
 }
 
 func (w *thresholdGzipWriter) Write(p []byte) (int, error) {
-	if w.aborted {
-		return w.ResponseWriter.Write(p)
-	}
 	if !w.wrote {
 		w.wrote = true
 	}
@@ -281,9 +278,6 @@ func (w *thresholdGzipWriter) Write(p []byte) (int, error) {
 }
 
 func (w *thresholdGzipWriter) WriteString(s string) (int, error) {
-	if w.aborted {
-		return w.ResponseWriter.WriteString(s)
-	}
 	if !w.wrote {
 		w.wrote = true
 	}
