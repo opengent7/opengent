@@ -164,11 +164,12 @@ func t3CursorCredentialFile(instanceID string) string {
 	return t3ProviderCredentialFile(t3CursorDriver, instanceID)
 }
 
-func providerInstanceIDsForDriver(home, driver, defaultID string) []string {
-	ids := []string{defaultID}
+func providerInstanceIDs(home string) (codexIDs, cursorIDs []string) {
+	codexIDs = []string{"codex"}
+	cursorIDs = []string{"cursor"}
 	raw, err := os.ReadFile(filepath.Join(home, t3StateDir, "settings.json")) //nolint:gosec // 固定路径
 	if err != nil {
-		return ids
+		return codexIDs, cursorIDs
 	}
 	var settings struct {
 		ProviderInstances map[string]struct {
@@ -176,23 +177,23 @@ func providerInstanceIDsForDriver(home, driver, defaultID string) []string {
 		} `json:"providerInstances"`
 	}
 	if json.Unmarshal(raw, &settings) != nil {
-		return ids
+		return codexIDs, cursorIDs
 	}
 	for id, inst := range settings.ProviderInstances {
-		if inst.Driver == driver && id != defaultID {
-			ids = append(ids, id)
+		switch inst.Driver {
+		case domain.ProviderDriverCodex:
+			if id != "codex" {
+				codexIDs = append(codexIDs, id)
+			}
+		case domain.ProviderDriverCursor:
+			if id != "cursor" {
+				cursorIDs = append(cursorIDs, id)
+			}
 		}
 	}
-	slices.Sort(ids[1:])
-	return ids
-}
-
-func codexInstanceIDs(home string) []string {
-	return providerInstanceIDsForDriver(home, domain.ProviderDriverCodex, "codex")
-}
-
-func cursorInstanceIDs(home string) []string {
-	return providerInstanceIDsForDriver(home, domain.ProviderDriverCursor, "cursor")
+	slices.Sort(codexIDs[1:])
+	slices.Sort(cursorIDs[1:])
+	return codexIDs, cursorIDs
 }
 
 type subscriptionFile struct {
@@ -211,51 +212,62 @@ func (f subscriptionFile) canonicalAuditPath() string {
 
 func subscriptionCandidates(home string) []subscriptionFile {
 	out := append([]subscriptionFile(nil), subscriptionFiles...)
-	for _, id := range codexInstanceIDs(home) {
+	codexIDs, cursorIDs := providerInstanceIDs(home)
+	for _, id := range codexIDs {
 		out = append(out, subscriptionFile{driver: domain.ProviderDriverCodex, path: t3CodexCredentialFile(id)})
 	}
-	for _, id := range cursorInstanceIDs(home) {
+	for _, id := range cursorIDs {
 		out = append(out, subscriptionFile{driver: domain.ProviderDriverCursor, path: t3CursorCredentialFile(id)})
 	}
-	shadows, _ := filepath.Glob(filepath.Join(home, t3StateDir, "providers", "codex", "*", "shadow", "auth.json"))
-	slices.Sort(shadows)
-	for _, p := range shadows {
-		if rel, err := filepath.Rel(home, p); err == nil {
-			out = append(out, subscriptionFile{
-				driver:         domain.ProviderDriverCodex,
-				path:           filepath.ToSlash(rel),
-				auditPath:      ".t3/userdata/providers/codex/*/shadow/auth.json",
-				isSubscription: codexChatGPTAuth,
-			})
-		}
+	providersDir := filepath.Join(home, t3StateDir, "providers")
+	if info, err := os.Stat(providersDir); err != nil || !info.IsDir() {
+		return out
 	}
-	type agyEntry struct {
-		rel       string
-		auditPath string
-	}
-	var agyEntries []agyEntry
-	for _, spec := range []struct {
-		pattern   string
-		auditPath string
-	}{
-		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/oauth_creds.json"},
-		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "google_accounts.json"), ".t3/userdata/providers/antigravity/*/google_accounts.json"},
-		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "antigravity-acp", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/antigravity-acp/oauth_creds.json"},
-	} {
-		matches, _ := filepath.Glob(spec.pattern)
-		for _, p := range matches {
+	codexProvidersDir := filepath.Join(providersDir, "codex")
+	if info, err := os.Stat(codexProvidersDir); err == nil && info.IsDir() {
+		shadows, _ := filepath.Glob(filepath.Join(codexProvidersDir, "*", "shadow", "auth.json"))
+		slices.Sort(shadows)
+		for _, p := range shadows {
 			if rel, err := filepath.Rel(home, p); err == nil {
-				agyEntries = append(agyEntries, agyEntry{rel: filepath.ToSlash(rel), auditPath: spec.auditPath})
+				out = append(out, subscriptionFile{
+					driver:         domain.ProviderDriverCodex,
+					path:           filepath.ToSlash(rel),
+					auditPath:      ".t3/userdata/providers/codex/*/shadow/auth.json",
+					isSubscription: codexChatGPTAuth,
+				})
 			}
 		}
 	}
-	slices.SortFunc(agyEntries, func(a, b agyEntry) int { return strings.Compare(a.rel, b.rel) })
-	for _, e := range agyEntries {
-		out = append(out, subscriptionFile{
-			driver:    domain.ProviderDriverAntigravity,
-			path:      e.rel,
-			auditPath: e.auditPath,
-		})
+	agyProvidersDir := filepath.Join(providersDir, "antigravity")
+	if info, err := os.Stat(agyProvidersDir); err == nil && info.IsDir() {
+		type agyEntry struct {
+			rel       string
+			auditPath string
+		}
+		var agyEntries []agyEntry
+		for _, spec := range []struct {
+			pattern   string
+			auditPath string
+		}{
+			{filepath.Join(agyProvidersDir, "*", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/oauth_creds.json"},
+			{filepath.Join(agyProvidersDir, "*", "google_accounts.json"), ".t3/userdata/providers/antigravity/*/google_accounts.json"},
+			{filepath.Join(agyProvidersDir, "*", "antigravity-acp", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/antigravity-acp/oauth_creds.json"},
+		} {
+			matches, _ := filepath.Glob(spec.pattern)
+			for _, p := range matches {
+				if rel, err := filepath.Rel(home, p); err == nil {
+					agyEntries = append(agyEntries, agyEntry{rel: filepath.ToSlash(rel), auditPath: spec.auditPath})
+				}
+			}
+		}
+		slices.SortFunc(agyEntries, func(a, b agyEntry) int { return strings.Compare(a.rel, b.rel) })
+		for _, e := range agyEntries {
+			out = append(out, subscriptionFile{
+				driver:    domain.ProviderDriverAntigravity,
+				path:      e.rel,
+				auditPath: e.auditPath,
+			})
+		}
 	}
 	return out
 }

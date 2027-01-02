@@ -1,7 +1,9 @@
 package oginit
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +21,9 @@ const (
 	capSysAdminBit       = 21
 	capMknodBit          = 27
 	maxK8sEphemeralBytes = 16 << 20
+
+	defaultProcMountInfoPath = "/proc/self/mountinfo"
+	defaultProcStatusPath    = "/proc/self/status"
 )
 
 type tmpfsMountState struct {
@@ -40,6 +45,94 @@ type mountInfoEntry struct {
 	fsType     string
 	flags      uint64
 	found      bool
+}
+
+type tmpfsProcSnapshot struct {
+	mountInfoPath   string
+	procStatusPath  string
+	onMountInfoRead func()
+	onStatusRead    func()
+
+	mountInfoLoaded bool
+	rawMountInfo    []byte
+	mountInfoOK     bool
+
+	statusLoaded bool
+	noNewPrivs   bool
+	capBnd       uint64
+	capBndKnown  bool
+}
+
+func (s *tmpfsProcSnapshot) lookupMountInfo(targetDir string) mountInfoEntry {
+	if !s.mountInfoLoaded {
+		s.mountInfoLoaded = true
+		p := s.mountInfoPath
+		if p == "" {
+			p = defaultProcMountInfoPath
+		}
+		raw, err := os.ReadFile(p) //nolint:gosec // /proc/self/mountinfo or test fixture path
+		if err == nil {
+			s.rawMountInfo = raw
+			s.mountInfoOK = true
+			if s.onMountInfoRead != nil {
+				s.onMountInfoRead()
+			}
+		}
+	}
+	if !s.mountInfoOK {
+		return mountInfoEntry{}
+	}
+	return parseMountInfoBytes(s.rawMountInfo, targetDir)
+}
+
+func (s *tmpfsProcSnapshot) procStatusSecurity() (noNewPrivs bool, capBnd uint64, capBndKnown bool) {
+	if !s.statusLoaded {
+		s.statusLoaded = true
+		p := s.procStatusPath
+		if p == "" {
+			p = defaultProcStatusPath
+		}
+		raw, err := os.ReadFile(p) //nolint:gosec // /proc/self/status or test fixture path
+		if err == nil {
+			if s.onStatusRead != nil {
+				s.onStatusRead()
+			}
+			s.noNewPrivs, s.capBnd, s.capBndKnown = parseProcStatusSecurityBytes(raw)
+		}
+	}
+	return s.noNewPrivs, s.capBnd, s.capBndKnown
+}
+
+func verifyTmpfsMountWithSnapshot(dir string, fsType int64, flags uint64, flagsValid bool, sizeBytes uint64, allowK8sEmptyDir bool, snap *tmpfsProcSnapshot) error {
+	if snap == nil {
+		snap = &tmpfsProcSnapshot{}
+	}
+	mi := snap.lookupMountInfo(dir)
+	if !flagsValid && mi.found {
+		flags = mi.flags
+		flagsValid = true
+	} else if flagsValid && mi.found {
+		flags &= mi.flags | ^uint64(stNoExec|stNoSuid|stNoDev)
+	}
+	var noNewPrivs, capBndKnown bool
+	var capBnd uint64
+	const requiredFlags = uint64(stNoExec | stNoSuid | stNoDev)
+	if allowK8sEmptyDir && (!flagsValid || flags&requiredFlags != requiredFlags) {
+		noNewPrivs, capBnd, capBndKnown = snap.procStatusSecurity()
+	}
+	return validateTmpfsMount(dir, tmpfsMountState{
+		fsType:              fsType,
+		flags:               flags,
+		flagsValid:          flagsValid,
+		sizeBytes:           sizeBytes,
+		noNewPrivs:          noNewPrivs,
+		capBnd:              capBnd,
+		capBndKnown:         capBndKnown,
+		allowK8sEmptyDir:    allowK8sEmptyDir,
+		mountInfoFound:      mi.found,
+		mountInfoFSType:     mi.fsType,
+		mountInfoMountPoint: mi.mountPoint,
+	})
 }
 
 func validateTmpfsMount(dir string, m tmpfsMountState) error {
@@ -83,18 +176,56 @@ func validateTmpfsMount(dir string, m tmpfsMountState) error {
 	return nil
 }
 
+func parseASCIIHexUint64(b []byte) (uint64, bool) {
+	if len(b) == 0 || len(b) > 16 {
+		return 0, false
+	}
+	var v uint64
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		var d uint64
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint64(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | d
+	}
+	return v, true
+}
+
 func parseProcStatusSecurity(raw string) (noNewPrivs bool, capBnd uint64, capBndKnown bool) {
-	for line := range strings.SplitSeq(raw, "\n") {
-		key, val, ok := strings.Cut(line, ":")
-		if !ok {
+	return parseProcStatusSecurityBytes([]byte(raw))
+}
+
+func parseProcStatusSecurityBytes(raw []byte) (noNewPrivs bool, capBnd uint64, capBndKnown bool) {
+	rem := raw
+	for len(rem) > 0 {
+		var line []byte
+		if nl := bytes.IndexByte(rem, '\n'); nl >= 0 {
+			line = rem[:nl]
+			rem = rem[nl+1:]
+		} else {
+			line = rem
+			rem = nil
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon < 0 {
 			continue
 		}
-		val = strings.TrimSpace(val)
-		switch strings.TrimSpace(key) {
+		key := bytes.TrimSpace(line[:colon])
+		switch string(key) {
 		case "NoNewPrivs":
-			noNewPrivs = val == "1"
+			val := bytes.TrimSpace(line[colon+1:])
+			noNewPrivs = len(val) == 1 && val[0] == '1'
 		case "CapBnd":
-			if parsed, err := strconv.ParseUint(val, 16, 64); err == nil {
+			val := bytes.TrimSpace(line[colon+1:])
+			if parsed, ok := parseASCIIHexUint64(val); ok {
 				capBnd = parsed
 				capBndKnown = true
 			}
@@ -103,50 +234,163 @@ func parseProcStatusSecurity(raw string) (noNewPrivs bool, capBnd uint64, capBnd
 	return noNewPrivs, capBnd, capBndKnown
 }
 
+func isMountSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func nextMountField(line []byte, i int) (tok []byte, next int, ok bool) {
+	n := len(line)
+	for i < n && isMountSpace(line[i]) {
+		i++
+	}
+	if i >= n {
+		return nil, i, false
+	}
+	start := i
+	for i < n && !isMountSpace(line[i]) {
+		i++
+	}
+	return line[start:i], i, true
+}
+
+func isCleanAbsMountPath(b []byte) bool {
+	if len(b) == 0 || b[0] != '/' {
+		return false
+	}
+	if len(b) == 1 {
+		return true
+	}
+	if b[len(b)-1] == '/' {
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		if b[i] == '\\' {
+			return false
+		}
+		if b[i] == '/' {
+			if i+1 < len(b) && b[i+1] == '/' {
+				return false
+			}
+			if i+1 < len(b) && b[i+1] == '.' {
+				if i+2 == len(b) || b[i+2] == '/' {
+					return false
+				}
+				if b[i+2] == '.' && (i+3 == len(b) || b[i+3] == '/') {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func mountPathMatchesTargetBytes(cleanMP []byte, cleanTarget string) bool {
+	if len(cleanMP) == len(cleanTarget) {
+		return string(cleanMP) == cleanTarget
+	}
+	if len(cleanMP) == 1 && cleanMP[0] == '/' {
+		return len(cleanTarget) > 0 && cleanTarget[0] == '/'
+	}
+	return len(cleanMP) < len(cleanTarget) &&
+		cleanTarget[len(cleanMP)] == '/' &&
+		cleanTarget[:len(cleanMP)] == string(cleanMP)
+}
+
+func parseMountInfoFlagsBytes(opts []byte) uint64 {
+	var flags uint64
+	rem := opts
+	for len(rem) > 0 {
+		var opt []byte
+		if comma := bytes.IndexByte(rem, ','); comma >= 0 {
+			opt = rem[:comma]
+			rem = rem[comma+1:]
+		} else {
+			opt = rem
+			rem = nil
+		}
+		switch string(opt) {
+		case "noexec":
+			flags |= stNoExec
+		case "nosuid":
+			flags |= stNoSuid
+		case "nodev":
+			flags |= stNoDev
+		}
+	}
+	return flags
+}
+
 func parseMountInfo(raw, targetDir string) mountInfoEntry {
+	return parseMountInfoBytes([]byte(raw), targetDir)
+}
+
+func parseMountInfoBytes(raw []byte, targetDir string) mountInfoEntry {
 	cleanTarget := filepath.Clean(targetDir)
 	bestLen := -1
 	var best mountInfoEntry
-	for line := range strings.SplitSeq(raw, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 6 {
-			continue
+	rem := raw
+	for len(rem) > 0 {
+		var line []byte
+		if nl := bytes.IndexByte(rem, '\n'); nl >= 0 {
+			line = rem[:nl]
+			rem = rem[nl+1:]
+		} else {
+			line = rem
+			rem = nil
 		}
-		sep := -1
-		for i := 6; i < len(fields); i++ {
-			if fields[i] == "-" {
-				sep = i
+		pos := 0
+		var ok bool
+		for range 4 {
+			_, pos, ok = nextMountField(line, pos)
+			if !ok {
 				break
 			}
 		}
-		fsType := ""
-		if sep >= 6 && sep+1 < len(fields) {
-			fsType = fields[sep+1]
-		}
-		mountPoint := unescapeMountInfoField(fields[4])
-		cleanMP := filepath.Clean(mountPoint)
-		if cleanTarget != cleanMP && !strings.HasPrefix(cleanTarget, strings.TrimSuffix(cleanMP, "/")+"/") {
+		if !ok {
 			continue
 		}
-		if len(cleanMP) < bestLen {
+		mpField, pos, ok := nextMountField(line, pos)
+		if !ok {
 			continue
 		}
-		bestLen = len(cleanMP)
-		var flags uint64
-		for opt := range strings.SplitSeq(fields[5], ",") {
-			switch opt {
-			case "noexec":
-				flags |= stNoExec
-			case "nosuid":
-				flags |= stNoSuid
-			case "nodev":
-				flags |= stNoDev
+		optField, pos, ok := nextMountField(line, pos)
+		if !ok {
+			continue
+		}
+		var cleanMP string
+		if isCleanAbsMountPath(mpField) {
+			if len(mpField) < bestLen || !mountPathMatchesTargetBytes(mpField, cleanTarget) {
+				continue
+			}
+			cleanMP = string(mpField)
+		} else {
+			cleanMP = filepath.Clean(unescapeMountInfoField(string(mpField)))
+			if len(cleanMP) < bestLen {
+				continue
+			}
+			if cleanTarget != cleanMP && !strings.HasPrefix(cleanTarget, strings.TrimSuffix(cleanMP, "/")+"/") {
+				continue
 			}
 		}
+		fsType := ""
+		for {
+			tok, nextPos, has := nextMountField(line, pos)
+			if !has {
+				break
+			}
+			pos = nextPos
+			if len(tok) == 1 && tok[0] == '-' {
+				if fsTok, _, hasFS := nextMountField(line, pos); hasFS {
+					fsType = string(fsTok)
+				}
+				break
+			}
+		}
+		bestLen = len(cleanMP)
 		best = mountInfoEntry{
 			mountPoint: cleanMP,
 			fsType:     fsType,
-			flags:      flags,
+			flags:      parseMountInfoFlagsBytes(optField),
 			found:      true,
 		}
 	}

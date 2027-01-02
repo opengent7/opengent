@@ -54,7 +54,7 @@ func openDirNoFollow(dir string) (int, unix.Stat_t, error) {
 	return curFD, st, nil
 }
 
-func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
+func verifyTmpfsDirPlatformWithSnapshot(dir string, expectedUID, expectedGID uint32, snap *tmpfsProcSnapshot) error {
 	fd, st, err := openDirNoFollow(dir)
 	if err != nil {
 		return err
@@ -90,36 +90,10 @@ func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
 
 	flags := uint64(sfs.Flags) //nolint:gosec // statfs flags bitmask
 	flagsValid := flags&stValid != 0
-	var mi mountInfoEntry
-	if rawMountInfo, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
-		mi = parseMountInfo(string(rawMountInfo), dir)
-		if !flagsValid && mi.found {
-			flags = mi.flags
-			flagsValid = true
-		} else if flagsValid && mi.found {
-			flags &= mi.flags | ^uint64(stNoExec|stNoSuid|stNoDev)
-		}
-	}
 	var sizeBytes uint64
 	if sfs.Blocks > 0 && sfs.Bsize > 0 {
 		sizeBytes = uint64(sfs.Blocks) * uint64(sfs.Bsize) //nolint:gosec // positive blocks and block size
 	}
-	var noNewPrivs, capBndKnown bool
-	var capBnd uint64
-	if rawStatus, err := os.ReadFile("/proc/self/status"); err == nil {
-		noNewPrivs, capBnd, capBndKnown = parseProcStatusSecurity(string(rawStatus))
-	}
-	return validateTmpfsMount(dir, tmpfsMountState{
-		fsType:              int64(sfs.Type),
-		flags:               flags,
-		flagsValid:          flagsValid,
-		sizeBytes:           sizeBytes,
-		noNewPrivs:          noNewPrivs,
-		capBnd:              capBnd,
-		capBndKnown:         capBndKnown,
-		allowK8sEmptyDir:    os.Getenv(EnvEphemeralTmpfsMode) == EphemeralTmpfsModeK8sEmptyDir, //nolint:forbidigo // pod-injected tmpfs mode set by K8s provider spec
-		mountInfoFound:      mi.found,
-		mountInfoFSType:     mi.fsType,
-		mountInfoMountPoint: mi.mountPoint,
-	})
+	allowK8sEmptyDir := os.Getenv(EnvEphemeralTmpfsMode) == EphemeralTmpfsModeK8sEmptyDir //nolint:forbidigo // pod-injected tmpfs mode set by K8s provider spec
+	return verifyTmpfsMountWithSnapshot(dir, int64(sfs.Type), flags, flagsValid, sizeBytes, allowK8sEmptyDir, snap)
 }

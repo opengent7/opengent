@@ -1,13 +1,13 @@
 package runtimeagent
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
@@ -399,10 +401,28 @@ func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, e
 	return r.token, nil
 }
 
+const (
+	procCommInteractiveShell uint8 = 1 << iota
+	procCommSupervisedRoot
+	procCommNodeOrBun
+	procCommIgnoredHelper
+)
+
+const (
+	procScratchInitSize = 4096
+	maxProcFileBytes    = 1 << 20
+)
+
+var (
+	procUIDPrefix        = []byte("Uid:")
+	procUIDNewlinePrefix = []byte("\nUid:")
+)
+
 type procInfo struct {
 	pid       int
 	dir       string
 	comm      string
+	commFlags uint8
 	state     byte
 	ppid      int
 	pgrp      int
@@ -413,29 +433,100 @@ type procInfo struct {
 	uid       int
 }
 
+func (p procInfo) isInteractiveShell() bool {
+	return p.commFlags&procCommInteractiveShell != 0 || interactiveShells[p.comm]
+}
+
+func (p procInfo) isSupervisedRootComm() bool {
+	return p.commFlags&procCommSupervisedRoot != 0 || supervisedDaemonRoots[p.comm]
+}
+
+func (p procInfo) isNodeOrBun() bool {
+	return p.commFlags&procCommNodeOrBun != 0 || p.comm == "node" || p.comm == "bun"
+}
+
+func (p procInfo) isIgnoredDetachedHelper() bool {
+	return p.commFlags&procCommIgnoredHelper != 0 || ignoredDetachedHelpers[p.comm]
+}
+
+func classifyProcComm(b []byte) uint8 {
+	var flags uint8
+	if interactiveShells[string(b)] {
+		flags |= procCommInteractiveShell
+	}
+	if supervisedDaemonRoots[string(b)] {
+		flags |= procCommSupervisedRoot
+	}
+	if string(b) == "node" || string(b) == "bun" {
+		flags |= procCommNodeOrBun
+	}
+	if ignoredDetachedHelpers[string(b)] {
+		flags |= procCommIgnoredHelper
+	}
+	return flags
+}
+
+func (r *activityReader) procDir(p procInfo) string {
+	if p.dir != "" {
+		return p.dir
+	}
+	return filepath.Join(r.procRoot, strconv.Itoa(p.pid))
+}
+
 func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
-	entries, err := os.ReadDir(r.procRoot)
+	procDirFile, err := os.Open(r.procRoot) //nolint:gosec // configured procfs root
 	if err != nil {
 		return 0, fmt.Errorf("read proc: %w", err)
 	}
-	allProcs := make(map[int]procInfo, len(entries))
-	children := make(map[int][]int, len(entries))
+	names, err := procDirFile.Readdirnames(-1)
+	_ = procDirFile.Close()
+	if err != nil {
+		return 0, fmt.Errorf("read proc: %w", err)
+	}
+	dirFD, err := unix.Open(r.procRoot, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, fmt.Errorf("read proc: %w", err)
+	}
+	defer func() { _ = unix.Close(dirFD) }()
+
+	allProcs := make(map[int]procInfo, len(names))
+	children := make(map[int][]int, min(len(names), 64))
+	var scratchArr [procScratchInitSize]byte
+	scratch := scratchArr[:]
 	numeric, uidReadable, statAttempts, statReadable := 0, 0, 0, 0
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || !e.IsDir() {
+	for _, name := range names {
+		pid, ok := parseProcPID(name)
+		if !ok {
 			continue
 		}
-		numeric++
-		dir := filepath.Join(r.procRoot, e.Name())
 		uid := -1
 		if r.agentUID > 0 {
-			uid = procUID(dir)
-			if uid >= 0 {
-				uidReadable++
+			statusData, serr := readProcFileAt(dirFD, name+"/status", &scratch)
+			if errors.Is(serr, unix.ENOTDIR) {
+				continue
+			}
+			numeric++
+			if serr == nil {
+				uid = parseProcUIDBytes(statusData)
+				if uid >= 0 {
+					uidReadable++
+				}
 			}
 		}
-		info, ok := procStat(dir, pid)
+		statData, serr := readProcFileAt(dirFD, name+"/stat", &scratch)
+		if r.agentUID <= 0 {
+			if errors.Is(serr, unix.ENOTDIR) {
+				continue
+			}
+			numeric++
+		}
+		if serr != nil {
+			if r.agentUID <= 0 || uid == r.agentUID {
+				statAttempts++
+			}
+			continue
+		}
+		info, ok := parseProcStatCore(statData, pid, false)
 		if !ok {
 			if r.agentUID <= 0 || uid == r.agentUID {
 				statAttempts++
@@ -457,7 +548,7 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 		return 0, errors.New("read proc: no matching process stat was readable")
 	}
 
-	supervised := markSupervisedSubtree(allProcs, children)
+	supervised := markSupervisedSubtree(r.procRoot, allProcs, children)
 
 	var (
 		prevSamples map[int]procCPUSample
@@ -492,22 +583,22 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 			continue
 		}
 		if p.ttyNr != 0 {
-			if !interactiveShells[p.comm] {
+			if !p.isInteractiveShell() {
 				n++
 				continue
 			}
-			if isShellRunningScript(p.dir) {
+			if isShellRunningScript(r.procDir(p)) {
 				n++
 				continue
 			}
-			if parent, ok := allProcs[p.ppid]; ok && parent.ttyNr == p.ttyNr && interactiveShells[parent.comm] {
+			if parent, ok := allProcs[p.ppid]; ok && parent.ttyNr == p.ttyNr && parent.isInteractiveShell() {
 				if (p.tpgid > 0 && p.pgrp == p.tpgid && p.pgrp != parent.pgrp) || hasLiveChild(p.pid, allProcs, children) {
 					n++
 				}
 			}
 			continue
 		}
-		if supervised[p.pid] || interactiveShells[p.comm] || ignoredDetachedHelpers[p.comm] {
+		if supervised[p.pid] || p.isInteractiveShell() || p.isIgnoredDetachedHelper() {
 			continue
 		}
 		if p.state == 'R' || p.state == 'D' {
@@ -587,7 +678,11 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 			publishAt = afterNow
 			nextSamples = make(map[int]procCPUSample, len(detachedCandidates))
 			for _, cand := range detachedCandidates {
-				after, ok := procStat(cand.proc.dir, cand.proc.pid)
+				afterData, rerr := readProcFileAt(dirFD, strconv.Itoa(cand.proc.pid)+"/stat", &scratch)
+				if rerr != nil {
+					continue
+				}
+				after, ok := parseProcStatCore(afterData, cand.proc.pid, false)
 				if !ok || after.state == 'Z' || after.state == 'X' || after.state == 'x' {
 					continue
 				}
@@ -623,7 +718,7 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) map[int]bool {
+func markSupervisedSubtree(procRoot string, allProcs map[int]procInfo, children map[int][]int) map[int]bool {
 	marked := make(map[int]bool)
 	var stack []int
 	for pid, p := range allProcs {
@@ -633,7 +728,7 @@ func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) ma
 			marked[pid] = true
 			continue
 		}
-		if isSupervisedDaemonRoot(p) {
+		if isSupervisedDaemonRoot(procRoot, p) {
 			marked[pid] = true
 			stack = append(stack, pid)
 		}
@@ -642,7 +737,7 @@ func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) ma
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		for _, child := range children[cur] {
-			if childInfo, ok := allProcs[child]; ok && (childInfo.ttyNr != 0 || interactiveShells[childInfo.comm]) {
+			if childInfo, ok := allProcs[child]; ok && (childInfo.ttyNr != 0 || childInfo.isInteractiveShell()) {
 				continue
 			}
 			if !marked[child] {
@@ -654,14 +749,18 @@ func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) ma
 	return marked
 }
 
-func isSupervisedDaemonRoot(p procInfo) bool {
-	if supervisedDaemonRoots[p.comm] {
+func isSupervisedDaemonRoot(procRoot string, p procInfo) bool {
+	if p.isSupervisedRootComm() {
 		return true
 	}
-	if p.comm != "node" && p.comm != "bun" {
+	if !p.isNodeOrBun() {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(p.dir, "cmdline")) //nolint:gosec // /proc 下的固定文件
+	dir := p.dir
+	if dir == "" {
+		dir = filepath.Join(procRoot, strconv.Itoa(p.pid))
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "cmdline")) //nolint:gosec // /proc 下的固定文件
 	if err != nil || len(raw) == 0 {
 		return false
 	}
@@ -719,43 +818,213 @@ func isShellRunningScript(dir string) bool {
 	return false
 }
 
-func procStat(dir string, pid int) (procInfo, bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, "stat")) //nolint:gosec // /proc 下的固定文件
-	if err != nil {
-		return procInfo{}, false
+func parseProcPID(name string) (int, bool) {
+	if len(name) == 0 || len(name) > 10 {
+		return 0, false
 	}
-	s := string(raw)
-	open, closing := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	n := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := int(c - '0')
+		if n > (math.MaxInt-d)/10 {
+			return 0, false
+		}
+		n = n*10 + d
+	}
+	return n, true
+}
+
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func parseASCIIInt(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	switch b[0] {
+	case '-':
+		neg = true
+		i = 1
+	case '+':
+		i = 1
+	}
+	if i >= len(b) {
+		return 0, false
+	}
+	var u uint64
+	limit := uint64(math.MaxInt)
+	if neg {
+		limit = uint64(math.MaxInt) + 1
+	}
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint64(c - '0')
+		if u > (limit-d)/10 {
+			return 0, false
+		}
+		u = u*10 + d
+	}
+	if neg {
+		if u == uint64(math.MaxInt)+1 {
+			return math.MinInt, true
+		}
+		return -int(u), true //nolint:gosec // bounded by math.MaxInt
+	}
+	return int(u), true //nolint:gosec // bounded by math.MaxInt
+}
+
+func parseASCIIUint64(b []byte) (uint64, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	var u uint64
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint64(c - '0')
+		if u > (math.MaxUint64-d)/10 {
+			return 0, false
+		}
+		u = u*10 + d
+	}
+	return u, true
+}
+
+func readProcFileAt(dirFD int, relPath string, scratch *[]byte) ([]byte, error) {
+	var fd int
+	var err error
+	for {
+		fd, err = unix.Openat(dirFD, relPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return readFDIntoScratch(fd, scratch)
+}
+
+func readProcFile(path string, scratch *[]byte) ([]byte, error) {
+	var fd int
+	var err error
+	for {
+		fd, err = unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return readFDIntoScratch(fd, scratch)
+}
+
+func readFDIntoScratch(fd int, scratch *[]byte) ([]byte, error) {
+	buf := *scratch
+	if len(buf) == 0 {
+		buf = make([]byte, procScratchInitSize)
+		*scratch = buf
+	}
+	n := 0
+	for {
+		if n == len(buf) {
+			if len(buf) >= maxProcFileBytes {
+				break
+			}
+			nextLen := min(len(buf)*2, maxProcFileBytes)
+			grown := make([]byte, nextLen)
+			copy(grown, buf[:n])
+			buf = grown
+			*scratch = buf
+		}
+		nr, err := unix.Read(fd, buf[n:])
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if nr == 0 {
+			break
+		}
+		n += nr
+	}
+	return buf[:n], nil
+}
+
+func parseProcStatCore(data []byte, pid int, keepComm bool) (procInfo, bool) {
+	open := bytes.IndexByte(data, '(')
+	closing := bytes.LastIndexByte(data, ')')
 	if open < 0 || closing < open {
 		return procInfo{}, false
 	}
-	comm := s[open+1 : closing]
-	f := strings.Fields(s[closing+1:])
-	if len(f) < 6 {
+	commBytes := data[open+1 : closing]
+	rest := data[closing+1:]
+	var (
+		state     byte
+		ppid      int
+		pgrp      int
+		ttyNr     int
+		tpgid     int
+		utime     uint64
+		cpuTicks  uint64
+		startTime uint64
+		fieldIdx  int
+	)
+	i := 0
+	for i < len(rest) && fieldIdx < 20 {
+		for i < len(rest) && isASCIISpace(rest[i]) {
+			i++
+		}
+		if i >= len(rest) {
+			break
+		}
+		start := i
+		for i < len(rest) && !isASCIISpace(rest[i]) {
+			i++
+		}
+		tok := rest[start:i]
+		switch fieldIdx {
+		case 0:
+			state = tok[0]
+		case 1:
+			ppid, _ = parseASCIIInt(tok)
+		case 2:
+			pgrp, _ = parseASCIIInt(tok)
+		case 4:
+			ttyNr, _ = parseASCIIInt(tok)
+		case 5:
+			tpgid, _ = parseASCIIInt(tok)
+		case 11:
+			utime, _ = parseASCIIUint64(tok)
+		case 12:
+			stime, _ := parseASCIIUint64(tok)
+			cpuTicks = utime + stime
+		case 19:
+			startTime, _ = parseASCIIUint64(tok)
+		}
+		fieldIdx++
+	}
+	if fieldIdx < 6 {
 		return procInfo{}, false
 	}
-	var state byte
-	if len(f[0]) > 0 {
-		state = f[0][0]
-	}
-	ppid, _ := strconv.Atoi(f[1])
-	pgrp, _ := strconv.Atoi(f[2])
-	ttyNr, _ := strconv.Atoi(f[4])
-	tpgid, _ := strconv.Atoi(f[5])
-	var cpuTicks uint64
-	if len(f) >= 13 {
-		u, _ := strconv.ParseUint(f[11], 10, 64)
-		st, _ := strconv.ParseUint(f[12], 10, 64)
-		cpuTicks = u + st
-	}
-	var startTime uint64
-	if len(f) >= 20 {
-		startTime, _ = strconv.ParseUint(f[19], 10, 64)
-	}
-	return procInfo{
+	info := procInfo{
 		pid:       pid,
-		dir:       dir,
-		comm:      comm,
+		commFlags: classifyProcComm(commBytes),
 		state:     state,
 		ppid:      ppid,
 		pgrp:      pgrp,
@@ -763,25 +1032,81 @@ func procStat(dir string, pid int) (procInfo, bool) {
 		tpgid:     tpgid,
 		cpuTicks:  cpuTicks,
 		startTime: startTime,
-	}, true
+	}
+	if keepComm {
+		info.comm = string(commBytes)
+	}
+	return info, true
 }
 
-func procUID(dir string) int {
-	f, err := os.Open(filepath.Join(dir, "status")) //nolint:gosec // /proc 下的固定文件
+func readProcStat(dir string, pid int, scratch *[]byte) (procInfo, bool) {
+	raw, err := readProcFile(filepath.Join(dir, "stat"), scratch)
 	if err != nil {
-		return -1
+		return procInfo{}, false
 	}
-	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if rest, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
-			if fields := strings.Fields(rest); len(fields) > 0 {
-				uid, err := strconv.Atoi(fields[0])
-				if err == nil {
-					return uid
-				}
+	info, ok := parseProcStatCore(raw, pid, true)
+	if !ok {
+		return procInfo{}, false
+	}
+	info.dir = dir
+	return info, true
+}
+
+func procStat(dir string, pid int) (procInfo, bool) {
+	var scratchArr [procScratchInitSize]byte
+	scratch := scratchArr[:]
+	return readProcStat(dir, pid, &scratch)
+}
+
+func parseProcUIDBytes(data []byte) int {
+	rem := data
+	for len(rem) > 0 {
+		var rest []byte
+		if bytes.HasPrefix(rem, procUIDPrefix) {
+			rest = rem[len(procUIDPrefix):]
+		} else {
+			idx := bytes.Index(rem, procUIDNewlinePrefix)
+			if idx < 0 {
+				return -1
+			}
+			rest = rem[idx+len(procUIDNewlinePrefix):]
+		}
+		lineEnd := bytes.IndexByte(rest, '\n')
+		var line []byte
+		if lineEnd >= 0 {
+			line = rest[:lineEnd]
+			rem = rest[lineEnd+1:]
+		} else {
+			line = rest
+			rem = nil
+		}
+		i := 0
+		for i < len(line) && isASCIISpace(line[i]) {
+			i++
+		}
+		start := i
+		for i < len(line) && !isASCIISpace(line[i]) {
+			i++
+		}
+		if i > start {
+			if uid, ok := parseASCIIInt(line[start:i]); ok {
+				return uid
 			}
 		}
 	}
 	return -1
+}
+
+func readProcUID(dir string, scratch *[]byte) int {
+	raw, err := readProcFile(filepath.Join(dir, "status"), scratch)
+	if err != nil {
+		return -1
+	}
+	return parseProcUIDBytes(raw)
+}
+
+func procUID(dir string) int {
+	var scratchArr [procScratchInitSize]byte
+	scratch := scratchArr[:]
+	return readProcUID(dir, &scratch)
 }

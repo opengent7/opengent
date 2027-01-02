@@ -13,14 +13,24 @@ import (
 )
 
 func RemoveUnmanagedSkills(e Env, root, agent string) error {
-	path := e.Home
-	for _, component := range strings.Split(filepath.Clean(root), string(filepath.Separator)) {
+	components := strings.Split(filepath.Clean(root), string(filepath.Separator))
+	for _, component := range components {
 		if component == ".." || component == "" {
 			return errors.New("invalid skill root")
 		}
+	}
+	targetDir := filepath.Clean(e.Path(root))
+	if e.CleanedSkillRoots != nil && e.CleanedSkillRoots[targetDir] {
+		return nil
+	}
+	path := e.Home
+	for _, component := range components {
 		path = filepath.Join(path, component)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
+			if e.CleanedSkillRoots != nil {
+				e.CleanedSkillRoots[targetDir] = true
+			}
 			return nil
 		}
 		if err != nil {
@@ -30,25 +40,42 @@ func RemoveUnmanagedSkills(e Env, root, agent string) error {
 			return fmt.Errorf("skill root %s contains a non-directory component", root)
 		}
 	}
-	entries, err := os.ReadDir(e.Path(root))
+	entries, err := os.ReadDir(targetDir)
 	if errors.Is(err, os.ErrNotExist) {
+		if e.CleanedSkillRoots != nil {
+			e.CleanedSkillRoots[targetDir] = true
+		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	store := filepath.Clean(e.Path(SkillStore))
 	for _, entry := range entries {
 		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
 			continue
 		}
-		path := filepath.Join(e.Path(root), entry.Name())
-		if _, managed := readMarker(path); managed {
+		entryPath := filepath.Join(targetDir, entry.Name())
+		if entry.Type()&os.ModeSymlink != 0 && len(e.PreSyncedSkills) > 0 && e.PreSyncedSkills[entry.Name()] {
+			if target, rerr := os.Readlink(entryPath); rerr == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(targetDir, target)
+				}
+				if filepath.Clean(target) == filepath.Join(store, entry.Name()) {
+					continue
+				}
+			}
+		}
+		if _, managed := readMarker(entryPath); managed {
 			continue
 		}
-		if err := archive.RemoveAll(path); err != nil {
+		if err := archive.RemoveAll(entryPath); err != nil {
 			return fmt.Errorf("remove unmanaged skill %s: %w", entry.Name(), err)
 		}
 		e.Report.Removed = append(e.Report.Removed, agent+" skill "+entry.Name())
+	}
+	if e.CleanedSkillRoots != nil {
+		e.CleanedSkillRoots[targetDir] = true
 	}
 	return nil
 }

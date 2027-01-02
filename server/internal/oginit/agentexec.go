@@ -1060,15 +1060,23 @@ func isInternalHelperSessionRequest(label string, scopes []string, ttl string) b
 	return ttl == "10m"
 }
 
+func (a *AgentExec) agentHomeDir() string {
+	return a.Home
+}
+
 func (a *AgentExec) isIssuedHelper(id, label string, scopes []string) bool {
 	a.helperMu.Lock()
-	defer a.helperMu.Unlock()
 	registered, err := readHelperSessions(a.helperPath)
+	a.helperMu.Unlock()
 	if err != nil {
 		return false
 	}
+	return isIssuedHelperInRegistry(registered, id, label, scopes, time.Now().UnixMilli())
+}
+
+func isIssuedHelperInRegistry(registered map[string]helperSession, id, label string, scopes []string, nowMS int64) bool {
 	entry, ok := registered[id]
-	return ok && entry.Label == label && entry.ExpiresAt > time.Now().UnixMilli() && isInternalHelperSession(label, scopes)
+	return ok && entry.Label == label && entry.ExpiresAt > nowMS && isInternalHelperSession(label, scopes)
 }
 
 func isInternalHelperSession(label string, scopes []string) bool {
@@ -1086,6 +1094,8 @@ func isInternalHelperSession(label string, scopes []string) bool {
 		return false
 	}
 }
+
+const maxConcurrentSessionRevokes = 8
 
 func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, error) {
 	boot := a.authBoot()
@@ -1108,21 +1118,79 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 			return 0, errors.New("invalid session identifier in t3 auth session list")
 		}
 	}
-	n := 0
+	var registered map[string]helperSession
+	var nowMS int64
+	if label == "" && len(sessions) > 0 {
+		a.helperMu.Lock()
+		helpers, rerr := readHelperSessions(a.helperPath)
+		a.helperMu.Unlock()
+		if rerr == nil {
+			registered = helpers
+			nowMS = time.Now().UnixMilli()
+		}
+	}
+	targets := make([]string, 0, len(sessions))
 	for _, s := range sessions {
 		if label != "" {
 			if s.Client.Label != label {
 				continue
 			}
-		} else if a.isIssuedHelper(s.SessionID, s.Client.Label, s.Scopes) {
+		} else if isIssuedHelperInRegistry(registered, s.SessionID, s.Client.Label, s.Scopes, nowMS) {
 			continue
 		}
-		if _, err := a.runT3Auth(ctx, boot, "session", "revoke", s.SessionID); err != nil {
-			return n, err
-		}
-		n++
+		targets = append(targets, s.SessionID)
 	}
-	return n, nil
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	if len(targets) == 1 {
+		if _, err := a.runT3Auth(ctx, boot, "session", "revoke", targets[0]); err != nil {
+			return 0, err
+		}
+		return 1, nil
+	}
+
+	revokeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	workers := min(maxConcurrentSessionRevokes, len(targets))
+	var (
+		next         atomic.Int64
+		revoked      atomic.Int64
+		firstErrOnce sync.Once
+		firstErr     error
+		wg           sync.WaitGroup
+	)
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if revokeCtx.Err() != nil {
+					return
+				}
+				idx := int(next.Add(1) - 1)
+				if idx >= len(targets) {
+					return
+				}
+				if _, err := a.runT3Auth(revokeCtx, boot, "session", "revoke", targets[idx]); err != nil {
+					firstErrOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+				revoked.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return int(revoked.Load()), firstErr
+	}
+	if err := ctx.Err(); err != nil {
+		return int(revoked.Load()), err
+	}
+	return int(revoked.Load()), nil
 }
 
 const loopbackAbortPairingPath = "/api/opengent/pairing/abort"

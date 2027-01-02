@@ -97,6 +97,15 @@ type t3MigrationCredentialsProvider interface {
 	T3MigrationCredentials() (uid, gid uint32)
 }
 
+type agentHomeProvider interface {
+	agentHomeDir() string
+}
+
+type prewrittenPrelaunchRuntime interface {
+	StartWithPrewrittenPrelaunch(env map[string]string, prelaunch []File) error
+	StartFromQuiescentReservationWithPrewrittenPrelaunch(id string, env map[string]string, prelaunch []File) error
+}
+
 type fileStatKey struct {
 	exists      bool
 	dev         uint64
@@ -179,6 +188,7 @@ type Server struct {
 	policyMu                sync.Mutex
 	policyApplied           bool
 	projection              *domain.ManagedProjection
+	projectionJSON          []byte
 	projectionReceipt       *domain.PolicyReceipt
 	projectionPending       *domain.PolicyReceipt
 	revokedProjection       *projectionRevocation
@@ -189,6 +199,7 @@ type Server struct {
 	personalLoginDrivers    []string
 	appliedPolicyRunOpID    string
 	lastMigrationRunOpID    string
+	verifyDirWithSnap       func(dir string, uid, gid uint32, snap *tmpfsProcSnapshot) error
 	warmMu                  sync.Mutex
 	lastWarmDigest          string
 	lastWarmRestarts        int
@@ -341,8 +352,16 @@ func (s *Server) commitManagedProjection(req Request, observed *projectionObserv
 	if observed == nil || !st.RuntimeRunning || observed.processBootID != st.CurrentProcessBootID || observed.restarts != st.Restarts {
 		return errProjectionUnconfirmed
 	}
-	s.projection = cloneManagedProjection(req.ManagedProjection)
-	s.projectionInputDigest = projectionInputDigest(req.ManagedProjection)
+	proj := cloneManagedProjection(req.ManagedProjection)
+	projJSON, merr := json.Marshal(proj)
+	s.projection = proj
+	if merr == nil {
+		s.projectionJSON = projJSON
+		s.projectionInputDigest = sha256.Sum256(projJSON)
+	} else {
+		s.projectionJSON = nil
+		s.projectionInputDigest = projectionInputDigest(req.ManagedProjection)
+	}
 	s.projectionReceipt = observed.receipt
 	s.projectionProcessBootID = observed.processBootID
 	s.projectionRestarts = observed.restarts
@@ -470,9 +489,15 @@ func (s *Server) verifyDir(dir string, uid, gid uint32, override func(string, ui
 	return fn(dir, uid, gid)
 }
 
-func (s *Server) dirReady(dir string, uid, gid uint32, override func(string, uint32, uint32) error) bool {
+func (s *Server) dirReadyWithSnapshot(dir string, uid, gid uint32, override func(string, uint32, uint32) error, snap *tmpfsProcSnapshot) bool {
 	if dir == "" {
 		return false
+	}
+	if override == nil && s.VerifyDir == nil {
+		if s.verifyDirWithSnap != nil {
+			return s.verifyDirWithSnap(dir, uid, gid, snap) == nil
+		}
+		return verifyTmpfsDirWithSnapshot(dir, uid, gid, snap) == nil
 	}
 	return s.verifyDir(dir, uid, gid, override) == nil
 }
@@ -1051,6 +1076,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.setPersonalLoginDrivers(personalLoginDrivers)
 		filesSecretsStart := time.Now()
+		wasRunningBeforeWrite := s.Runtime.Status().RuntimeRunning
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 			return startFail(err)
@@ -1131,16 +1157,21 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		startRuntimeStart := time.Now()
+		prelaunch := prelaunchFiles(req.Files)
+		prelaunchPrewritten := !wasRunningBeforeWrite && prelaunchWrittenByFiles(req.Files, prelaunch)
 		var startErr error
 		if req.ColdStartReservationID != "" {
-			cr, ok := s.Runtime.(ColdStartReservationRuntime)
-			if !ok {
-				startErr = errors.New("cold-start reservation is not supported by this runtime")
+			if pr, ok := s.Runtime.(prewrittenPrelaunchRuntime); ok && prelaunchPrewritten {
+				startErr = pr.StartFromQuiescentReservationWithPrewrittenPrelaunch(req.ColdStartReservationID, startEnv, prelaunch)
+			} else if cr, ok := s.Runtime.(ColdStartReservationRuntime); ok {
+				startErr = cr.StartFromQuiescentReservation(req.ColdStartReservationID, startEnv, prelaunch)
 			} else {
-				startErr = cr.StartFromQuiescentReservation(req.ColdStartReservationID, startEnv, prelaunchFiles(req.Files))
+				startErr = errors.New("cold-start reservation is not supported by this runtime")
 			}
+		} else if pr, ok := s.Runtime.(prewrittenPrelaunchRuntime); ok && prelaunchPrewritten {
+			startErr = pr.StartWithPrewrittenPrelaunch(startEnv, prelaunch)
 		} else {
-			startErr = s.Runtime.Start(startEnv, prelaunchFiles(req.Files))
+			startErr = s.Runtime.Start(startEnv, prelaunch)
 		}
 		if startErr == nil && projection != nil {
 			var observed *projectionObservation
@@ -1447,6 +1478,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, ACP: res}
 	case OpInstallCLI:
 		res, err := s.runInstallOp(ctx, req, req.CLI, "cli override", "cli", func(ctx context.Context) []ACPInstallResult {
+			if len(req.CLI) == 0 && req.SyncCLI && s.canSkipEmptyCLISync() {
+				return nil
+			}
 			return s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
 		})
 		if err != nil {
@@ -1493,9 +1527,10 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if _, ok := s.Agent.(projectionReader); ok && st.ManagedPolicy {
 			st.ManagedProjectionVersion = domain.ManagedProjectionVersion
 		}
-		st.RuntimeIdentityReady = s.dirReady(s.RuntimeStateDir, s.RuntimeUID, s.RuntimeGID, nil)
-		st.SecretInjectionReady = s.dirReady(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil)
-		st.T3EphemeralReady = s.dirReady(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID, s.VerifyEphemeral)
+		var procSnap tmpfsProcSnapshot
+		st.RuntimeIdentityReady = s.dirReadyWithSnapshot(s.RuntimeStateDir, s.RuntimeUID, s.RuntimeGID, nil, &procSnap)
+		st.SecretInjectionReady = s.dirReadyWithSnapshot(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil, &procSnap)
+		st.T3EphemeralReady = s.dirReadyWithSnapshot(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID, s.VerifyEphemeral, &procSnap)
 		st.AppliedPolicyRunOpID = s.getAppliedPolicyRunOpID()
 		st.PolicyReceipt = s.managedProjectionReceipt()
 		st.OgInitBootEpoch = s.bootEpoch()
@@ -1568,6 +1603,34 @@ func (s *Server) canSkipEmptySecretsWrite() bool {
 		return false
 	}
 	entries, err := os.ReadDir(s.SecretsDir)
+	return err == nil && len(entries) == 0
+}
+
+func (s *Server) canSkipEmptyCLISync() bool {
+	hp, ok := s.Agent.(agentHomeProvider)
+	if !ok {
+		return false
+	}
+	home := hp.agentHomeDir()
+	if home == "" {
+		return false
+	}
+	cur := filepath.Clean(home)
+	info, err := os.Lstat(cur)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	for part := range strings.SplitSeq(CLIRoot, "/") {
+		cur = filepath.Join(cur, part)
+		info, err = os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return false
+		}
+	}
+	entries, err := os.ReadDir(cur)
 	return err == nil && len(entries) == 0
 }
 
@@ -2922,6 +2985,18 @@ func prelaunchFiles(files []File) []File {
 		}
 	}
 	return nil
+}
+
+func prelaunchWrittenByFiles(files, prelaunch []File) bool {
+	if len(prelaunch) == 0 {
+		return false
+	}
+	for i := len(files) - 1; i >= 0; i-- {
+		if path.Clean(files[i].Path) == EnvironmentIDFilePath {
+			return !files[i].Delete && !files[i].MergeJSON
+		}
+	}
+	return false
 }
 
 func previewPortsEnv(ports []int) string {

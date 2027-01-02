@@ -1,6 +1,7 @@
 package capsync
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,7 +196,11 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 		return err
 	}
 	var prev managedSubagentsManifest
+	var prevManifestRaw []byte
+	prevManifestExisted := false
 	if raw, err := os.ReadFile(manifestPath); err == nil { //nolint:gosec // 实例家目录固定路径且已拒绝软链
+		prevManifestRaw = raw
+		prevManifestExisted = true
 		_ = json.Unmarshal(raw, &prev)
 	}
 	prevSet := make(map[string]bool, len(prev.Files))
@@ -277,7 +282,7 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 			}
 		}
 		managedFiles = append(managedFiles, fileName)
-		if cur, rerr := os.ReadFile(p); rerr == nil && string(cur) == content { //nolint:gosec // 实例家目录固定路径且已拒绝软链
+		if cur, rerr := os.ReadFile(p); rerr == nil && string(cur) == content && IsRegularFileWithMode(p, 0o644) { //nolint:gosec // 实例家目录固定路径且已拒绝软链
 			continue
 		}
 		if err := writeAtomicFile(p, []byte(content), 0o644); err != nil {
@@ -293,6 +298,9 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 		return nil
 	}
 	mraw, _ := json.Marshal(managedSubagentsManifest{Files: managedFiles})
+	if prevManifestExisted && bytes.Equal(prevManifestRaw, mraw) && IsRegularFileWithMode(manifestPath, 0o644) {
+		return nil
+	}
 	return writeAtomicFile(manifestPath, mraw, 0o644)
 }
 

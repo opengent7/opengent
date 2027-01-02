@@ -33,7 +33,7 @@ type managedSkillLedgerEntry struct {
 
 func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) error {
 	ledgerPath := filepath.Join(home, filepath.FromSlash(managedSkillsLedgerRelPath))
-	ledger, ledgerExisted, err := readManagedSkillLedger(ledgerPath)
+	ledger, ledgerRaw, ledgerExisted, err := readManagedSkillLedgerWithRaw(ledgerPath)
 	if err != nil {
 		if len(states) == 0 && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
 			return nil
@@ -55,7 +55,7 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 			return err
 		}
 	}
-	return writeManagedSkillLedger(ledgerPath, ledger)
+	return writeManagedSkillLedgerIfChanged(ledgerPath, ledger, ledgerRaw, ledgerExisted)
 }
 
 func reconcileManagedSkillLedger(ledger map[string]managedSkillLedgerEntry, disabled []string, states []capsync.ManagedSkillState) ([]string, bool) {
@@ -189,31 +189,33 @@ func reconcileManagedSkillLedger(ledger map[string]managedSkillLedgerEntry, disa
 }
 
 func readManagedSkillLedger(path string) (map[string]managedSkillLedgerEntry, bool, error) {
+	ledger, _, existed, err := readManagedSkillLedgerWithRaw(path)
+	return ledger, existed, err
+}
+
+func readManagedSkillLedgerWithRaw(path string) (map[string]managedSkillLedgerEntry, []byte, bool, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // Fixed ledger path under agent home.
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]managedSkillLedgerEntry{}, false, nil
+		return map[string]managedSkillLedgerEntry{}, nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return map[string]managedSkillLedgerEntry{}, true, nil
+		return map[string]managedSkillLedgerEntry{}, raw, true, nil
 	}
 	var out map[string]managedSkillLedgerEntry
 	if err := json.Unmarshal(trimmed, &out); err != nil {
-		return nil, true, fmt.Errorf("parse managed skills ledger: %w", err)
+		return nil, raw, true, fmt.Errorf("parse managed skills ledger: %w", err)
 	}
 	if out == nil {
 		out = map[string]managedSkillLedgerEntry{}
 	}
-	return out, true, nil
+	return out, raw, true, nil
 }
 
-func writeManagedSkillLedger(path string, ledger map[string]managedSkillLedgerEntry) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
+func writeManagedSkillLedgerIfChanged(path string, ledger map[string]managedSkillLedgerEntry, existingRaw []byte, existed bool) error {
 	if ledger == nil {
 		ledger = map[string]managedSkillLedgerEntry{}
 	}
@@ -222,6 +224,12 @@ func writeManagedSkillLedger(path string, ledger map[string]managedSkillLedgerEn
 		return err
 	}
 	raw = append(raw, '\n')
+	if existed && bytes.Equal(existingRaw, raw) && capsync.IsRegularFileWithMode(path, 0o600) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
 	return writeAtomicSkillFile(path, raw, 0o600)
 }
 

@@ -12,10 +12,14 @@ import (
 const maxT3SecretStoreKeyBytes = 4 << 10
 
 func VerifyEphemeralTmpfs(dir string, expectedUID, expectedGID uint32) error {
+	return verifyTmpfsDirWithSnapshot(dir, expectedUID, expectedGID, nil)
+}
+
+func verifyTmpfsDirWithSnapshot(dir string, expectedUID, expectedGID uint32, snap *tmpfsProcSnapshot) error {
 	if strings.TrimSpace(dir) == "" {
 		return errors.New("ephemeral directory path is empty")
 	}
-	return verifyTmpfsDirPlatform(dir, expectedUID, expectedGID)
+	return verifyTmpfsDirPlatformWithSnapshot(dir, expectedUID, expectedGID, snap)
 }
 
 func VerifyNoSymlinksUnder(root, rel string) error {

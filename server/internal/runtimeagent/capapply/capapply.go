@@ -39,7 +39,13 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 	if runner == nil {
 		runner = capsync.ExecRunner{Dir: home}
 	}
-	e := capsync.Env{Home: home, Runner: runner, Report: &rep, PreVerifiedSkills: plan.PreVerifiedSkills}
+	e := capsync.Env{
+		Home:              home,
+		Runner:            runner,
+		Report:            &rep,
+		PreVerifiedSkills: plan.PreVerifiedSkills,
+		CleanedSkillRoots: map[string]bool{},
+	}
 	if ctx.Err() == nil {
 		verified, err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills)
 		if verified != nil {

@@ -49,8 +49,14 @@ func (s *Server) activeProjectionOnDisk() bool {
 	if err != nil {
 		return false
 	}
-	want, err := json.Marshal(s.projection)
-	return err == nil && bytes.Equal(bytes.TrimSpace(raw), want)
+	want := s.projectionJSON
+	if want == nil {
+		want, err = json.Marshal(s.projection)
+		if err != nil {
+			return false
+		}
+	}
+	return bytes.Equal(bytes.TrimSpace(raw), want)
 }
 
 func (s *Server) checkProjectionRevocation(req Request) error {
