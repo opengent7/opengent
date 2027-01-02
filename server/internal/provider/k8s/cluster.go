@@ -1235,10 +1235,10 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	return err
 }
 
-func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string, authKey types.NamespacedName, cacheHint *types.NamespacedName) (bool, error) {
-	if authKey.Namespace != "" && authKey.Name != "" {
+func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string, knownObj types.NamespacedName, cacheHint *types.NamespacedName) (bool, error) {
+	if knownObj.Namespace != "" && knownObj.Name != "" {
 		ai := &v1alpha1.AgentInstance{}
-		if err := k.c.Get(ctx, authKey, ai); err == nil {
+		if err := k.c.Get(ctx, knownObj, ai); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
 			return false, fmt.Errorf("get %s: %w", instanceID, err)
@@ -1265,14 +1265,14 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 		}
 	}
 	listOpts := []client.ListOption{client.MatchingLabels{LabelInstance: instanceID}}
-	if authKey.Namespace != "" {
-		listOpts = append(listOpts, client.InNamespace(authKey.Namespace))
+	if knownObj.Namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(knownObj.Namespace))
 	}
-	if authKey.Namespace != "" && authKey.Name != "" {
-		if err := k.c.Get(ctx, client.ObjectKey{Namespace: authKey.Namespace, Name: authKey.Name + "-0"}, &corev1.Pod{}); err == nil {
+	if knownObj.Namespace != "" && knownObj.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: knownObj.Namespace, Name: knownObj.Name + "-0"}, &corev1.Pod{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached pod %s-0 gone: %w", authKey.Name, err)
+			return false, fmt.Errorf("check cached pod %s-0 gone: %w", knownObj.Name, err)
 		}
 	}
 	pods := &corev1.PodList{}
@@ -1285,11 +1285,11 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 	if k.tunnelOnly {
 		return false, nil
 	}
-	if authKey.Namespace != "" && authKey.Name != "" {
-		if err := k.c.Get(ctx, authKey, &appsv1.StatefulSet{}); err == nil {
+	if knownObj.Namespace != "" && knownObj.Name != "" {
+		if err := k.c.Get(ctx, knownObj, &appsv1.StatefulSet{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached statefulset %s gone: %w", authKey, err)
+			return false, fmt.Errorf("check cached statefulset %s gone: %w", knownObj, err)
 		}
 	}
 	sets := &appsv1.StatefulSetList{}
@@ -1299,11 +1299,11 @@ func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string,
 	if len(sets.Items) > 0 {
 		return true, nil
 	}
-	if authKey.Namespace != "" && authKey.Name != "" {
-		if err := k.c.Get(ctx, client.ObjectKey{Namespace: authKey.Namespace, Name: authKey.Name + "-home"}, &corev1.PersistentVolumeClaim{}); err == nil {
+	if knownObj.Namespace != "" && knownObj.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: knownObj.Namespace, Name: knownObj.Name + "-home"}, &corev1.PersistentVolumeClaim{}); err == nil {
 			return true, nil
 		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check cached pvc %s-home gone: %w", authKey.Name, err)
+			return false, fmt.Errorf("check cached pvc %s-home gone: %w", knownObj.Name, err)
 		}
 	}
 	pvcs := &corev1.PersistentVolumeClaimList{}
@@ -1317,15 +1317,15 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	var authKey types.NamespacedName
+	var knownObj types.NamespacedName
 	if tenantID != "" || projectID != "" {
 		key, err := scopedInstanceKey(tenantID, projectID, instanceID)
 		if err != nil {
 			return false, err
 		}
-		authKey = key
+		knownObj = key
 	} else if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
-		authKey = entry.key
+		knownObj = entry.key
 	}
 	var cacheHint types.NamespacedName
 	delay := k.pollInitial()
@@ -1344,7 +1344,7 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 		}
 		needDirect := k.apiReader == nil || time.Since(lastDirect) >= directInterval
 		if !needDirect {
-			present, cerr := k.cachedResourcesPresent(ctx, instanceID, authKey, &cacheHint)
+			present, cerr := k.cachedResourcesPresent(ctx, instanceID, knownObj, &cacheHint)
 			if cerr != nil {
 				return false, cerr
 			}
@@ -1359,9 +1359,9 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 				err           error
 				crAlreadyGone bool
 			)
-			if authKey.Namespace != "" && authKey.Name != "" {
+			if knownObj.Namespace != "" && knownObj.Name != "" {
 				got := &v1alpha1.AgentInstance{}
-				gerr := k.reader().Get(ctx, authKey, got)
+				gerr := k.reader().Get(ctx, knownObj, got)
 				switch {
 				case gerr == nil:
 					ai = got
@@ -1379,11 +1379,11 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 			}
 			switch {
 			case err == nil && ai != nil:
-				if authKey.Namespace == "" && isCanonicalObjectKey(ai) {
-					authKey = client.ObjectKeyFromObject(ai)
+				if knownObj.Namespace == "" && isCanonicalObjectKey(ai) {
+					knownObj = client.ObjectKeyFromObject(ai)
 				}
 			case errors.Is(err, ErrNotFound):
-				gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, authKey, true, crAlreadyGone)
+				gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, knownObj, true, crAlreadyGone)
 				if depErr != nil {
 					return false, depErr
 				}
