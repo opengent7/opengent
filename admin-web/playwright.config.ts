@@ -1,23 +1,8 @@
-import os from "node:os";
 import { defineConfig, devices } from "@playwright/test";
 
-const port = Number(process.env.E2E_PORT ?? 5181);
+import { resolvePlaywrightWorkers } from "./scripts/worker-budget";
 
-function resolvePlaywrightWorkers(): number {
-  const raw = process.env.PLAYWRIGHT_WORKERS?.trim();
-  if (raw) {
-    const parsed = Number(raw);
-    if (Number.isInteger(parsed) && parsed >= 1) {
-      return parsed;
-    }
-  }
-  const cpus =
-    typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  if (process.env.CI) {
-    return Math.max(1, Math.min(4, cpus));
-  }
-  return Math.max(1, Math.min(4, Math.floor(cpus / 2)));
-}
+const port = Number(process.env.E2E_PORT ?? 5181);
 
 export default defineConfig({
   testDir: "e2e",

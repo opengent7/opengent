@@ -1,4 +1,3 @@
-import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 import babel, { defineRolldownBabelPreset } from "@rolldown/plugin-babel";
@@ -8,6 +7,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig, type PluginOption } from "vite-plus";
 
 import { parallelReactCompilerPlugins } from "./scripts/parallel-react-compiler";
+import { resolveVitestMaxWorkers } from "./scripts/worker-budget";
 
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
 const isVitest = Boolean(process.env.VITEST);
@@ -56,22 +56,6 @@ type BabelPlugin = Awaited<ReturnType<typeof babel>>;
 
 async function serveOnly(plugin: Promise<BabelPlugin>): Promise<Awaited<PluginOption>> {
   return { ...(await plugin), apply: "serve" as const };
-}
-
-function resolveVitestMaxWorkers(): number | undefined {
-  const raw = process.env.VITEST_MAX_WORKERS?.trim();
-  if (raw) {
-    const parsed = Number(raw);
-    if (Number.isInteger(parsed) && parsed >= 1) {
-      return parsed;
-    }
-  }
-  if (process.env.CI) {
-    return undefined;
-  }
-  const cpus =
-    typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  return Math.max(2, Math.min(6, Math.floor(cpus / 2)));
 }
 
 export default defineConfig({

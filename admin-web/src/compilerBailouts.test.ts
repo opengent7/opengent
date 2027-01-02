@@ -121,10 +121,10 @@ const reactCompiler = adminReq("babel-plugin-react-compiler");
 const entries = {};
 
 for (const item of items) {
-  const { file, rel, sha256 } = item;
-  const raw = fs.readFileSync(file);
-  const actualSha = sha256 || createHash("sha256").update(raw).digest("hex");
-  const code = raw.toString("utf8");
+  const { file, rel, raw } = item;
+  const buf = raw ? Buffer.from(raw) : fs.readFileSync(file);
+  const actualSha = createHash("sha256").update(buf).digest("hex");
+  const code = buf.toString("utf8");
   const fileBailouts = [];
   let fileCompiledCount = 0;
 
@@ -176,12 +176,18 @@ function computeCacheVersionKey(adminDir = ADMIN_WEB_DIR): string {
   const adminReq = createRequire(path.join(adminDir, "package.json"));
   const rolldownBabelEntry = adminReq.resolve("@rolldown/plugin-babel");
   const babelReq = createRequire(rolldownBabelEntry);
+  const babelCoreEntry = babelReq.resolve("@babel/core");
+  const babelCoreReq = createRequire(babelCoreEntry);
   const babelPkg = babelReq("@babel/core/package.json") as { version?: string };
+  const babelParserPkg = babelCoreReq("@babel/parser/package.json") as { version?: string };
   const compilerPkg = adminReq("babel-plugin-react-compiler/package.json") as { version?: string };
+  const workerScriptSha256 = createHash("sha256").update(WORKER_SCRIPT).digest("hex");
   return JSON.stringify({
-    schema: 1,
+    schema: 2,
     babel: babelPkg.version ?? "unknown",
+    babelParser: babelParserPkg.version ?? "unknown",
     compiler: compilerPkg.version ?? "unknown",
+    workerScriptSha256,
     skipPattern: NON_REACT_TS_SKIP_RE.source,
     node: process.version,
   });
@@ -269,7 +275,7 @@ function writeBailoutCache(
 type PendingScanItem = {
   file: string;
   rel: string;
-  sha256: string;
+  raw?: Uint8Array;
 };
 
 async function scanFilesForBailouts(
@@ -279,6 +285,8 @@ async function scanFilesForBailouts(
     cachePath?: string | null;
     versionKey?: string;
     disableCache?: boolean;
+    deferWorkerRead?: boolean;
+    onBeforeWorkers?: () => void;
   },
 ): Promise<{
   bailouts: BailoutRecord[];
@@ -288,7 +296,10 @@ async function scanFilesForBailouts(
 }> {
   const baseDir = options?.baseDir ?? ADMIN_WEB_DIR;
   const cacheDisabled = options?.disableCache ?? process.env.OPENGENT_NO_BAILOUT_CACHE === "1";
-  const cachePath = cacheDisabled ? null : (options?.cachePath ?? BAILOUT_CACHE_PATH);
+  const cachePath =
+    cacheDisabled || options?.cachePath === null
+      ? null
+      : (options?.cachePath ?? BAILOUT_CACHE_PATH);
   const versionKey = options?.versionKey ?? computeCacheVersionKey(ADMIN_WEB_DIR);
   const cached = cachePath
     ? readBailoutCache(cachePath, versionKey)
@@ -300,15 +311,18 @@ async function scanFilesForBailouts(
 
   for (const file of files) {
     const rel = path.relative(baseDir, file).split(path.sep).join("/");
-    const sha256 = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    const raw = fs.readFileSync(file);
+    const sha256 = createHash("sha256").update(raw).digest("hex");
     const hit = cached.get(rel);
     if (hit && hit.sha256 === sha256) {
       finalEntries.set(rel, hit);
       cacheHits += 1;
     } else {
-      pending.push({ file, rel, sha256 });
+      pending.push(options?.deferWorkerRead ? { file, rel } : { file, rel, raw });
     }
   }
+
+  options?.onBeforeWorkers?.();
 
   if (pending.length > 0) {
     const workerCount = Math.max(
@@ -596,6 +610,62 @@ describe("React Compiler bailout guard", () => {
       });
       expect(disabled.cacheHits).toBe(0);
       expect(disabled.compiledFiles).toBe(1);
+
+      const nullCache = await scanFilesForBailouts([okFile], {
+        baseDir: tmpDir,
+        cachePath: null,
+        versionKey: "v-test-2",
+        disableCache: false,
+      });
+      expect(nullCache.cacheHits).toBe(0);
+      expect(nullCache.compiledFiles).toBe(1);
+
+      const realKey = JSON.parse(computeCacheVersionKey(ADMIN_WEB_DIR)) as Record<string, unknown>;
+      expect(realKey.schema).toBe(2);
+      expect(typeof realKey.babel).toBe("string");
+      expect(realKey.babel).not.toBe("unknown");
+      expect(typeof realKey.babelParser).toBe("string");
+      expect(realKey.babelParser).not.toBe("unknown");
+      expect(typeof realKey.compiler).toBe("string");
+      expect(realKey.compiler).not.toBe("unknown");
+      expect(realKey.workerScriptSha256).toBe(
+        createHash("sha256").update(WORKER_SCRIPT).digest("hex"),
+      );
+
+      const raceFile = path.join(tmpDir, "Race.tsx");
+      const raceCachePath = path.join(tmpDir, "race-cache.json");
+      const badSource = [
+        'import { useRef } from "react";',
+        "export function Race() {",
+        "  const ref = useRef(0);",
+        "  ref.current += 1;",
+        "  return <div>{ref.current}</div>;",
+        "}",
+        "",
+      ].join("\n");
+      const goodSource = "export function Race() { return <div>ok</div>; }\n";
+      fs.writeFileSync(raceFile, badSource, "utf8");
+      const raceScan = await scanFilesForBailouts([raceFile], {
+        baseDir: tmpDir,
+        cachePath: raceCachePath,
+        versionKey: "v-race",
+        disableCache: false,
+        deferWorkerRead: true,
+        onBeforeWorkers: () => {
+          fs.writeFileSync(raceFile, goodSource, "utf8");
+        },
+      });
+      expect(raceScan.bailouts).toEqual([]);
+      fs.writeFileSync(raceFile, badSource, "utf8");
+      const restoredScan = await scanFilesForBailouts([raceFile], {
+        baseDir: tmpDir,
+        cachePath: raceCachePath,
+        versionKey: "v-race",
+        disableCache: false,
+      });
+      expect(restoredScan.cacheHits).toBe(0);
+      expect(restoredScan.compiledFiles).toBe(1);
+      expect(restoredScan.bailouts.length).toBeGreaterThan(0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
