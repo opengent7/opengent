@@ -46,15 +46,16 @@ type SandboxSessionOptions struct {
 }
 
 type SandboxSessionService struct {
-	store    Store
-	queue    *lifecycle.Queue
-	sessions SessionDeadlines
-	activity ActivityReader
-	drainer  IdleDrainer
-	audit    *audit.Recorder
-	notifier NotificationRenderer
-	opts     SandboxSessionOptions
-	logger   *slog.Logger
+	store       Store
+	queue       *lifecycle.Queue
+	sessions    SessionDeadlines
+	activity    ActivityReader
+	drainer     IdleDrainer
+	audit       *audit.Recorder
+	notifier    NotificationRenderer
+	opts        SandboxSessionOptions
+	logger      *slog.Logger
+	restartHook func(context.Context, sqlc.AgentInstance, domain.SessionRestartDecision, bool, domain.SandboxInstanceSettings, time.Time) (bool, error)
 }
 
 func NewSandboxSessionService(s Store, q *lifecycle.Queue, sessions SessionDeadlines, activity ActivityReader, rec *audit.Recorder,
@@ -208,32 +209,27 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		}
 	}
 	if len(idle) > 0 {
-		var ig errgroup.Group
-		ig.SetLimit(sandboxSessionSweepConcurrency)
-		for _, c := range idle {
+		type idleProbeResult struct {
+			ready bool
+			dec   domain.SessionRestartDecision
+		}
+		probeResults := make([]idleProbeResult, len(idle))
+		var pg errgroup.Group
+		pg.SetLimit(sandboxSessionSweepConcurrency)
+		for i, c := range idle {
 			if ctx.Err() != nil {
 				break
 			}
 			targetID := c.inst.TargetID.String
-			restartingMu.Lock()
-			curRestarting := restarting[targetID]
-			restartingMu.Unlock()
-			if curRestarting >= s.opts.MaxRestarts {
+			if cur := restarting[targetID]; cur >= s.opts.MaxRestarts {
 				s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", c.inst.ID,
-					"target_id", targetID, "restarting", curRestarting)
+					"target_id", targetID, "restarting", cur)
 				continue
 			}
+			idx := i
 			cand := c
-			ig.Go(func() error {
+			pg.Go(func() error {
 				if ctx.Err() != nil {
-					return nil
-				}
-				restartingMu.Lock()
-				cur := restarting[targetID]
-				restartingMu.Unlock()
-				if cur >= s.opts.MaxRestarts {
-					s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", cand.inst.ID,
-						"target_id", targetID, "restarting", cur)
 					return nil
 				}
 				actCtx, actCancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
@@ -255,38 +251,74 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 					s.logger.DebugContext(ctx, "session restart waits for an idle moment", "instance_id", cand.inst.ID, "reason", dec.Reason)
 					return nil
 				}
-				restartingMu.Lock()
-				if restarting[targetID] >= s.opts.MaxRestarts {
-					cur = restarting[targetID]
-					restartingMu.Unlock()
-					s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", cand.inst.ID,
-						"target_id", targetID, "restarting", cur)
-					return nil
-				}
-				restarting[targetID]++
-				restartingMu.Unlock()
-
-				rctx, rcancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
-				started, err := s.restart(rctx, cand.inst, dec, false, settings, now)
-				rcancel()
-				if err != nil {
-					restartingMu.Lock()
-					restarting[targetID]--
-					restartingMu.Unlock()
-					s.logger.WarnContext(ctx, "planned session restart failed", "instance_id", cand.inst.ID, "tenant_id", cand.inst.TenantID, "error", err)
-					return nil
-				}
-				if !started {
-					restartingMu.Lock()
-					restarting[targetID]--
-					restartingMu.Unlock()
-				}
+				probeResults[idx] = idleProbeResult{ready: true, dec: dec}
 				return nil
 			})
 		}
-		_ = ig.Wait()
+		_ = pg.Wait()
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+
+		type readyCandidate struct {
+			cand candidate
+			dec  domain.SessionRestartDecision
+		}
+		byTarget := make(map[string][]readyCandidate)
+		var targetOrder []string
+		for i, res := range probeResults {
+			if !res.ready {
+				continue
+			}
+			targetID := idle[i].inst.TargetID.String
+			if _, exists := byTarget[targetID]; !exists {
+				targetOrder = append(targetOrder, targetID)
+			}
+			byTarget[targetID] = append(byTarget[targetID], readyCandidate{cand: idle[i], dec: res.dec})
+		}
+
+		if len(targetOrder) > 0 {
+			var ig errgroup.Group
+			ig.SetLimit(sandboxSessionSweepConcurrency)
+			for _, targetID := range targetOrder {
+				if ctx.Err() != nil {
+					break
+				}
+				tid := targetID
+				queue := byTarget[tid]
+				cur := restarting[tid]
+				ig.Go(func() error {
+					for _, item := range queue {
+						if ctx.Err() != nil {
+							return nil
+						}
+						if cur >= s.opts.MaxRestarts {
+							s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", item.cand.inst.ID,
+								"target_id", tid, "restarting", cur)
+							continue
+						}
+						rctx, rcancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
+						restartFn := s.restart
+						if s.restartHook != nil {
+							restartFn = s.restartHook
+						}
+						started, err := restartFn(rctx, item.cand.inst, item.dec, false, settings, now)
+						rcancel()
+						if err != nil {
+							s.logger.WarnContext(ctx, "planned session restart failed", "instance_id", item.cand.inst.ID, "tenant_id", item.cand.inst.TenantID, "error", err)
+							continue
+						}
+						if started {
+							cur++
+						}
+					}
+					return nil
+				})
+			}
+			_ = ig.Wait()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

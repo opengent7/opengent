@@ -403,6 +403,34 @@ func TestRuntimeVerificationPhase3CASBoundaryMatrix(t *testing.T) {
 			wantNextSweepState: "failed",
 		},
 		{
+			name: "instance_restarted_state_changed_at",
+			mutateDuringProbe: func(db *r26bVerifTestDB) {
+				inst := db.insts["ins_1"]
+				inst.StateChangedAt = ts(now.Add(5 * time.Second))
+				db.insts["ins_1"] = inst
+			},
+			wantStatusAfter: "running",
+		},
+		{
+			name: "instance_restarted_runtime_run_op_id_changed",
+			mutateDuringProbe: func(db *r26bVerifTestDB) {
+				inst := db.insts["ins_1"]
+				inst.RuntimeRunOpID = text("op_new_run_2")
+				db.insts["ins_1"] = inst
+			},
+			wantStatusAfter: "running",
+		},
+		{
+			name: "instance_restarted_both_state_changed_and_run_op",
+			mutateDuringProbe: func(db *r26bVerifTestDB) {
+				inst := db.insts["ins_1"]
+				inst.StateChangedAt = ts(now.Add(10 * time.Second))
+				inst.RuntimeRunOpID = text("op_new_run_3")
+				db.insts["ins_1"] = inst
+			},
+			wantStatusAfter: "running",
+		},
+		{
 			name: "verification_locked_by_other_worker_in_phase3",
 			mutateDuringProbe: func(db *r26bVerifTestDB) {
 				db.skipLockByID["rv_1"] = true
@@ -443,6 +471,8 @@ func TestRuntimeVerificationPhase3CASBoundaryMatrix(t *testing.T) {
 						TenantID:         "tnt_1",
 						State:            string(domain.StateRunning),
 						RuntimeVersionID: "rt_1",
+						StateChangedAt:   ts(now.Add(-2 * time.Minute)),
+						RuntimeRunOpID:   text("op_initial_run_1"),
 					},
 				},
 				rv:           sqlc.RuntimeVersion{ID: "rt_1", Status: domain.RuntimeTesting, MetadataRevision: 1},
@@ -571,17 +601,22 @@ type r26bSandboxCapDB struct {
 	warnedIDs    []string
 	failLockIDs  map[string]error
 	staleLockIDs map[string]bool
+	startIDs     map[string]bool
 }
 
 func (d *r26bSandboxCapDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(query, "MarkInstanceSessionWarned") {
+	switch {
+	case strings.Contains(query, "MarkInstanceSessionWarned"):
 		id, _ := args[2].(string)
 		d.mu.Lock()
 		d.warnedIDs = append(d.warnedIDs, id)
 		d.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 0"), nil
+	case strings.Contains(query, "ClaimCapabilityDrainHolderForRestart"):
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	default:
+		return pgconn.NewCommandTag("UPDATE 1"), nil
 	}
-	return pgconn.NewCommandTag("OK"), nil
 }
 
 func (d *r26bSandboxCapDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
@@ -610,6 +645,7 @@ func (d *r26bSandboxCapDB) QueryRow(_ context.Context, query string, args ...any
 			return errRow{err: err}
 		}
 		stale := d.staleLockIDs[id]
+		start := d.startIDs[id]
 		var found sqlc.AgentInstance
 		for _, inst := range d.insts {
 			if inst.ID == id {
@@ -618,11 +654,23 @@ func (d *r26bSandboxCapDB) QueryRow(_ context.Context, query string, args ...any
 			}
 		}
 		d.mu.Unlock()
+		if start {
+			found.RuntimeRunOpID = text("op_1")
+			return sandboxSessionRow{val: found}
+		}
 		if stale {
 			found.StateChangedAt = ts(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 			return sandboxSessionRow{val: found}
 		}
 		return errRow{err: pgx.ErrNoRows}
+	case strings.Contains(query, "GetInstanceRecovery"):
+		return errRow{err: pgx.ErrNoRows}
+	case strings.Contains(query, "CreateOperation"):
+		opID, _ := args[0].(string)
+		instID, _ := args[3].(string)
+		return sandboxSessionRow{val: sqlc.Operation{ID: opID, TenantID: "tnt_1", InstanceID: instID, Type: string(lifecycle.OpRestart), Status: string(lifecycle.OpStatusPending)}}
+	case strings.Contains(query, "UpdateInstanceState"):
+		return sandboxSessionRow{val: sqlc.AgentInstance{ID: "ins", State: string(domain.StateRestarting)}}
 	default:
 		return errRow{err: fmt.Errorf("unexpected sandbox QueryRow: %s", query)}
 	}
@@ -649,8 +697,10 @@ type r26bTestIdleDrainer struct {
 	mu           sync.Mutex
 	activeOnTgt  map[string]int
 	peakOnTgt    map[string]int
+	attemptedIDs []string
 	failIDs      map[string]error
 	notDrainedID map[string]bool
+	delayByID    map[string]time.Duration
 }
 
 func (d *r26bTestIdleDrainer) AcquireIdleDrain(ctx context.Context, inst sqlc.AgentInstance) (lifecycle.IdleDrainResult, error) {
@@ -658,6 +708,13 @@ func (d *r26bTestIdleDrainer) AcquireIdleDrain(ctx context.Context, inst sqlc.Ag
 }
 
 func (d *r26bTestIdleDrainer) AcquireIdleRestartDrain(_ context.Context, inst sqlc.AgentInstance, _ string) (lifecycle.IdleDrainResult, error) {
+	d.mu.Lock()
+	d.attemptedIDs = append(d.attemptedIDs, inst.ID)
+	delay := d.delayByID[inst.ID]
+	d.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	if err := d.failIDs[inst.ID]; err != nil {
 		return lifecycle.IdleDrainResult{}, err
 	}
@@ -756,6 +813,103 @@ func TestSandboxSessionParallelSweepMaxRestartsAndSlotRelease(t *testing.T) {
 	if len(db.warnedIDs) != len(insts) {
 		t.Fatalf("warned count = %d, want %d", len(db.warnedIDs), len(insts))
 	}
+}
+
+func TestSandboxSessionEarliestDeadlinePriorityAndSlotRecovery(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+
+	t.Run("earliest_deadline_wins_despite_slower_activity_check", func(t *testing.T) {
+		t.Parallel()
+		instEarly := makeFreshSessionInstance("ins_early", "tnt_1", "tgt_1", now, now.Add(10*time.Minute))
+		instLate := makeFreshSessionInstance("ins_late", "tnt_1", "tgt_1", now, now.Add(20*time.Minute))
+		db := &r26bSandboxCapDB{
+			insts:    []sqlc.AgentInstance{instLate, instEarly},
+			startIDs: map[string]bool{"ins_early": true, "ins_late": true},
+		}
+		activity := &fakeActivityReader{
+			fn: func(_ context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error) {
+				if inst.ID == "ins_early" {
+					time.Sleep(25 * time.Millisecond)
+				}
+				return runtimeagent.Activity{Known: true}, nil
+			},
+		}
+		drainer := &r26bTestIdleDrainer{
+			activeOnTgt: map[string]int{},
+			peakOnTgt:   map[string]int{},
+		}
+		svc := newTestSandboxSessionService(&r26bSandboxCapStore{db: db}, &fakeSessionDeadlines{drivers: []string{"e2b"}}, activity, SandboxSessionOptions{
+			MaxRestarts: 1,
+		})
+		svc.SetIdleDrainer(drainer)
+		svc.restartHook = func(ctx context.Context, inst sqlc.AgentInstance, _ domain.SessionRestartDecision, _ bool, _ domain.SandboxInstanceSettings, _ time.Time) (bool, error) {
+			res, err := drainer.AcquireIdleRestartDrain(ctx, inst, "session")
+			if err != nil {
+				return false, err
+			}
+			if !res.Drained {
+				return false, nil
+			}
+			_ = drainer.ReleaseIdleDrain(ctx, inst, res.Holder, res.RunOpID, "", nil)
+			return true, nil
+		}
+
+		if err := svc.SweepSessions(t.Context(), now); err != nil {
+			t.Fatalf("SweepSessions: %v", err)
+		}
+		want := []string{"ins_early"}
+		if !slices.Equal(drainer.attemptedIDs, want) {
+			t.Fatalf("attemptedIDs = %v, want %v", drainer.attemptedIDs, want)
+		}
+	})
+
+	t.Run("released_slot_continues_to_next_deadline_candidate_in_order", func(t *testing.T) {
+		t.Parallel()
+		inst1 := makeFreshSessionInstance("ins_1", "tnt_1", "tgt_1", now, now.Add(10*time.Minute))
+		inst2 := makeFreshSessionInstance("ins_2", "tnt_1", "tgt_1", now, now.Add(20*time.Minute))
+		inst3 := makeFreshSessionInstance("ins_3", "tnt_1", "tgt_1", now, now.Add(30*time.Minute))
+		inst4 := makeFreshSessionInstance("ins_4", "tnt_1", "tgt_1", now, now.Add(40*time.Minute))
+		db := &r26bSandboxCapDB{
+			insts: []sqlc.AgentInstance{inst4, inst2, inst3, inst1},
+		}
+		activity := &fakeActivityReader{
+			fn: func(_ context.Context, _ sqlc.AgentInstance) (runtimeagent.Activity, error) {
+				return runtimeagent.Activity{Known: true}, nil
+			},
+		}
+		drainer := &r26bTestIdleDrainer{
+			activeOnTgt:  map[string]int{},
+			peakOnTgt:    map[string]int{},
+			notDrainedID: map[string]bool{"ins_1": true},
+			failIDs:      map[string]error{"ins_2": errors.New("transient drain error")},
+			delayByID:    map[string]time.Duration{"ins_1": 30 * time.Millisecond},
+		}
+		svc := newTestSandboxSessionService(&r26bSandboxCapStore{db: db}, &fakeSessionDeadlines{drivers: []string{"e2b"}}, activity, SandboxSessionOptions{
+			MaxRestarts: 1,
+		})
+		svc.SetIdleDrainer(drainer)
+		svc.restartHook = func(ctx context.Context, inst sqlc.AgentInstance, _ domain.SessionRestartDecision, _ bool, _ domain.SandboxInstanceSettings, _ time.Time) (bool, error) {
+			res, err := drainer.AcquireIdleRestartDrain(ctx, inst, "session")
+			if err != nil {
+				return false, err
+			}
+			if !res.Drained {
+				return false, nil
+			}
+			_ = drainer.ReleaseIdleDrain(ctx, inst, res.Holder, res.RunOpID, "", nil)
+			return true, nil
+		}
+
+		if err := svc.SweepSessions(t.Context(), now); err != nil {
+			t.Fatalf("SweepSessions: %v", err)
+		}
+		want := []string{"ins_1", "ins_2", "ins_3"}
+		if !slices.Equal(drainer.attemptedIDs, want) {
+			t.Fatalf("attemptedIDs = %v, want %v", drainer.attemptedIDs, want)
+		}
+	})
 }
 
 func TestQueueRuntimeRebuildsBatchChunkingPartialConflictAndFallback(t *testing.T) {

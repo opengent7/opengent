@@ -601,9 +601,14 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			if err != nil {
 				return err
 			}
+			snapRunID := lifecycle.RuntimeRunOpID(probe.inst)
 			if curInst.State != string(domain.StateRunning) ||
 				curInst.RuntimeVersionID != curV.RuntimeVersionID ||
-				(curInst.PendingRuntimeVersionID.Valid && curInst.PendingRuntimeVersionID.String != curV.RuntimeVersionID) {
+				(curInst.PendingRuntimeVersionID.Valid && curInst.PendingRuntimeVersionID.String != curV.RuntimeVersionID) ||
+				curInst.StateChangedAt.Valid != probe.inst.StateChangedAt.Valid ||
+				(curInst.StateChangedAt.Valid && !curInst.StateChangedAt.Time.Equal(probe.inst.StateChangedAt.Time)) ||
+				lifecycle.RuntimeRunOpID(curInst) != snapRunID ||
+				!lifecycle.SameRuntimeRun(probe.inst, curInst, snapRunID) {
 				return nil
 			}
 			curRV, rerr := q.GetRuntimeVersionByID(ctx, curV.RuntimeVersionID)
