@@ -974,7 +974,10 @@ type fakeEventAuthStore struct {
 	Store
 	mu             sync.Mutex
 	withScopeCalls int
+	txDelay        time.Duration
 	sessionActive  map[string]bool
+	sessionExpiry  map[string]time.Time
+	apiTokens      map[string]reauthTokenRecord
 	userStatus     map[string]string
 	tenantStatus   map[string]string
 	memberRole     map[string]string
@@ -987,6 +990,8 @@ type fakeEventAuthStore struct {
 func newFakeEventAuthStore() *fakeEventAuthStore {
 	return &fakeEventAuthStore{
 		sessionActive: map[string]bool{"ses_1": true},
+		sessionExpiry: map[string]time.Time{},
+		apiTokens:     map[string]reauthTokenRecord{},
 		userStatus:    map[string]string{"usr_1": "active"},
 		tenantStatus:  map[string]string{"tnt_1": domain.TenantActive},
 		memberRole:    map[string]string{"tnt_1:usr_1": "member"},
@@ -1005,10 +1010,21 @@ func (s *fakeEventAuthStore) calls() int {
 	return s.withScopeCalls
 }
 
-func (s *fakeEventAuthStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+func (s *fakeEventAuthStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
 	s.mu.Lock()
 	s.withScopeCalls++
+	delay := s.txDelay
 	s.mu.Unlock()
+
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
 
 	db := mockQueryDB{
 		queryRow: func(query string, args ...any) pgx.Row {
@@ -1025,12 +1041,41 @@ func (s *fakeEventAuthStore) WithScope(_ context.Context, _ store.Scope, fn func
 				if status == "" {
 					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
 				}
+				exp, hasExp := s.sessionExpiry[sessionID]
+				if !hasExp {
+					exp = time.Now().Add(time.Hour)
+				}
+				if nowArg, ok := args[2].(pgtype.Timestamptz); ok && nowArg.Valid && !exp.After(nowArg.Time) {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = userID
 					*dest[4].(*string) = status
 					if len(dest) > 19 {
-						*dest[19].(*pgtype.Timestamptz) = ts(time.Now().Add(time.Hour))
+						*dest[19].(*pgtype.Timestamptz) = ts(exp)
 					}
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetActiveApiTokenByID"):
+				tokenID, _ := args[0].(string)
+				userID, _ := args[1].(string)
+				nowArg, _ := args[2].(pgtype.Timestamptz)
+				tok, ok := s.apiTokens[tokenID]
+				if !ok || tok.UserID != userID || tok.Revoked {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				if tok.ExpiresAt != nil && nowArg.Valid && !tok.ExpiresAt.After(nowArg.Time) {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				var exp pgtype.Timestamptz
+				if tok.ExpiresAt != nil {
+					exp = ts(*tok.ExpiresAt)
+				}
+				scopes := append([]string(nil), tok.Scopes...)
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = tok.ID
+					*dest[1].(*[]string) = scopes
+					*dest[2].(*pgtype.Timestamptz) = exp
 					return nil
 				}}
 			case strings.Contains(query, "-- name: GetUser"):
@@ -2013,4 +2058,538 @@ func BenchmarkEventFanout_AfterBadCondition_SameTenantStalledClient_100Tenants_1
 		cancel()
 	}
 	b.ReportMetric(float64(crossEvicted)/float64(b.N), "cross_tenant_evictions/op")
+}
+
+func makeBenchmarkWireBacklog(tenantID string, count int) []wireEvent {
+	out := make([]wireEvent, count)
+	for i := range count {
+		out[i] = wireEvent{
+			Seq:        int64(i + 1),
+			TenantID:   tenantID,
+			ProjectID:  "prj_1",
+			InstanceID: fmt.Sprintf("ins_%d", i%32),
+			OwnerID:    "usr_1",
+			Type:       "instance.updated",
+			Data:       json.RawMessage(fmt.Sprintf(`{"id":"ins_%d","state":"running","environment_id_status":"applied","environment_id_pending":false}`, i%32)),
+		}
+	}
+	return out
+}
+
+func BenchmarkEventStreamBacklog1000(b *testing.B) {
+	templateBacklog := makeBenchmarkWireBacklog("tnt_1", maxBacklog)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+	}{
+		{name: "DBRTT_0ms", delay: 0},
+		{name: "DBRTT_1ms", delay: time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var totalDBTx int64
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				b.StopTimer()
+				bus := newFakeEventBus(4096)
+				authStore := newFakeEventAuthStore()
+				svc := NewEventService(authStore, bus, logger)
+				ctx, cancel := context.WithCancel(b.Context())
+				openCtx := tenant.With(ctx, tenant.Scope{
+					TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+				})
+				openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
+				st, err := svc.Open(openCtx, "mine", "")
+				if err != nil {
+					b.Fatal(err)
+				}
+				st.backlog = append([]wireEvent(nil), templateBacklog...)
+				st.last = int64(len(st.backlog))
+				authStore.txDelay = tc.delay
+				beforeTx := authStore.calls()
+				b.StartTimer()
+
+				for range len(templateBacklog) {
+					if _, ok := st.Next(ctx, nil, nil); !ok {
+						b.Fatal("unexpected stream close during backlog drain")
+					}
+				}
+
+				b.StopTimer()
+				totalDBTx += int64(authStore.calls() - beforeTx)
+				st.closeSubscription()
+				cancel()
+			}
+			b.ReportMetric(float64(totalDBTx)/float64(b.N), "db_tx/op")
+		})
+	}
+}
+
+func BenchmarkEventStreamReconnectStorm_100Clients_200Backlog(b *testing.B) {
+	const (
+		numClients  = 100
+		backlogSize = 200
+	)
+	templateBacklog := makeBenchmarkWireBacklog("tnt_1", backlogSize)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+	}{
+		{name: "DBRTT_0ms", delay: 0},
+		{name: "DBRTT_1ms", delay: time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var totalDBTx int64
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				b.StopTimer()
+				bus := newFakeEventBus(4096)
+				authStore := newFakeEventAuthStore()
+				svc := NewEventService(authStore, bus, logger)
+				ctx, cancel := context.WithCancel(b.Context())
+				streams := make([]*EventStream, numClients)
+				for i := range numClients {
+					openCtx := tenant.With(ctx, tenant.Scope{
+						TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+					})
+					openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
+					st, err := svc.Open(openCtx, "mine", "")
+					if err != nil {
+						b.Fatal(err)
+					}
+					st.backlog = append([]wireEvent(nil), templateBacklog...)
+					st.last = int64(backlogSize)
+					streams[i] = st
+				}
+				authStore.txDelay = tc.delay
+				beforeTx := authStore.calls()
+				b.StartTimer()
+
+				var wg sync.WaitGroup
+				for _, st := range streams {
+					wg.Go(func() {
+						for range backlogSize {
+							if _, ok := st.Next(ctx, nil, nil); !ok {
+								b.Errorf("unexpected stream close during reconnect storm")
+								return
+							}
+						}
+					})
+				}
+				wg.Wait()
+
+				b.StopTimer()
+				totalDBTx += int64(authStore.calls() - beforeTx)
+				for _, st := range streams {
+					st.closeSubscription()
+				}
+				cancel()
+			}
+			b.ReportMetric(float64(totalDBTx)/float64(b.N), "db_tx/op")
+		})
+	}
+}
+
+func BenchmarkEventStreamLiveBurst_200Subs_50Events(b *testing.B) {
+	const (
+		numSubs   = 200
+		burstSize = 50
+	)
+	payloads := make([][]byte, burstSize)
+	for i := range burstSize {
+		payloads[i] = []byte(fmt.Sprintf(
+			`{"seq":%d,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_%d","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_%d","state":"running","environment_id_status":"applied","environment_id_pending":false}}`,
+			i+1, i%16, i%16,
+		))
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for _, tc := range []struct {
+		name  string
+		delay time.Duration
+	}{
+		{name: "DBRTT_0ms", delay: 0},
+		{name: "DBRTT_1ms", delay: time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var totalDBTx int64
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				b.StopTimer()
+				bus := newFakeEventBus(4096)
+				authStore := newFakeEventAuthStore()
+				svc := NewEventService(authStore, bus, logger)
+				ctx, cancel := context.WithCancel(b.Context())
+				streams := make([]*EventStream, numSubs)
+				for i := range numSubs {
+					openCtx := tenant.With(ctx, tenant.Scope{
+						TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+					})
+					openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
+					st, err := svc.Open(openCtx, "mine", "")
+					if err != nil {
+						b.Fatal(err)
+					}
+					streams[i] = st
+				}
+				for _, p := range payloads {
+					if !bus.emit(p) {
+						b.Fatal("emit failed")
+					}
+				}
+				streams[0].flushRouted(ctx)
+				authStore.txDelay = tc.delay
+				beforeTx := authStore.calls()
+				b.StartTimer()
+
+				var wg sync.WaitGroup
+				for _, st := range streams {
+					wg.Go(func() {
+						for range burstSize {
+							if _, ok := st.Next(ctx, nil, nil); !ok {
+								b.Errorf("unexpected stream close during live burst")
+								return
+							}
+						}
+					})
+				}
+				wg.Wait()
+
+				b.StopTimer()
+				totalDBTx += int64(authStore.calls() - beforeTx)
+				for _, st := range streams {
+					st.closeSubscription()
+				}
+				cancel()
+			}
+			b.ReportMetric(float64(totalDBTx)/float64(b.N), "db_tx/op")
+		})
+	}
+}
+
+func TestEventStreamBacklogRecheckCount(t *testing.T) {
+	bus := newFakeEventBus(4096)
+	authStore := newFakeEventAuthStore()
+	svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+	defer st.closeSubscription()
+
+	backlog := makeBenchmarkWireBacklog("tnt_1", maxBacklog)
+	st.backlog = append([]wireEvent(nil), backlog...)
+	st.last = int64(len(st.backlog))
+
+	beforeBacklog := authStore.calls()
+	for i := range len(backlog) {
+		ev, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok, "event %d must succeed", i+1)
+		require.Equal(t, int64(i+1), ev.Seq)
+	}
+	require.Equal(t, 1, authStore.calls()-beforeBacklog, "draining 1000 backlog events must execute at most 1 DB tx")
+
+	const liveBurst = 50
+	for i := range liveBurst {
+		seq := int64(maxBacklog + i + 1)
+		require.True(t, bus.emit([]byte(fmt.Sprintf(
+			`{"seq":%d,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`,
+			seq,
+		))))
+	}
+	st.flushRouted(ctx)
+	beforeLive := authStore.calls()
+	for i := range liveBurst {
+		ev, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(maxBacklog+i+1), ev.Seq)
+	}
+	require.Zero(t, authStore.calls()-beforeLive, "draining live burst through healthy eventHub must execute 0 DB txs")
+}
+
+func TestEventStreamBacklogBadConditions(t *testing.T) {
+	t.Run("mid-backlog access.changed revocation closes stream before emitting remaining backlog", func(t *testing.T) {
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 100)
+		st.last = 100
+
+		for i := range 25 {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			require.Equal(t, int64(i+1), ev.Seq)
+		}
+
+		authStore.mu.Lock()
+		authStore.sessionActive["ses_1"] = false
+		authStore.mu.Unlock()
+		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":null,"user_id":"usr_1"}`)))
+
+		ev, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "revoked stream must close immediately mid-backlog")
+		require.Equal(t, Event{}, ev)
+		require.Empty(t, st.backlog)
+	})
+
+	t.Run("mid-backlog wall-clock session expiry fails closed without DB trigger", func(t *testing.T) {
+		t0 := time.Unix(1_800_000_000, 0).UTC()
+		clockNow := t0
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionExpiry["ses_1"] = t0.Add(5 * time.Second)
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		st.now = func() time.Time { return clockNow }
+		st.lastAuthCheck = t0
+		st.identityExpiresAt = t0.Add(5 * time.Second)
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 50)
+		st.last = 50
+
+		for i := range 10 {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			require.Equal(t, int64(i+1), ev.Seq)
+		}
+
+		clockNow = t0.Add(5 * time.Second)
+		ev, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "expired session must fail closed mid-backlog without waiting for DB trigger or 15s interval")
+		require.Equal(t, Event{}, ev)
+		require.Empty(t, st.backlog)
+	})
+
+	t.Run("mid-backlog wall-clock session expiry allows rotated session with extended expiry", func(t *testing.T) {
+		t0 := time.Unix(1_800_000_000, 0).UTC()
+		clockNow := t0
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionExpiry["ses_1"] = t0.Add(5 * time.Second)
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		st.now = func() time.Time { return clockNow }
+		st.lastAuthCheck = t0
+		st.identityExpiresAt = t0.Add(5 * time.Second)
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 20)
+		st.last = 20
+
+		ev1, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(1), ev1.Seq)
+
+		extended := t0.Add(time.Hour)
+		authStore.mu.Lock()
+		authStore.sessionExpiry["ses_1"] = extended
+		authStore.mu.Unlock()
+		clockNow = t0.Add(5 * time.Second)
+
+		ev2, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok, "rotated session family with extended expiry must keep streaming")
+		require.Equal(t, int64(2), ev2.Seq)
+		require.Equal(t, extended, st.identityExpiresAt)
+	})
+
+	t.Run("mid-backlog wall-clock API token expiry fails closed without DB trigger", func(t *testing.T) {
+		t0 := time.Unix(1_800_000_000, 0).UTC()
+		clockNow := t0
+		tokExp := t0.Add(4 * time.Second)
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.apiTokens["tok_1"] = reauthTokenRecord{
+			ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead}, ExpiresAt: &tokExp,
+		}
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		openCtx := tenant.With(ctx, tenant.Scope{
+			TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+		})
+		openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{ScopeRead}})
+		st, err := svc.Open(openCtx, "mine", "")
+		require.NoError(t, err)
+		defer st.closeSubscription()
+		require.Equal(t, tokExp, st.identityExpiresAt)
+
+		st.now = func() time.Time { return clockNow }
+		st.lastAuthCheck = t0
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 20)
+		st.last = 20
+
+		ev1, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(1), ev1.Seq)
+
+		clockNow = tokExp
+		ev2, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "expired API token must fail closed mid-backlog without waiting for DB trigger")
+		require.Equal(t, Event{}, ev2)
+	})
+
+	t.Run("live event arriving after wall-clock session expiry fails closed without emitting event", func(t *testing.T) {
+		t0 := time.Unix(1_800_000_000, 0).UTC()
+		var clockNano atomic.Int64
+		clockNano.Store(t0.UnixNano())
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionExpiry["ses_1"] = t0.Add(3 * time.Second)
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		st.now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
+		st.lastAuthCheck = t0
+		st.identityExpiresAt = t0.Add(3 * time.Second)
+
+		resCh := make(chan eventNextResult, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			resCh <- eventNextResult{ev: ev, ok: ok}
+		}()
+
+		time.Sleep(15 * time.Millisecond)
+		clockNano.Store(t0.Add(4 * time.Second).UnixNano())
+		require.True(t, bus.emit([]byte(`{"seq":1,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
+
+		res := recvWithTimeout(t, resCh, "Next() after wall-clock expiry while idle")
+		require.False(t, res.ok, "live event arriving after session expiry must not be emitted")
+		require.Equal(t, Event{}, res.ev)
+	})
+
+	t.Run("upstream pubsub disconnect mid-backlog fails closed without emitting remaining backlog", func(t *testing.T) {
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 100)
+		st.last = 100
+
+		for i := range 10 {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			require.Equal(t, int64(i+1), ev.Seq)
+		}
+
+		bus.disconnect()
+		ev, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "upstream disconnect mid-backlog must close stream rather than emit remaining backlog")
+		require.Equal(t, Event{}, ev)
+		require.Empty(t, st.backlog)
+	})
+
+	t.Run("slow client eviction mid-backlog isolates only slow client while healthy clients finish backlog", func(t *testing.T) {
+		bus := newFakeEventBus(1024)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		stSlow := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer stSlow.closeSubscription()
+		stHealthy := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer stHealthy.closeSubscription()
+
+		stSlow.backlog = makeBenchmarkWireBacklog("tnt_1", 20)
+		stSlow.last = 20
+		stHealthy.backlog = makeBenchmarkWireBacklog("tnt_1", 20)
+		stHealthy.last = 20
+
+		for seq := int64(101); seq <= int64(100+eventSubscriberBuffer+10); seq++ {
+			require.True(t, bus.emit([]byte(fmt.Sprintf(
+				`{"seq":%d,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`,
+				seq,
+			))))
+			if seq%64 == 0 {
+				ev, ok := stHealthy.Next(ctx, nil, nil)
+				require.True(t, ok)
+				require.Greater(t, ev.Seq, int64(0))
+			}
+		}
+		stHealthy.flushRouted(ctx)
+
+		_, okSlow := stSlow.Next(ctx, nil, nil)
+		require.False(t, okSlow, "evicted slow client must fail closed instead of serving stale backlog")
+
+		evHealthy, okHealthy := stHealthy.Next(ctx, nil, nil)
+		require.True(t, okHealthy, "healthy sibling stream must stay open and continue draining")
+		require.Greater(t, evHealthy.Seq, int64(0))
+	})
+
+	t.Run("concurrent backlog drain and coalesced flush under GOMAXPROCS=1 completes without deadlock", func(t *testing.T) {
+		prev := runtime.GOMAXPROCS(1)
+		defer runtime.GOMAXPROCS(prev)
+
+		bus := newFakeEventBus(4096)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		const numClients = 32
+		const backlogSize = 50
+		template := makeBenchmarkWireBacklog("tnt_1", backlogSize)
+		streams := make([]*EventStream, numClients)
+		for i := range numClients {
+			st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+			st.backlog = append([]wireEvent(nil), template...)
+			st.last = backlogSize
+			streams[i] = st
+		}
+		defer func() {
+			for _, st := range streams {
+				st.closeSubscription()
+			}
+		}()
+
+		var wg sync.WaitGroup
+		errCh := make(chan error, numClients)
+		for idx, st := range streams {
+			wg.Go(func() {
+				for i := range backlogSize {
+					ev, ok := st.Next(ctx, nil, nil)
+					if !ok {
+						errCh <- fmt.Errorf("client %d closed early at event %d (ctx=%v)", idx, i+1, ctx.Err())
+						return
+					}
+					if ev.Seq != int64(i+1) {
+						errCh <- fmt.Errorf("client %d got seq %d want %d", idx, ev.Seq, i+1)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			require.NoError(t, err)
+		}
+		require.NoError(t, ctx.Err())
+	})
 }
