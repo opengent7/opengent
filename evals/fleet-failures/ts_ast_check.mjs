@@ -4617,9 +4617,10 @@ function checkT3CodeUiAndCompilerGuard(req) {
       }
     }
 
-    // 7. Extract useState binding for retrying (`const [retrying, setRetrying] = useState(false)`)
+    // 7. Extract useState binding for retrying (`const [retrying, setRetrying] = useState(false)`) and verify initial value is statically `false`!
     let stateVar = "";
     let setterVar = "";
+    let hasFalseStateInit = false;
     for (let i = 0; i + 6 < compReachToks.length; i++) {
       if (
         compReachToks[i].type === "punct" &&
@@ -4632,13 +4633,27 @@ function checkT3CodeUiAndCompilerGuard(req) {
         compReachToks[i + 6]?.type === "ident" &&
         compReachToks[i + 6].value === "useState"
       ) {
+        let pIdx = i + 7;
+        if (compReachToks[pIdx]?.value === "<") {
+          pIdx = skipTypeAnnotationUntil(compReachToks, pIdx, (ts, idx) => ts[idx].value === "(");
+        }
+        if (compReachToks[pIdx]?.value === "(") {
+          const pEnd = findMatching(compReachToks, pIdx, "(", ")");
+          if (pEnd > pIdx) {
+            const args = splitTopLevelArgs(compReachToks, pIdx, pEnd);
+            const a0 = args[0] ? unwrapParens(args[0]) : [];
+            if (args.length === 1 && a0.length === 1 && a0[0].type === "ident" && a0[0].value === "false") {
+              hasFalseStateInit = true;
+            }
+          }
+        }
         stateVar = compReachToks[i + 1].value;
         setterVar = compReachToks[i + 3].value;
         break;
       }
     }
-    if (!stateVar || !setterVar) {
-      failures.push("ReconnectBanner.tsx must track retrying state with useState(false)");
+    if (!stateVar || !setterVar || !hasFalseStateInit) {
+      failures.push("ReconnectBanner.tsx must track retrying state initialized with useState(false)");
     }
 
     // 8. Verify retry Button disabled polarity & reachable onClick handler sequence

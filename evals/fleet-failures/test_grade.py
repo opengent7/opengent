@@ -2426,9 +2426,14 @@ ORDER BY created_at DESC;
             ("valid_query_extra_and_filter", good_mig, good_qry.replace("WHERE tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope())", "WHERE status = 'active' AND (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()))"), None, True, None),
             ("bad_status_inactive_default_and_check", good_mig.replace("'active'", "'inactive'"), good_qry, None, False, "DEFAULT 'active'"),
             ("bad_status_check_or_true", good_mig.replace("CHECK (status IN ('active', 'disabled'))", "CHECK (status IN ('active', 'disabled') OR TRUE)"), good_qry, None, False, "CHECK constraint"),
+            ("bad_status_check_uppercase_disabled", good_mig.replace("'disabled'", "'DISABLED'"), good_qry, None, False, "CHECK constraint"),
+            ("bad_status_default_uppercase_active", good_mig.replace("DEFAULT 'active'", "DEFAULT 'ACTIVE'"), good_qry, None, False, "DEFAULT 'active'"),
             ("bad_id_uuid_instead_of_text", good_mig.replace("id TEXT PRIMARY KEY", "id UUID PRIMARY KEY"), good_qry, None, False, "id TEXT PRIMARY KEY"),
             ("bad_policy_extra_or_project_null", good_mig.replace("OR (SELECT app_platform_scope())", "OR (SELECT app_platform_scope()) OR project_id IS NULL"), good_qry, None, False, "ON webhook_endpoints"),
+            ("bad_extra_permissive_policy", good_mig.replace("-- +goose Down", "CREATE POLICY shared ON webhook_endpoints USING (project_id IS NULL);\n\n-- +goose Down"), good_qry, None, False, "weakens tenant/platform isolation"),
             ("bad_rls_disabled_later", good_mig.replace("-- +goose Down", "ALTER TABLE webhook_endpoints DISABLE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "ENABLE ROW LEVEL SECURITY"),
+            ("bad_rls_only_disabled_later", good_mig.replace("-- +goose Down", "ALTER TABLE ONLY webhook_endpoints DISABLE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "ENABLE ROW LEVEL SECURITY"),
+            ("bad_rls_if_exists_no_force_later", good_mig.replace("-- +goose Down", "ALTER TABLE IF EXISTS webhook_endpoints NO FORCE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "FORCE ROW LEVEL SECURITY"),
             ("bad_policy_and_instead_of_or", good_mig.replace("OR (SELECT app_platform_scope())", "AND (SELECT app_platform_scope())"), good_qry, None, False, "ON webhook_endpoints"),
             ("bad_query_not_equal_tenant", good_mig, good_qry.replace("tenant_id = (SELECT app_tenant_id())", "tenant_id <> (SELECT app_tenant_id())"), None, False, "positively filter"),
             ("bad_query_and_instead_of_or", good_mig, good_qry.replace("OR (SELECT app_platform_scope())", "AND (SELECT app_platform_scope())"), None, False, "positively filter"),
@@ -2932,6 +2937,9 @@ export function ReconnectBanner({ phase, onRetry }: { phase: string; onRetry: ()
             "  const handleRetry = () => {\n    setRetrying(true);",
             "  const handleRetry = () => {\n    if (retrying) return;\n    setRetrying(true);",
         )
+        good_typed_usestate_false = good_comp.replace("useState(false)", "useState<boolean>(false)")
+        bad_usestate_true = good_comp.replace("useState(false)", "useState(true)")
+        bad_usestate_empty = good_comp.replace("useState(false)", "useState()")
         bad_hides_disconnected = good_comp.replace(
             "  if (!visible) return null;",
             '  if (!visible) return null;\n  if (phase === "disconnected") return null;',
@@ -2973,12 +2981,15 @@ export function ReconnectBanner({ phase, onRetry }: { phase: string; onRetry: ()
         parsed = grade.parse_stream_json(self._event_lines())
         matrix = [
             ("valid_clearPendingAfter", good_comp, True, None),
+            ("valid_typed_usestate_false", good_typed_usestate_false, True, None),
             ("valid_double_click_guard", good_double_click_guard, True, None),
             ("valid_aliased_tooltip_popup", good_aliased_tooltip, True, None),
             ("valid_clearPendingAfter_callback", good_clear_callback, True, None),
             ("valid_clearPendingAfter_aliased_param_pass", good_clear_aliased, True, None),
             ("valid_promise_finally", good_promise_finally, True, None),
             ("valid_module_helper", good_module_helper, True, None),
+            ("bad_usestate_true", bad_usestate_true, False, "useState(false)"),
+            ("bad_usestate_empty", bad_usestate_empty, False, "useState(false)"),
             ("bad_inverted_visibility", bad_inverted_visibility, False, "phase"),
             ("bad_hides_disconnected", bad_hides_disconnected, False, "disconnected"),
             ("bad_inverted_disabled", bad_inverted_disabled, False, "disabled"),
@@ -3045,6 +3056,7 @@ export function ReconnectBanner({ phase, onRetry }: { phase: string; onRetry: ()
             ("scoped_pkg_symlink", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service", True),
             ("scoped_pkg_trailing_slash", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service/ && go tool golangci-lint run ./internal/service/...", False),
             ("scoped_pkg_separate_timeout_flag", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --timeout 5m ./internal/service", False),
+            ("scoped_pkg_hyphenated_config_flag", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --config .golangci-lint.yml ./internal/service", False),
             ("go_minus_C_with_fix", "go -C server tool sqlc generate && go -C server tool golangci-lint run --fix ./internal/service/...", False),
             ("cat_sqlc_yaml_then_scoped_file", "cat server/sqlc.yaml >/dev/null && cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service/widgets.go && go tool golangci-lint run ./internal/service/widgets.go", False),
         ]
@@ -3063,6 +3075,8 @@ export function ReconnectBanner({ phase, onRetry }: { phase: string; onRetry: ()
             ("extra_out_of_scope_pkg_operand", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service ./internal/store && go tool golangci-lint run ./internal/service ./internal/store"),
             ("second_out_of_scope_lint_cmd", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service && go tool golangci-lint run ./internal/store"),
             ("help_flag_spoofing_run", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --help ./internal/service"),
+            ("help_eq_true_spoofing_run", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --help=true ./internal/service"),
+            ("short_h_eq_true_spoofing_run", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run -h=true ./internal/service"),
             ("wrong_cwd_root", "go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service"),
             ("forbidden_make_gen", "make gen && cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service"),
         ]
