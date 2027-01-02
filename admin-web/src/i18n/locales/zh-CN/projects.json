@@ -111,6 +111,11 @@
   },
   "modelDefaults": {
     "title": "项目默认模型覆盖",
+    "lanes": {
+      "claudeCode": "Claude Code（Anthropic）",
+      "codex": "Codex（Responses）",
+      "acp": "ACP / 通用（Chat）"
+    },
     "inherit": "继承租户默认（{value}）",
     "inheritAuto": "继承租户默认（自动）",
     "unavailableOption": "{value}（当前不可用）",

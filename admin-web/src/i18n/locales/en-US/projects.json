@@ -111,6 +111,11 @@
   },
   "modelDefaults": {
     "title": "Project default model overrides",
+    "lanes": {
+      "claudeCode": "Claude Code (Anthropic)",
+      "codex": "Codex (Responses)",
+      "acp": "ACP / General (Chat)"
+    },
     "inherit": "Inherit tenant default ({value})",
     "inheritAuto": "Inherit tenant default (automatic)",
     "unavailableOption": "{value} (currently unavailable)",

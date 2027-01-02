@@ -1,5 +1,15 @@
 import type { components } from "@opengent/sdk";
 
+import {
+  BUILD_STATUS_FILTERS,
+  BUILD_STATUS_GROUPS,
+  type BuildStatusFilter,
+  type BuildStatusGroup,
+  IMAGE_BUILD_STATUSES,
+  type ImageBuildStatus,
+  type PlatformImageBuild,
+} from "~/features/platform/imageBuildFilters";
+
 type Settings = components["schemas"]["ImageBuildSettings"];
 
 export const IMAGE_BUILD_LIMITS = [
@@ -103,35 +113,15 @@ export function switchRangeErrors(
   return out;
 }
 
-export type PlatformImageBuild = components["schemas"]["PlatformImageBuild"];
-export type ImageBuildStatus = PlatformImageBuild["status"];
-
-export const BUILD_STATUS_GROUPS = {
-  active: ["queued", "preparing", "building", "scanning", "publishing", "verifying"],
-  unsuccessful: ["failed", "rejected", "cancelled"],
-} as const satisfies Record<string, readonly ImageBuildStatus[]>;
-export type BuildStatusGroup = keyof typeof BUILD_STATUS_GROUPS;
-
-export const IMAGE_BUILD_STATUSES = [
-  "queued",
-  "preparing",
-  "building",
-  "scanning",
-  "publishing",
-  "verifying",
-  "built",
-  "succeeded",
-  "failed",
-  "rejected",
-  "cancelled",
-  "pruned",
-] as const satisfies readonly ImageBuildStatus[];
-
-export const BUILD_STATUS_FILTERS = [
-  ...(Object.keys(BUILD_STATUS_GROUPS) as BuildStatusGroup[]),
-  ...IMAGE_BUILD_STATUSES,
-] as const;
-export type BuildStatusFilter = (typeof BUILD_STATUS_FILTERS)[number];
+export {
+  BUILD_STATUS_FILTERS,
+  BUILD_STATUS_GROUPS,
+  IMAGE_BUILD_STATUSES,
+  type BuildStatusFilter,
+  type BuildStatusGroup,
+  type ImageBuildStatus,
+  type PlatformImageBuild,
+};
 
 export function buildStatusParam(f: BuildStatusFilter | undefined): ImageBuildStatus[] | undefined {
   if (!f) return undefined;

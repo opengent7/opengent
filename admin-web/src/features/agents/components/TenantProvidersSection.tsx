@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -28,11 +29,15 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { useCan } from "~/features/access/useCan";
 import { tenantAgentKeys, tenantProviderKeys, tenantProvidersQuery } from "~/features/agents/api";
-import { AgentVersionsSheet } from "~/features/agents/components/AgentVersionsSheet";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allRouteGroupsQuery, type RouteGroup } from "~/features/model-gateway/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+const loadAgentVersionsSheet = () =>
+  import("~/features/agents/components/AgentVersionsSheet").then((m) => ({
+    default: m.AgentVersionsSheet,
+  }));
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 type UpdateTenantProviderRequest = components["schemas"]["UpdateTenantProviderRequest"];
@@ -320,13 +325,17 @@ function GatewayProviderRow({
           </Field>
         </div>
       </div>
-      {item.agent_key ? (
-        <AgentVersionsSheet
-          tenant={tenant}
-          agentKey={item.agent_key}
-          displayName={item.display_name}
-          open={versionsOpen}
-          onOpenChange={setVersionsOpen}
+      {item.agent_key && versionsOpen ? (
+        <LazyDeferredDialog
+          load={loadAgentVersionsSheet}
+          componentProps={{
+            tenant,
+            agentKey: item.agent_key,
+            displayName: item.display_name,
+            open: versionsOpen,
+            onOpenChange: setVersionsOpen,
+          }}
+          onClose={() => setVersionsOpen(false)}
         />
       ) : null}
 
@@ -716,13 +725,17 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
           )}
         </div>
       </div>
-      {item.agent_key ? (
-        <AgentVersionsSheet
-          tenant={tenant}
-          agentKey={item.agent_key}
-          displayName={item.display_name}
-          open={versionsOpen}
-          onOpenChange={setVersionsOpen}
+      {item.agent_key && versionsOpen ? (
+        <LazyDeferredDialog
+          load={loadAgentVersionsSheet}
+          componentProps={{
+            tenant,
+            agentKey: item.agent_key,
+            displayName: item.display_name,
+            open: versionsOpen,
+            onOpenChange: setVersionsOpen,
+          }}
+          onClose={() => setVersionsOpen(false)}
         />
       ) : null}
     </div>

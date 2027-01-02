@@ -71,7 +71,7 @@ describe("ProjectModelDefaultsCard", () => {
     );
     await screen.findByTestId("project-model-defaults");
     const readonlySelect = screen.getByRole("combobox", {
-      name: i18n.t("modelGateway:defaultModels.claudeCode"),
+      name: i18n.t("projects:modelDefaults.lanes.claudeCode"),
     });
     expect(readonlySelect).toHaveTextContent("claude-sonnet-4-6");
     fireEvent.focus(readonlySelect);
@@ -86,7 +86,7 @@ describe("ProjectModelDefaultsCard", () => {
     expect(listModels).toHaveBeenCalledTimes(0);
 
     const codexSelect = screen.getByRole("combobox", {
-      name: i18n.t("modelGateway:defaultModels.codex"),
+      name: i18n.t("projects:modelDefaults.lanes.codex"),
     });
     await user.click(codexSelect);
     await waitFor(() => expect(listModels).toHaveBeenCalledTimes(1));
@@ -120,7 +120,7 @@ describe("ProjectModelDefaultsCard", () => {
       />,
     );
     const claudeSelect = await screen.findByRole("combobox", {
-      name: i18n.t("modelGateway:defaultModels.claudeCode"),
+      name: i18n.t("projects:modelDefaults.lanes.claudeCode"),
     });
     await user.click(claudeSelect);
     expect(
@@ -153,7 +153,7 @@ describe("ProjectModelDefaultsCard", () => {
     await screen.findByTestId("project-model-defaults");
 
     const codexSelect = screen.getByRole("combobox", {
-      name: i18n.t("modelGateway:defaultModels.codex"),
+      name: i18n.t("projects:modelDefaults.lanes.codex"),
     });
     fireEvent.focus(codexSelect);
     expect(await screen.findByRole("alert")).toHaveTextContent("req_err_1");

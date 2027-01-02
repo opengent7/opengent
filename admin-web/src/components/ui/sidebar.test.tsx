@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  setMobileSidebarSheetLoaderForTest,
   Sidebar,
   SidebarContent,
   SidebarGroup,
@@ -12,6 +13,7 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "~/components/ui/sidebar";
+import { i18n } from "~/i18n";
 
 function mockDesktopViewport(isMobile: boolean) {
   Object.defineProperty(window, "innerWidth", {
@@ -31,6 +33,7 @@ function mockDesktopViewport(isMobile: boolean) {
 }
 
 afterEach(() => {
+  setMobileSidebarSheetLoaderForTest(null);
   vi.restoreAllMocks();
 });
 
@@ -116,5 +119,76 @@ describe("Sidebar layout stability and interactions", () => {
     const trigger = container.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
     await user.click(trigger);
     expect(await screen.findByText("Mobile Nav Content")).toBeVisible();
+    expect(screen.getByText(i18n.t("shell:sidebar.mobileTitle"))).toBeInTheDocument();
+    expect(screen.getByText(i18n.t("shell:sidebar.mobileDescription"))).toBeInTheDocument();
+  });
+
+  it("keeps the parent app mounted on mobile sheet chunk failure and recovers on retry or reset", async () => {
+    mockDesktopViewport(true);
+    let shouldFail = true;
+    setMobileSidebarSheetLoaderForTest(async () => {
+      if (shouldFail) {
+        throw new Error("mobile sheet chunk offline");
+      }
+      return import("~/components/ui/sheet");
+    });
+
+    const user = userEvent.setup();
+    const { container } = render(
+      <SidebarProvider defaultOpen={true}>
+        <Sidebar collapsible="icon">
+          <SidebarContent>
+            <div>Recovered Mobile Nav</div>
+          </SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger />
+          <div data-testid="app-shell-body">Main Shell Body</div>
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
+    await user.click(trigger);
+
+    const errorDialog = await screen.findByRole("dialog", {
+      name: i18n.t("shell:sidebar.mobileTitle"),
+    });
+    expect(errorDialog).toBeVisible();
+    expect(screen.getByTestId("app-shell-body")).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(screen.getByTestId("app-shell-body")).toBeVisible();
+
+    await user.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.close") }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
+    ).toBeVisible();
+
+    const backdrop = container.querySelector<HTMLElement>('[data-slot="sidebar-mobile-backdrop"]')!;
+    await user.click(backdrop);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    expect(
+      await screen.findByRole("dialog", { name: i18n.t("shell:sidebar.mobileTitle") }),
+    ).toBeVisible();
+
+    shouldFail = false;
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.retry") }));
+    expect(await screen.findByText("Recovered Mobile Nav")).toBeVisible();
+    expect(screen.getByTestId("app-shell-body")).toBeVisible();
   });
 });

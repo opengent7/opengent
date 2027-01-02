@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import {
+  chooseLocale,
   createFastICU,
   detectLocale,
+  ensureNamespaces,
+  ensureZodLocale,
   i18n,
   initI18n,
   loadLocale,
@@ -14,6 +17,7 @@ import {
   NAMESPACES,
   routeNamespacesForPath,
   setLocale,
+  setNamespaceLoaderForTest,
   setZodLocaleLoaderForTest,
 } from "~/i18n";
 
@@ -32,6 +36,7 @@ function firstLeafKey(obj: Record<string, unknown>, prefix = ""): string | undef
 }
 
 afterEach(() => {
+  setNamespaceLoaderForTest(null);
   setZodLocaleLoaderForTest(null);
   window.history.replaceState(null, "", "/");
 });
@@ -121,9 +126,31 @@ describe("single-chunk locale bundles", () => {
 });
 
 describe("zod messages follow the interface language without blocking boot or locale switch", () => {
-  it("translates rules that have no explicit message once background Zod locale loads", async () => {
+  it("defers Zod locale loading on cold boot even when document.readyState is complete until user interaction", async () => {
+    const loaderSpy = vi.fn(async () => ({}));
+    setZodLocaleLoaderForTest(loaderSpy);
+
+    try {
+      expect(document.readyState).toBe("complete");
+      await initI18n("zh-CN", ["common"]);
+      expect(loaderSpy).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(loaderSpy).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      await vi.waitFor(() => expect(loaderSpy).toHaveBeenCalledWith("zh-CN"));
+    } finally {
+      setZodLocaleLoaderForTest(null);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+
+  it("translates rules that have no explicit message once Zod locale is activated", async () => {
     const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
     await setLocale("zh-CN", false);
+    await ensureZodLocale("zh-CN");
     await vi.waitFor(() => expect(tooLong()).toMatch(/[\u4e00-\u9fff]/));
     await setLocale("en-US", false);
     await vi.waitFor(() => expect(tooLong()).toMatch(/^Too big/));
@@ -131,25 +158,147 @@ describe("zod messages follow the interface language without blocking boot or lo
     await vi.waitFor(() => expect(tooLong()).toMatch(/[\u4e00-\u9fff]/));
   });
 
-  it("does not block initI18n or setLocale when Zod locale loading is slow or pending", async () => {
-    let releaseZod!: (cfg: Record<string, unknown>) => void;
-    const zodPending = new Promise<Record<string, unknown>>((resolve) => {
-      releaseZod = resolve;
+  it("keeps boot resilient when a secondary route namespace fails and recovers via ensureNamespaces", async () => {
+    let failAuth = true;
+    setNamespaceLoaderForTest(async (locale, ns) => {
+      if (ns === "auth" && failAuth) {
+        throw new Error("auth chunk offline");
+      }
+      return { ok: `${locale}:${ns}` };
     });
-    const loaderSpy = vi.fn(() => zodPending);
+
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      await initI18n("zh-CN", ["common", "auth"]);
+      expect(i18n.language).toBe("zh-CN");
+      expect(i18n.hasResourceBundle("zh-CN", "common")).toBe(true);
+      expect(i18n.hasResourceBundle("zh-CN", "auth")).toBe(false);
+
+      await expect(ensureNamespaces(["auth"], "zh-CN")).rejects.toThrow("auth chunk offline");
+      failAuth = false;
+      await ensureNamespaces(["auth"], "zh-CN");
+      expect(i18n.hasResourceBundle("zh-CN", "auth")).toBe(true);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+      setNamespaceLoaderForTest(null);
+      await initI18n("zh-CN", ["common"]);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+
+  it("does not block initI18n or non-interactive setLocale before user interaction", async () => {
+    const loaderSpy = vi.fn(async () => ({}));
     setZodLocaleLoaderForTest(loaderSpy);
 
     try {
       await initI18n("zh-CN", ["common"]);
       expect(i18n.language).toBe("zh-CN");
+      expect(loaderSpy).not.toHaveBeenCalled();
 
       window.history.replaceState(null, "", "/admin/login");
       const switched = await setLocale("en-US", false);
       expect(switched).toBe(true);
       expect(i18n.language).toBe("en-US");
-      expect(loaderSpy).toHaveBeenCalled();
+      expect(loaderSpy).not.toHaveBeenCalled();
     } finally {
-      releaseZod({});
+      setZodLocaleLoaderForTest(null);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+
+  it("awaits delayed Zod locale on interactive English -> Chinese switch so Chinese validation messages apply immediately", async () => {
+    const [enMod, zhMod] = await Promise.all([
+      import("zod/v4/locales/en.js"),
+      import("zod/v4/locales/zh-CN.js"),
+    ]);
+    let releaseZh!: (cfg: Record<string, unknown>) => void;
+    let zhRequested!: () => void;
+    const zhRequestedPromise = new Promise<void>((resolve) => {
+      zhRequested = resolve;
+    });
+    const loaderSpy = vi.fn((locale: "zh-CN" | "en-US") => {
+      if (locale === "en-US") return Promise.resolve(enMod.default());
+      zhRequested();
+      return new Promise<Record<string, unknown>>((resolve) => {
+        releaseZh = resolve;
+      });
+    });
+    setZodLocaleLoaderForTest(loaderSpy);
+
+    const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
+    try {
+      await initI18n("en-US", ["common"]);
+      await ensureZodLocale("en-US");
+      expect(tooLong()).toMatch(/^Too big/);
+
+      let switchDone = false;
+      const switchPromise = chooseLocale("zh-CN").then(() => {
+        switchDone = true;
+      });
+      await zhRequestedPromise;
+      await Promise.resolve();
+      expect(switchDone).toBe(false);
+
+      releaseZh(zhMod.default());
+      await switchPromise;
+      expect(i18n.language).toBe("zh-CN");
+      expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+    } finally {
+      setZodLocaleLoaderForTest(null);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+
+  it("ignores stale out-of-order Zod locale loads and still switches locale when Zod chunk fails", async () => {
+    const [enMod, zhMod] = await Promise.all([
+      import("zod/v4/locales/en.js"),
+      import("zod/v4/locales/zh-CN.js"),
+    ]);
+    let releaseSlowEn!: (cfg: Record<string, unknown>) => void;
+    let failZh = false;
+    setZodLocaleLoaderForTest((locale) => {
+      if (locale === "en-US") {
+        return new Promise<Record<string, unknown>>((resolve) => {
+          releaseSlowEn = resolve;
+        });
+      }
+      if (failZh) return Promise.reject(new Error("zod zh chunk offline"));
+      return Promise.resolve(zhMod.default());
+    });
+
+    const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
+    try {
+      await initI18n("en-US", ["common"]);
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+      await chooseLocale("zh-CN");
+      expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+
+      releaseSlowEn(enMod.default());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+
+      setZodLocaleLoaderForTest(null);
+      failZh = true;
+      setZodLocaleLoaderForTest((locale) => {
+        if (locale === "zh-CN" && failZh) {
+          return Promise.reject(new Error("zod zh chunk offline"));
+        }
+        return Promise.resolve(locale === "zh-CN" ? zhMod.default() : enMod.default());
+      });
+      await initI18n("en-US", ["common"]);
+      await chooseLocale("zh-CN");
+      expect(i18n.language).toBe("zh-CN");
+      failZh = false;
+      await ensureZodLocale("zh-CN");
+      expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+    } finally {
       setZodLocaleLoaderForTest(null);
       await Promise.all(LOCALES.map(loadLocale));
       await setLocale("zh-CN", false);

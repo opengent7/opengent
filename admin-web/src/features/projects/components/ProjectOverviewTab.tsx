@@ -95,7 +95,7 @@ function ProjectOverviewForm({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation(["projects", "modelGateway", "gatewaySwitches", "common"]);
+  const { t } = useTranslation(["projects", "gatewaySwitches", "common"]);
   const queryClient = useQueryClient();
   const canEdit = useCan("project.manage", { projectId: project.id });
 

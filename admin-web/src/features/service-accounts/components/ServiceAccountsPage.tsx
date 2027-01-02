@@ -2,13 +2,15 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -22,14 +24,22 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { useMemberNames } from "~/features/projects/api";
 import { serviceAccountKeys, serviceAccountsQuery } from "~/features/service-accounts/api";
-import { ServiceAccountDialog } from "~/features/service-accounts/components/ServiceAccountDialog";
-import { ServiceAccountDetail } from "~/features/service-accounts/components/ServiceAccountDetail";
 import { SDKExamples } from "~/features/service-accounts/components/SDKExamples";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+
+const loadServiceAccountDialog = () =>
+  import("~/features/service-accounts/components/ServiceAccountDialog").then((m) => ({
+    default: m.ServiceAccountDialog,
+  }));
+
+const loadServiceAccountDetail = () =>
+  import("~/features/service-accounts/components/ServiceAccountDetail").then((m) => ({
+    default: m.ServiceAccountDetail,
+  }));
 
 type Account = components["schemas"]["ServiceAccount"];
 type ServiceAccountStatusFilter = "active" | "disabled";
@@ -49,6 +59,36 @@ type ServiceAccountsPageProps = {
 const SA_STATUSES: readonly ServiceAccountStatusFilter[] = ["active", "disabled"];
 const MAX_VISIBLE_PROJECT_BADGES = 3;
 const MAX_OVERFLOW_TITLE_ITEMS = 20;
+
+const accountHaystackCache = new WeakMap<
+  readonly Account[],
+  { lang: string; haystacks: readonly string[] }
+>();
+
+function getAccountHaystacks(
+  items: readonly Account[],
+  lang: string,
+  roleLabel: (role: Account["role"]) => string,
+): readonly string[] {
+  const cached = accountHaystackCache.get(items);
+  if (cached && cached.lang === lang) return cached.haystacks;
+  const roleLabels = new Map<Account["role"], string>();
+  const haystacks = new Array<string>(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i]!;
+    let label = roleLabels.get(a.role);
+    if (label === undefined) {
+      label = roleLabel(a.role);
+      roleLabels.set(a.role, label);
+    }
+    const base = a.description
+      ? `${a.name} ${a.id} ${a.description} ${a.role} ${label}`
+      : `${a.name} ${a.id} ${a.role} ${label}`;
+    haystacks[i] = base.toLowerCase();
+  }
+  accountHaystackCache.set(items, { lang, haystacks });
+  return haystacks;
+}
 
 function formatOverflowProjectTitle(
   ids: readonly string[],
@@ -71,7 +111,7 @@ export function ServiceAccountsPage({
   selectedId,
   onSelectedIdChange,
 }: ServiceAccountsPageProps) {
-  const { t } = useTranslation(["serviceAccounts", "common"]);
+  const { t, i18n } = useTranslation(["serviceAccounts", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const accounts = useQuery(serviceAccountsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -106,21 +146,33 @@ export function ServiceAccountsPage({
     else setLocalStatus(next);
   };
   const [disabling, setDisabling] = useState<Account | null>(null);
-  const needle = qFilter.text.trim().toLowerCase();
-  const hasFilters = Boolean(needle || search?.q || statusFilter);
+  const deferredQ = useDeferredValue(qFilter.text);
+  const needle = deferredQ.trim().toLowerCase();
+  const hasFilters = Boolean(qFilter.text.trim() || search?.q || statusFilter);
   const resetFilters = () => {
     qFilter.clear();
     setStatusFilter(undefined);
   };
-  const filteredAccounts = accounts.data?.items.filter((a) => {
-    if (statusFilter && a.status !== statusFilter) return false;
-    if (!needle) return true;
-    const hay = [a.name, a.id, a.description, a.role, t(`serviceAccounts:roles.${a.role}`)]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return hay.includes(needle);
-  });
+  const items = accounts.data?.items;
+  let filteredAccounts: Account[] | undefined;
+  if (items) {
+    if (!statusFilter && !needle) {
+      filteredAccounts = items;
+    } else if (!needle) {
+      filteredAccounts = items.filter((a) => a.status === statusFilter);
+    } else {
+      const haystacks = getAccountHaystacks(items, i18n.language, (role) =>
+        t(`serviceAccounts:roles.${role}`),
+      );
+      const matched: Account[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i]!;
+        if (statusFilter && a.status !== statusFilter) continue;
+        if (haystacks[i]!.includes(needle)) matched.push(a);
+      }
+      filteredAccounts = matched;
+    }
+  }
   const update = useApiMutation({
     mutationFn: ({ id, status }: { id: string; status: Account["status"] }) =>
       api.serviceAccounts.update({
@@ -336,21 +388,29 @@ export function ServiceAccountsPage({
       />
       <SDKExamples />
       {editing ? (
-        <ServiceAccountDialog
-          tenant={tenant}
-          account={editing === "new" ? undefined : editing}
+        <LazyDialogBoundary
+          load={loadServiceAccountDialog}
           onClose={() => setEditing(null)}
-          onSaved={(account) => {
-            if (editing === "new") setSelected(account.id);
+          componentProps={{
+            tenant,
+            account: editing === "new" ? undefined : editing,
+            onClose: () => setEditing(null),
+            onSaved: (account) => {
+              if (editing === "new") setSelected(account.id);
+            },
           }}
         />
       ) : null}
       {selected ? (
-        <ServiceAccountDetail
+        <LazyDeferredDialog
           key={`${tenant}:${selected}`}
-          tenant={tenant}
-          id={selected}
+          load={loadServiceAccountDetail}
           onClose={() => setSelected(null)}
+          componentProps={{
+            tenant,
+            id: selected,
+            onClose: () => setSelected(null),
+          }}
         />
       ) : null}
       <ConfirmDialog

@@ -21,12 +21,7 @@ import type { Namespace } from "~/i18n";
 type Tenant = components["schemas"]["Tenant"];
 
 const SSO_TAB_NAMESPACES: readonly Namespace[] = ["users"];
-const SECURITY_TAB_NAMESPACES: readonly Namespace[] = [
-  "gatewaySwitches",
-  "modelGateway",
-  "sandboxSwitches",
-  "visibilitySwitches",
-];
+const SECURITY_TAB_NAMESPACES: readonly Namespace[] = ["sandboxSwitches", "visibilitySwitches"];
 
 const loadBrandingCard = () =>
   import("~/features/settings/components/BrandingCard").then((m) => ({

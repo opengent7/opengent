@@ -8,14 +8,19 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { apiTokenKeys, myAPITokensQuery } from "~/features/api-tokens/api";
-import { CredentialDialog } from "~/features/api-tokens/components/CredentialDialog";
 import { useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const loadCredentialDialog = () =>
+  import("~/features/api-tokens/components/CredentialDialog").then((m) => ({
+    default: m.CredentialDialog,
+  }));
 
 type ApiToken = components["schemas"]["ApiToken"];
 
@@ -114,17 +119,21 @@ export function APITokensPage() {
         }}
       />
       {creating ? (
-        <CredentialDialog
-          title={t("apiTokens:create")}
-          description={t("apiTokens:description")}
-          showScopes
+        <LazyDialogBoundary
+          load={loadCredentialDialog}
           onClose={() => setCreating(false)}
-          onCreate={async ({ name, scopes, expires_in_days }) => {
-            const result = await api.me.createMyAPIToken({
-              body: { name, scopes, expires_in_days },
-            });
-            void queryClient.invalidateQueries({ queryKey: apiTokenKeys.list(user.id) });
-            return result.token;
+          componentProps={{
+            title: t("apiTokens:create"),
+            description: t("apiTokens:description"),
+            showScopes: true,
+            onClose: () => setCreating(false),
+            onCreate: async ({ name, scopes, expires_in_days }) => {
+              const result = await api.me.createMyAPIToken({
+                body: { name, scopes, expires_in_days },
+              });
+              void queryClient.invalidateQueries({ queryKey: apiTokenKeys.list(user.id) });
+              return result.token;
+            },
           }}
         />
       ) : null}

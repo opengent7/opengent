@@ -9,6 +9,7 @@ import {
   buildTenantMembershipMap,
   createNotificationTenantResolvers,
   NotificationsMenu,
+  setNotificationsMenuContentLoaderForTest,
 } from "~/features/notifications/components/NotificationsMenu";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
@@ -20,7 +21,10 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentTenant: () => undefined }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  setNotificationsMenuContentLoaderForTest(null);
+  vi.restoreAllMocks();
+});
 
 describe("NotificationsMenu", () => {
   it("switches between all and unread-only notifications via unread_only query", async () => {
@@ -223,6 +227,56 @@ describe("NotificationsMenu", () => {
     expect(await screen.findByRole("link", { name: /Tail admin egress/ })).toBeVisible();
     expect(screen.getByRole("link", { name: /Project admin instance/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /Member non-linkable notice/ })).toBeVisible();
+  });
+
+  it("keeps the parent shell and bell trigger mounted when NotificationsMenuContent chunk fails and recovers on retry", async () => {
+    vi.spyOn(api.me, "get").mockResolvedValue({
+      user: { id: "usr_1", email: "a@example.com", name: "A", is_super_admin: false },
+      tenants: [],
+    } as never);
+    vi.spyOn(api.me, "listMyNotifications").mockResolvedValue({
+      items: [
+        {
+          id: "ntf_retry",
+          type: "info",
+          title: "Recovered notification",
+          body: "Loaded after retry",
+          data: {},
+          created_at: "2026-10-20T08:00:00Z",
+        },
+      ],
+      unread_count: 2,
+    });
+    let shouldFail = true;
+    setNotificationsMenuContentLoaderForTest(async () => {
+      if (shouldFail) {
+        throw new Error("notifications chunk offline");
+      }
+      const mod = await import("~/features/notifications/components/NotificationsMenuContent");
+      return { default: mod.NotificationsMenuContent };
+    });
+
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <div>
+        <div data-testid="shell-header">Shell Header</div>
+        <NotificationsMenu />
+      </div>,
+    );
+
+    const trigger = await screen.findByRole("button", { name: /2 条未读/ });
+    expect(trigger).toHaveTextContent("2");
+    await user.click(trigger);
+
+    const retryButton = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
+    expect(retryButton).toBeVisible();
+    expect(screen.getByTestId("shell-header")).toBeVisible();
+    expect(trigger).toBeVisible();
+
+    shouldFail = false;
+    await user.click(retryButton);
+    expect(await screen.findByText("Recovered notification")).toBeVisible();
+    expect(screen.getByTestId("shell-header")).toBeVisible();
   });
 });
 

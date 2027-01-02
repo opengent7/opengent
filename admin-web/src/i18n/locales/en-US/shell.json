@@ -94,6 +94,8 @@
   "sidebar": {
     "toggle": "Collapse sidebar",
     "expand": "Expand sidebar",
+    "mobileTitle": "Navigation",
+    "mobileDescription": "Browse console navigation.",
     "managedProjects": "Projects I manage",
     "allManagedProjects": "All projects ({count})",
     "backToConsole": "Back to console",

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import {
   FileCode2Icon,
   LockIcon,
@@ -41,11 +42,15 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { tenantT3PolicyKeys, tenantT3PolicyQuery } from "~/features/agents/api";
 import { T3ManagedSettingValueInput } from "~/features/agents/components/T3ManagedSettingValueInput";
-import { T3PolicyPreviewSheet } from "~/features/agents/components/T3PolicyPreviewSheet";
 import {
   defaultT3ManagedSettingText,
   parseT3ManagedSettingDraft,
 } from "~/features/agents/t3ManagedSettings";
+
+const loadT3PolicyPreviewSheet = () =>
+  import("~/features/agents/components/T3PolicyPreviewSheet").then((m) => ({
+    default: m.T3PolicyPreviewSheet,
+  }));
 import {
   handleSupportUrlPaste,
   isValidSupportUrl,
@@ -957,14 +962,20 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
         </CardFooter>
       </Card>
 
-      <T3PolicyPreviewSheet
-        tenant={tenant}
-        open={previewOpen}
-        onOpenChange={setPreviewOpen}
-        draftPolicy={nextPayload}
-        hasUnsavedChanges={dirty}
-        draftValid={formValid}
-      />
+      {previewOpen ? (
+        <LazyDeferredDialog
+          load={loadT3PolicyPreviewSheet}
+          componentProps={{
+            tenant,
+            open: previewOpen,
+            onOpenChange: setPreviewOpen,
+            draftPolicy: nextPayload,
+            hasUnsavedChanges: dirty,
+            draftValid: formValid,
+          }}
+          onClose={() => setPreviewOpen(false)}
+        />
+      ) : null}
     </section>
   );
 }

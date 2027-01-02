@@ -7,7 +7,26 @@
     "serverColumn": "MCP server",
     "allServers": "All MCP servers",
     "mcpServerPlaceholder": "Filter or enter MCP server ID…",
-    "serverEmpty": "No matching MCP servers"
+    "serverEmpty": "No matching MCP servers",
+    "description": "Shows the instance, method, result, latency and traffic. Request and response content, tool arguments, URLs and secrets are not stored.",
+    "statusFilter": "Filter by status",
+    "allStatuses": "All statuses",
+    "refresh": "Refresh",
+    "statuses": {
+      "ok": "OK",
+      "denied": "Denied",
+      "upstream_error": "Remote service error",
+      "failed": "Failed",
+      "aborted": "Aborted"
+    }
+  },
+  "platform": {
+    "title": "Cross-tenant audit",
+    "tenant": "Tenant",
+    "noTenant": "Platform",
+    "platformPool": "Platform pool",
+    "actorPlaceholder": "Actor ID",
+    "allTenants": "All tenants"
   },
   "range": "Time range",
   "ranges": {

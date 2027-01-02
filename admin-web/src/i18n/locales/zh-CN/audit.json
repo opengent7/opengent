@@ -7,7 +7,26 @@
     "serverColumn": "MCP Server",
     "allServers": "全部 MCP Server",
     "mcpServerPlaceholder": "筛选或输入 MCP Server ID…",
-    "serverEmpty": "没有匹配的 MCP Server"
+    "serverEmpty": "没有匹配的 MCP Server",
+    "description": "记录实例、方法、结果、耗时和流量。不保存请求与响应内容、工具参数、URL 或密钥。",
+    "statusFilter": "按状态筛选",
+    "allStatuses": "全部状态",
+    "refresh": "刷新",
+    "statuses": {
+      "ok": "成功",
+      "denied": "已拒绝",
+      "upstream_error": "远程服务错误",
+      "failed": "失败",
+      "aborted": "已中止"
+    }
+  },
+  "platform": {
+    "title": "跨租户审计",
+    "tenant": "租户",
+    "noTenant": "平台",
+    "platformPool": "平台资源池",
+    "actorPlaceholder": "操作者 ID",
+    "allTenants": "全部租户"
   },
   "range": "时间范围",
   "ranges": {

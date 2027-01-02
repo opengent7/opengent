@@ -42,7 +42,7 @@ type McpProxyAuditPanelProps = {
 };
 
 export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPanelProps) {
-  const { t } = useTranslation(["audit", "capabilities", "common"]);
+  const { t } = useTranslation(["audit", "common"]);
   const canViewInstances = useCan("instances.view");
   const canViewCapabilities = useCan("capabilities.view");
   const status = search.mcp_status;
@@ -107,17 +107,17 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
     <div className="flex flex-col gap-3">
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <ShieldCheckIcon className="size-3.5 shrink-0" />
-        <span>{t("capabilities:proxyAudit.description")}</span>
+        <span>{t("audit:mcpProxy.description")}</span>
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <FilterSelect
-            label={t("capabilities:proxyAudit.statusFilter")}
-            allLabel={t("capabilities:proxyAudit.allStatuses")}
+            label={t("audit:mcpProxy.statusFilter")}
+            allLabel={t("audit:mcpProxy.allStatuses")}
             value={status}
             options={MCP_PROXY_STATUSES.map((s) => ({
               value: s,
-              label: t(`capabilities:proxyAudit.statuses.${s}`),
+              label: t(`audit:mcpProxy.statuses.${s}`),
             }))}
             onChange={(v) => setMcp({ mcp_status: v as McpProxyStatusFilter | undefined })}
           />
@@ -190,7 +190,7 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
           ) : (
             <RefreshCwIcon data-icon="inline-start" />
           )}
-          {t("capabilities:proxyAudit.refresh")}
+          {t("audit:mcpProxy.refresh")}
         </Button>
       </div>
       {query.isPending ? (

@@ -1,7 +1,7 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
 
 import { ImageBuildPage } from "~/features/platform/components/ImageBuildPage";
-import { BUILD_STATUS_FILTERS } from "~/features/platform/imageBuild";
+import { BUILD_STATUS_FILTERS } from "~/features/platform/imageBuildFilters";
 import { IMAGE_BUILD_TABS } from "~/features/platform/search";
 import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
 

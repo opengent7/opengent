@@ -32,13 +32,17 @@ const LANE_SPECS: ReadonlyArray<{
   key: LaneKey;
   protocol: LaneProtocol;
   labelKey:
-    | "modelGateway:defaultModels.claudeCode"
-    | "modelGateway:defaultModels.codex"
-    | "modelGateway:defaultModels.acp";
+    | "projects:modelDefaults.lanes.claudeCode"
+    | "projects:modelDefaults.lanes.codex"
+    | "projects:modelDefaults.lanes.acp";
 }> = [
-  { key: "claude_code", protocol: "anthropic", labelKey: "modelGateway:defaultModels.claudeCode" },
-  { key: "codex", protocol: "responses", labelKey: "modelGateway:defaultModels.codex" },
-  { key: "acp", protocol: "chat", labelKey: "modelGateway:defaultModels.acp" },
+  {
+    key: "claude_code",
+    protocol: "anthropic",
+    labelKey: "projects:modelDefaults.lanes.claudeCode",
+  },
+  { key: "codex", protocol: "responses", labelKey: "projects:modelDefaults.lanes.codex" },
+  { key: "acp", protocol: "chat", labelKey: "projects:modelDefaults.lanes.acp" },
 ];
 
 export function initialProjectModelDefaults(
@@ -104,7 +108,7 @@ export function ProjectModelDefaultsFields({
   disabled = false,
   onChange,
 }: ProjectModelDefaultsFieldsProps) {
-  const { t } = useTranslation(["projects", "modelGateway", "common"]);
+  const { t } = useTranslation(["projects", "common"]);
   const canEdit = useCan("project.manage", { projectId });
   const editable = canEdit && !disabled;
 
@@ -198,7 +202,7 @@ export function ProjectModelDefaultsCard({
   project: Project;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const { t } = useTranslation(["projects", "modelGateway", "common"]);
+  const { t } = useTranslation(["projects", "common"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
   const [value, setValue] = useState<ProjectModelDefaultsValue>(() =>
     initialProjectModelDefaults(project.model_gateway_defaults),
