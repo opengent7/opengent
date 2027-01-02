@@ -39,17 +39,21 @@ type (
 	OperationPage     = Page[OperationView]
 )
 
-func visibleInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
-	_, p, err := scopeAndPrincipal(ctx)
+func (s *InstanceService) visibleInstanceRead(ctx context.Context, readScope store.Scope, p authz.Principal, instanceID string) (sqlc.AgentInstance, error) {
+	var inst sqlc.AgentInstance
+	err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		found, qerr := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: readScope.TenantID, ID: instanceID})
+		if qerr != nil {
+			return notFoundOr(qerr, "instance")
+		}
+		inst = found
+		return nil
+	})
 	if err != nil {
 		return sqlc.AgentInstance{}, err
 	}
-	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
-	if err != nil {
-		return inst, notFoundOr(err, "instance")
-	}
-	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
-		return inst, err
+	if _, err := s.checkInstanceAccessRead(ctx, readScope, inst, p); err != nil {
+		return sqlc.AgentInstance{}, err
 	}
 	return inst, nil
 }
@@ -80,45 +84,58 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 		types = []string{}
 	}
 	size := pagination.PageSize(pageSize)
-	page := &InstanceEventPage{Items: []InstanceEventView{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		if _, err := visibleInstance(ctx, q, sc.TenantID, instanceID); err != nil {
-			return err
-		}
-		rows, err := q.ListInstanceEventsPage(ctx, sqlc.ListInstanceEventsPageParams{
-			TenantID: sc.TenantID, InstanceID: instanceID, BeforeSeq: before, Types: types,
-			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
-		})
-		if err != nil {
-			return err
-		}
-		rolloutState, err := q.GetEnvironmentIDRolloutState(ctx)
-		if err != nil {
-			return err
-		}
-		if len(rows) > size {
-			rows = rows[:size]
-			page.NextPageToken = pagination.Encode(pagination.Cursor{ID: strconv.FormatInt(rows[size-1].Seq, 10)})
-		}
-		for _, r := range rows {
-			data := map[string]any{}
-			if err := json.Unmarshal(r.Data, &data); err != nil {
-				return fmt.Errorf("decode event %d: %w", r.Seq, err)
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	if _, err := s.visibleInstanceRead(ctx, readScope, p, instanceID); err != nil {
+		return nil, fmt.Errorf("list events of %s: %w", instanceID, err)
+	}
+	var (
+		rows         []sqlc.InstanceEvent
+		rolloutState sqlc.GetEnvironmentIDRolloutStateRow
+	)
+	eventsScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	err = withScopeReadBatch(ctx, s.store, eventsScope,
+		func(q *sqlc.Queries) error {
+			got, qerr := q.ListInstanceEventsPage(ctx, sqlc.ListInstanceEventsPageParams{
+				TenantID: sc.TenantID, InstanceID: instanceID, BeforeSeq: before, Types: types,
+				PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+			})
+			if qerr != nil {
+				return qerr
 			}
-			if r.Type == "instance.updated" && (rolloutState.EnvironmentIDRollout != domain.EnvironmentIDRolloutComplete || r.Seq <= rolloutState.EnvironmentIDResyncSeq) {
-				_, hasStatus := data["environment_id_status"]
-				_, hasPending := data["environment_id_pending"]
-				if hasStatus || hasPending {
-					data["environment_id_status"] = domain.EnvironmentIDConfirming
-					data["environment_id_pending"] = true
-				}
+			rows = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, qerr := q.GetEnvironmentIDRolloutState(ctx)
+			if qerr != nil {
+				return qerr
 			}
-			page.Items = append(page.Items, InstanceEventView{Seq: r.Seq, Type: r.Type, Data: data, CreatedAt: r.CreatedAt.Time.UTC()})
-		}
-		return nil
-	})
+			rolloutState = got
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list events of %s: %w", instanceID, err)
+	}
+	page := &InstanceEventPage{Items: []InstanceEventView{}}
+	if len(rows) > size {
+		rows = rows[:size]
+		page.NextPageToken = pagination.Encode(pagination.Cursor{ID: strconv.FormatInt(rows[size-1].Seq, 10)})
+	}
+	for _, r := range rows {
+		data := map[string]any{}
+		if err := json.Unmarshal(r.Data, &data); err != nil {
+			return nil, fmt.Errorf("list events of %s: %w", instanceID, fmt.Errorf("decode event %d: %w", r.Seq, err))
+		}
+		if r.Type == "instance.updated" && (rolloutState.EnvironmentIDRollout != domain.EnvironmentIDRolloutComplete || r.Seq <= rolloutState.EnvironmentIDResyncSeq) {
+			_, hasStatus := data["environment_id_status"]
+			_, hasPending := data["environment_id_pending"]
+			if hasStatus || hasPending {
+				data["environment_id_status"] = domain.EnvironmentIDConfirming
+				data["environment_id_pending"] = true
+			}
+		}
+		page.Items = append(page.Items, InstanceEventView{Seq: r.Seq, Type: r.Type, Data: data, CreatedAt: r.CreatedAt.Time.UTC()})
 	}
 	return page, nil
 }
@@ -215,24 +232,27 @@ func (s *InstanceService) ListOperations(ctx context.Context, instanceID string,
 	if err != nil {
 		return nil, err
 	}
-	page := &OperationPage{Items: []OperationView{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		if _, err := visibleInstance(ctx, q, sc.TenantID, instanceID); err != nil {
-			return err
-		}
-		rows, err := q.ListInstanceOperationsPage(ctx, sqlc.ListInstanceOperationsPageParams{
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	if _, err := s.visibleInstanceRead(ctx, readScope, p, instanceID); err != nil {
+		return nil, fmt.Errorf("list operations of %s: %w", instanceID, err)
+	}
+	var rows []sqlc.Operation
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		got, qerr := q.ListInstanceOperationsPage(ctx, sqlc.ListInstanceOperationsPageParams{
 			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
-		if err != nil {
-			return err
+		if qerr != nil {
+			return qerr
 		}
-		rows, page.NextPageToken = paginate(rows, size, func(r sqlc.Operation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		page.Items = newOperationViews(rows)
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list operations of %s: %w", instanceID, err)
 	}
+	page := &OperationPage{Items: []OperationView{}}
+	rows, page.NextPageToken = paginate(rows, size, func(r sqlc.Operation) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+	page.Items = newOperationViews(rows)
 	return page, nil
 }
 

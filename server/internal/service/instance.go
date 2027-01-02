@@ -335,7 +335,14 @@ func (s *InstanceService) ListSnapshot(ctx context.Context, f InstanceFilter, pa
 	return &InstanceListSnapshot{Page: page, Gate: gate, Times: times}, nil
 }
 
+func instanceAccessNeedsProjectRole(p authz.Principal) bool {
+	return !p.SuperAdmin && p.TenantRole != authz.TenantAdmin && p.TenantRole != ""
+}
+
 func instanceAccessValues(ctx context.Context, q *sqlc.Queries, tenantID, projectID, ownerID string, p authz.Principal) (bool, error) {
+	if !instanceAccessNeedsProjectRole(p) {
+		return authz.CanInstance(p, "", ownerID == p.UserID)
+	}
 	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 		TenantID: tenantID, ProjectID: projectID, UserID: p.UserID,
 	})
@@ -347,6 +354,33 @@ func instanceAccessValues(ctx context.Context, q *sqlc.Queries, tenantID, projec
 
 func instanceAccess(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, p authz.Principal) (bool, error) {
 	return instanceAccessValues(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID, p)
+}
+
+func maskNotFoundAs(err error, resource string) error {
+	var denied *errs.Error
+	if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
+		return errs.NotFound(resource)
+	}
+	return err
+}
+
+func (s *InstanceService) checkInstanceAccessRead(ctx context.Context, readScope store.Scope, inst sqlc.AgentInstance, p authz.Principal) (bool, error) {
+	if !instanceAccessNeedsProjectRole(p) {
+		return authz.CanInstance(p, "", inst.OwnerID == p.UserID)
+	}
+	var admin bool
+	err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		got, qerr := instanceAccess(ctx, q, inst, p)
+		if qerr != nil {
+			return qerr
+		}
+		admin = got
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return admin, nil
 }
 
 func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceView, error) {
@@ -504,34 +538,39 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 	if err != nil {
 		return OperationView{}, err
 	}
-	var (
-		out  sqlc.Operation
-		inst sqlc.AgentInstance
-	)
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: sc.TenantID, ID: operationID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	var out sqlc.Operation
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		op, qerr := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: sc.TenantID, ID: operationID})
+		if errors.Is(qerr, pgx.ErrNoRows) {
 			return errs.NotFound("operation")
 		}
-		if err != nil {
-			return err
+		if qerr != nil {
+			return qerr
 		}
-		foundInst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: op.InstanceID})
-		if err != nil {
-			return err
-		}
-		if _, err := instanceAccess(ctx, q, foundInst, p); err != nil {
-			var denied *errs.Error
-			if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
-				return errs.NotFound("operation")
-			}
-			return err
-		}
-		out, inst = op, foundInst
+		out = op
 		return nil
 	})
 	if err != nil {
 		return OperationView{}, fmt.Errorf("get operation %s: %w", operationID, err)
+	}
+	var inst sqlc.AgentInstance
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		foundInst, qerr := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: out.InstanceID})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return errs.NotFound("operation")
+		}
+		if qerr != nil {
+			return qerr
+		}
+		inst = foundInst
+		return nil
+	})
+	if err != nil {
+		return OperationView{}, fmt.Errorf("get operation %s: %w", operationID, err)
+	}
+	if _, err := s.checkInstanceAccessRead(ctx, readScope, inst, p); err != nil {
+		return OperationView{}, fmt.Errorf("get operation %s: %w", operationID, maskNotFoundAs(err, "operation"))
 	}
 	view := newOperationView(out)
 	view.InstanceName = inst.Name
