@@ -3,6 +3,8 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -1466,13 +1468,40 @@ func TestExporterInvalidateTenantDropsStaleQueuedBatchesFailClosed(t *testing.T)
 			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
 				bodies := bodiesByURL["https://collector.example.com/tnt_inv/v1/traces"]
 				require.Len(t, bodies, otlpMaxWorkersPerTarget+1, "only in-flight batches and post-invalidation batch should send; queued stale batch must drop")
-				for i := range otlpMaxWorkersPerTarget {
-					require.Contains(t, bodies[i], "batch-1-body")
+				traceIDFor := func(reqID string) string {
+					sum := sha256.Sum256([]byte(reqID))
+					return hex.EncodeToString(sum[:16])
 				}
-				freshBody := bodies[otlpMaxWorkersPerTarget]
-				require.NotContains(t, freshBody, "batch-2-secret-body")
-				require.NotContains(t, freshBody, "batch-3-secret-body")
-				require.Contains(t, freshBody, "gpt-5.2")
+				staleTraceID := traceIDFor("lrq_b2_stale")
+				freshTraceID := traceIDFor("lrq_b3_fresh")
+				seenOriginal := make(map[string]bool, otlpMaxWorkersPerTarget)
+				freshCount := 0
+				for _, body := range bodies {
+					require.NotContains(t, body, staleTraceID, "queued stale batch must never be exported")
+					require.NotContains(t, body, "batch-2-secret-body")
+					if strings.Contains(body, freshTraceID) {
+						freshCount++
+						require.NotContains(t, body, "batch-3-secret-body")
+						require.NotContains(t, body, "gen_ai.prompt.preview")
+						require.Contains(t, body, "gpt-5.2")
+						continue
+					}
+					matchedOriginal := false
+					for i := range otlpMaxWorkersPerTarget {
+						origID := traceIDFor(fmt.Sprintf("lrq_b1_%d", i))
+						if strings.Contains(body, origID) {
+							require.False(t, seenOriginal[origID], "duplicate original batch %s", origID)
+							seenOriginal[origID] = true
+							require.Contains(t, body, "batch-1-body")
+							require.NotContains(t, body, "batch-3-secret-body")
+							matchedOriginal = true
+							break
+						}
+					}
+					require.True(t, matchedOriginal, "unexpected trace payload recorded: %s", body)
+				}
+				require.Len(t, seenOriginal, otlpMaxWorkersPerTarget)
+				require.Equal(t, 1, freshCount)
 			},
 		},
 		{
@@ -1488,8 +1517,20 @@ func TestExporterInvalidateTenantDropsStaleQueuedBatchesFailClosed(t *testing.T)
 				ExportTraces: true,
 			}},
 			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
-				require.Len(t, bodiesByURL["https://old.example.com/tnt_inv/v1/traces"], otlpMaxWorkersPerTarget, "queued stale batch must not hit old endpoint")
-				require.Len(t, bodiesByURL["https://new.example.com/tnt_inv/v1/traces"], 1, "fresh batch must hit new endpoint")
+				oldBodies := bodiesByURL["https://old.example.com/tnt_inv/v1/traces"]
+				newBodies := bodiesByURL["https://new.example.com/tnt_inv/v1/traces"]
+				require.Len(t, oldBodies, otlpMaxWorkersPerTarget, "queued stale batch must not hit old endpoint")
+				require.Len(t, newBodies, 1, "fresh batch must hit new endpoint")
+				staleSum := sha256.Sum256([]byte("lrq_b2_stale"))
+				staleTraceID := hex.EncodeToString(staleSum[:16])
+				freshSum := sha256.Sum256([]byte("lrq_b3_fresh"))
+				freshTraceID := hex.EncodeToString(freshSum[:16])
+				for _, b := range oldBodies {
+					require.NotContains(t, b, staleTraceID)
+					require.NotContains(t, b, freshTraceID)
+				}
+				require.Contains(t, newBodies[0], freshTraceID)
+				require.NotContains(t, newBodies[0], staleTraceID)
 			},
 		},
 		{
@@ -1501,7 +1542,16 @@ func TestExporterInvalidateTenantDropsStaleQueuedBatchesFailClosed(t *testing.T)
 			}},
 			updated: nil,
 			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
-				require.Len(t, bodiesByURL["https://revoked.example.com/tnt_inv/v1/traces"], otlpMaxWorkersPerTarget, "queued batch must not export after revocation")
+				revBodies := bodiesByURL["https://revoked.example.com/tnt_inv/v1/traces"]
+				require.Len(t, revBodies, otlpMaxWorkersPerTarget, "queued batch must not export after revocation")
+				staleSum := sha256.Sum256([]byte("lrq_b2_stale"))
+				staleTraceID := hex.EncodeToString(staleSum[:16])
+				freshSum := sha256.Sum256([]byte("lrq_b3_fresh"))
+				freshTraceID := hex.EncodeToString(freshSum[:16])
+				for _, b := range revBodies {
+					require.NotContains(t, b, staleTraceID)
+					require.NotContains(t, b, freshTraceID)
+				}
 			},
 		},
 	}

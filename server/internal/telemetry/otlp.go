@@ -45,8 +45,6 @@ const (
 	otlpBackoffMaxEntries     = 1024
 	otlpCacheMaxEntries       = 4096
 	otlpCacheEpochMaxEntries  = 4096
-	otlpMaxIdleConns          = 256
-	otlpMaxIdleConnsPerHost   = 32
 )
 
 type LLMSpanEvent struct {
@@ -160,6 +158,22 @@ func (q *targetQueue) enqueue(tgt Target, events []LLMSpanEvent, epoch uint64, m
 	q.batches = append(q.batches, targetBatch{target: tgt, events: events, epoch: epoch})
 	q.queuedEvents += len(events)
 	return dropped
+}
+
+func (q *targetQueue) prependBatch(tgt Target, events []LLMSpanEvent, epoch uint64) {
+	if len(events) == 0 {
+		return
+	}
+	b := targetBatch{target: tgt, events: events, epoch: epoch}
+	if q.head > 0 {
+		q.head--
+		q.batches[q.head] = b
+	} else {
+		q.batches = append(q.batches, targetBatch{})
+		copy(q.batches[1:], q.batches[:len(q.batches)-1])
+		q.batches[0] = b
+	}
+	q.queuedEvents += len(events)
 }
 
 func (q *targetQueue) popBatch(maxBatch int) (Target, []LLMSpanEvent, uint64, bool) {
@@ -356,27 +370,10 @@ type Exporter struct {
 	backoff   map[string]targetBackoffEntry
 }
 
-func newOTLPBaseTransport() *http.Transport {
-	var tr *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		tr = base.Clone()
-	} else {
-		tr = &http.Transport{
-			ForceAttemptHTTP2:     true,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		}
-	}
-	tr.MaxIdleConns = otlpMaxIdleConns
-	tr.MaxIdleConnsPerHost = otlpMaxIdleConnsPerHost
-	return tr
-}
-
 var (
 	sharedPlatformHTTPClient = sync.OnceValue(func() *http.Client {
 		return &http.Client{
-			Transport: egress.GuardTransport(newOTLPBaseTransport(), nil),
+			Transport: egress.GuardTransport(nil, nil),
 			Timeout:   otlpHTTPTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -385,7 +382,7 @@ var (
 	})
 	sharedTenantHTTPClient = sync.OnceValue(func() *http.Client {
 		return &http.Client{
-			Transport: egress.GuardPublicTransport(newOTLPBaseTransport(), nil),
+			Transport: egress.GuardPublicTransport(nil, nil),
 			Timeout:   otlpHTTPTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -966,12 +963,12 @@ func (e *Exporter) targetConcurrencyCap(key string, now time.Time) (int, bool) {
 	return otlpMaxWorkersPerTarget, false
 }
 
-func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) {
+func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) (int, bool) {
 	e.backoffMu.Lock()
 	defer e.backoffMu.Unlock()
 	if ok {
 		delete(e.backoff, key)
-		return
+		return otlpMaxWorkersPerTarget, false
 	}
 	if len(e.backoff) >= otlpBackoffMaxEntries {
 		for k, v := range e.backoff {
@@ -987,8 +984,11 @@ func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) {
 	st.failures++
 	if st.failures >= otlpBackoffThreshold {
 		st.skipUntil = now.Add(otlpBackoffDuration)
+		e.backoff[key] = st
+		return 0, true
 	}
 	e.backoff[key] = st
+	return 1, false
 }
 
 func (e *Exporter) flushBatch(events []LLMSpanEvent) {
@@ -1061,10 +1061,6 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 	if len(events) == 0 || ctx.Err() != nil {
 		return
 	}
-	maxPerTarget, skip := e.targetConcurrencyCap(key, time.Now())
-	if skip {
-		return
-	}
 	bs := e.effectiveBatchSize()
 	maxEvents := e.targetMaxEvents()
 	var (
@@ -1074,6 +1070,17 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 
 	e.targetsMu.Lock()
 	if ctx.Err() != nil {
+		e.targetsMu.Unlock()
+		return
+	}
+	maxPerTarget, skip := e.targetConcurrencyCap(key, time.Now())
+	if skip {
+		if q := e.targets[key]; q != nil {
+			q.clear()
+			if q.activeWorkers == 0 && !q.inPending {
+				delete(e.targets, key)
+			}
+		}
 		e.targetsMu.Unlock()
 		return
 	}
@@ -1151,8 +1158,8 @@ func (e *Exporter) drainTenantTargetAndNext(
 	bs := e.effectiveBatchSize()
 
 	for {
+		e.targetsMu.Lock()
 		if ctx.Err() != nil {
-			e.targetsMu.Lock()
 			q.clear()
 			q.activeWorkers--
 			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
@@ -1165,8 +1172,22 @@ func (e *Exporter) drainTenantTargetAndNext(
 		}
 		maxPerTarget, skip := e.targetConcurrencyCap(q.key, time.Now())
 		if skip {
-			e.targetsMu.Lock()
 			q.clear()
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+		if q.activeWorkers > maxPerTarget {
+			if hasInit {
+				q.prependBatch(initTgt, initEvents, initEpoch)
+			}
 			q.activeWorkers--
 			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
 				delete(e.targets, q.key)
@@ -1191,19 +1212,6 @@ func (e *Exporter) drainTenantTargetAndNext(
 			initEvents = nil
 			initEpoch = 0
 		} else {
-			e.targetsMu.Lock()
-			if q.activeWorkers > maxPerTarget {
-				q.activeWorkers--
-				if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
-					delete(e.targets, q.key)
-				}
-				next := e.popPendingLocked()
-				if next == nil {
-					e.activeTenantWorkers--
-				}
-				e.targetsMu.Unlock()
-				return next
-			}
 			var ok bool
 			tgt, events, batchEpoch, ok = q.popBatch(bs)
 			if !ok {
@@ -1218,8 +1226,8 @@ func (e *Exporter) drainTenantTargetAndNext(
 				e.targetsMu.Unlock()
 				return next
 			}
-			e.targetsMu.Unlock()
 		}
+		e.targetsMu.Unlock()
 
 		sendCtx, finish, curEpoch, okEpoch := e.beginTenantSend(ctx, q.tenantID, batchEpoch)
 		if !okEpoch {
@@ -1242,9 +1250,6 @@ func (e *Exporter) drainTenantTargetAndNext(
 			}
 			continue
 		}
-		if ctx.Err() == nil {
-			e.recordTargetResult(q.key, okSend, time.Now())
-		}
 
 		e.targetsMu.Lock()
 		q.servedBatches++
@@ -1259,11 +1264,34 @@ func (e *Exporter) drainTenantTargetAndNext(
 			e.targetsMu.Unlock()
 			return nil
 		}
+		postMax, postSkip := e.recordTargetResult(q.key, okSend, time.Now())
+		if postSkip {
+			q.clear()
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
 		if q.queuedEvents == 0 {
 			q.activeWorkers--
 			if q.activeWorkers == 0 && !q.inPending {
 				delete(e.targets, q.key)
 			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+		if q.activeWorkers > postMax {
+			q.activeWorkers--
 			next := e.popPendingLocked()
 			if next == nil {
 				e.activeTenantWorkers--
@@ -1280,17 +1308,15 @@ func (e *Exporter) drainTenantTargetAndNext(
 			e.targetsMu.Unlock()
 			return next
 		}
-		if okSend {
-			for q.queuedEvents > bs && q.activeWorkers < otlpMaxWorkersPerTarget && e.activeTenantWorkers < otlpMaxTargetWorkers {
-				popTgt, popEvents, popEpoch, ok := q.popBatch(bs)
-				if !ok {
-					break
-				}
-				q.activeWorkers++
-				e.activeTenantWorkers++
-				e.workerWG.Add(1)
-				go e.runTenantWorker(ctx, q, popTgt, popEvents, popEpoch)
+		for q.queuedEvents > bs && q.activeWorkers < postMax && e.activeTenantWorkers < otlpMaxTargetWorkers {
+			popTgt, popEvents, popEpoch, ok := q.popBatch(bs)
+			if !ok {
+				break
 			}
+			q.activeWorkers++
+			e.activeTenantWorkers++
+			e.workerWG.Add(1)
+			go e.runTenantWorker(ctx, q, popTgt, popEvents, popEpoch)
 		}
 		e.targetsMu.Unlock()
 	}
