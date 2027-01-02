@@ -887,17 +887,27 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 		p.identityVerifyTimeout = 2 * time.Second
 		baseRun := p.o.Run
 		var calls atomic.Int32
+		enteredBatch2 := make(chan struct{})
 		p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if calls.Add(1) == 2 {
+				close(enteredBatch2)
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
 			return baseRun(ctx, name, args...)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(5*time.Second))
 		defer cancel()
-		if _, err := p.List(ctx); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("List err = %v, want context.DeadlineExceeded", err)
+		go func() {
+			<-enteredBatch2
+			time.Sleep(25 * time.Millisecond)
+			cancel()
+		}()
+		if _, err := p.List(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("List err = %v, want context.Canceled", err)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2 (must reach batch 2)", calls.Load())
 		}
 	})
 }
