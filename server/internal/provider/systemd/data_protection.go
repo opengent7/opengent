@@ -214,6 +214,51 @@ func readOwnedFile(path string, maxBytes int64) ([]byte, error) {
 	return b, err
 }
 
+const maxReplaceCheckBytes = 16 << 20
+
+func fileMatches(dst string, data []byte, mode fs.FileMode) bool {
+	if len(data) > maxReplaceCheckBytes {
+		return false
+	}
+	root, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	name := filepath.Base(dst)
+	entry, err := root.Lstat(name)
+	if err != nil || !entry.Mode().IsRegular() || entry.Mode() != mode || entry.Size() != int64(len(data)) {
+		return false
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(entry, info) || info.Mode() != mode || info.Size() != int64(len(data)) {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Nlink != 1 || int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	readSize := len(data) + 1
+	buf := make([]byte, readSize)
+	n, err := io.ReadFull(f, buf)
+	if err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	return n == len(data) && bytes.Equal(buf[:n], data)
+}
+
+func replaceFileIfChanged(dst string, data []byte, mode fs.FileMode) error {
+	if fileMatches(dst, data, mode) {
+		return nil
+	}
+	return replaceFile(dst, data, mode)
+}
+
 func replaceFile(dst string, data []byte, mode fs.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), ".systemd-*")
 	if err != nil {
