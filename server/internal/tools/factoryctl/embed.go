@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -409,6 +411,78 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 
 // external: santhosh-tekuri/jsonschema/v6 only accepts JSON-native Go types (map[string]any, []any, float64/json.Number, bool, string, nil).
 func normalizeForJSON(v any) (any, error) {
+	return normalizeValueForJSON(v, 0)
+}
+
+func normalizeValueForJSON(v any, depth int) (any, error) {
+	if depth > 64 {
+		return normalizeForJSONSlow(v)
+	}
+	switch val := v.(type) {
+	case nil, bool:
+		return val, nil
+	case string:
+		if !utf8.ValidString(val) {
+			return normalizeForJSONSlow(v)
+		}
+		return val, nil
+	case int:
+		return json.Number(strconv.FormatInt(int64(val), 10)), nil
+	case int64:
+		return json.Number(strconv.FormatInt(val, 10)), nil
+	case int32:
+		return json.Number(strconv.FormatInt(int64(val), 10)), nil
+	case int16:
+		return json.Number(strconv.FormatInt(int64(val), 10)), nil
+	case int8:
+		return json.Number(strconv.FormatInt(int64(val), 10)), nil
+	case uint:
+		return json.Number(strconv.FormatUint(uint64(val), 10)), nil
+	case uint64:
+		return json.Number(strconv.FormatUint(val, 10)), nil
+	case uint32:
+		return json.Number(strconv.FormatUint(uint64(val), 10)), nil
+	case uint16:
+		return json.Number(strconv.FormatUint(uint64(val), 10)), nil
+	case uint8:
+		return json.Number(strconv.FormatUint(uint64(val), 10)), nil
+	case map[string]any:
+		if val == nil {
+			return nil, nil
+		}
+		for k := range val {
+			if !utf8.ValidString(k) {
+				return normalizeForJSONSlow(v)
+			}
+		}
+		out := make(map[string]any, len(val))
+		for k, elem := range val {
+			normElem, err := normalizeValueForJSON(elem, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = normElem
+		}
+		return out, nil
+	case []any:
+		if val == nil {
+			return nil, nil
+		}
+		out := make([]any, len(val))
+		for i, elem := range val {
+			normElem, err := normalizeValueForJSON(elem, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = normElem
+		}
+		return out, nil
+	default:
+		return normalizeForJSONSlow(v)
+	}
+}
+
+func normalizeForJSONSlow(v any) (any, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("marshal for schema validation: %w", err)

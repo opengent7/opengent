@@ -287,7 +287,8 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		return nil, errors.New(".factory must be a real directory (not a symlink)")
 	}
 
-	if err := ensureNoSymlinks(factoryDir); err != nil {
+	snap, err := scanFactoryTree(factoryDir)
+	if err != nil {
 		return nil, err
 	}
 
@@ -296,19 +297,20 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		if perr != nil {
 			return nil, perr
 		}
-		st, serr := os.Lstat(p)
-		if serr != nil {
-			return nil, fmt.Errorf("missing required file .factory/%s: %w", filepath.ToSlash(rel), serr)
-		}
-		if st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-			return nil, fmt.Errorf(".factory/%s must be a regular non-symlink file", filepath.ToSlash(rel))
-		}
-		raw, rerr := os.ReadFile(p) //nolint:gosec // validated regular file inside .factory
+		relClean, rerr := filepath.Rel(factoryDir, p)
 		if rerr != nil {
 			return nil, rerr
 		}
+		slashRel := filepath.ToSlash(relClean)
+		raw, ok := snap.files[slashRel]
+		if !ok {
+			if snap.dirs[slashRel] {
+				return nil, fmt.Errorf(".factory/%s must be a regular non-symlink file", slashRel)
+			}
+			return nil, fmt.Errorf("missing required file .factory/%s: %w", slashRel, os.ErrNotExist)
+		}
 		if len(bytes.TrimSpace(raw)) == 0 {
-			return nil, fmt.Errorf(".factory/%s must not be empty", filepath.ToSlash(rel))
+			return nil, fmt.Errorf(".factory/%s must not be empty", slashRel)
 		}
 		return raw, nil
 	}
@@ -351,7 +353,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	if err != nil {
 		return nil, err
 	}
-	factoryMap, err := parseStrictYAMLMap(factoryRaw, "factory.yaml")
+	factoryMap, factoryDoc, err := parseStrictYAMLDoc(factoryRaw, "factory.yaml")
 	if err != nil {
 		return nil, errors.New(sanitizeSpecDiagnostic(err.Error()))
 	}
@@ -367,7 +369,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	}
 
 	var manifest FactoryManifest
-	if err := decodeStrictSingleYAML(factoryRaw, &manifest, "factory.yaml"); err != nil {
+	if err := decodeYAMLNode(factoryDoc, &manifest, "factory.yaml"); err != nil {
 		return nil, errors.New(sanitizeSpecDiagnostic(err.Error()))
 	}
 	if err := checkNoSecrets(manifest.Name); err != nil {
@@ -440,31 +442,25 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	}
 
 	loadYAMLDir := func(sub string, schema *jsonschema.Schema, dst map[string]map[string]any) {
-		dir := filepath.Join(factoryDir, sub)
-		entries, rerr := os.ReadDir(dir)
-		if errors.Is(rerr, os.ErrNotExist) {
+		if !snap.dirs[sub] {
+			if _, isFile := snap.files[sub]; isFile {
+				addErr("read %s: not a directory", sub)
+			}
 			return
 		}
-		if rerr != nil {
-			addErr("read %s: %v", sub, rerr)
-			return
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+		for _, fname := range snap.dirFiles[sub] {
+			if !strings.HasSuffix(fname, ".yaml") {
 				continue
 			}
-			name := strings.TrimSuffix(e.Name(), ".yaml")
-			raw, ferr := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // validated dir under .factory
-			if ferr != nil {
-				addErr("read %s/%s: %v", sub, e.Name(), ferr)
-				continue
-			}
-			m, perr := parseStrictYAMLMap(raw, sub+"/"+e.Name())
+			name := strings.TrimSuffix(fname, ".yaml")
+			rel := sub + "/" + fname
+			raw := snap.files[rel]
+			m, perr := parseStrictYAMLMap(raw, rel)
 			if perr != nil {
 				addErr("%v", perr)
 				continue
 			}
-			if err := validateAgainstSchema(schema, m, sub+"/"+e.Name()); err != nil {
+			if err := validateAgainstSchema(schema, m, rel); err != nil {
 				addErr("%v", err)
 			}
 			dst[name] = m
@@ -481,28 +477,26 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	workersDir := filepath.Join(factoryDir, "workers")
-	workerEntries, err := os.ReadDir(workersDir)
-	if err != nil {
-		addErr("read workers/: %v", err)
+	if !snap.dirs["workers"] {
+		if _, isFile := snap.files["workers"]; isFile {
+			addErr("read workers/: not a directory")
+		} else {
+			addErr("read workers/: %v", os.ErrNotExist)
+		}
 	} else {
-		for _, e := range workerEntries {
-			if !e.IsDir() {
+		for _, slug := range snap.subDirs["workers"] {
+			rel := "workers/" + slug + "/worker.md"
+			raw, ok := snap.files[rel]
+			if !ok {
+				addErr("workers/%s: missing worker.md: %v", slug, os.ErrNotExist)
 				continue
 			}
-			slug := e.Name()
-			wPath := filepath.Join(workersDir, slug, "worker.md")
-			raw, rerr := os.ReadFile(wPath) //nolint:gosec // validated path under .factory/workers
-			if rerr != nil {
-				addErr("workers/%s: missing worker.md: %v", slug, rerr)
-				continue
-			}
-			fmRaw, body, ferr := splitFrontmatter(raw, "workers/"+slug+"/worker.md")
+			fmRaw, body, ferr := splitFrontmatter(raw, rel)
 			if ferr != nil {
 				addErr("%v", ferr)
 				continue
 			}
-			fmMap, perr := parseStrictYAMLMap(fmRaw, "workers/"+slug+"/worker.md")
+			fmMap, fmDoc, perr := parseStrictYAMLDoc(fmRaw, "workers/"+slug+"/worker.md")
 			if perr != nil {
 				addErr("%v", perr)
 				continue
@@ -516,8 +510,8 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				}
 			}
 			var w WorkerDef
-			if len(strings.TrimSpace(string(fmRaw))) > 0 {
-				if uerr := decodeStrictSingleYAML(fmRaw, &w, "workers/"+slug+"/worker.md"); uerr != nil {
+			if fmDoc != nil {
+				if uerr := decodeYAMLNode(fmDoc, &w, "workers/"+slug+"/worker.md"); uerr != nil {
 					addErr("%v", uerr)
 					continue
 				}
@@ -591,7 +585,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			addErr("factory.yaml: blueprint.worker %q does not exist under workers/", manifest.Blueprint.Worker)
 		}
 		seenStages := map[string]bool{}
-		validateBlueprintScope(loaded, factoryDir, foremanSlug, manifest.Blueprint.Worker, manifest.Blueprint.Start, manifest.Blueprint.Stages, []string{manifest.Blueprint.Worker}, seenStages, true, addErr)
+		validateBlueprintScope(loaded, factoryDir, foremanSlug, manifest.Blueprint.Worker, manifest.Blueprint.Start, manifest.Blueprint.Stages, []string{manifest.Blueprint.Worker}, seenStages, true, snap, addErr)
 
 		for _, stageName := range sortedKeys(loaded.BlueprintAll) {
 			if !canReachEndFrom(loaded.BlueprintAll, stageName) {
@@ -600,21 +594,16 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	scorersDir := filepath.Join(factoryDir, "scorers")
-	if scorerEntries, serr := os.ReadDir(scorersDir); serr == nil {
+	if snap.dirs["scorers"] {
 		seenNames := map[string]string{}
-		for _, e := range scorerEntries {
-			if !e.IsDir() {
+		for _, slug := range snap.subDirs["scorers"] {
+			rel := "scorers/" + slug + "/scorer.md"
+			raw, ok := snap.files[rel]
+			if !ok {
+				addErr("scorers/%s: missing scorer.md: %v", slug, os.ErrNotExist)
 				continue
 			}
-			slug := e.Name()
-			sPath := filepath.Join(scorersDir, slug, "scorer.md")
-			raw, rerr := os.ReadFile(sPath) //nolint:gosec // validated path under .factory/scorers
-			if rerr != nil {
-				addErr("scorers/%s: missing scorer.md: %v", slug, rerr)
-				continue
-			}
-			fmRaw, body, ferr := splitFrontmatter(raw, "scorers/"+slug+"/scorer.md")
+			fmRaw, body, ferr := splitFrontmatter(raw, rel)
 			if ferr != nil {
 				addErr("%v", ferr)
 				continue
@@ -622,7 +611,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			if strings.TrimSpace(body) == "" {
 				addErr("scorers/%s/scorer.md: markdown rubric body must be non-empty", slug)
 			}
-			fmMap, perr := parseStrictYAMLMap(fmRaw, "scorers/"+slug+"/scorer.md")
+			fmMap, fmDoc, perr := parseStrictYAMLDoc(fmRaw, "scorers/"+slug+"/scorer.md")
 			if perr != nil {
 				addErr("%v", perr)
 				continue
@@ -636,7 +625,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				}
 			}
 			var sc ScorerDef
-			if uerr := decodeStrictSingleYAML(fmRaw, &sc, "scorers/"+slug+"/scorer.md"); uerr != nil {
+			if uerr := decodeYAMLNode(fmDoc, &sc, "scorers/"+slug+"/scorer.md"); uerr != nil {
 				addErr("%v", uerr)
 				continue
 			}
@@ -697,33 +686,28 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			}
 			loaded.Scorers[slug] = &sc
 		}
-	} else if !errors.Is(serr, os.ErrNotExist) {
-		addErr("read scorers/: %v", serr)
+	} else if _, isFile := snap.files["scorers"]; isFile {
+		addErr("read scorers/: not a directory")
 	}
 	if (len(loaded.Scorers) > 0 || manifest.XOpengent != nil) && len(loaded.RequiredActiveScorerSlugs()) == 0 {
 		addErr("scorers/: at least one scorer under scorers/ must have samplingRate > 0 for automatic scoring")
 	}
 
-	autoDir := filepath.Join(factoryDir, "automations")
 	seenScheduledTaskIDs := map[string]string{}
-	if autoEntries, aerr := os.ReadDir(autoDir); aerr == nil {
-		for _, e := range autoEntries {
-			if !e.IsDir() {
+	if snap.dirs["automations"] {
+		for _, slug := range snap.subDirs["automations"] {
+			rel := "automations/" + slug + "/automation.md"
+			raw, ok := snap.files[rel]
+			if !ok {
+				addErr("automations/%s: missing automation.md: %v", slug, os.ErrNotExist)
 				continue
 			}
-			slug := e.Name()
-			aPath := filepath.Join(autoDir, slug, "automation.md")
-			raw, rerr := os.ReadFile(aPath) //nolint:gosec // validated path under .factory/automations
-			if rerr != nil {
-				addErr("automations/%s: missing automation.md: %v", slug, rerr)
-				continue
-			}
-			fmRaw, body, ferr := splitFrontmatter(raw, "automations/"+slug+"/automation.md")
+			fmRaw, body, ferr := splitFrontmatter(raw, rel)
 			if ferr != nil {
 				addErr("%v", ferr)
 				continue
 			}
-			fmMap, perr := parseStrictYAMLMap(fmRaw, "automations/"+slug+"/automation.md")
+			fmMap, fmDoc, perr := parseStrictYAMLDoc(fmRaw, "automations/"+slug+"/automation.md")
 			if perr != nil {
 				addErr("%v", perr)
 				continue
@@ -737,7 +721,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				}
 			}
 			var a AutomationDef
-			if uerr := decodeStrictSingleYAML(fmRaw, &a, "automations/"+slug+"/automation.md"); uerr != nil {
+			if uerr := decodeYAMLNode(fmDoc, &a, "automations/"+slug+"/automation.md"); uerr != nil {
 				addErr("%v", uerr)
 				continue
 			}
@@ -808,11 +792,11 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			}
 			loaded.Automations[slug] = &a
 		}
-	} else if !errors.Is(aerr, os.ErrNotExist) {
-		addErr("read automations/: %v", aerr)
+	} else if _, isFile := snap.files["automations"]; isFile {
+		addErr("read automations/: not a directory")
 	}
 
-	validateBenchmarks(loaded, factoryDir, addErr)
+	validateBenchmarks(loaded, factoryDir, snap, addErr)
 
 	if manifest.XOpengent != nil {
 		ext := manifest.XOpengent
@@ -886,37 +870,27 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		return nil, fmt.Errorf("factory validation failed (%d error(s)):\n  - %s", len(errs), strings.Join(errs, "\n  - "))
 	}
 
-	digest, err := computeFactoryDigest(factoryDir)
-	if err != nil {
-		return nil, err
-	}
-	loaded.Digest = digest
+	loaded.Digest = computeFactoryDigestFromSnapshot(snap)
 	return loaded, nil
 }
 
-func validateBenchmarks(loaded *LoadedFactory, factoryDir string, addErr func(string, ...any)) {
+func validateBenchmarks(loaded *LoadedFactory, factoryDir string, snap *factorySnapshot, addErr func(string, ...any)) {
+	if !snap.dirs["benchmarks"] {
+		if _, isFile := snap.files["benchmarks"]; isFile {
+			addErr("read benchmarks/: not a directory")
+		}
+		return
+	}
 	benchDir := filepath.Join(factoryDir, "benchmarks")
-	suiteEntries, err := os.ReadDir(benchDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		addErr("read benchmarks/: %v", err)
-		return
-	}
 	seenSuiteNames := map[string]string{}
-	for _, se := range suiteEntries {
-		if !se.IsDir() {
+	for _, slug := range snap.subDirs["benchmarks"] {
+		suiteRel := "benchmarks/" + slug + "/suite.yaml"
+		raw, ok := snap.files[suiteRel]
+		if !ok {
+			addErr("benchmarks/%s: missing suite.yaml: %v", slug, os.ErrNotExist)
 			continue
 		}
-		slug := se.Name()
-		suitePath := filepath.Join(benchDir, slug, "suite.yaml")
-		raw, rerr := os.ReadFile(suitePath) //nolint:gosec // validated path under .factory/benchmarks
-		if rerr != nil {
-			addErr("benchmarks/%s: missing suite.yaml: %v", slug, rerr)
-			continue
-		}
-		sm, perr := parseStrictYAMLMap(raw, "benchmarks/"+slug+"/suite.yaml")
+		sm, perr := parseStrictYAMLMap(raw, suiteRel)
 		if perr != nil {
 			addErr("%v", perr)
 			continue
@@ -974,9 +948,14 @@ func validateBenchmarks(loaded *LoadedFactory, factoryDir string, addErr func(st
 					addErr("benchmarks/%s/suite.yaml: task %q: %v", slug, tSlug, terr)
 					continue
 				}
-				traw, rerr := os.ReadFile(tPath) //nolint:gosec // validated path inside .factory/benchmarks
+				tRel, rerr := filepath.Rel(factoryDir, tPath)
 				if rerr != nil {
 					addErr("benchmarks/%s/tasks/%s.yaml: %v", slug, tSlug, rerr)
+					continue
+				}
+				traw, ok := snap.files[filepath.ToSlash(tRel)]
+				if !ok {
+					addErr("benchmarks/%s/tasks/%s.yaml: %v", slug, tSlug, os.ErrNotExist)
 					continue
 				}
 				tm, perr := parseStrictYAMLMap(traw, "benchmarks/"+slug+"/tasks/"+tSlug+".yaml")
@@ -1002,6 +981,7 @@ func validateBlueprintScope(
 	workerStack []string,
 	seenStages map[string]bool,
 	isRoot bool,
+	snap *factorySnapshot,
 	addErr func(string, ...any),
 ) {
 	if !isRoot && scopeWorker == foremanSlug {
@@ -1083,7 +1063,7 @@ func validateBlueprintScope(
 				addErr("factory.yaml: nested stage %q creates cyclic worker containment for %q", safeDiagValue(name), safeDiagValue(st.Worker))
 			} else {
 				nextStack := append(append([]string{}, workerStack...), st.Worker)
-				validateBlueprintScope(loaded, factoryDir, foremanSlug, st.Worker, *st.Start, st.Stages, nextStack, seenStages, false, addErr)
+				validateBlueprintScope(loaded, factoryDir, foremanSlug, st.Worker, *st.Start, st.Stages, nextStack, seenStages, false, snap, addErr)
 			}
 		} else {
 			promptNode := derefYAMLNode(&st.Prompt)
@@ -1102,11 +1082,11 @@ func validateBlueprintScope(
 					resolved, perr := safeJoinContained(factoryDir, pFile.File)
 					if perr != nil {
 						addErr("factory.yaml: stage %q prompt.file %q: %v", safeDiagValue(name), safeDiagValue(pFile.File), perr)
-					} else if stInfo, serr := os.Lstat(resolved); serr != nil || stInfo.IsDir() || stInfo.Mode()&os.ModeSymlink != 0 || !stInfo.Mode().IsRegular() {
+					} else if relPrompt, relErr := filepath.Rel(factoryDir, resolved); relErr != nil {
 						addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", safeDiagValue(name), safeDiagValue(pFile.File))
-					} else if bodyRaw, rerr := os.ReadFile(resolved); rerr != nil { //nolint:gosec // validated regular file inside .factory
-						addErr("factory.yaml: stage %q prompt.file %q read failed: %v", safeDiagValue(name), safeDiagValue(pFile.File), rerr)
-					} else if strings.TrimSpace(string(bodyRaw)) == "" {
+					} else if bodyRaw, ok := snap.files[filepath.ToSlash(relPrompt)]; !ok {
+						addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", safeDiagValue(name), safeDiagValue(pFile.File))
+					} else if len(bytes.TrimSpace(bodyRaw)) == 0 {
 						addErr("factory.yaml: stage %q prompt.file %q must not be empty", safeDiagValue(name), safeDiagValue(pFile.File))
 					}
 				}
@@ -1245,17 +1225,74 @@ func checkRequiredRepo(
 	}
 }
 
-func ensureNoSymlinks(root string) error {
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+type factorySnapshot struct {
+	rels     []string
+	files    map[string][]byte
+	dirs     map[string]bool
+	subDirs  map[string][]string
+	dirFiles map[string][]string
+}
+
+func splitParentBaseSlash(rel string) (string, string) {
+	idx := strings.LastIndexByte(rel, '/')
+	if idx < 0 {
+		return "", rel
+	}
+	return rel[:idx], rel[idx+1:]
+}
+
+func scanFactoryTree(root string) (*factorySnapshot, error) {
+	snap := &factorySnapshot{
+		files:    map[string][]byte{},
+		dirs:     map[string]bool{"": true},
+		subDirs:  map[string][]string{},
+		dirFiles: map[string][]string{},
+	}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			rel, _ := filepath.Rel(root, p)
 			return fmt.Errorf("symlinks are forbidden inside .factory/ (found %s)", filepath.ToSlash(rel))
 		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return rerr
+		}
+		if rel == "." {
+			return nil
+		}
+		slashRel := filepath.ToSlash(rel)
+		parent, base := splitParentBaseSlash(slashRel)
+		if d.IsDir() {
+			snap.dirs[slashRel] = true
+			snap.subDirs[parent] = append(snap.subDirs[parent], base)
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf(".factory/%s must be a regular non-symlink file", slashRel)
+		}
+		raw, rerr := os.ReadFile(p) //nolint:gosec // walking validated regular files inside .factory
+		if rerr != nil {
+			return rerr
+		}
+		snap.rels = append(snap.rels, slashRel)
+		snap.files[slashRel] = raw
+		snap.dirFiles[parent] = append(snap.dirFiles[parent], base)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(snap.rels)
+	for k := range snap.subDirs {
+		slices.Sort(snap.subDirs[k])
+	}
+	for k := range snap.dirFiles {
+		slices.Sort(snap.dirFiles[k])
+	}
+	return snap, nil
 }
 
 func safeJoinContained(baseDir, rel string) (string, error) {
@@ -1328,9 +1365,21 @@ func safeJoinContainedReal(baseDir, realBaseDir, rel string, mustExist bool) (st
 }
 
 func normalizeLF(raw []byte) []byte {
-	s := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return []byte(s)
+	if bytes.IndexByte(raw, '\r') < 0 {
+		return raw
+	}
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\r' {
+			out = append(out, '\n')
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+			}
+			continue
+		}
+		out = append(out, raw[i])
+	}
+	return out
 }
 
 func splitFrontmatter(raw []byte, label string) ([]byte, string, error) {
@@ -1376,30 +1425,45 @@ func decodeStrictSingleYAML(raw []byte, dst any, label string) error {
 	return nil
 }
 
-func parseStrictYAMLMap(raw []byte, label string) (map[string]any, error) {
+func decodeYAMLNode(doc *yaml.Node, dst any, label string) error {
+	if doc == nil || doc.Kind == 0 {
+		return nil
+	}
+	if err := doc.Decode(dst); err != nil {
+		return fmt.Errorf("%s: decode YAML: %w", label, err)
+	}
+	return nil
+}
+
+func parseStrictYAMLDoc(raw []byte, label string) (map[string]any, *yaml.Node, error) {
 	norm := normalizeLF(raw)
-	if strings.TrimSpace(string(norm)) == "" {
-		return map[string]any{}, nil
+	if len(bytes.TrimSpace(norm)) == 0 {
+		return map[string]any{}, nil, nil
 	}
 	var root yaml.Node
 	if err := decodeStrictSingleYAML(norm, &root, label); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkDuplicateYAMLKeys(&root, label); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out any
-	if err := decodeStrictSingleYAML(norm, &out, label); err != nil {
-		return nil, err
+	if err := decodeYAMLNode(&root, &out, label); err != nil {
+		return nil, nil, err
 	}
 	if out == nil {
-		return map[string]any{}, nil
+		return map[string]any{}, &root, nil
 	}
 	m, ok := out.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s: top-level YAML value must be a mapping object", label)
+		return nil, nil, fmt.Errorf("%s: top-level YAML value must be a mapping object", label)
 	}
-	return m, nil
+	return m, &root, nil
+}
+
+func parseStrictYAMLMap(raw []byte, label string) (map[string]any, error) {
+	m, _, err := parseStrictYAMLDoc(raw, label)
+	return m, err
 }
 
 func checkDuplicateYAMLKeys(node *yaml.Node, label string) error {
@@ -1435,38 +1499,23 @@ func validateAgainstSchema(schema *jsonschema.Schema, value any, label string) e
 	return nil
 }
 
+func computeFactoryDigestFromSnapshot(snap *factorySnapshot) string {
+	h := sha256.New()
+	for _, rel := range snap.rels {
+		_, _ = h.Write([]byte(rel))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(normalizeLF(snap.files[rel]))
+		_, _ = h.Write([]byte{0})
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
 func computeFactoryDigest(factoryDir string) (string, error) {
-	var rels []string
-	err := filepath.WalkDir(factoryDir, func(p string, d fs.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
-		}
-		if d.IsDir() {
-			return nil
-		}
-		rel, rerr := filepath.Rel(factoryDir, p)
-		if rerr != nil {
-			return rerr
-		}
-		rels = append(rels, filepath.ToSlash(rel))
-		return nil
-	})
+	snap, err := scanFactoryTree(factoryDir)
 	if err != nil {
 		return "", err
 	}
-	slices.Sort(rels)
-	h := sha256.New()
-	for _, rel := range rels {
-		raw, rerr := os.ReadFile(filepath.Join(factoryDir, filepath.FromSlash(rel))) //nolint:gosec // walking .factory files
-		if rerr != nil {
-			return "", rerr
-		}
-		_, _ = h.Write([]byte(rel))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(normalizeLF(raw))
-		_, _ = h.Write([]byte{0})
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+	return computeFactoryDigestFromSnapshot(snap), nil
 }
 
 func safeDiagValue(val string) string {
