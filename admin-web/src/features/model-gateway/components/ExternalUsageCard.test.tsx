@@ -549,9 +549,22 @@ it("virtualizes huge external usage model breakdowns (2,000 models)", async () =
   expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(35);
   expect(within(list).getByText("usage-model-0000")).toBeInTheDocument();
   expect(within(list).queryByText("usage-model-1999")).toBeNull();
+  const initialBottomSpacer = list.querySelector('li[data-slot="list-spacer"]:last-child');
+  expect(initialBottomSpacer).not.toBeNull();
+  expect(initialBottomSpacer?.className).toContain("shrink-0");
 
   list.scrollTop = 1500 * 28;
   fireEvent.scroll(list);
   await waitFor(() => expect(within(list).getByText("usage-model-1500")).toBeInTheDocument());
   expect(within(list).queryByText("usage-model-0000")).toBeNull();
+  const midSpacers = list.querySelectorAll('li[data-slot="list-spacer"]');
+  expect(midSpacers.length).toBe(2);
+  for (const spacer of midSpacers) {
+    expect(spacer.className).toContain("shrink-0");
+  }
+
+  list.scrollTop = 2000 * 28;
+  fireEvent.scroll(list);
+  await waitFor(() => expect(within(list).getByText("usage-model-1999")).toBeInTheDocument());
+  expect(list.querySelector('li[data-slot="list-spacer"]:last-child')).toBeNull();
 });

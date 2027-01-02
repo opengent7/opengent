@@ -524,6 +524,7 @@ function UsageModelsList({ models, unit }: { models: readonly UsageModelItem[]; 
         <li
           aria-hidden="true"
           data-slot="list-spacer"
+          className="shrink-0"
           style={{ height: virtualWindow.topSpacer }}
         />
       ) : null}
@@ -548,6 +549,7 @@ function UsageModelsList({ models, unit }: { models: readonly UsageModelItem[]; 
         <li
           aria-hidden="true"
           data-slot="list-spacer"
+          className="shrink-0"
           style={{ height: virtualWindow.bottomSpacer }}
         />
       ) : null}

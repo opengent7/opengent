@@ -43,6 +43,7 @@ export function AffectedRouteGroupsAlert({ items }: AffectedRouteGroupsAlertProp
             <li
               aria-hidden="true"
               data-slot="list-spacer"
+              className="shrink-0"
               style={{ height: virtualWindow.topSpacer }}
             />
           ) : null}
@@ -76,6 +77,7 @@ export function AffectedRouteGroupsAlert({ items }: AffectedRouteGroupsAlertProp
             <li
               aria-hidden="true"
               data-slot="list-spacer"
+              className="shrink-0"
               style={{ height: virtualWindow.bottomSpacer }}
             />
           ) : null}
