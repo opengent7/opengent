@@ -7,6 +7,7 @@ import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { CustomImage } from "~/features/custom-images/api";
 import { CustomImageDetailPage } from "~/features/custom-images/components/CustomImageDetailPage";
+import { i18n } from "~/i18n";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), navigate: vi.fn() }));
 
@@ -285,5 +286,67 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
 
     unmount();
     client.clear();
+  });
+
+  it.each<{
+    name: string;
+    image: CustomImage;
+    expectedScopeText: string;
+  }>([
+    {
+      name: "tenant-scoped image without project_id",
+      image: {
+        ...PUBLISHED_IMAGE,
+        id: "cim_tenant_only",
+        name: "Tenant Base",
+        scope: "tenant",
+        project_id: undefined,
+      },
+      expectedScopeText: i18n.t("customImages:scope.tenant"),
+    },
+    {
+      name: "tenant-scoped image even if project_id is set",
+      image: {
+        ...PUBLISHED_IMAGE,
+        id: "cim_tenant_with_pid",
+        name: "Tenant Defensive",
+        scope: "tenant",
+        project_id: "prj_1",
+      },
+      expectedScopeText: i18n.t("customImages:scope.tenant"),
+    },
+    {
+      name: "project-scoped image with empty project_id",
+      image: {
+        ...PUBLISHED_IMAGE,
+        id: "cim_project_empty_pid",
+        name: "Project Missing ID",
+        scope: "project",
+        project_id: "",
+      },
+      expectedScopeText: i18n.t("customImages:scope.projectOf", { name: "" }),
+    },
+  ])("makes 0 projects.list requests for $name", async ({ image, expectedScopeText }) => {
+    setup(image);
+    await screen.findByRole("heading", { name: image.name });
+    expect(screen.getByText(expectedScopeText, { exact: false })).toBeVisible();
+    expect(api.projects.list).not.toHaveBeenCalled();
+  });
+
+  it("fetches tenant projects and displays the resolved project name for project-scoped custom images", async () => {
+    setup(PUBLISHED_IMAGE);
+    await screen.findByRole("heading", { name: "Py Data" });
+    expect(
+      await screen.findByText(i18n.t("customImages:scope.projectOf", { name: "Data" }), {
+        exact: false,
+      }),
+    ).toBeVisible();
+    expect(api.projects.list).toHaveBeenCalledTimes(1);
+    expect(api.projects.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: expect.objectContaining({ page_size: 200 }),
+      }),
+    );
   });
 });

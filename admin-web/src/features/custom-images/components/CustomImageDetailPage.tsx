@@ -183,7 +183,10 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
   const canDuplicate = canCreateImage && canReadRevisions;
   const canLaunch =
     canViewInstances && image.status === "active" && Boolean(image.published_revision);
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: image.scope === "project" && Boolean(image.project_id),
+  });
   const builds = useQuery({
     ...recentBuildsQuery(tenant, image.id, { poll: false }),
     enabled: canManage,

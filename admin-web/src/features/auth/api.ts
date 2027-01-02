@@ -33,4 +33,5 @@ export const signupOptionsQuery = () =>
   queryOptions({
     queryKey: ["public", "signup-options"] as const,
     queryFn: ({ signal }) => api.auth.getSignupOptions({ signal }),
+    staleTime: 5 * 60_000,
   });
