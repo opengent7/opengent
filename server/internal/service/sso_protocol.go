@@ -101,7 +101,7 @@ func (s *SSOService) oidcIdentity(ctx context.Context, slug string, prov sqlc.Te
 		return ssoIdentity{}, ssoErr("exchange_failed", err)
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	idToken, err := provider.Verifier(&oidc.Config{ClientID: prov.ClientID, Now: s.clock.Now}).Verify(ctx, raw)
+	idToken, err := provider.Verifier(&oidc.Config{ClientID: prov.ClientID, Now: s.now}).Verify(ctx, raw)
 	if err != nil {
 		return ssoIdentity{}, ssoErr("invalid_id_token", err)
 	}

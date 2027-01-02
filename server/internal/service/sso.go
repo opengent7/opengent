@@ -1,6 +1,7 @@
 package service
 
 import (
+	"container/list"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -12,12 +13,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/oauth2"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -36,26 +39,200 @@ import (
 )
 
 const (
-	loginStateTTL    = 10 * time.Minute
-	ssoCompletionTTL = 2 * time.Minute
-	actionSSO        = "oidcLogin"
-	ssoAuditTTL      = 5 * time.Second
+	loginStateTTL               = 10 * time.Minute
+	ssoCompletionTTL            = 2 * time.Minute
+	actionSSO                   = "oidcLogin"
+	ssoAuditTTL                 = 5 * time.Second
+	oidcProviderCacheMaxEntries = 256
+	oidcProviderCacheTTL        = 10 * time.Minute
+	oidcDiscoveryTimeout        = 15 * time.Second
 )
 
+var errSSOMembershipSlowPath = errors.New("sso membership requires slow path")
+
+type oidcProviderEntry struct {
+	issuer    string
+	provider  *oidc.Provider
+	expiresAt time.Time
+}
+
+type oidcProviderCache struct {
+	mu               sync.Mutex
+	entries          map[string]*list.Element
+	order            list.List
+	sf               singleflight.Group
+	evictSeq         uint64
+	maxEntries       int
+	ttl              time.Duration
+	discoveryTimeout time.Duration
+}
+
+func normalizeOIDCIssuerKey(issuer string) string {
+	return strings.TrimRight(strings.TrimSpace(issuer), "/")
+}
+
+func (c *oidcProviderCache) maxSize() int {
+	if c.maxEntries > 0 {
+		return c.maxEntries
+	}
+	return oidcProviderCacheMaxEntries
+}
+
+func (c *oidcProviderCache) entryTTL() time.Duration {
+	if c.ttl > 0 {
+		return c.ttl
+	}
+	return oidcProviderCacheTTL
+}
+
+func (c *oidcProviderCache) fetchTimeout() time.Duration {
+	if c.discoveryTimeout > 0 {
+		return c.discoveryTimeout
+	}
+	return oidcDiscoveryTimeout
+}
+
+func (c *oidcProviderCache) getLocked(key string, now time.Time) (*oidc.Provider, bool) {
+	elem, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	entry := elem.Value.(*oidcProviderEntry)
+	if !now.Before(entry.expiresAt) {
+		c.order.Remove(elem)
+		delete(c.entries, key)
+		return nil, false
+	}
+	c.order.MoveToFront(elem)
+	return entry.provider, true
+}
+
+func (c *oidcProviderCache) putLocked(key string, provider *oidc.Provider, now time.Time) {
+	if c.entries == nil {
+		c.entries = make(map[string]*list.Element)
+		c.order.Init()
+	}
+	expiresAt := now.Add(c.entryTTL())
+	if elem, ok := c.entries[key]; ok {
+		entry := elem.Value.(*oidcProviderEntry)
+		entry.provider = provider
+		entry.expiresAt = expiresAt
+		c.order.MoveToFront(elem)
+		return
+	}
+	elem := c.order.PushFront(&oidcProviderEntry{
+		issuer:    key,
+		provider:  provider,
+		expiresAt: expiresAt,
+	})
+	c.entries[key] = elem
+	maxEntries := c.maxSize()
+	for len(c.entries) > maxEntries {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		c.order.Remove(tail)
+		delete(c.entries, tail.Value.(*oidcProviderEntry).issuer)
+	}
+}
+
+func (c *oidcProviderCache) getOrFetch(ctx context.Context, issuer string, client *http.Client, nowFn func() time.Time) (*oidc.Provider, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := normalizeOIDCIssuerKey(issuer)
+	if key == "" {
+		return oidc.NewProvider(oidc.ClientContext(ctx, client), issuer)
+	}
+	now := nowFn()
+	c.mu.Lock()
+	if provider, ok := c.getLocked(key, now); ok {
+		c.mu.Unlock()
+		return provider, nil
+	}
+	timeout := c.fetchTimeout()
+	c.mu.Unlock()
+
+	ch := c.sf.DoChan(key, func() (any, error) {
+		c.mu.Lock()
+		if provider, ok := c.getLocked(key, nowFn()); ok {
+			c.mu.Unlock()
+			return provider, nil
+		}
+		fetchSeq := c.evictSeq
+		c.mu.Unlock()
+
+		fetchCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		provider, err := oidc.NewProvider(oidc.ClientContext(fetchCtx, client), key)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.evictSeq == fetchSeq {
+			c.putLocked(key, provider, nowFn())
+		}
+		c.mu.Unlock()
+		return provider, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*oidc.Provider), nil
+	}
+}
+
+func (c *oidcProviderCache) evict(issuer string) {
+	key := normalizeOIDCIssuerKey(issuer)
+	if key == "" {
+		return
+	}
+	c.mu.Lock()
+	if elem, ok := c.entries[key]; ok {
+		c.order.Remove(elem)
+		delete(c.entries, key)
+	}
+	c.evictSeq++
+	c.sf.Forget(key)
+	c.mu.Unlock()
+}
+
 type SSOService struct {
-	store        Store
-	audit        *audit.Recorder
-	box          *secret.Box
-	auth         *AuthService
-	limiter      Limiter
-	clock        clock.Clock
-	publicURL    string
-	client       *http.Client
-	logger       *slog.Logger
-	notifier     *notify.Notifier
-	development  bool
-	flowV2       bool
-	idpEndpoints idp.Endpoints
+	store         Store
+	audit         *audit.Recorder
+	box           *secret.Box
+	auth          *AuthService
+	limiter       Limiter
+	clock         clock.Clock
+	publicURL     string
+	client        *http.Client
+	logger        *slog.Logger
+	notifier      *notify.Notifier
+	development   bool
+	flowV2        bool
+	idpEndpoints  idp.Endpoints
+	oidcProviders oidcProviderCache
+}
+
+func (s *SSOService) now() time.Time {
+	if s.clock != nil {
+		return s.clock.Now()
+	}
+	return time.Now()
+}
+
+func (s *SSOService) oidcProvider(ctx context.Context, issuer string) (*oidc.Provider, error) {
+	return s.oidcProviders.getOrFetch(ctx, issuer, s.client, s.now)
+}
+
+func (s *SSOService) evictOIDCProvider(issuer string) {
+	s.oidcProviders.evict(issuer)
 }
 
 func (s *SSOService) SetFlowV2(enabled bool) { s.flowV2 = enabled }
@@ -180,12 +357,18 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 		return nil, err
 	}
 	purpose := "tenant_sso:" + sc.TenantID
-	var out *SSOConfig
+	var (
+		out        *SSOConfig
+		prevIssuer string
+	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		existing, err := q.GetTenantSSOProvider(ctx, sc.TenantID)
 		hasExisting := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if hasExisting {
+			prevIssuer = existing.Issuer
 		}
 		arg := sqlc.UpsertTenantSSOProviderParams{
 			ID: ids.New(ids.SSOProvider), TenantID: sc.TenantID, Issuer: in.Issuer, ClientID: in.ClientID,
@@ -232,6 +415,10 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 	})
 	if err != nil {
 		return nil, fmt.Errorf("put sso of %s: %w", sc.TenantID, err)
+	}
+	s.evictOIDCProvider(prevIssuer)
+	if normalizeOIDCIssuerKey(in.Issuer) != normalizeOIDCIssuerKey(prevIssuer) {
+		s.evictOIDCProvider(in.Issuer)
 	}
 	return out, nil
 }
@@ -400,8 +587,19 @@ func (s *SSOService) loadEnabled(ctx context.Context, slug string) (sqlc.Tenant,
 	return t, prov, nil
 }
 
+func (s *SSOService) oidcAuthorizeConfig(ctx context.Context, slug string, prov sqlc.TenantSsoProvider) (*oauth2.Config, error) {
+	provider, err := s.oidcProvider(ctx, prov.Issuer)
+	if err != nil {
+		return nil, ssoErr("idp_unavailable", err)
+	}
+	return &oauth2.Config{
+		ClientID: prov.ClientID, Endpoint: provider.Endpoint(),
+		RedirectURL: s.callbackURL(slug), Scopes: []string{oidc.ScopeOpenID, "email", "profile", prov.GroupsClaim},
+	}, nil
+}
+
 func (s *SSOService) oauthConfig(ctx context.Context, slug string, prov sqlc.TenantSsoProvider) (*oidc.Provider, *oauth2.Config, error) {
-	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), prov.Issuer)
+	provider, err := s.oidcProvider(ctx, prov.Issuer)
 	if err != nil {
 		return nil, nil, ssoErr("idp_unavailable", err)
 	}
@@ -447,7 +645,7 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo, initiatorNon
 		domestic idp.Provider
 	)
 	if prov.Protocol == ssoProtocolOIDC {
-		_, cfg, err = s.oauthConfig(ctx, slug, prov)
+		cfg, err = s.oidcAuthorizeConfig(ctx, slug, prov)
 	} else {
 		domestic, err = s.domesticProvider(prov, slug)
 	}
@@ -628,7 +826,8 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		return nil, t.ID, err
 	}
 	var tokens *Tokens
-	err = s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
+	err = s.withSSOMembershipRetry(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries, useSlowPath bool) error {
+		tokens = nil
 		current, err := lockSSOProvider(ctx, q, t.ID, prov.Issuer, prov.IdentityRevision)
 		if err != nil {
 			return err
@@ -637,7 +836,7 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		if err != nil {
 			return err
 		}
-		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, candidate.ID, role, st.ExpiresAt.Time)
+		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, candidate.ID, role, st.ExpiresAt.Time, useSlowPath)
 		return err
 	})
 	if err != nil {
@@ -843,7 +1042,8 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 		returnTo    string
 		completeErr error
 	)
-	err = s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
+	err = s.withSSOMembershipRetry(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries, useSlowPath bool) error {
+		tokens, returnTo, completeErr = nil, "", nil
 		row, err := q.LockOIDCCompletion(ctx, sqlc.LockOIDCCompletionParams{
 			TenantID: t.ID, CompletionCodeHash: pgtype.Text{String: codeHash, Valid: true},
 		})
@@ -900,7 +1100,7 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 		default:
 			return reject()
 		}
-		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, row.CompletionUserID.String, role, row.ExpiresAt.Time)
+		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, row.CompletionUserID.String, role, row.ExpiresAt.Time, useSlowPath)
 		if errors.As(err, &failure) || (err == nil && tokens == nil) {
 			return reject()
 		}
@@ -921,9 +1121,38 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 	return &OIDCVerificationResult{Tokens: tokens, ReturnTo: returnTo}, nil
 }
 
-func (s *SSOService) syncMembershipWithQueries(ctx context.Context, q *sqlc.Queries, tenantID string, user sqlc.User, role string, allowCreate bool) (string, error) {
+func (s *SSOService) withSSOMembershipRetry(
+	ctx context.Context,
+	scope store.Scope,
+	fn func(q *sqlc.Queries, useSlowPath bool) error,
+) error {
+	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return fn(q, false)
+	})
+	if !errors.Is(err, errSSOMembershipSlowPath) {
+		return err
+	}
+	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return fn(q, true)
+	})
+}
+
+func (s *SSOService) syncMembershipWithQueries(ctx context.Context, q *sqlc.Queries, tenantID string, user sqlc.User, role string, allowCreate, useSlowPath bool) (string, error) {
 	if user.Status != "active" || user.IsSuperAdmin || user.Kind != "human" {
 		return "", ssoErr("account_disabled", nil)
+	}
+	if !useSlowPath {
+		m, err := q.GetSSOMembershipForUpdate(ctx, sqlc.GetSSOMembershipForUpdateParams{TenantID: tenantID, UserID: user.ID})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return "", errSSOMembershipSlowPath
+		case err != nil:
+			return "", err
+		case m.Status != "active" || m.Role != role:
+			return "", errSSOMembershipSlowPath
+		default:
+			return role, nil
+		}
 	}
 	if err := q.LockTenantAdmins(ctx, tenantID); err != nil {
 		return "", err
