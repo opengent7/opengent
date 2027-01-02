@@ -7,6 +7,7 @@
 #   scripts/stream-images-ssh.sh --host <user@host> [选项] <image-ref>...
 #     --host HOST             目标 SSH 主机（必填，格式 [user@]host，禁止含 URI 协议或内嵌密码）
 #     --platform PLATFORM     期望目标平台（linux/amd64 | linux/arm64 | amd64 | arm64；仍会探测远端架构并在冲突时拒绝）
+#     --compressor CODEC      流式压缩器（auto | zstd | pigz | gzip；默认 auto：双端具备 zstd 时优先多线程 zstd -T0 -3，否则回退 pigz / gzip）
 #     --pull-missing          若本机缺失目标架构变体，先自动执行 docker pull --platform linux/<arch>
 #     --ssh-opt OPT           透传给 ssh 的额外参数（可重复，如 --ssh-opt -J --ssh-opt jump-host）
 #     --dry-run               探测远端架构、校验本机镜像并打印流式传输/待拉取计划，不执行拉取或传输
@@ -16,13 +17,14 @@ export COPYFILE_DISABLE=1
 
 HOST=""
 PLATFORM_RAW=""
+COMPRESSOR_MODE="auto"
 PULL_MISSING=0
 DRY_RUN=0
 SSH_OPTS=()
 IMAGES=()
 
 usage() {
-  sed -n '2,13p' "$0"
+  sed -n '2,14p' "$0"
 }
 
 normalize_arch() {
@@ -150,6 +152,11 @@ while [ $# -gt 0 ]; do
       PLATFORM_RAW=$2
       shift 2
       ;;
+    --compressor)
+      [ $# -ge 2 ] || { echo "stream-images-ssh: --compressor requires a value" >&2; exit 2; }
+      COMPRESSOR_MODE=$2
+      shift 2
+      ;;
     --pull-missing)
       PULL_MISSING=1
       shift
@@ -213,6 +220,14 @@ if [ -n "$PLATFORM_RAW" ]; then
   fi
 fi
 
+case "$COMPRESSOR_MODE" in
+  auto|zstd|pigz|gzip) ;;
+  *)
+    echo "stream-images-ssh: unsupported --compressor value (expected auto, zstd, pigz, or gzip)" >&2
+    exit 2
+    ;;
+esac
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "stream-images-ssh: 'docker' CLI not found in PATH" >&2
   exit 2
@@ -251,7 +266,7 @@ run_ssh() {
 }
 
 classify_ssh_error() {
-  local err=$1 rc=${2:-1}
+  local err=$1 rc=${2:-1} stage=${3:-probe}
   case "$err" in
     *"Host key verification failed"*|*"REMOTE HOST IDENTIFICATION HAS CHANGED"*)
       printf 'host_key_verification_failed'
@@ -259,6 +274,10 @@ classify_ssh_error() {
       ;;
     *"Docker daemon socket"*|*"Cannot connect to the Docker daemon"*|*"docker: command not found"*|*"command not found: docker"*|*"docker: not found"*)
       printf 'remote_docker_unavailable'
+      return 0
+      ;;
+    *"zstd: command not found"*|*"command not found: zstd"*|*"zstd: not found"*)
+      printf 'remote_zstd_unavailable'
       return 0
       ;;
     *"gzip: command not found"*|*"command not found: gzip"*|*"gzip: not found"*)
@@ -278,7 +297,15 @@ classify_ssh_error() {
       printf 'ssh_connection_failed'
       ;;
     *)
-      printf 'ssh_or_remote_docker_probe_failed'
+      if [ "$stage" = "load" ]; then
+        if [ "$rc" -eq 255 ]; then
+          printf 'ssh_failed'
+        else
+          printf 'remote_load_failed'
+        fi
+      else
+        printf 'ssh_or_remote_docker_probe_failed'
+      fi
       ;;
   esac
 }
@@ -306,7 +333,8 @@ classify_docker_pull_error() {
 probe_out_file="$RUN_TMPDIR/probe.out"
 probe_err_file="$RUN_TMPDIR/probe.err"
 probe_rc=0
-if run_ssh "docker info --format '{{.Architecture}}'" >"$probe_out_file" 2>"$probe_err_file"; then
+REMOTE_PROBE_CMD='sh -c '\''docker info --format "{{.Architecture}}" && { command -v zstd >/dev/null 2>&1 && printf "__OG_CODEC__:zstd\n" || printf "__OG_CODEC__:gzip\n"; }'\'''
+if run_ssh "$REMOTE_PROBE_CMD" >"$probe_out_file" 2>"$probe_err_file"; then
   probe_rc=0
 else
   probe_rc=$?
@@ -314,7 +342,7 @@ fi
 if [ "$probe_rc" -ne 0 ]; then
   probe_err_raw=$(cat "$probe_err_file" 2>/dev/null || true)
   rm -f "$probe_out_file" "$probe_err_file"
-  probe_reason=$(classify_ssh_error "$probe_err_raw" "$probe_rc")
+  probe_reason=$(classify_ssh_error "$probe_err_raw" "$probe_rc" "probe")
   echo "stream-images-ssh: failed to detect remote Docker architecture on '$HOST' (category=$probe_reason, exit=$probe_rc)" >&2
   exit 1
 fi
@@ -324,6 +352,20 @@ if [ ! -s "$probe_out_file" ]; then
   echo "stream-images-ssh: failed to detect remote Docker architecture on '$HOST' (empty output)" >&2
   exit 1
 fi
+REMOTE_ZSTD_STATUS="unknown"
+probe_raw=$(cat "$probe_out_file" 2>/dev/null && printf 'X') || probe_raw=""
+probe_raw=${probe_raw%X}
+case "$probe_raw" in
+  *$'\n__OG_CODEC__:zstd\n')
+    probe_raw="${probe_raw%$'\n__OG_CODEC__:zstd\n'}"$'\n'
+    REMOTE_ZSTD_STATUS="yes"
+    ;;
+  *$'\n__OG_CODEC__:gzip\n')
+    probe_raw="${probe_raw%$'\n__OG_CODEC__:gzip\n'}"$'\n'
+    REMOTE_ZSTD_STATUS="no"
+    ;;
+esac
+printf '%s' "$probe_raw" >"$probe_out_file"
 if ! parse_single_record_file "$probe_out_file" 0; then
   rm -f "$probe_out_file"
   echo "stream-images-ssh: unsupported remote Docker architecture returned on '$HOST' (expected single-line amd64/x86_64 or arm64/aarch64)" >&2
@@ -335,6 +377,40 @@ if ! REMOTE_ARCH=$(normalize_arch "$remote_raw"); then
   echo "stream-images-ssh: unsupported remote Docker architecture returned on '$HOST' (expected amd64/x86_64 or arm64/aarch64)" >&2
   exit 1
 fi
+
+SELECTED_COMPRESSOR="gzip"
+case "$COMPRESSOR_MODE" in
+  zstd)
+    if ! command -v zstd >/dev/null 2>&1; then
+      echo "stream-images-ssh: --compressor zstd requested, but local 'zstd' CLI was not found in PATH" >&2
+      exit 2
+    fi
+    if [ "$REMOTE_ZSTD_STATUS" = "no" ]; then
+      echo "stream-images-ssh: --compressor zstd requested, but remote host '$HOST' does not have 'zstd' installed (category=remote_zstd_unavailable)" >&2
+      exit 1
+    fi
+    SELECTED_COMPRESSOR="zstd"
+    ;;
+  pigz)
+    if ! command -v pigz >/dev/null 2>&1; then
+      echo "stream-images-ssh: --compressor pigz requested, but local 'pigz' CLI was not found in PATH" >&2
+      exit 2
+    fi
+    SELECTED_COMPRESSOR="pigz"
+    ;;
+  gzip)
+    SELECTED_COMPRESSOR="gzip"
+    ;;
+  auto)
+    if [ "$REMOTE_ZSTD_STATUS" = "yes" ] && command -v zstd >/dev/null 2>&1; then
+      SELECTED_COMPRESSOR="zstd"
+    elif command -v pigz >/dev/null 2>&1; then
+      SELECTED_COMPRESSOR="pigz"
+    else
+      SELECTED_COMPRESSOR="gzip"
+    fi
+    ;;
+esac
 
 if [ -n "$EXPLICIT_ARCH" ] && [ "$EXPLICIT_ARCH" != "$REMOTE_ARCH" ]; then
   echo "stream-images-ssh: explicit --platform 'linux/$EXPLICIT_ARCH' conflicts with remote host '$HOST' Docker architecture 'linux/$REMOTE_ARCH'" >&2
@@ -656,9 +732,9 @@ done
 
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$PLANNED_PULL_COUNT" -gt 0 ]; then
-    echo "==> [dry-run] verified $VERIFIED_COUNT local image(s), planned pull for $PLANNED_PULL_COUNT unverified image(s) for '$HOST' ($TARGET_PLATFORM, COPYFILE_DISABLE=$COPYFILE_DISABLE)"
+    echo "==> [dry-run] verified $VERIFIED_COUNT local image(s), planned pull for $PLANNED_PULL_COUNT unverified image(s) for '$HOST' ($TARGET_PLATFORM, compressor=$SELECTED_COMPRESSOR, COPYFILE_DISABLE=$COPYFILE_DISABLE)"
   else
-    echo "==> [dry-run] verified $VERIFIED_COUNT image(s) match $TARGET_PLATFORM for '$HOST' (COPYFILE_DISABLE=$COPYFILE_DISABLE): ${IMAGES[*]}"
+    echo "==> [dry-run] verified $VERIFIED_COUNT image(s) match $TARGET_PLATFORM for '$HOST' (compressor=$SELECTED_COMPRESSOR, COPYFILE_DISABLE=$COPYFILE_DISABLE): ${IMAGES[*]}"
   fi
   exit 0
 fi
@@ -692,38 +768,61 @@ if [ "$SAVE_HAS_PLATFORM" -ne 1 ]; then
   done
 fi
 
-echo "==> streaming ${#IMAGES[@]} verified $TARGET_PLATFORM image(s) to '$HOST'"
+echo "==> streaming ${#IMAGES[@]} verified $TARGET_PLATFORM image(s) to '$HOST' (compressor=$SELECTED_COMPRESSOR)"
 stream_out_file="$RUN_TMPDIR/load.out"
 stream_err_file="$RUN_TMPDIR/load.err"
 save_err_file="$RUN_TMPDIR/save.err"
-gzip_err_file="$RUN_TMPDIR/gzip.err"
-# Portable POSIX sh remote pipeline that propagates both gzip -dc and docker load exit codes without remote temp files.
-REMOTE_LOAD_CMD='sh -c '\''exec 4>&1; st=$( { { gzip -dc; printf "gz=%d\n" "$?" >&3; } | { docker load >&4; printf "dl=%d\n" "$?" >&3; }; } 3>&1 ); gz_rc=1; dl_rc=1; for tok in $st; do case "$tok" in gz=*) gz_rc=${tok#gz=} ;; dl=*) dl_rc=${tok#dl=} ;; esac; done; if [ "$dl_rc" -ne 0 ]; then exit "$dl_rc"; fi; if [ "$gz_rc" -ne 0 ]; then exit "$gz_rc"; fi; exit 0'\'''
+comp_err_file="$RUN_TMPDIR/comp.err"
+# Portable POSIX sh remote pipeline that propagates both decompressor and docker load exit codes without remote temp files.
+REMOTE_GZIP_LOAD_CMD='sh -c '\''exec 4>&1; st=$( { { gzip -dc; printf "gz=%d\n" "$?" >&3; } | { docker load >&4; printf "dl=%d\n" "$?" >&3; }; } 3>&1 ); gz_rc=1; dl_rc=1; for tok in $st; do case "$tok" in gz=*) gz_rc=${tok#gz=} ;; dl=*) dl_rc=${tok#dl=} ;; esac; done; if [ "$dl_rc" -ne 0 ]; then exit "$dl_rc"; fi; if [ "$gz_rc" -ne 0 ]; then exit "$gz_rc"; fi; exit 0'\'''
+REMOTE_ZSTD_LOAD_CMD='sh -c '\''exec 4>&1; st=$( { { zstd -dc; printf "dc=%d\n" "$?" >&3; } | { docker load >&4; printf "dl=%d\n" "$?" >&3; }; } 3>&1 ); dc_rc=1; dl_rc=1; for tok in $st; do case "$tok" in dc=*) dc_rc=${tok#dc=} ;; dl=*) dl_rc=${tok#dl=} ;; esac; done; if [ "$dl_rc" -ne 0 ]; then exit "$dl_rc"; fi; if [ "$dc_rc" -ne 0 ]; then exit "$dc_rc"; fi; exit 0'\'''
+case "$SELECTED_COMPRESSOR" in
+  zstd)
+    LOCAL_COMP_CMD=(zstd -T0 -3 -q -c)
+    LOCAL_COMP_ERR_CATEGORY="local_zstd_failed"
+    REMOTE_LOAD_CMD="$REMOTE_ZSTD_LOAD_CMD"
+    ;;
+  pigz)
+    LOCAL_COMP_CMD=(pigz -1)
+    LOCAL_COMP_ERR_CATEGORY="local_pigz_failed"
+    REMOTE_LOAD_CMD="$REMOTE_GZIP_LOAD_CMD"
+    ;;
+  *)
+    LOCAL_COMP_CMD=(gzip -1)
+    LOCAL_COMP_ERR_CATEGORY="local_gzip_failed"
+    REMOTE_LOAD_CMD="$REMOTE_GZIP_LOAD_CMD"
+    ;;
+esac
 set +e
 if [ "$SAVE_HAS_PLATFORM" -eq 1 ]; then
-  docker save --platform "$TARGET_PLATFORM" "${IMAGES[@]}" 2>"$save_err_file" | gzip -1 2>"$gzip_err_file" | run_ssh "$REMOTE_LOAD_CMD" >"$stream_out_file" 2>"$stream_err_file"
+  docker save --platform "$TARGET_PLATFORM" "${IMAGES[@]}" 2>"$save_err_file" | "${LOCAL_COMP_CMD[@]}" 2>"$comp_err_file" | run_ssh "$REMOTE_LOAD_CMD" >"$stream_out_file" 2>"$stream_err_file"
 else
-  docker save "${IMAGES[@]}" 2>"$save_err_file" | gzip -1 2>"$gzip_err_file" | run_ssh "$REMOTE_LOAD_CMD" >"$stream_out_file" 2>"$stream_err_file"
+  docker save "${IMAGES[@]}" 2>"$save_err_file" | "${LOCAL_COMP_CMD[@]}" 2>"$comp_err_file" | run_ssh "$REMOTE_LOAD_CMD" >"$stream_out_file" 2>"$stream_err_file"
 fi
 pipe_rcs=("${PIPESTATUS[@]}")
 set -e
 save_rc=${pipe_rcs[0]:-1}
-gzip_rc=${pipe_rcs[1]:-1}
+comp_rc=${pipe_rcs[1]:-1}
 ssh_load_rc=${pipe_rcs[2]:-1}
-if [ "$save_rc" -ne 0 ] || [ "$gzip_rc" -ne 0 ] || [ "$ssh_load_rc" -ne 0 ]; then
+if [ "$save_rc" -ne 0 ] || [ "$comp_rc" -ne 0 ] || [ "$ssh_load_rc" -ne 0 ]; then
   stream_err_raw=$(cat "$stream_err_file" 2>/dev/null || true)
-  rm -f "$stream_out_file" "$stream_err_file" "$save_err_file" "$gzip_err_file"
-  if [ "$save_rc" -ne 0 ]; then
+  rm -f "$stream_out_file" "$stream_err_file" "$save_err_file" "$comp_err_file"
+  if [ "$ssh_load_rc" -ne 0 ] && { [ "$save_rc" -eq 0 ] || [ "$save_rc" -eq 141 ]; } && { [ "$comp_rc" -eq 0 ] || [ "$comp_rc" -eq 141 ]; }; then
+    stream_reason=$(classify_ssh_error "$stream_err_raw" "$ssh_load_rc" "load")
+    echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=$stream_reason, exit=$ssh_load_rc)" >&2
+  elif [ "$comp_rc" -ne 0 ] && { [ "$save_rc" -eq 0 ] || [ "$save_rc" -eq 141 ]; }; then
+    echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=$LOCAL_COMP_ERR_CATEGORY, exit=$comp_rc)" >&2
+  elif [ "$save_rc" -ne 0 ]; then
     echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=local_docker_save_failed, exit=$save_rc)" >&2
-  elif [ "$gzip_rc" -ne 0 ]; then
-    echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=local_gzip_failed, exit=$gzip_rc)" >&2
+  elif [ "$comp_rc" -ne 0 ]; then
+    echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=$LOCAL_COMP_ERR_CATEGORY, exit=$comp_rc)" >&2
   else
-    stream_reason=$(classify_ssh_error "$stream_err_raw" "$ssh_load_rc")
+    stream_reason=$(classify_ssh_error "$stream_err_raw" "$ssh_load_rc" "load")
     echo "stream-images-ssh: streaming docker save/load pipeline failed for '$HOST' (category=$stream_reason, exit=$ssh_load_rc)" >&2
   fi
   exit 1
 fi
-rm -f "$stream_out_file" "$stream_err_file" "$save_err_file" "$gzip_err_file"
+rm -f "$stream_out_file" "$stream_err_file" "$save_err_file" "$comp_err_file"
 
 REMOTE_INSPECT_FMT='{{.Architecture}}|{{if .RootFS}}{{range $i, $d := .RootFS.Layers}}{{if $i}},{{end}}{{$d}}{{end}}{{end}}'
 idx=0
