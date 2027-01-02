@@ -535,6 +535,7 @@ type opTracker struct {
 	walBasePath          string
 	v2Active             bool
 	v2SentinelWritten    bool
+	closeDirSyncPending  bool
 	walFileSyncedDir     bool
 	walNeedsReset        bool
 	walHasPendingTrunc   bool

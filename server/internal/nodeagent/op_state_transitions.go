@@ -142,6 +142,9 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
+	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
@@ -273,6 +276,9 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		if _, hasTomb := t.deletedTombstones[instanceID]; hasTomb && res.GetErrorCode() == provider.CodeStaleStop {
 			return nil
 		}
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
 	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
@@ -497,6 +503,9 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	if rec.LastContainerToken == token && rec.LastContainerTokenOp == base {
 		return
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return
+	}
 	prevTok, prevTokOp := rec.LastContainerToken, rec.LastContainerTokenOp
 	rec.LastContainerToken = token
 	rec.LastContainerTokenOp = base
@@ -530,6 +539,9 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	rec := t.instances[instanceID]
 	if rec == nil || rec.LastContainerToken == "" || rec.LastContainerTokenOp == "" ||
 		rec.LastContainerTokenOp != rec.LastEnsureOpBase || rec.LastContainerToken == liveToken {
+		return false
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
 		return false
 	}
 	prevRec := rec.clone()
@@ -703,6 +715,9 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted (corrupt file preserved): %w", t.corruptErr)
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
+	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
@@ -795,6 +810,9 @@ func (t *opTracker) recordWithToken(instanceID, kind, opID string, fenceSeq uint
 	}
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
 	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
@@ -1033,6 +1051,9 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 	}
 	var prevRec *instanceOpRecord
 	if rec.PendingStopOpID != "" {
+		if err := t.ensureV2BootstrappedLocked(); err != nil {
+			return "", nil
+		}
 		prevRec = rec.clone()
 	}
 	tag, prom, mutated, touchUndo := t.reconcileStoppedEntryLocked(instanceID, state, detail, liveToken)
@@ -1108,6 +1129,11 @@ func (t *opTracker) reconcileStoppedBatchGuarded(obs []guardedStopObservation) (
 		}
 		var saved *instanceOpRecord
 		if rec.PendingStopOpID != "" {
+			if len(mutatedIDs) == 0 {
+				if err := t.ensureV2BootstrappedLocked(); err != nil {
+					return tags, nil, stale
+				}
+			}
 			if _, alreadySaved := prevRecs[st.InstanceID]; !alreadySaved {
 				saved = rec.clone()
 			}
@@ -1219,6 +1245,9 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 	if rec == nil || !pendingResultMatches(rec.PendingResult, res) {
 		return
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return
+	}
 	prevPending := rec.PendingResult
 	rec.PendingResult = nil
 	if _, perr := t.persistDeltaLocked(walDeltaFrame{
@@ -1256,12 +1285,20 @@ func (t *opTracker) markDeliveredBatch(items []replayItem) {
 		if prevPending == nil {
 			prevPending = make(map[string]*storedResult, len(items))
 		}
+		if _, seen := prevPending[it.instanceID]; seen {
+			continue
+		}
 		prevPending[it.instanceID] = rec.PendingResult
-		rec.PendingResult = nil
 		clearedIDs = append(clearedIDs, it.instanceID)
 	}
 	if len(clearedIDs) == 0 {
 		return
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return
+	}
+	for _, id := range clearedIDs {
+		t.instances[id].PendingResult = nil
 	}
 	if _, perr := t.persistDeltaLocked(walDeltaFrame{
 		ClearPendingIDs: clearedIDs,

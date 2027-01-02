@@ -1095,6 +1095,15 @@ func TestDeltaWALCompactionAndStaleWALCrashSafety(t *testing.T) {
 		t.Fatal("reloaded state after compactions does not match live tracker")
 	}
 
+	tr.mu.Lock()
+	if tr.walRecords > 0 {
+		if err := tr.compactLocked(); err != nil {
+			tr.mu.Unlock()
+			t.Fatalf("compact before stale WAL check: %v", err)
+		}
+	}
+	tr.mu.Unlock()
+
 	staleFrame, err := encodeWALFrame(walDeltaFrame{
 		Epoch: tr.walEpoch - 1,
 		Seq:   1,
@@ -2500,5 +2509,529 @@ func TestDeltaWALCleanCloseDowngradeTo014bfbed6AndCrashMatrix(t *testing.T) {
 		if err != nil || !bytes.Equal(got, corruptBytes) {
 			t.Fatal("Close on corrupted tracker modified corrupt file on disk")
 		}
+	})
+}
+
+func TestDeltaWALFreshBootstrapSentinelFailureBlocksDispatchAndPreservesSafety(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/fresh-sentinel-fail"
+	statePath := filepath.Join(dir, opStateFileName)
+	sentinelTmp := statePath + ".sentinel.tmp"
+	emptyState := persistedOpState{
+		Instances:         map[string]*instanceOpRecord{},
+		DeletedTombstones: map[string]deletedTombstone{},
+	}
+
+	type faultCase struct {
+		name  string
+		match func(op, path string, sentinelRenamed bool) bool
+	}
+	cases := []faultCase{
+		{
+			name: "sentinel_open",
+			match: func(op, path string, _ bool) bool {
+				return op == "OpenFile" && path == sentinelTmp
+			},
+		},
+		{
+			name: "sentinel_write",
+			match: func(op, path string, _ bool) bool {
+				return op == "Write" && path == sentinelTmp
+			},
+		},
+		{
+			name: "sentinel_sync",
+			match: func(op, path string, _ bool) bool {
+				return op == "Sync" && path == sentinelTmp
+			},
+		},
+		{
+			name: "sentinel_rename",
+			match: func(op, path string, _ bool) bool {
+				return op == "Rename" && strings.HasSuffix(path, "->"+statePath)
+			},
+		},
+		{
+			name: "sentinel_sync_dir",
+			match: func(op, _ string, sentinelRenamed bool) bool {
+				return sentinelRenamed && op == "SyncDir"
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newCrashFS()
+			f := newFake()
+			h := newNodeHarness(t, f, "")
+			h.a.ops.fs = fs
+			if err := h.a.ops.loadFromDir(dir); err != nil {
+				t.Fatalf("loadFromDir fresh dir: %v", err)
+			}
+
+			sentinelRenamed := false
+			injected := false
+			fs.inject = func(_ int, op, path string) error {
+				if !injected && tc.match(op, path, sentinelRenamed) {
+					injected = true
+					return errInjectedEIO
+				}
+				if op == "Rename" && strings.HasSuffix(path, "->"+statePath) {
+					sentinelRenamed = true
+				}
+				return nil
+			}
+
+			op1 := ids.New(ids.Operation) + ".1"
+			res := h.run(ensureOp(op1, "ins_fresh_1", "", 1))
+
+			if !injected {
+				t.Fatalf("fault %s was not triggered", tc.name)
+			}
+			f.mu.Lock()
+			gotCalls := len(f.calls)
+			f.mu.Unlock()
+			if gotCalls != 0 {
+				t.Fatalf("fault %s dispatched provider Ensure despite sentinel failure (calls=%d)", tc.name, gotCalls)
+			}
+			if res.GetOk() || res.GetErrorCode() != "STATE_PERSIST_ERROR" {
+				t.Fatalf("fault %s unexpected operation result: %+v", tc.name, res)
+			}
+			if len(h.a.ops.instances) != 0 {
+				t.Fatalf("fault %s leaked in-memory mutation: %+v", tc.name, h.a.ops.instances)
+			}
+
+			for _, rk := range []struct {
+				label string
+				next  *crashFS
+			}{
+				{"PowerCut", fs.powerCut()},
+				{"ProcessRestart", fs.processRestart()},
+			} {
+				v2Rec := newOpTracker()
+				v2Rec.fs = rk.next.clone()
+				if err := v2Rec.loadFromDir(dir); err != nil || v2Rec.isCorrupted() {
+					t.Fatalf("fault %s (%s): v2 loadFromDir failed: err=%v corrupted=%v", tc.name, rk.label, err, v2Rec.isCorrupted())
+				}
+				if !statesEqual(trackerSnapshot(v2Rec), emptyState) {
+					t.Fatalf("fault %s (%s): v2 silently committed unexecuted op: %+v", tc.name, rk.label, trackerSnapshot(v2Rec))
+				}
+				oldSt, oldErr := loadAs014bfbed6FromFS(rk.next.clone(), dir)
+				if oldErr == nil && !statesEqual(oldSt, emptyState) {
+					t.Fatalf("fault %s (%s): 014bfbed6 loaded unexpected state: %+v", tc.name, rk.label, oldSt)
+				}
+			}
+
+			fs.inject = nil
+			op2 := ids.New(ids.Operation) + ".1"
+			res2 := h.run(ensureOp(op2, "ins_fresh_1", "", 2))
+			f.mu.Lock()
+			gotCalls2 := len(f.calls)
+			f.mu.Unlock()
+			if gotCalls2 != 1 {
+				t.Fatalf("fault %s retry failed to dispatch provider Ensure (calls=%d)", tc.name, gotCalls2)
+			}
+			if !res2.GetOk() {
+				t.Fatalf("fault %s retry result not ok: %+v", tc.name, res2)
+			}
+			for _, rk := range []struct {
+				label string
+				next  *crashFS
+			}{
+				{"PowerCut", fs.powerCut()},
+				{"ProcessRestart", fs.processRestart()},
+			} {
+				if st, err := loadAs014bfbed6FromFS(rk.next.clone(), dir); err == nil {
+					t.Fatalf("fault %s retry (%s): 014bfbed6 must fail closed once op committed, got %+v", tc.name, rk.label, st)
+				}
+				v2Rec := newOpTracker()
+				v2Rec.fs = rk.next.clone()
+				if err := v2Rec.loadFromDir(dir); err != nil || v2Rec.isCorrupted() {
+					t.Fatalf("fault %s retry (%s): v2 recovery failed: err=%v", tc.name, rk.label, err)
+				}
+				if !statesEqual(trackerSnapshot(v2Rec), trackerSnapshot(h.a.ops)) {
+					t.Fatalf("fault %s retry (%s): v2 recovery state mismatch", tc.name, rk.label)
+				}
+			}
+		})
+	}
+
+	t.Run("bootstrapV2Locked_direct_propagates_sentinel_error_and_close_stays_noop", func(t *testing.T) {
+		fs := newCrashFS()
+		tr := newOpTracker()
+		tr.fs = fs
+		if err := tr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		tr.mu.Lock()
+		op1 := ids.New(ids.Operation) + ".1"
+		tr.instances["ins_direct"] = &instanceOpRecord{
+			MaxFenceSeq:      1,
+			LastEnsureOpBase: opBaseOf(op1),
+			LastOpBase:       opBaseOf(op1),
+			MaxAttemptByOp:   map[string]int64{opBaseOf(op1): 1},
+			OpOrder:          []string{opBaseOf(op1)},
+		}
+		tr.orderList.appendID(&tr.order, "ins_direct")
+		fs.inject = func(_ int, op, path string) error {
+			if op == "OpenFile" && path == sentinelTmp {
+				return errInjectedEIO
+			}
+			return nil
+		}
+		_, err := tr.bootstrapV2Locked(true)
+		tr.mu.Unlock()
+		if err == nil {
+			t.Fatal("bootstrapV2Locked must propagate sentinel write error, got nil")
+		}
+		if !tr.isCorrupted() {
+			t.Fatal("bootstrapV2Locked must latch corrupted=true on post-v2-commit sentinel failure")
+		}
+		fs.inject = nil
+		if cerr := tr.Close(); cerr != nil {
+			t.Fatalf("Close on corrupted tracker must be a safe no-op, got %v", cerr)
+		}
+		if !tr.isCorrupted() {
+			t.Fatal("Close cleared corrupted flag")
+		}
+	})
+}
+
+func TestDeltaWALCloseOneShotFailureAndContinuationMatrix(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/close-oneshot"
+	v2Path := filepath.Join(dir, opStateV2FileName)
+	walPath := filepath.Join(dir, opStateWALFileName)
+
+	seedActiveWAL := func(t *testing.T) (*crashFS, *opTracker, persistedOpState) {
+		t.Helper()
+		fs := newCrashFS()
+		tr := newOpTracker()
+		tr.fs = fs
+		if err := tr.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		op1 := ids.New(ids.Operation) + ".1"
+		op2 := ids.New(ids.Operation) + ".1"
+		if err := tr.begin("ins_os_1", "ensure", op1, 10); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.record("ins_os_1", "ensure", op1, 10, &tunnelv1.OperationResult{OperationId: op1, Ok: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_os_2", "stop", op2, 11); err != nil {
+			t.Fatal(err)
+		}
+		want := clonePersistedState(trackerSnapshot(tr))
+		fs.trace = nil
+		fs.step = 0
+		return fs, tr, want
+	}
+
+	assertBothReadersMatch := func(t *testing.T, label string, fs *crashFS, want persistedOpState) {
+		t.Helper()
+		for _, rk := range []struct {
+			kind string
+			next *crashFS
+		}{
+			{"PowerCut", fs.powerCut()},
+			{"ProcessRestart", fs.processRestart()},
+		} {
+			v2Rec := newOpTracker()
+			v2Rec.fs = rk.next.clone()
+			if err := v2Rec.loadFromDir(dir); err != nil || v2Rec.isCorrupted() {
+				t.Fatalf("%s (%s): v2 loadFromDir failed: err=%v corrupted=%v", label, rk.kind, err, v2Rec.isCorrupted())
+			}
+			if !statesEqual(trackerSnapshot(v2Rec), want) {
+				t.Fatalf("%s (%s): v2 state mismatch", label, rk.kind)
+			}
+			oldSt, oldErr := loadAs014bfbed6FromFS(rk.next.clone(), dir)
+			if oldErr != nil {
+				t.Fatalf("%s (%s): 014bfbed6 load failed: %v", label, rk.kind, oldErr)
+			}
+			if !statesEqual(oldSt, want) {
+				t.Fatalf("%s (%s): 014bfbed6 state mismatch", label, rk.kind)
+			}
+		}
+	}
+
+	assertV2ActiveAndOldFailsClosed := func(t *testing.T, label string, fs *crashFS, want persistedOpState) {
+		t.Helper()
+		for _, rk := range []struct {
+			kind string
+			next *crashFS
+		}{
+			{"PowerCut", fs.powerCut()},
+			{"ProcessRestart", fs.processRestart()},
+		} {
+			v2Rec := newOpTracker()
+			v2Rec.fs = rk.next.clone()
+			if err := v2Rec.loadFromDir(dir); err != nil || v2Rec.isCorrupted() {
+				t.Fatalf("%s (%s): v2 loadFromDir failed: err=%v corrupted=%v", label, rk.kind, err, v2Rec.isCorrupted())
+			}
+			if !statesEqual(trackerSnapshot(v2Rec), want) {
+				t.Fatalf("%s (%s): v2 state mismatch", label, rk.kind)
+			}
+			if oldSt, oldErr := loadAs014bfbed6FromFS(rk.next.clone(), dir); oldErr == nil {
+				t.Fatalf("%s (%s): 014bfbed6 must fail closed while v2 active, got %+v", label, rk.kind, oldSt)
+			}
+		}
+	}
+
+	baseFS, baseTr, baseWant := seedActiveWAL(t)
+	if err := baseTr.Close(); err != nil {
+		t.Fatalf("baseline Close failed: %v", err)
+	}
+	trace := append([]crashSyscall(nil), baseFS.trace...)
+	if len(trace) == 0 {
+		t.Fatal("baseline Close produced empty trace")
+	}
+	assertBothReadersMatch(t, "baseline_close", baseFS, baseWant)
+
+	t.Run("scenario1_oneshot_eio_during_close_then_second_close", func(t *testing.T) {
+		failedCloseCount := 0
+		for failStep := 1; failStep <= len(trace); failStep++ {
+			fs, tr, want := seedActiveWAL(t)
+			fired := false
+			fs.inject = func(step int, _, _ string) error {
+				if step == failStep && !fired {
+					fired = true
+					return errInjectedEIO
+				}
+				return nil
+			}
+			err := tr.Close()
+			if !fired {
+				t.Fatalf("step %d (%s %s): one-shot EIO did not fire", failStep, trace[failStep-1].op, trace[failStep-1].path)
+			}
+			fs.inject = nil
+
+			if tr.isCorrupted() {
+				if err == nil {
+					t.Fatalf("step %d: corrupted tracker returned nil Close error", failStep)
+				}
+				if cerr := tr.Close(); cerr != nil {
+					t.Fatalf("step %d: second Close on corrupted tracker returned error: %v", failStep, cerr)
+				}
+				assertV2ActiveAndOldFailsClosed(t, fmt.Sprintf("step%d_corrupted", failStep), fs, want)
+				continue
+			}
+
+			if err != nil {
+				failedCloseCount++
+			}
+			if cerr := tr.Close(); cerr != nil {
+				t.Fatalf("step %d (%s %s): second Close failed: %v", failStep, trace[failStep-1].op, trace[failStep-1].path, cerr)
+			}
+			if tr.walEpoch != 0 || tr.closeDirSyncPending {
+				t.Fatalf("step %d: residual state after second Close: walEpoch=%d closeDirSyncPending=%v", failStep, tr.walEpoch, tr.closeDirSyncPending)
+			}
+			for _, rem := range []string{v2Path, v2Path + ".tx", walPath, walAbortPath(walPath)} {
+				if _, rerr := fs.ReadFile(rem); !os.IsNotExist(rerr) {
+					t.Fatalf("step %d: artifact %s still present after second Close: %v", failStep, rem, rerr)
+				}
+			}
+			assertBothReadersMatch(t, fmt.Sprintf("step%d_second_close", failStep), fs, want)
+		}
+		if failedCloseCount == 0 {
+			t.Fatal("expected at least one non-corrupting Close error in one-shot EIO sweep")
+		}
+	})
+
+	t.Run("scenario2_oneshot_eio_during_close_then_same_tracker_mutation", func(t *testing.T) {
+		for failStep := 1; failStep <= len(trace); failStep++ {
+			fs, tr, want := seedActiveWAL(t)
+			fired := false
+			fs.inject = func(step int, _, _ string) error {
+				if step == failStep && !fired {
+					fired = true
+					return errInjectedEIO
+				}
+				return nil
+			}
+			_ = tr.Close()
+			if !fired {
+				t.Fatalf("step %d: one-shot EIO did not fire", failStep)
+			}
+			fs.inject = nil
+
+			opNext := ids.New(ids.Operation) + ".1"
+			if tr.isCorrupted() {
+				if berr := tr.begin("ins_os_after", "ensure", opNext, 20); berr == nil {
+					t.Fatalf("step %d: corrupted tracker accepted mutation", failStep)
+				}
+				assertV2ActiveAndOldFailsClosed(t, fmt.Sprintf("step%d_mut_corrupted", failStep), fs, want)
+				continue
+			}
+
+			if berr := tr.begin("ins_os_after", "ensure", opNext, 20); berr != nil {
+				t.Fatalf("step %d (%s %s): continuation begin failed: %v", failStep, trace[failStep-1].op, trace[failStep-1].path, berr)
+			}
+			if rerr := tr.record("ins_os_after", "ensure", opNext, 20, &tunnelv1.OperationResult{OperationId: opNext, Ok: true}); rerr != nil {
+				t.Fatalf("step %d: continuation record failed: %v", failStep, rerr)
+			}
+			wantAfter := clonePersistedState(trackerSnapshot(tr))
+			assertV2ActiveAndOldFailsClosed(t, fmt.Sprintf("step%d_mut_ok", failStep), fs, wantAfter)
+		}
+	})
+
+	t.Run("scenario3_successful_close_then_same_tracker_mutation_and_reclose", func(t *testing.T) {
+		fs, tr, want := seedActiveWAL(t)
+		if err := tr.Close(); err != nil {
+			t.Fatalf("first Close failed: %v", err)
+		}
+		if tr.walEpoch != 0 || tr.v2Active || tr.v2SentinelWritten || tr.closeDirSyncPending {
+			t.Fatalf("unexpected tracker state after Close: epoch=%d v2=%v sentinel=%v pendingSync=%v",
+				tr.walEpoch, tr.v2Active, tr.v2SentinelWritten, tr.closeDirSyncPending)
+		}
+		assertBothReadersMatch(t, "after_first_close", fs, want)
+
+		opNext := ids.New(ids.Operation) + ".1"
+		if err := tr.begin("ins_os_reopen", "ensure", opNext, 30); err != nil {
+			t.Fatalf("same-tracker begin after Close failed: %v", err)
+		}
+		if err := tr.record("ins_os_reopen", "ensure", opNext, 30, &tunnelv1.OperationResult{OperationId: opNext, Ok: true}); err != nil {
+			t.Fatalf("same-tracker record after Close failed: %v", err)
+		}
+		if tr.walEpoch != 1 || !tr.v2Active || !tr.v2SentinelWritten {
+			t.Fatalf("expected clean v2 re-bootstrap at epoch 1: epoch=%d v2=%v sentinel=%v", tr.walEpoch, tr.v2Active, tr.v2SentinelWritten)
+		}
+		wantAfter := clonePersistedState(trackerSnapshot(tr))
+		assertV2ActiveAndOldFailsClosed(t, "after_same_tracker_rebootstrap", fs, wantAfter)
+
+		if err := tr.Close(); err != nil {
+			t.Fatalf("second Close after re-bootstrap failed: %v", err)
+		}
+		if tr.walEpoch != 0 || tr.closeDirSyncPending {
+			t.Fatalf("unexpected state after second Close: epoch=%d pendingSync=%v", tr.walEpoch, tr.closeDirSyncPending)
+		}
+		assertBothReadersMatch(t, "after_second_close", fs, wantAfter)
+	})
+
+	t.Run("scenario4_v2_only_checkpoint_no_wal_and_interrupted_bootstrap", func(t *testing.T) {
+		fs, tr, want := seedActiveWAL(t)
+		tr.mu.Lock()
+		if err := tr.compactLocked(); err != nil {
+			tr.mu.Unlock()
+			t.Fatalf("compactLocked failed: %v", err)
+		}
+		tr.mu.Unlock()
+		if _, err := fs.ReadFile(walPath); !os.IsNotExist(err) {
+			t.Fatalf("expected WAL removed after compaction, got err=%v", err)
+		}
+		if err := tr.Close(); err != nil {
+			t.Fatalf("Close on v2-only checkpoint failed: %v", err)
+		}
+		if tr.walEpoch != 0 || tr.closeDirSyncPending {
+			t.Fatalf("unexpected state after v2-only Close: epoch=%d pendingSync=%v", tr.walEpoch, tr.closeDirSyncPending)
+		}
+		assertBothReadersMatch(t, "v2_only_close", fs, want)
+
+		seedInterruptedBootstrap := func(t *testing.T) (*crashFS, *opTracker, persistedOpState) {
+			t.Helper()
+			ifs := newCrashFS()
+			itr := newOpTracker()
+			itr.fs = ifs
+			if err := itr.loadFromDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			sentinelTmp := filepath.Join(dir, opStateFileName) + ".sentinel.tmp"
+			ifs.inject = func(_ int, op, path string) error {
+				if op == "OpenFile" && path == sentinelTmp {
+					return errInjectedEIO
+				}
+				return nil
+			}
+			if err := itr.begin("ins_ib", "ensure", ids.New(ids.Operation)+".1", 1); err == nil {
+				t.Fatal("expected interrupted bootstrap begin to fail")
+			}
+			ifs.inject = nil
+
+			recFS := ifs.powerCut()
+			rec := newOpTracker()
+			rec.fs = recFS
+			if err := rec.loadFromDir(dir); err != nil || rec.isCorrupted() {
+				t.Fatalf("recover interrupted bootstrap: err=%v corrupted=%v", err, rec.isCorrupted())
+			}
+			if !rec.v2Active || rec.v2SentinelWritten {
+				t.Fatalf("expected v2Active=true v2SentinelWritten=false, got v2=%v sentinel=%v", rec.v2Active, rec.v2SentinelWritten)
+			}
+			return recFS, rec, clonePersistedState(trackerSnapshot(rec))
+		}
+
+		ibFS1, ibTr1, ibWant1 := seedInterruptedBootstrap(t)
+		if err := ibTr1.Close(); err != nil {
+			t.Fatalf("Close on recovered interrupted bootstrap failed: %v", err)
+		}
+		assertBothReadersMatch(t, "interrupted_bootstrap_close", ibFS1, ibWant1)
+
+		ibFS2, ibTr2, _ := seedInterruptedBootstrap(t)
+		opIB := ids.New(ids.Operation) + ".1"
+		if err := ibTr2.begin("ins_ib_ok", "ensure", opIB, 2); err != nil {
+			t.Fatalf("mutation on recovered interrupted bootstrap failed: %v", err)
+		}
+		assertV2ActiveAndOldFailsClosed(t, "interrupted_bootstrap_mut", ibFS2, clonePersistedState(trackerSnapshot(ibTr2)))
+	})
+
+	t.Run("scenario5_final_dir_sync_failure_after_v2_removal", func(t *testing.T) {
+		runFinalSyncFail := func(t *testing.T) (*crashFS, *opTracker, persistedOpState) {
+			t.Helper()
+			fs, tr, want := seedActiveWAL(t)
+			v2Removed := false
+			fired := false
+			fs.inject = func(_ int, op, path string) error {
+				if op == "Remove" && path == v2Path {
+					v2Removed = true
+					return nil
+				}
+				if v2Removed && !fired && op == "SyncDir" {
+					fired = true
+					return errInjectedEIO
+				}
+				return nil
+			}
+			if err := tr.Close(); err == nil {
+				t.Fatal("expected Close error on final SyncDir failure")
+			}
+			if !v2Removed || !fired {
+				t.Fatalf("setup failed: v2Removed=%v fired=%v", v2Removed, fired)
+			}
+			if tr.walEpoch != 0 {
+				t.Fatalf("walEpoch must reset to 0 after v2 removal even if final SyncDir fails, got %d", tr.walEpoch)
+			}
+			if !tr.closeDirSyncPending {
+				t.Fatal("closeDirSyncPending must be true after final SyncDir failure")
+			}
+			fs.inject = nil
+			return fs, tr, want
+		}
+
+		fsRetry, trRetry, wantRetry := runFinalSyncFail(t)
+		if err := trRetry.Close(); err != nil {
+			t.Fatalf("retry Close after final SyncDir failure failed: %v", err)
+		}
+		if trRetry.walEpoch != 0 || trRetry.closeDirSyncPending {
+			t.Fatalf("unexpected residual state after retry Close: epoch=%d pendingSync=%v", trRetry.walEpoch, trRetry.closeDirSyncPending)
+		}
+		pcRetry := fsRetry.powerCut()
+		if _, err := pcRetry.ReadFile(v2Path); !os.IsNotExist(err) {
+			t.Fatalf("expected v2 checkpoint durably removed after retry Close PowerCut, got err=%v", err)
+		}
+		assertBothReadersMatch(t, "final_sync_fail_retry_close", fsRetry, wantRetry)
+
+		fsMut, trMut, _ := runFinalSyncFail(t)
+		opAfter := ids.New(ids.Operation) + ".1"
+		if err := trMut.begin("ins_after_finalsync", "ensure", opAfter, 40); err != nil {
+			t.Fatalf("mutation after final SyncDir failure failed: %v", err)
+		}
+		if err := trMut.record("ins_after_finalsync", "ensure", opAfter, 40, &tunnelv1.OperationResult{OperationId: opAfter, Ok: true}); err != nil {
+			t.Fatalf("record after final SyncDir failure failed: %v", err)
+		}
+		if trMut.walEpoch != 1 || trMut.closeDirSyncPending {
+			t.Fatalf("expected clean re-bootstrap at epoch 1 without pending sync: epoch=%d pendingSync=%v", trMut.walEpoch, trMut.closeDirSyncPending)
+		}
+		assertV2ActiveAndOldFailsClosed(t, "final_sync_fail_then_mut", fsMut, clonePersistedState(trackerSnapshot(trMut)))
 	})
 }
