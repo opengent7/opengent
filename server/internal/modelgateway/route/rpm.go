@@ -70,7 +70,10 @@ func countRPMWindow(ts []time.Time, cutoff, now time.Time) int {
 func (l *rpms) prune(who string, now time.Time) []time.Time {
 	ts := l.m[who]
 	if len(ts) == 0 {
-		delete(l.m, who)
+		if ts != nil {
+			delete(l.m, who)
+			l.gen.Add(1)
+		}
 		return nil
 	}
 	cutoff := now.Add(-rpmSpan)
@@ -79,15 +82,18 @@ func (l *rpms) prune(who string, now time.Time) []time.Time {
 	}
 	if !ts[len(ts)-1].After(cutoff) {
 		delete(l.m, who)
+		l.gen.Add(1)
 		return nil
 	}
 	i := firstAfter(ts, cutoff)
 	ts = ts[i:]
 	if len(ts) == 0 {
 		delete(l.m, who)
+		l.gen.Add(1)
 		return nil
 	}
 	l.m[who] = ts
+	l.gen.Add(1)
 	return ts
 }
 
@@ -192,30 +198,30 @@ func countActiveRPM(ts []time.Time, cutoff time.Time) int {
 	return n - firstAfter(ts, cutoff)
 }
 
-func (l *rpms) pruneByKeyLocked(key []byte, cutoff time.Time) []time.Time {
+func (l *rpms) pruneByKeyLocked(key []byte, cutoff time.Time) ([]time.Time, bool) {
 	ts, ok := l.m[string(key)]
 	if !ok {
-		return nil
+		return nil, false
 	}
 	if len(ts) == 0 {
 		delete(l.m, string(key))
-		return nil
+		return nil, true
 	}
 	if ts[0].After(cutoff) {
-		return ts
+		return ts, false
 	}
 	if !ts[len(ts)-1].After(cutoff) {
 		delete(l.m, string(key))
-		return nil
+		return nil, true
 	}
 	i := firstAfter(ts, cutoff)
 	ts = ts[i:]
 	if len(ts) == 0 {
 		delete(l.m, string(key))
-		return nil
+		return nil, true
 	}
 	l.m[string(key)] = ts
-	return ts
+	return ts, true
 }
 
 func (l *rpms) free(who string, limit int, now time.Time) bool {
@@ -241,7 +247,11 @@ func (l *rpms) freeCandidate(c Candidate, now time.Time) bool {
 		return true
 	}
 	var keyBuf [128]byte
-	return len(l.pruneByKeyLocked(appendWho(keyBuf[:0], c), now.Add(-rpmSpan))) < limit
+	ts, pruned := l.pruneByKeyLocked(appendWho(keyBuf[:0], c), now.Add(-rpmSpan))
+	if pruned {
+		l.gen.Add(1)
+	}
+	return len(ts) < limit
 }
 
 func (l *rpms) markBusy(cs []Candidate, start int, state []uint8, now time.Time) (uint64, time.Time, int) {
@@ -253,7 +263,7 @@ func (l *rpms) markBusy(cs []Candidate, start int, state []uint8, now time.Time)
 	}
 	cutoff := now.Add(-rpmSpan)
 	var keyBuf [128]byte
-	var earliestFree time.Time
+	var earliestExpiry time.Time
 	expiredCount := 0
 	for i := start; i < len(cs); i++ {
 		if state[i]&candReady == 0 {
@@ -269,18 +279,20 @@ func (l *rpms) markBusy(cs []Candidate, start int, state []uint8, now time.Time)
 			state[i] |= candRPMExpired
 			expiredCount++
 		}
-		if active >= limit {
-			state[i] &^= candReady
-			freeAt := ts[len(ts)-limit].Add(rpmSpan)
-			if earliestFree.IsZero() || freeAt.Before(earliestFree) {
-				earliestFree = freeAt
+		if active > 0 {
+			expAt := ts[len(ts)-active].Add(rpmSpan)
+			if earliestExpiry.IsZero() || expAt.Before(earliestExpiry) {
+				earliestExpiry = expAt
 			}
 		}
+		if active >= limit {
+			state[i] &^= candReady
+		}
 	}
-	return gen, earliestFree, expiredCount
+	return gen, earliestExpiry, expiredCount
 }
 
-func (l *rpms) pruneVisitedExpired(cs []Candidate, i, stop int, state []uint8, snapNow time.Time) int {
+func (l *rpms) pruneVisitedExpired(cs []Candidate, i, stop int, state []uint8, snapNow time.Time) (int, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.m) == 0 {
@@ -295,22 +307,30 @@ func (l *rpms) pruneVisitedExpired(cs []Candidate, i, stop int, state []uint8, s
 				cleared++
 			}
 		}
-		return cleared
+		return cleared, false
 	}
 	cutoff := snapNow.Add(-rpmSpan)
 	var keyBuf [128]byte
 	cleared := 0
+	anyPruned := false
 	if state[i]&candRPMExpired != 0 {
-		l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[i]), cutoff)
+		if _, pruned := l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[i]), cutoff); pruned {
+			anyPruned = true
+		}
 		state[i] &^= candRPMExpired
 		cleared++
 	}
 	for k := i + 1; k <= stop; k++ {
 		if state[k]&candRPMExpired != 0 && !sameWho(cs[k], cs[i]) {
-			l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[k]), cutoff)
+			if _, pruned := l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[k]), cutoff); pruned {
+				anyPruned = true
+			}
 			state[k] &^= candRPMExpired
 			cleared++
 		}
 	}
-	return cleared
+	if anyPruned {
+		l.gen.Add(1)
+	}
+	return cleared, anyPruned
 }

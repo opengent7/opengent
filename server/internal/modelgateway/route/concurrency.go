@@ -222,24 +222,24 @@ const (
 )
 
 type passReadiness struct {
-	state           []uint8
-	stackBuf        [64]uint8
-	valid           bool
-	hasLimits       bool
-	limitsChecked   bool
-	hasConcLimit    bool
-	hasRPMLimit     bool
-	lanesGen        uint64
-	rpmsGen         uint64
-	snapNow         time.Time
-	earliestRPMFree time.Time
-	expiredCount    int
-	nextReadyFit    int
-	nextReadyAny    int
-	hasNoMateFit    bool
-	noMateFitCand   Candidate
-	hasNoMateAny    bool
-	noMateAnyCand   Candidate
+	state             []uint8
+	stackBuf          [64]uint8
+	valid             bool
+	hasLimits         bool
+	limitsChecked     bool
+	hasConcLimit      bool
+	hasRPMLimit       bool
+	lanesGen          uint64
+	rpmsGen           uint64
+	snapNow           time.Time
+	earliestRPMExpiry time.Time
+	expiredCount      int
+	nextReadyFit      int
+	nextReadyAny      int
+	hasNoMateFit      bool
+	noMateFitCand     Candidate
+	hasNoMateAny      bool
+	noMateAnyCand     Candidate
 }
 
 func (p *passReadiness) invalidate() {
@@ -265,7 +265,7 @@ func (p *passReadiness) isValid(s *State, now time.Time) bool {
 			p.valid = false
 			return false
 		}
-		if now.Before(p.snapNow) || (!p.earliestRPMFree.IsZero() && !now.Before(p.earliestRPMFree)) {
+		if now.Before(p.snapNow) || (!p.earliestRPMExpiry.IsZero() && !now.Before(p.earliestRPMExpiry)) {
 			p.valid = false
 			return false
 		}
@@ -300,10 +300,10 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 		s.onAfterLaneSnapshot()
 	}
 	if anyRPM {
-		p.rpmsGen, p.earliestRPMFree, p.expiredCount = s.rpms.markBusy(cands, start, p.state, now)
+		p.rpmsGen, p.earliestRPMExpiry, p.expiredCount = s.rpms.markBusy(cands, start, p.state, now)
 	} else {
 		p.rpmsGen = s.rpms.gen.Load()
-		p.earliestRPMFree = time.Time{}
+		p.earliestRPMExpiry = time.Time{}
 		p.expiredCount = 0
 	}
 	p.hasConcLimit = anyConc
@@ -320,7 +320,7 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 	}
 	if anyRPM {
 		checkNow := s.now()
-		if s.rpms.gen.Load() != p.rpmsGen || checkNow.Before(p.snapNow) || (!p.earliestRPMFree.IsZero() && !checkNow.Before(p.earliestRPMFree)) {
+		if s.rpms.gen.Load() != p.rpmsGen || checkNow.Before(p.snapNow) || (!p.earliestRPMExpiry.IsZero() && !checkNow.Before(p.earliestRPMExpiry)) {
 			p.valid = false
 			return false
 		}
@@ -344,7 +344,11 @@ func (p *passReadiness) pruneVisitedExpired(s *State, cands []Candidate, i, stop
 	if !hasTarget {
 		return
 	}
-	p.expiredCount -= s.rpms.pruneVisitedExpired(cands, i, stop, p.state, p.snapNow)
+	cleared, pruned := s.rpms.pruneVisitedExpired(cands, i, stop, p.state, p.snapNow)
+	p.expiredCount -= cleared
+	if pruned && p.valid && s.rpms.gen.Load() == p.rpmsGen+1 {
+		p.rpmsGen++
+	}
 }
 
 func (s *State) laneMateDirect(cs []Candidate, i int, reqTokens int64) int {

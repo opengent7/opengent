@@ -632,9 +632,9 @@ func TestGrantAndRPMWaitVsCancellationRace(t *testing.T) {
 	})
 
 	t.Run("rpm_timer_completion_vs_cancel_gives_back_slot", func(t *testing.T) {
-		st := newState(Options{QueueLimit: 4, QueueWait: time.Second, RPMWait: 5 * time.Second}.withDefaults())
+		st := newState(Options{Clock: fixedClock(baseNow), QueueLimit: 4, QueueWait: time.Second, RPMWait: 5 * time.Second}.withDefaults())
 		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
-		seedAt := time.Now().Add(-rpmSpan + 5*time.Millisecond)
+		seedAt := baseNow.Add(-rpmSpan + 5*time.Millisecond)
 		st.rpms.mu.Lock()
 		st.rpms.m = map[string][]time.Time{c0.Who(): {seedAt}}
 		st.rpms.mu.Unlock()
@@ -835,6 +835,143 @@ func TestRPMExpiryPruneParityAcrossBackwardClockJump(t *testing.T) {
 		stOpt.rpms.mu.Unlock()
 		if !slices.EqualFunc(optTS, refTS, time.Time.Equal) || len(optTS) != 1 || !optTS[0].Equal(t0) {
 			t.Fatalf("RPM history mismatch on unvisited suffix candidate C: opt=%v ref=%v want [%v]", optTS, refTS, t0)
+		}
+	})
+
+	t.Run("mid_pass_older_timestamp_expiry_on_still_busy_candidate_prunes_identically", func(t *testing.T) {
+		clkRef := &fakeClock{now: t0}
+		clkOpt := &fakeClock{now: t0}
+		stRef := newState(Options{Clock: clkRef, QueueLimit: 4, QueueWait: 40 * time.Millisecond, RPMWait: time.Second}.withDefaults())
+		stOpt := newState(Options{Clock: clkOpt, QueueLimit: 4, QueueWait: 40 * time.Millisecond, RPMWait: time.Second}.withDefaults())
+
+		cA := Candidate{Member: 0, ProviderID: "p", AccountID: "a", Limits: Limits{MaxConcurrency: 1}}
+		cB := Candidate{Member: 1, ProviderID: "p", AccountID: "b", Limits: Limits{MaxRPM: 1}}
+		cC := Candidate{Member: 2, ProviderID: "p", AccountID: "c", Limits: Limits{MaxRPM: 1}}
+
+		relARef, err := stRef.acquire(context.Background(), cA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer relARef()
+		relAOpt, err := stOpt.acquire(context.Background(), cA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer relAOpt()
+
+		for _, st := range []*State{stRef, stOpt} {
+			st.rpms.mu.Lock()
+			st.rpms.m = map[string][]time.Time{
+				cB.Who(): {t0, t0.Add(30 * time.Second)},
+				cC.Who(): {t0.Add(2 * time.Second)},
+			}
+			st.rpms.mu.Unlock()
+		}
+
+		clkRef.advance(rpmSpan - time.Second)
+		clkOpt.advance(rpmSpan - time.Second)
+
+		cands := []Candidate{cA, cB, cC}
+
+		doneOpt := make(chan Outcome, 1)
+		var optTried []string
+		go func() {
+			doneOpt <- stOpt.DispatchWithOptions(context.Background(), cands, DispatchOptions{Budget: 1}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+				optTried = append(optTried, c.AccountID)
+				return true, nil
+			})
+		}()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			stOpt.lanes.mu.Lock()
+			lnA := stOpt.lanes.m[cA.Who()]
+			queued := lnA != nil && len(lnA.queue) == 1
+			stOpt.lanes.mu.Unlock()
+			if queued {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for opt dispatch to queue on A")
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		clkOpt.advance(4 * time.Second)
+		outOpt := <-doneOpt
+		if outOpt.Err != nil || !slices.Equal(optTried, []string{"c"}) {
+			t.Fatalf("opt pass 1: tried=%v out=%+v want [c]", optTried, outOpt)
+		}
+
+		refCands := slices.Clone(cands)
+		if j0 := refLaneMate(stRef, refCands, 0, nil, 0); j0 != -1 {
+			t.Fatalf("ref step 0 got %d want -1", j0)
+		}
+		clkRef.advance(4 * time.Second)
+		j1 := refLaneMate(stRef, refCands, 1, nil, 0)
+		if j1 != 2 {
+			t.Fatalf("ref step 1 got %d want 2 (c)", j1)
+		}
+
+		clkRef.advance(-rpmSpan)
+		clkOpt.advance(-rpmSpan)
+
+		cB2 := cB
+		cB2.Limits.MaxRPM = 2
+		refReady := stRef.ready(cB2)
+		optCalls := 0
+		outOpt2 := stOpt.DispatchWithOptions(context.Background(), []Candidate{cB2}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+			optCalls++
+			return true, nil
+		})
+		if !refReady || outOpt2.Err != nil || optCalls != 1 {
+			t.Fatalf("backward clock MaxRPM=2 parity mismatch: refReady=%v optCalls=%d out=%+v", refReady, optCalls, outOpt2)
+		}
+
+		stRef.rpms.mu.Lock()
+		refTS := slices.Clone(stRef.rpms.m[cB.Who()])
+		stRef.rpms.mu.Unlock()
+		stOpt.rpms.mu.Lock()
+		optTS := slices.Clone(stOpt.rpms.m[cB.Who()])
+		stOpt.rpms.mu.Unlock()
+		if len(refTS) != 1 || len(optTS) != 2 || !refTS[0].Equal(t0.Add(30*time.Second)) {
+			t.Fatalf("expected t0 pruned from B leaving t0+30s (plus opt dispatch reservation): ref=%v opt=%v", refTS, optTS)
+		}
+	})
+
+	t.Run("cross_pass_pruning_invalidates_open_snapshot", func(t *testing.T) {
+		clk := &fakeClock{now: t0}
+		st := newState(Options{Clock: clk, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+		cA := Candidate{Member: 0, ProviderID: "p", AccountID: "a", Limits: Limits{MaxRPM: 1}}
+		cB := Candidate{Member: 1, ProviderID: "p", AccountID: "b", Limits: Limits{MaxRPM: 1}}
+		cC := Candidate{Member: 2, ProviderID: "p", AccountID: "c", Limits: Limits{MaxRPM: 1}}
+
+		st.rpms.mu.Lock()
+		st.rpms.m = map[string][]time.Time{
+			cA.Who(): {t0.Add(30 * time.Second)},
+			cB.Who(): {t0},
+			cC.Who(): {t0.Add(30 * time.Second)},
+		}
+		st.rpms.mu.Unlock()
+
+		clk.advance(rpmSpan + time.Second)
+
+		var prOpen passReadiness
+		candsOpen := []Candidate{cA, cC, cB}
+		if !prOpen.snapshot(st, candsOpen, 0, clk.Now()) {
+			t.Fatal("expected initial open snapshot to validate")
+		}
+		if !prOpen.isValid(st, clk.Now()) {
+			t.Fatal("expected open snapshot valid before cross-pass prune")
+		}
+
+		var prOther passReadiness
+		if j := prOther.laneMate(st, []Candidate{cA, cB}, 0, nil, 0); j != 1 {
+			t.Fatalf("other pass laneMate got %d want 1 (b)", j)
+		}
+
+		if prOpen.isValid(st, clk.Now()) {
+			t.Fatal("cross-pass RPM prune must invalidate other open passReadiness snapshot via rpms.gen")
 		}
 	})
 }
