@@ -159,6 +159,9 @@ func assemblePersistedPayload(epoch int64, fenceID string, bodyJSON []byte) ([]b
 		copy(out, bodyJSON)
 		return out, nil
 	}
+	if len(bodyJSON) > maxResultStorePayloadBytes || len(header) > maxResultStorePayloadBytes || len(bodyJSON)-1 > maxResultStorePayloadBytes-len(header) {
+		return nil, fmt.Errorf("%w: result payload exceeds %d bytes", ErrResultStoreQuotaExceeded, maxResultStorePayloadBytes)
+	}
 	totalLen := len(header) + len(bodyJSON) - 1
 	out := make([]byte, 0, totalLen)
 	out = append(out, header[:len(header)-1]...)

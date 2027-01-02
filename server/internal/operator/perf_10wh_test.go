@@ -735,6 +735,131 @@ func TestPerf10WHGroupCommitPersistBeforeSendAndCoalescedDelivery(t *testing.T) 
 			t.Fatal("live sibling missing from persisted snapshot")
 		}
 	})
+
+	t.Run("background_coalesced_flush_caps_retries_on_persistent_500_and_resumes_on_mutation_or_wait", func(t *testing.T) {
+		t.Run("resumes_on_new_mutation", func(t *testing.T) {
+			store := &toggleableFailStore{failErr: errors.New("apiserver 500")}
+			a := New(newFake(), nil, logger)
+			a.SetSender(&countingBenchSender{failAfter: -1})
+			if err := a.SetResultStore(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+			a.batchState().flushDelay = 2 * time.Millisecond
+
+			res1 := &tunnelv1.OperationResult{OperationId: "op_bg_cap.1", Ok: true, StorageAbsentVerified: true}
+			if rec, pers, err := a.recordResultForReplayOpts(ctx, "ins_bg_cap_1", 1, res1, true, false, false, true); err != nil || !rec || !pers {
+				t.Fatalf("first persist = (%v, %v, %v), want (true, true, nil)", rec, pers, err)
+			}
+			res2 := &tunnelv1.OperationResult{OperationId: "op_bg_cap.2", Ok: true, StorageAbsentVerified: true}
+			if rec, pers, err := a.recordResultForReplayOpts(ctx, "ins_bg_cap_2", 2, res2, true, false, false, true); err != nil || !rec || !pers {
+				t.Fatalf("second persist = (%v, %v, %v), want (true, true, nil)", rec, pers, err)
+			}
+
+			store.setFailing(true)
+			a.markResultDeliveredCoalesced("ins_bg_cap_1", res1)
+
+			wantCappedSaves := int64(2 + maxDeliveredBackgroundFlushAttempts)
+			deadline := time.Now().Add(time.Second)
+			for store.saves.Load() < wantCappedSaves && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := store.saves.Load(); got != wantCappedSaves {
+				t.Fatalf("background retry cap saves = %d, want %d", got, wantCappedSaves)
+			}
+
+			time.Sleep(150 * time.Millisecond)
+			if got := store.saves.Load(); got != wantCappedSaves {
+				t.Fatalf("background flush kept retrying after cap while idle: saves=%d, want %d", got, wantCappedSaves)
+			}
+
+			store.setFailing(false)
+			a.markResultDeliveredCoalesced("ins_bg_cap_2", res2)
+
+			resumeDeadline := time.Now().Add(time.Second)
+			for time.Now().Before(resumeDeadline) {
+				snap := store.snapshot()
+				if len(snap.Pending) == 0 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if snap := store.snapshot(); len(snap.Pending) != 0 {
+				t.Fatalf("background flush did not resume after new mutation: pending=%v", snap.Pending)
+			}
+			a.Close()
+		})
+
+		t.Run("explicit_wait_flushes_after_background_exhaustion", func(t *testing.T) {
+			store := &toggleableFailStore{failErr: errors.New("apiserver 500")}
+			a := New(newFake(), nil, logger)
+			a.SetSender(&countingBenchSender{failAfter: -1})
+			if err := a.SetResultStore(ctx, store); err != nil {
+				t.Fatal(err)
+			}
+			a.batchState().flushDelay = 2 * time.Millisecond
+
+			res := &tunnelv1.OperationResult{OperationId: "op_bg_wait.1", Ok: true, StorageAbsentVerified: true}
+			if rec, pers, err := a.recordResultForReplayOpts(ctx, "ins_bg_wait", 1, res, true, false, false, true); err != nil || !rec || !pers {
+				t.Fatalf("initial persist = (%v, %v, %v), want (true, true, nil)", rec, pers, err)
+			}
+
+			store.setFailing(true)
+			a.markResultDeliveredCoalesced("ins_bg_wait", res)
+
+			wantCappedSaves := int64(1 + maxDeliveredBackgroundFlushAttempts)
+			deadline := time.Now().Add(time.Second)
+			for store.saves.Load() < wantCappedSaves && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := store.saves.Load(); got != wantCappedSaves {
+				t.Fatalf("background retry cap saves = %d, want %d", got, wantCappedSaves)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if got := store.saves.Load(); got != wantCappedSaves {
+				t.Fatalf("background flush kept retrying after cap while idle: saves=%d, want %d", got, wantCappedSaves)
+			}
+
+			store.setFailing(false)
+			a.Wait()
+			if snap := store.snapshot(); len(snap.Pending) != 0 {
+				t.Fatalf("Wait() did not flush delivered result after background exhaustion: pending=%v", snap.Pending)
+			}
+			a.Close()
+		})
+	})
+}
+
+type toggleableFailStore struct {
+	saves   atomic.Int64
+	failing atomic.Bool
+	failErr error
+	mu      sync.Mutex
+	snap    ResultSnapshot
+}
+
+func (*toggleableFailStore) Load(context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (s *toggleableFailStore) setFailing(v bool) {
+	s.failing.Store(v)
+}
+
+func (s *toggleableFailStore) snapshot() ResultSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snap
+}
+
+func (s *toggleableFailStore) Save(_ context.Context, snap ResultSnapshot) error {
+	s.saves.Add(1)
+	if s.failing.Load() {
+		return s.failErr
+	}
+	s.mu.Lock()
+	s.snap = snap
+	s.mu.Unlock()
+	return nil
 }
 
 type failAfterFirstSaveStore struct {

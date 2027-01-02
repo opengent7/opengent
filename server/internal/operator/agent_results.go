@@ -23,11 +23,26 @@ import (
 )
 
 const (
-	defaultDeliveredFlushDelay = 250 * time.Millisecond
-	maxDeliveredFlushRetryWait = 2 * time.Second
-	maxDeliveredFlushAttempts  = 3
-	maxCoalescedFlushBackoff   = 5 * time.Second
+	defaultDeliveredFlushDelay          = 250 * time.Millisecond
+	maxDeliveredFlushRetryWait          = 2 * time.Second
+	maxDeliveredFlushAttempts           = 3
+	maxDeliveredBackgroundFlushAttempts = 5
+	maxCoalescedFlushBackoff            = 5 * time.Second
 )
+
+func safeAllocCap(limit int, parts ...int) int {
+	total := 0
+	for _, n := range parts {
+		if n <= 0 {
+			continue
+		}
+		if limit > 0 && n >= limit-total {
+			return limit
+		}
+		total += n
+	}
+	return total
+}
 
 var errStoreConvergenceDrifted = errors.New("operator result store drifted during convergence")
 
@@ -62,6 +77,7 @@ type resultBatchState struct {
 	deliveredFlushActive bool
 	deliveredFlushDone   chan struct{}
 	flushConsecutiveErrs int
+	deliveredBgExhausted bool
 	stopLeaderWatch      func() bool
 	watchedLeaderCtx     context.Context //nolint:containedctx // tracks which leader context has an active cancellation hook
 }
@@ -116,6 +132,7 @@ func (st *resultBatchState) currentFlushGen() uint64 {
 func (st *resultBatchState) clearDeliveredFlushIfClean(expectedGen uint64) {
 	st.flushMu.Lock()
 	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
 	if st.deliveredFlushGen == expectedGen {
 		st.deliveredFlushDirty = false
 		if st.deliveredFlushTimer != nil {
@@ -130,6 +147,7 @@ func (st *resultBatchState) stopDeliveredFlushTimer() {
 	st.flushMu.Lock()
 	st.deliveredFlushDirty = false
 	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
 	if st.deliveredFlushTimer != nil {
 		st.deliveredFlushTimer.Stop()
 		st.deliveredFlushTimer = nil
@@ -1543,6 +1561,8 @@ func (a *Agent) scheduleDeliveredFlushStoreHeld(st *resultBatchState) {
 	st.flushMu.Lock()
 	st.deliveredFlushGen++
 	st.deliveredFlushDirty = true
+	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
 	if lctx.Done() != nil && st.watchedLeaderCtx != lctx {
 		if st.stopLeaderWatch != nil {
 			st.stopLeaderWatch()
@@ -1560,20 +1580,23 @@ func (a *Agent) runCoalescedDeliveredFlush() {
 	st := a.batchState()
 	st.flushMu.Lock()
 	st.deliveredFlushTimer = nil
-	if !st.deliveredFlushDirty || st.deliveredFlushActive {
+	if !st.deliveredFlushDirty || st.deliveredFlushActive || st.deliveredBgExhausted {
 		st.flushMu.Unlock()
 		return
 	}
+	startGen := st.deliveredFlushGen
 	st.deliveredFlushActive = true
 	done := make(chan struct{})
 	st.deliveredFlushDone = done
 	st.flushMu.Unlock()
 
+	lctx := a.leaderContext()
 	var flushErr error
 	defer func() {
 		hasStore := a.hasResultStore()
-		lctxErr := a.leaderContext().Err()
+		lctxErr := lctx.Err()
 		baseDelay := st.deliveredFlushDelay()
+		shouldWarnExhausted := false
 		st.flushMu.Lock()
 		st.deliveredFlushActive = false
 		close(done)
@@ -1581,19 +1604,36 @@ func (a *Agent) runCoalescedDeliveredFlush() {
 		if isPermanentFlushError(flushErr) || lctxErr != nil || !hasStore {
 			st.deliveredFlushDirty = false
 			st.flushConsecutiveErrs = 0
+			st.deliveredBgExhausted = false
 		} else if st.deliveredFlushDirty && st.deliveredFlushTimer == nil {
-			nextDelay := baseDelay
 			if flushErr != nil {
-				st.flushConsecutiveErrs++
-				shift := min(st.flushConsecutiveErrs, 4)
-				nextDelay = min(baseDelay<<shift, maxCoalescedFlushBackoff)
+				if st.deliveredFlushGen == startGen {
+					st.flushConsecutiveErrs++
+				} else {
+					st.flushConsecutiveErrs = 0
+					st.deliveredBgExhausted = false
+				}
+				if st.flushConsecutiveErrs >= maxDeliveredBackgroundFlushAttempts {
+					st.deliveredBgExhausted = true
+					shouldWarnExhausted = true
+				} else {
+					shift := min(st.flushConsecutiveErrs, 4)
+					nextDelay := min(baseDelay<<shift, maxCoalescedFlushBackoff)
+					st.deliveredFlushTimer = time.AfterFunc(nextDelay, a.runCoalescedDeliveredFlush)
+				}
+			} else {
+				st.flushConsecutiveErrs = 0
+				st.deliveredBgExhausted = false
+				st.deliveredFlushTimer = time.AfterFunc(baseDelay, a.runCoalescedDeliveredFlush)
 			}
-			st.deliveredFlushTimer = time.AfterFunc(nextDelay, a.runCoalescedDeliveredFlush)
 		}
 		st.flushMu.Unlock()
+		if shouldWarnExhausted && a.logger != nil {
+			a.logger.WarnContext(lctx, "pausing background delivered result flush retries after consecutive failures; will resume on next mutation or shutdown flush",
+				"attempts", maxDeliveredBackgroundFlushAttempts, "error", flushErr)
+		}
 	}()
 
-	lctx := a.leaderContext()
 	if lctx.Err() != nil {
 		flushErr = lctx.Err()
 		return
@@ -1822,7 +1862,7 @@ func (a *Agent) snapshotReplayPlanAfter(includeLast bool, skipID string, skipRes
 			}
 		}
 	}
-	total := len(durablePendIDs) + len(durableLastIDs) + len(otherPendIDs) + len(otherLastIDs)
+	total := safeAllocCap(a.maxTrackedResults(), len(durablePendIDs), len(durableLastIDs), len(otherPendIDs), len(otherLastIDs))
 	if total == 0 {
 		return nil
 	}
@@ -1928,7 +1968,8 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 	sort.Strings(durableLastIDs)
 	sort.Strings(otherPendIDs)
 	sort.Strings(otherLastIDs)
-	out := make([]operatorReplayItem, 0, len(durablePendIDs)+len(durableLastIDs)+len(otherPendIDs)+len(otherLastIDs))
+	replayCap := safeAllocCap(a.maxTrackedResults(), len(durablePendIDs), len(durableLastIDs), len(otherPendIDs), len(otherLastIDs))
+	out := make([]operatorReplayItem, 0, replayCap)
 	appendFrom := func(ids []string, src map[string]*trackedOperatorResult) {
 		for _, id := range ids {
 			if tr := src[id]; tr != nil && tr.res != nil {
