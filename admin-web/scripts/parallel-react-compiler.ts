@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +17,7 @@ export interface ParallelReactCompilerOptions {
   adminDir?: string;
   sourceMap: boolean;
   workerCount?: number;
+  cacheDir?: string | null;
   rules: readonly ParallelReactCompilerRule[];
 }
 
@@ -71,6 +74,7 @@ interface WorkerSlot {
 
 const DEFAULT_ADMIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_WORKER_COUNT = 16;
+const CACHE_SCHEMA_VERSION = 1;
 
 const WORKER_SCRIPT = `
 const path = require("node:path");
@@ -142,6 +146,106 @@ export function resolveWorkerCount(explicit?: number): number {
   return Math.max(1, Math.min(parallelism, 6));
 }
 
+export function resolveCacheDir(adminDir: string, explicit?: string | null): string | null {
+  if (explicit === null) return null;
+  if (typeof explicit === "string") {
+    const trimmed = explicit.trim();
+    return trimmed ? trimmed : null;
+  }
+  const enabled = process.env.VITE_REACT_COMPILER_CACHE?.trim();
+  if (enabled === "0" || enabled === "false") return null;
+  const envDir = process.env.VITE_REACT_COMPILER_CACHE_DIR?.trim();
+  if (envDir) return envDir;
+  return path.join(adminDir, "node_modules", ".cache", "react-compiler");
+}
+
+const WORKER_SCRIPT_HASH = createHash("sha256").update(WORKER_SCRIPT).digest("hex").slice(0, 16);
+
+export function resolveCompilerFingerprint(adminDir: string): string | null {
+  try {
+    const adminReq = createRequire(path.join(adminDir, "package.json"));
+    const compilerPkg = adminReq("babel-plugin-react-compiler/package.json") as {
+      version?: string;
+    };
+    const rolldownBabelEntry = adminReq.resolve("@rolldown/plugin-babel");
+    const babelReq = createRequire(rolldownBabelEntry);
+    const babelPkg = babelReq("@babel/core/package.json") as { version?: string };
+    if (!compilerPkg.version || !babelPkg.version) {
+      return null;
+    }
+    const babelCoreEntry = babelReq.resolve("@babel/core");
+    const babelCoreReq = createRequire(babelCoreEntry);
+    const parserPkg = babelCoreReq("@babel/parser/package.json") as { version?: string };
+    const generatorPkg = babelCoreReq("@babel/generator/package.json") as { version?: string };
+    if (!parserPkg.version || !generatorPkg.version) {
+      return null;
+    }
+    return `v${CACHE_SCHEMA_VERSION}:rc=${compilerPkg.version}:babel=${babelPkg.version}:parser=${parserPkg.version}:gen=${generatorPkg.version}:worker=${WORKER_SCRIPT_HASH}`;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeCacheFilename(
+  adminDir: string,
+  filename: string,
+  sourceMaps: boolean,
+): string {
+  if (sourceMaps || adminDir.includes("node_modules") || filename.includes("node_modules")) {
+    return filename;
+  }
+  const rel = path.relative(adminDir, filename).split(path.sep).join("/");
+  return rel.startsWith("..") ? filename : rel;
+}
+
+function readDiskCacheEntry(
+  cacheFile: string,
+): { hit: true; value: { code?: string; map?: unknown } | null } | { hit: false } {
+  try {
+    const raw = fs.readFileSync(cacheFile, "utf8");
+    const parsed = JSON.parse(raw) as { v?: number; code?: unknown; map?: unknown };
+    if (parsed?.v !== CACHE_SCHEMA_VERSION) return { hit: false };
+    if (parsed.code === null) return { hit: true, value: null };
+    if (typeof parsed.code !== "string") return { hit: false };
+    return {
+      hit: true,
+      value: { code: parsed.code, map: parsed.map === null ? undefined : parsed.map },
+    };
+  } catch {
+    return { hit: false };
+  }
+}
+
+function writeDiskCacheEntry(
+  cacheFile: string,
+  value: { code?: string; map?: unknown } | null,
+): void {
+  const dir = path.dirname(cacheFile);
+  const tmp = `${cacheFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  let renamed = false;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const payload = JSON.stringify({
+      v: CACHE_SCHEMA_VERSION,
+      code: value?.code ?? null,
+      map: value?.map ?? null,
+    });
+    fs.writeFileSync(tmp, payload, "utf8");
+    fs.renameSync(tmp, cacheFile);
+    renamed = true;
+  } catch {
+    return;
+  } finally {
+    if (!renamed) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // external: Ignore best-effort temp cleanup failure when disk write/rename already failed.
+      }
+    }
+  }
+}
+
 function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
@@ -150,6 +254,8 @@ export class ReactCompilerWorkerPool {
   private readonly adminDir: string;
   private readonly maxWorkers: number;
   private readonly workerFactory: ReactCompilerWorkerFactory;
+  private readonly cacheDir: string | null;
+  private readonly cacheFingerprint: string;
   private readonly slots = new Set<WorkerSlot>();
   private readonly idle: WorkerSlot[] = [];
   private readonly queue: QueuedJob[] = [];
@@ -160,10 +266,24 @@ export class ReactCompilerWorkerPool {
     adminDir: string,
     maxWorkers: number,
     workerFactory: ReactCompilerWorkerFactory = (script, options) => new Worker(script, options),
+    options?: { cacheDir?: string | null; fingerprintOverride?: string | null },
   ) {
     this.adminDir = adminDir;
     this.maxWorkers = Math.max(1, Math.min(Math.trunc(maxWorkers) || 1, MAX_WORKER_COUNT));
     this.workerFactory = workerFactory;
+    const requestedCacheDir = options?.cacheDir ?? null;
+    const fingerprint = requestedCacheDir
+      ? options?.fingerprintOverride !== undefined
+        ? options.fingerprintOverride
+        : resolveCompilerFingerprint(adminDir)
+      : null;
+    if (requestedCacheDir && fingerprint) {
+      this.cacheDir = requestedCacheDir;
+      this.cacheFingerprint = fingerprint;
+    } else {
+      this.cacheDir = null;
+      this.cacheFingerprint = "";
+    }
   }
 
   get activeWorkerCount(): number {
@@ -174,6 +294,29 @@ export class ReactCompilerWorkerPool {
     return this.queue.length;
   }
 
+  get isDiskCacheEnabled(): boolean {
+    return this.cacheDir !== null;
+  }
+
+  private cacheFileFor(
+    code: string,
+    filename: string,
+    sourceMaps: boolean,
+    parserPlugins: readonly string[],
+  ): string | null {
+    if (!this.cacheDir) return null;
+    const keyInput = JSON.stringify([
+      this.cacheFingerprint,
+      sourceMaps,
+      parserPlugins,
+      filename.includes("node_modules"),
+      normalizeCacheFilename(this.adminDir, filename, sourceMaps),
+      code,
+    ]);
+    const digest = createHash("sha256").update(keyInput).digest("hex");
+    return path.join(this.cacheDir, digest.slice(0, 2), `${digest}.json`);
+  }
+
   transform(
     code: string,
     filename: string,
@@ -182,15 +325,29 @@ export class ReactCompilerWorkerPool {
     if (this.closed) {
       this.closed = false;
     }
+    const parserPlugins = parserPluginsForId(filename);
+    const cacheFile = this.cacheFileFor(code, filename, sourceMaps, parserPlugins);
+    if (cacheFile) {
+      const cached = readDiskCacheEntry(cacheFile);
+      if (cached.hit) {
+        return Promise.resolve(cached.value);
+      }
+    }
     const request: TransformRequest = {
       id: this.nextId++,
       code,
       filename,
       sourceMaps,
-      parserPlugins: parserPluginsForId(filename),
+      parserPlugins,
     };
     return new Promise((resolve, reject) => {
-      const job: QueuedJob = { request, resolve, reject };
+      const wrappedResolve = (value: { code?: string; map?: unknown } | null) => {
+        if (cacheFile) {
+          writeDiskCacheEntry(cacheFile, value);
+        }
+        resolve(value);
+      };
+      const job: QueuedJob = { request, resolve: wrappedResolve, reject };
       let slot: WorkerSlot | null;
       try {
         slot = this.acquireWorker();
@@ -335,7 +492,8 @@ export class ReactCompilerWorkerPool {
 export function parallelReactCompilerPlugins(options: ParallelReactCompilerOptions) {
   const adminDir = options.adminDir ?? DEFAULT_ADMIN_DIR;
   const maxWorkers = resolveWorkerCount(options.workerCount);
-  const pool = new ReactCompilerWorkerPool(adminDir, maxWorkers);
+  const cacheDir = resolveCacheDir(adminDir, options.cacheDir);
+  const pool = new ReactCompilerWorkerPool(adminDir, maxWorkers, undefined, { cacheDir });
   const totalRules = options.rules.length;
   let endedCount = 0;
 

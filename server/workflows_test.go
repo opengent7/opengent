@@ -214,10 +214,22 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	if !strings.Contains(webE2EJob.If, "needs.changes.outputs.web == 'true'") {
 		t.Errorf("web-e2e.if must gate on needs.changes.outputs.web == 'true', got %q", webE2EJob.If)
 	}
-	if strategy, ok := webE2EJob.Strategy.(map[string]any); ok {
-		if matrix, ok := strategy["matrix"].(map[string]any); ok {
-			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 6 {
-				t.Errorf("web-e2e matrix.shard must have 6 shards on free ubuntu-latest, got %v", matrix["shard"])
+	strategy, ok := webE2EJob.Strategy.(map[string]any)
+	if !ok {
+		t.Fatalf("web-e2e missing strategy map, got %T", webE2EJob.Strategy)
+	}
+	matrix, ok := strategy["matrix"].(map[string]any)
+	if !ok {
+		t.Fatalf("web-e2e strategy missing matrix map, got %T", strategy["matrix"])
+	}
+	shards, ok := matrix["shard"].([]any)
+	wantShards := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	if !ok || len(shards) != len(wantShards) {
+		t.Errorf("web-e2e matrix.shard must be [1..8] on free ubuntu-latest, got %v", matrix["shard"])
+	} else {
+		for idx, want := range wantShards {
+			if fmt.Sprintf("%v", shards[idx]) != fmt.Sprintf("%d", want) {
+				t.Errorf("web-e2e matrix.shard[%d] = %v, want %d", idx, shards[idx], want)
 			}
 		}
 	}
@@ -225,8 +237,56 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	if !strings.Contains(webE2EStepsText, "scripts/ci/wait-workflow-artifact.mjs") {
 		t.Error("web-e2e must wait for web-build artifact via scripts/ci/wait-workflow-artifact.mjs")
 	}
-	if !strings.Contains(webE2EStepsText, "scripts/ci/web-shard.mjs --mode e2e") {
-		t.Error("web-e2e must assign balanced Playwright specs via scripts/ci/web-shard.mjs --mode e2e")
+	if !strings.Contains(webE2EStepsText, `--ready-step "upload admin-web-dist"`) {
+		t.Error(`web-e2e must use --ready-step "upload admin-web-dist" for early artifact handoff`)
+	}
+	if !strings.Contains(webE2EStepsText, "scripts/ci/web-shard.mjs --mode e2e") ||
+		!strings.Contains(webE2EStepsText, "--total 8") {
+		t.Error("web-e2e must assign balanced Playwright specs via scripts/ci/web-shard.mjs --mode e2e with --total 8")
+	}
+
+	if got := changesJob.Outputs["web-test-shards"]; !strings.Contains(got, "[1, 2, 3, 4, 5, 6]") {
+		t.Errorf("changes.outputs.web-test-shards must configure 6 full-mode shards, got %q", got)
+	}
+	if got := changesJob.Outputs["web-test-shard-count"]; !strings.Contains(got, "'6'") {
+		t.Errorf("changes.outputs.web-test-shard-count must expose '6' for full mode, got %q", got)
+	}
+
+	webBuildJob := doc.Jobs["web-build"]
+	wbInstall, wbRestore, wbBuild, wbUpload, wbSave := -1, -1, -1, -1, -1
+	for i, step := range webBuildJob.Steps {
+		if strings.Contains(step.Run, "pnpm install --frozen-lockfile") {
+			wbInstall = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/cache/restore@") && step.ID == "react-compiler-cache" {
+			wbRestore = i
+			keyStr, _ := step.With["key"].(string)
+			restoreStr, _ := step.With["restore-keys"].(string)
+			if !strings.HasPrefix(keyStr, "react-compiler-admin-web-v1-") ||
+				!strings.Contains(keyStr, "needs.changes.outputs.cache-week") ||
+				!strings.Contains(restoreStr, "react-compiler-admin-web-v1-") ||
+				!strings.Contains(restoreStr, "needs.changes.outputs.cache-week") {
+				t.Errorf("web-build react-compiler-cache must rotate weekly via cache-week, got key=%q restore-keys=%q", keyStr, restoreStr)
+			}
+		}
+		if strings.Contains(step.Run, "pnpm -C admin-web build") {
+			wbBuild = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.Name == "upload admin-web-dist" {
+			wbUpload = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/cache/save@") {
+			wbSave = i
+			if !strings.Contains(step.If, "github.event_name == 'push'") ||
+				!strings.Contains(step.If, "steps.react-compiler-cache.outputs.cache-hit != 'true'") {
+				t.Errorf("web-build react-compiler cache save must be push-only on cache miss, got if=%q", step.If)
+			}
+		}
+	}
+	if wbInstall < 0 || wbRestore < 0 || wbBuild < 0 || wbUpload < 0 || wbSave < 0 {
+		t.Errorf("web-build missing expected React Compiler cache / upload steps: install=%d restore=%d build=%d upload=%d save=%d", wbInstall, wbRestore, wbBuild, wbUpload, wbSave)
+	} else if wbInstall >= wbRestore || wbRestore >= wbBuild || wbBuild >= wbUpload || wbUpload >= wbSave {
+		t.Errorf("web-build step order must be install < restore < build < upload < save, got %d < %d < %d < %d < %d", wbInstall, wbRestore, wbBuild, wbUpload, wbSave)
 	}
 
 	webTestStepsText := fmt.Sprintf("%v", doc.Jobs["web-test"].Steps)

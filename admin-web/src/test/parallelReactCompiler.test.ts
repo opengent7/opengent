@@ -1,13 +1,18 @@
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  normalizeCacheFilename,
   parallelReactCompilerPlugins,
   parserPluginsForId,
   ReactCompilerWorkerPool,
+  resolveCacheDir,
+  resolveCompilerFingerprint,
   resolveWorkerCount,
   type ReactCompilerWorkerLike,
 } from "../../scripts/parallel-react-compiler";
@@ -231,5 +236,174 @@ describe("parallelReactCompiler", () => {
     expect(plugins[0]?.enforce).toBe("pre");
     expect(plugins[0]?.applyToEnvironment({ config: { consumer: "client" } })).toBe(true);
     expect(plugins[0]?.applyToEnvironment({ config: { consumer: "ssr" } })).toBe(false);
+  });
+
+  it("reuses disk-cached transforms, invalidates on input changes, and recovers from corrupt entries", async () => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "og-rc-cache-"));
+    const sample = `
+      export function CachedGreeting({ name }: { name: string }) {
+        return <div>{name.toUpperCase()}</div>;
+      }
+    `;
+    const fileA = path.join(ADMIN_WEB_DIR, "src/CachedGreeting.tsx");
+    const fileB = path.join(ADMIN_WEB_DIR, "src/OtherGreeting.tsx");
+    try {
+      const firstPool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 1, undefined, { cacheDir });
+      let firstResult: { code?: string; map?: unknown } | null;
+      try {
+        firstResult = await firstPool.transform(sample, fileA, false);
+        expect(firstResult?.code).toContain("react/compiler-runtime");
+      } finally {
+        await firstPool.close();
+      }
+
+      let spawnCount = 0;
+      const secondPool = new ReactCompilerWorkerPool(
+        ADMIN_WEB_DIR,
+        1,
+        () => {
+          spawnCount += 1;
+          throw new Error("worker should not be spawned on cache hit");
+        },
+        { cacheDir },
+      );
+      try {
+        const cached = await secondPool.transform(sample, fileA, false);
+        expect(cached).toEqual(firstResult);
+        expect(spawnCount).toBe(0);
+
+        await expect(secondPool.transform(sample, fileB, false)).rejects.toThrow(
+          /worker should not be spawned/,
+        );
+        expect(spawnCount).toBe(1);
+      } finally {
+        await secondPool.close();
+      }
+
+      for (const bucket of fs.readdirSync(cacheDir)) {
+        const bucketDir = path.join(cacheDir, bucket);
+        for (const entry of fs.readdirSync(bucketDir)) {
+          fs.writeFileSync(path.join(bucketDir, entry), "{corrupt json", "utf8");
+        }
+      }
+
+      const recoveryPool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 1, undefined, { cacheDir });
+      try {
+        const recovered = await recoveryPool.transform(sample, fileA, false);
+        expect(recovered?.code).toEqual(firstResult?.code);
+      } finally {
+        await recoveryPool.close();
+      }
+
+      const prevFlag = process.env.VITE_REACT_COMPILER_CACHE;
+      const prevDir = process.env.VITE_REACT_COMPILER_CACHE_DIR;
+      try {
+        delete process.env.VITE_REACT_COMPILER_CACHE;
+        delete process.env.VITE_REACT_COMPILER_CACHE_DIR;
+        expect(resolveCacheDir(ADMIN_WEB_DIR)).toBe(
+          path.join(ADMIN_WEB_DIR, "node_modules", ".cache", "react-compiler"),
+        );
+        expect(resolveCacheDir(ADMIN_WEB_DIR, null)).toBeNull();
+        process.env.VITE_REACT_COMPILER_CACHE = "0";
+        expect(resolveCacheDir(ADMIN_WEB_DIR)).toBeNull();
+      } finally {
+        if (prevFlag === undefined) delete process.env.VITE_REACT_COMPILER_CACHE;
+        else process.env.VITE_REACT_COMPILER_CACHE = prevFlag;
+        if (prevDir === undefined) delete process.env.VITE_REACT_COMPILER_CACHE_DIR;
+        else process.env.VITE_REACT_COMPILER_CACHE_DIR = prevDir;
+      }
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it("disables disk caching when compiler metadata cannot be resolved and isolates node_modules-containing roots", async () => {
+    const brokenMetaAdminDir = fs.mkdtempSync(path.join(os.tmpdir(), "og-rc-no-meta-"));
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "og-rc-isolation-"));
+    try {
+      fs.mkdirSync(path.join(brokenMetaAdminDir, "node_modules", "babel-plugin-react-compiler"), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(
+          brokenMetaAdminDir,
+          "node_modules",
+          "babel-plugin-react-compiler",
+          "package.json",
+        ),
+        "{}",
+        "utf8",
+      );
+      expect(resolveCompilerFingerprint(brokenMetaAdminDir)).toBeNull();
+      const disabledPool = new ReactCompilerWorkerPool(
+        brokenMetaAdminDir,
+        1,
+        () => new FakeWorker(),
+        { cacheDir },
+      );
+      try {
+        expect(disabledPool.isDiskCacheEnabled).toBe(false);
+      } finally {
+        await disabledPool.close();
+      }
+
+      const normalRoot = "/work/admin-web";
+      const nmRoot = "/work_node_modules_copy/admin-web";
+      expect(normalizeCacheFilename(normalRoot, "/work/admin-web/src/Test.tsx", false)).toBe(
+        "src/Test.tsx",
+      );
+      expect(
+        normalizeCacheFilename(nmRoot, "/work_node_modules_copy/admin-web/src/Test.tsx", false),
+      ).toBe("/work_node_modules_copy/admin-web/src/Test.tsx");
+
+      const sample = "export function CrossRoot() { return <div>ok</div>; }";
+      const fp = resolveCompilerFingerprint(ADMIN_WEB_DIR);
+      expect(fp).toBeTruthy();
+
+      const normalPool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 1, undefined, { cacheDir });
+      try {
+        const normalRes = await normalPool.transform(
+          sample,
+          path.join(ADMIN_WEB_DIR, "src/CrossRoot.tsx"),
+          false,
+        );
+        expect(normalRes?.code).toContain("react/compiler-runtime");
+
+        const nmRes = await normalPool.transform(
+          sample,
+          "/work_node_modules_copy/admin-web/src/CrossRoot.tsx",
+          false,
+        );
+        expect(nmRes?.code).not.toContain("react/compiler-runtime");
+      } finally {
+        await normalPool.close();
+      }
+
+      let invalidationSpawns = 0;
+      const bumpedFingerprintPool = new ReactCompilerWorkerPool(
+        ADMIN_WEB_DIR,
+        1,
+        () => {
+          invalidationSpawns += 1;
+          throw new Error("expected cache miss on changed compiler fingerprint");
+        },
+        { cacheDir, fingerprintOverride: `${fp}:changed` },
+      );
+      try {
+        await expect(
+          bumpedFingerprintPool.transform(
+            sample,
+            path.join(ADMIN_WEB_DIR, "src/CrossRoot.tsx"),
+            false,
+          ),
+        ).rejects.toThrow(/expected cache miss/);
+        expect(invalidationSpawns).toBe(1);
+      } finally {
+        await bumpedFingerprintPool.close();
+      }
+    } finally {
+      fs.rmSync(brokenMetaAdminDir, { recursive: true, force: true });
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });

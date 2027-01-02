@@ -2099,20 +2099,21 @@ test("web-shard.mjs parses unit/e2e lists, balances real admin-web suites with z
     "e2e/nested/sub.spec.ts",
   ]);
 
-  // Real admin-web E2E specs: disjoint full cover across 6 shards, balanced tightly around a11y.spec.ts.
+  // Real admin-web E2E specs: disjoint full cover across 8 shards, balanced tightly after splitting a11y light/dark.
   const adminWebRoot = join(repoRoot, "admin-web");
   const e2eFiles = discoverFiles(adminWebRoot, "e2e");
-  assert.ok(e2eFiles.length >= 25, `expected >= 25 e2e specs, got ${e2eFiles.length}`);
-  const e2eBuckets = assignShards(e2eFiles, 6, WEB_E2E_DURATIONS, 15.0);
+  assert.ok(e2eFiles.length >= 30, `expected >= 30 e2e specs, got ${e2eFiles.length}`);
+  assert.ok(e2eFiles.includes("e2e/a11y.spec.ts") && e2eFiles.includes("e2e/a11y-dark.spec.ts"));
+  const e2eBuckets = assignShards(e2eFiles, 8, WEB_E2E_DURATIONS, 15.0);
   const e2eAssigned = e2eBuckets.flatMap((b) => b.files).sort();
   assert.deepEqual(e2eAssigned, e2eFiles);
   const e2eLoads = e2eBuckets.map((b) => b.load);
-  assert.ok(Math.max(...e2eLoads) - Math.min(...e2eLoads) < 25, `e2e shards imbalanced: ${e2eLoads}`);
+  assert.ok(Math.max(...e2eLoads) - Math.min(...e2eLoads) < 20, `e2e shards imbalanced: ${e2eLoads}`);
 
-  // Real admin-web unit tests: disjoint full cover across 4 shards, balanced tightly.
+  // Real admin-web unit tests: disjoint full cover across 6 shards, balanced tightly.
   const unitFiles = discoverFiles(adminWebRoot, "unit");
   assert.ok(unitFiles.length >= 250, `expected >= 250 unit test files, got ${unitFiles.length}`);
-  const unitBuckets = assignShards(unitFiles, 4, WEB_UNIT_DURATIONS, 1.3, { groupSubstrings: true });
+  const unitBuckets = assignShards(unitFiles, 6, WEB_UNIT_DURATIONS, 1.3, { groupSubstrings: true });
   const unitAssigned = unitBuckets.flatMap((b) => b.files).sort();
   assert.deepEqual(unitAssigned, unitFiles);
   const unitLoads = unitBuckets.map((b) => b.load);
@@ -2369,6 +2370,355 @@ with zipfile.ZipFile(sys.argv[4], "w") as z:
     assert.throws(() => extractZipSafely(zipEvil, join(work, "unzipped-evil")), /unsafe zip entry/);
     assert.throws(() => extractZipSafely(zipSymlink, join(work, "unzipped-symlink")), /symlink zip entry/);
     assert.throws(() => extractZipSafely(zipAbs, join(work, "unzipped-abs")), /unsafe zip entry/);
+
+    // 6) Early handoff via --ready-step succeeds while upstream job is still saving cache/post-cleanup,
+    //    and fails fast if any prior step already failed while job is still in_progress.
+    const earlyRes = await waitForWorkflowArtifact({
+      repo: "o/r",
+      runId: "99",
+      runAttempt: 1,
+      jobName: "web-build",
+      readyStep: "upload admin-web-dist",
+      artifactName: "admin-web-dist",
+      destDir: join(work, "dist-early"),
+      requireFile: "index.html",
+      token: "tok",
+      pollMs: 10,
+      timeoutMs: 5_000,
+      fetchImpl: async (url) => {
+        if (url.includes("/attempts/1/jobs")) {
+          return makeRes(200, {
+            jobs: [
+              {
+                id: 2,
+                name: "web-build",
+                status: "in_progress",
+                conclusion: null,
+                run_attempt: 1,
+                steps: [
+                  { name: "build (route tree is up to date)", status: "completed", conclusion: "success" },
+                  { name: "upload admin-web-dist", status: "completed", conclusion: "success" },
+                  { name: "save React Compiler build cache", status: "in_progress", conclusion: null },
+                ],
+              },
+            ],
+          });
+        }
+        if (url.includes("/artifacts?")) {
+          return makeRes(200, {
+            artifacts: [
+              {
+                id: 501,
+                name: "admin-web-dist",
+                expired: false,
+                created_at: "2026-12-31T10:00:00Z",
+                archive_download_url: "https://api.github.com/zip/501",
+              },
+            ],
+          });
+        }
+        return makeRes(200, Buffer.from("zip-bytes"));
+      },
+      sleepImpl: async () => {},
+      extractImpl: (_zip, dest) => {
+        mkdirSync(dest, { recursive: true });
+        writeFileSync(join(dest, "index.html"), "ok");
+      },
+      logImpl: () => {},
+    });
+    assert.equal(earlyRes.artifactId, 501);
+    assert.equal(earlyRes.readyViaStep, true);
+
+    await assert.rejects(
+      () =>
+        waitForWorkflowArtifact({
+          repo: "o/r",
+          runId: "99",
+          runAttempt: 1,
+          jobName: "web-build",
+          readyStep: "upload admin-web-dist",
+          artifactName: "admin-web-dist",
+          destDir: join(work, "dist-early-fail"),
+          token: "tok",
+          pollMs: 10,
+          timeoutMs: 5_000,
+          fetchImpl: async () =>
+            makeRes(200, {
+              jobs: [
+                {
+                  id: 2,
+                  name: "web-build",
+                  status: "in_progress",
+                  conclusion: null,
+                  steps: [{ name: "build (route tree is up to date)", status: "completed", conclusion: "failure" }],
+                },
+              ],
+            }),
+          sleepImpl: async () => {},
+          logImpl: () => {},
+        }),
+      /step "build \(route tree is up to date\)" completed with conclusion "failure"/,
+    );
+
+    // 7) Early handoff keeps observing upstream failures/cancellations/timeouts during artifact propagation delay.
+    for (const terminalConclusion of ["failure", "cancelled", "timed_out"]) {
+      let jobCalls = 0;
+      await assert.rejects(
+        () =>
+          waitForWorkflowArtifact({
+            repo: "o/r",
+            runId: "99",
+            runAttempt: 1,
+            jobName: "web-build",
+            readyStep: "upload admin-web-dist",
+            artifactName: "admin-web-dist",
+            destDir: join(work, `dist-prop-${terminalConclusion}`),
+            token: "tok",
+            pollMs: 10,
+            timeoutMs: 5_000,
+            fetchImpl: async (url) => {
+              if (url.includes("/attempts/1/jobs")) {
+                jobCalls++;
+                if (jobCalls === 1) {
+                  return makeRes(200, {
+                    jobs: [
+                      {
+                        id: 2,
+                        name: "web-build",
+                        status: "in_progress",
+                        conclusion: null,
+                        steps: [{ name: "upload admin-web-dist", status: "completed", conclusion: "success" }],
+                      },
+                    ],
+                  });
+                }
+                return makeRes(200, {
+                  jobs: [
+                    {
+                      id: 2,
+                      name: "web-build",
+                      status: "completed",
+                      conclusion: terminalConclusion,
+                      steps: [{ name: "upload admin-web-dist", status: "completed", conclusion: "success" }],
+                    },
+                  ],
+                });
+              }
+              return makeRes(200, { artifacts: [] });
+            },
+            sleepImpl: async () => {},
+            logImpl: () => {},
+          }),
+        new RegExp(`conclusion "${terminalConclusion}"`),
+      );
+      assert.equal(jobCalls, 2, `must re-check upstream job on missing artifact (${terminalConclusion})`);
+    }
+
+    // 8) Adaptive polling keeps 8 concurrent shards over a full 5-minute wait well within GitHub API quota,
+    //    and HTTP 403 rate-limit responses honor Retry-After / X-RateLimit-Reset without failing terminally.
+    let simNow = 10_000_000;
+    let totalJobCalls = 0;
+    await assert.rejects(
+      () =>
+        waitForWorkflowArtifact({
+          repo: "o/r",
+          runId: "99",
+          runAttempt: 1,
+          jobName: "web-build",
+          readyStep: "upload admin-web-dist",
+          artifactName: "admin-web-dist",
+          destDir: join(work, "dist-quota"),
+          token: "tok",
+          pollMs: 1_500,
+          maxPollMs: 10_000,
+          timeoutMs: 300_000,
+          nowImpl: () => simNow,
+          sleepImpl: async (ms) => {
+            simNow += ms;
+          },
+          fetchImpl: async () => {
+            totalJobCalls++;
+            return makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "queued", conclusion: null }] });
+          },
+          logImpl: () => {},
+        }),
+      /timed out/,
+    );
+    assert.ok(
+      totalJobCalls * 8 < 500,
+      `expected adaptive polling across 8 shards over 5m to stay < 500 reqs, got ${totalJobCalls} * 8 = ${totalJobCalls * 8}`,
+    );
+
+    let rlNow = 20_000_000;
+    const rlSleeps = [];
+    let rlCalls = 0;
+    const rlRes = await waitForWorkflowArtifact({
+      repo: "o/r",
+      runId: "99",
+      runAttempt: 1,
+      jobName: "web-build",
+      artifactName: "admin-web-dist",
+      destDir: join(work, "dist-ratelimit"),
+      requireFile: "index.html",
+      token: "tok",
+      pollMs: 1_500,
+      timeoutMs: 60_000,
+      nowImpl: () => rlNow,
+      sleepImpl: async (ms) => {
+        rlSleeps.push(ms);
+        rlNow += ms;
+      },
+      fetchImpl: async (url) => {
+        if (url.includes("/attempts/1/jobs")) {
+          rlCalls++;
+          if (rlCalls === 1) {
+            return makeRes(403, "API rate limit exceeded", {
+              "x-ratelimit-remaining": "0",
+              "retry-after": "4",
+            });
+          }
+          return makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "completed", conclusion: "success" }] });
+        }
+        if (url.includes("/artifacts?")) {
+          return makeRes(200, {
+            artifacts: [
+              {
+                id: 502,
+                name: "admin-web-dist",
+                expired: false,
+                created_at: "2026-12-31T10:00:00Z",
+                archive_download_url: "https://api.github.com/zip/502",
+              },
+            ],
+          });
+        }
+        return makeRes(200, Buffer.from("zip-bytes"));
+      },
+      extractImpl: (_zip, dest) => {
+        mkdirSync(dest, { recursive: true });
+        writeFileSync(join(dest, "index.html"), "ok");
+      },
+      logImpl: () => {},
+    });
+    assert.equal(rlRes.artifactId, 502);
+    assert.ok(rlSleeps[0] >= 4_000, `expected Retry-After >= 4000ms to be honored, got ${rlSleeps[0]}`);
+
+    // 9) Download path honors HTTP 403 rate-limit (X-RateLimit-Reset) and HTTP 429 (Retry-After: 20) within timeout.
+    let dlNow = 30_000_000;
+    const dlSleeps = [];
+    let dlCalls = 0;
+    const dlRes = await waitForWorkflowArtifact({
+      repo: "o/r",
+      runId: "99",
+      runAttempt: 1,
+      jobName: "web-build",
+      artifactName: "admin-web-dist",
+      destDir: join(work, "dist-dl-ratelimit"),
+      requireFile: "index.html",
+      token: "tok",
+      pollMs: 1_500,
+      timeoutMs: 120_000,
+      nowImpl: () => dlNow,
+      sleepImpl: async (ms) => {
+        dlSleeps.push(ms);
+        dlNow += ms;
+      },
+      fetchImpl: async (url) => {
+        if (url.includes("/attempts/1/jobs")) {
+          return makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "completed", conclusion: "success" }] });
+        }
+        if (url.includes("/artifacts?")) {
+          return makeRes(200, {
+            artifacts: [
+              {
+                id: 503,
+                name: "admin-web-dist",
+                expired: false,
+                created_at: "2026-12-31T10:00:00Z",
+                archive_download_url: "https://api.github.com/zip/503",
+              },
+            ],
+          });
+        }
+        if (url === "https://api.github.com/zip/503") {
+          dlCalls++;
+          if (dlCalls === 1) {
+            return makeRes(403, "API rate limit exceeded", {
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": String(Math.ceil((dlNow + 7_000) / 1000)),
+            });
+          }
+          if (dlCalls === 2) {
+            return makeRes(429, "Too Many Requests", {
+              "retry-after": "20",
+            });
+          }
+          return makeRes(200, Buffer.from("zip-bytes"));
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+      extractImpl: (_zip, dest) => {
+        mkdirSync(dest, { recursive: true });
+        writeFileSync(join(dest, "index.html"), "ok");
+      },
+      logImpl: () => {},
+    });
+    assert.equal(dlRes.artifactId, 503);
+    assert.equal(dlCalls, 3);
+    assert.equal(dlSleeps.length, 2);
+    assert.ok(dlSleeps[0] >= 7_000, `expected download 403 X-RateLimit-Reset >= 7000ms, got ${dlSleeps[0]}`);
+    assert.ok(dlSleeps[1] >= 20_000, `expected download 429 Retry-After >= 20000ms, got ${dlSleeps[1]}`);
+
+    // 9b) Download Retry-After exceeding remaining timeout aborts immediately without violating requested backoff.
+    let shortDlNow = 40_000_000;
+    let shortDlCalls = 0;
+    const shortDlSleeps = [];
+    await assert.rejects(
+      () =>
+        waitForWorkflowArtifact({
+          repo: "o/r",
+          runId: "99",
+          runAttempt: 1,
+          jobName: "web-build",
+          artifactName: "admin-web-dist",
+          destDir: join(work, "dist-dl-short-budget"),
+          token: "tok",
+          pollMs: 1_500,
+          timeoutMs: 5_000,
+          nowImpl: () => shortDlNow,
+          sleepImpl: async (ms) => {
+            shortDlSleeps.push(ms);
+            shortDlNow += ms;
+          },
+          fetchImpl: async (url) => {
+            if (url.includes("/attempts/1/jobs")) {
+              return makeRes(200, { jobs: [{ id: 2, name: "web-build", status: "completed", conclusion: "success" }] });
+            }
+            if (url.includes("/artifacts?")) {
+              return makeRes(200, {
+                artifacts: [
+                  {
+                    id: 504,
+                    name: "admin-web-dist",
+                    expired: false,
+                    created_at: "2026-12-31T10:00:00Z",
+                    archive_download_url: "https://api.github.com/zip/504",
+                  },
+                ],
+              });
+            }
+            if (url === "https://api.github.com/zip/504") {
+              shortDlCalls++;
+              return makeRes(429, "Too Many Requests", { "retry-after": "20" });
+            }
+            throw new Error(`unexpected url: ${url}`);
+          },
+          logImpl: () => {},
+        }),
+      /HTTP 429/,
+    );
+    assert.equal(shortDlCalls, 1, "must abort immediately without retrying when Retry-After exceeds remaining budget");
+    assert.equal(shortDlSleeps.length, 0, "must not sleep past remaining timeout only to retry early");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
