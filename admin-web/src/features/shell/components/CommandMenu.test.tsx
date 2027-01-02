@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -126,7 +127,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "健康");
+    await fillInput(user, input, "健康");
     const item = await screen.findByRole("option", { name: "实时诊断" });
     await user.click(item);
 
@@ -142,7 +143,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "敏感词");
+    await fillInput(user, input, "敏感词");
     await user.click(await screen.findByRole("option", { name: "PII 脱敏" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/model-gateway-policies",
@@ -153,7 +154,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     const input2 = await screen.findByRole("combobox");
     await user.clear(input2);
-    await user.type(input2, "外部连接器");
+    await fillInput(user, input2, "外部连接器");
     await user.click(await screen.findByRole("option", { name: "模型网关插件" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/model-gateway",
@@ -163,7 +164,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     const input3 = await screen.findByRole("combobox");
     await user.clear(input3);
-    await user.type(input3, "网关设置");
+    await fillInput(user, input3, "网关设置");
     await user.click(await screen.findByRole("option", { name: "模型网关设置" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/model-gateway",
@@ -191,7 +192,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "外部连接器");
+    await fillInput(user, input, "外部连接器");
     await user.click(await screen.findByRole("option", { name: "模型网关插件" }));
 
     expect(mocks.navigate).toHaveBeenCalledWith({
@@ -202,7 +203,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     const input2 = await screen.findByRole("combobox");
     await user.clear(input2);
-    await user.type(input2, "热修");
+    await fillInput(user, input2, "热修");
     await user.click(await screen.findByRole("option", { name: "CLI 覆盖与紧急热修" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/platform/agents",
@@ -214,7 +215,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "sso");
+    await fillInput(user, input, "sso");
     expect(screen.queryByRole("option", { name: "概览" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "企业单点登录（SSO）" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
@@ -226,7 +227,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     const input2 = await screen.findByRole("combobox");
     await user.clear(input2);
-    await user.type(input2, "egress");
+    await fillInput(user, input2, "egress");
     await user.click(await screen.findByRole("option", { name: "出站放行审批" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/egress",
@@ -305,7 +306,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     expect(tenantOptions).toHaveLength(59);
     expect(screen.getByText(/60.*151/)).toBeVisible();
 
-    await user.type(input, "Tenant Org 142");
+    await fillInput(user, input, "Tenant Org 142");
     const match = await screen.findByRole("option", { name: "Tenant Org 142" });
     await user.click(match);
     expect(mocks.navigate).toHaveBeenCalledWith({
@@ -622,7 +623,7 @@ describe("CommandMenu pre-normalized query & bucketed ranking boundaries", () =>
     renderMenu();
 
     const input = await screen.findByRole("combobox");
-    await user.type(input, "org 987");
+    await fillInput(user, input, "org 987");
     const match = await screen.findByRole("option", { name: "Tenant Org 987" });
     await user.click(match);
     expect(mocks.navigate).toHaveBeenCalledWith({

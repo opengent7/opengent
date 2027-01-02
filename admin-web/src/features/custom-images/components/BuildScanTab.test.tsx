@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -204,7 +205,7 @@ describe("scan report", () => {
     expect(screen.getByText("5 条")).toBeVisible();
     expect(screen.queryByText(/页$/)).not.toBeInTheDocument();
 
-    await user.type(screen.getByRole("textbox", { name: "搜索编号、包名或标题" }), "pkg-03");
+    await fillInput(user, screen.getByRole("textbox", { name: "搜索编号、包名或标题" }), "pkg-03");
     await waitFor(() => expect(within(findingsTable()).getAllByRole("row")).toHaveLength(2));
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
     await waitFor(() => expect(screen.getByText("60 条")).toBeVisible());
@@ -238,7 +239,7 @@ describe("waiving", () => {
     await user.click(within(dialog).getByRole("button", { name: "确认豁免" }));
     expect(await within(dialog).findByText("原因为 1–500 个字符")).toBeVisible();
     expect(waive).not.toHaveBeenCalled();
-    await user.type(within(dialog).getByLabelText("豁免原因"), "only used at build time");
+    await fillInput(user, within(dialog).getByLabelText("豁免原因"), "only used at build time");
     await user.click(within(dialog).getByRole("button", { name: "确认豁免" }));
     await waitFor(() =>
       expect(waive).toHaveBeenCalledWith({
@@ -258,7 +259,7 @@ describe("waiving", () => {
     setup();
     await user.click(await screen.findByRole("button", { name: "豁免" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("豁免原因"), "ok");
+    await fillInput(user, within(dialog).getByLabelText("豁免原因"), "ok");
     await user.click(within(dialog).getByRole("button", { name: "确认豁免" }));
     expect(
       await within(dialog).findByText("租户镜像策略或平台下限禁止豁免，或你不是租户管理员。"),
@@ -350,7 +351,7 @@ describe("waiving", () => {
     const callsAfterMount = parseSpy.mock.calls.length;
 
     const searchInput = screen.getByRole("textbox", { name: "搜索编号、包名或标题" });
-    await user.type(searchInput, "needle-target-pkg");
+    await fillInput(user, searchInput, "needle-target-pkg");
 
     expect(searchInput).toHaveValue("needle-target-pkg");
     await waitFor(() => expect(screen.getByText("1 条")).toBeVisible());

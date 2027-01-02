@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { POOL_TENANT } from "~/features/machines/api";
@@ -508,7 +509,7 @@ describe("TargetDetailPage folded builder settings", () => {
 
     const nameInput = screen.getByLabelText(i18n.t("machines:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "builder-renamed");
+    await fillInput(user, nameInput, "builder-renamed");
     await user.click(
       screen.getByRole("button", { name: i18n.t("machines:builder.roles.builder") }),
     );

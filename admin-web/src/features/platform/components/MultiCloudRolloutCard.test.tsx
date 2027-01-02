@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { MultiCloudRolloutCard } from "~/features/platform/components/MultiCloudRolloutCard";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -99,7 +99,8 @@ describe("MultiCloudRolloutCard", () => {
       name: i18n.t("platform:multiCloud.transitions.draining.confirm"),
     });
     expect(confirmBtn).toBeDisabled();
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
       "Pause rollout for inspection",
     );
@@ -157,7 +158,8 @@ describe("MultiCloudRolloutCard", () => {
       }),
     );
     await user.click(await screen.findByRole("option", { name: "Acme" }));
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(
         i18n.t("platform:multiCloud.resolveTransition.transitionIdLabel"),
       ),
@@ -167,8 +169,9 @@ describe("MultiCloudRolloutCard", () => {
       i18n.t("platform:multiCloud.resolveTransition.dispatchRevisionLabel"),
     );
     await user.clear(revInput);
-    await user.type(revInput, "3");
-    await user.type(
+    await fillInput(user, revInput, "3");
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("platform:multiCloud.resolveTransition.noteLabel")),
       "Confirmed empty in console",
     );
@@ -202,7 +205,8 @@ describe("MultiCloudRolloutCard", () => {
       }),
     );
     await user.click(await screen.findByRole("option", { name: "Acme" }));
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("platform:multiCloud.clearGrant.instanceIdLabel")),
       "ins_01xyz",
     );
@@ -210,8 +214,9 @@ describe("MultiCloudRolloutCard", () => {
       i18n.t("platform:multiCloud.clearGrant.generationLabel"),
     );
     await user.clear(genInput);
-    await user.type(genInput, "4");
-    await user.type(
+    await fillInput(user, genInput, "4");
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
       "Revoking before recovery",
     );

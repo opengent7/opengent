@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import type { components } from "@opengent/sdk";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -123,7 +124,7 @@ describe("SkillCandidateList", () => {
     ) as HTMLInputElement;
     expect(nameInput.value).toBe("skill-0600");
     await user.clear(nameInput);
-    await user.type(nameInput, "custom-600");
+    await fillInput(user, nameInput, "custom-600");
     expect(nameInput.value).toBe("custom-600");
     expect(scroller.scrollTop).toBe(600 * 84);
 
@@ -161,12 +162,12 @@ describe("SkillCandidateList", () => {
     const filterInput = screen.getByPlaceholderText(
       i18n.t("capabilities:skill.import.filterPlaceholder"),
     );
-    await user.type(filterInput, "skill-0987");
+    await fillInput(user, filterInput, "skill-0987");
     expect(await screen.findByRole("checkbox", { name: /Skill 0987/ })).toBeChecked();
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
 
     await user.clear(filterInput);
-    await user.type(filterInput, "no-such-skill-match");
+    await fillInput(user, filterInput, "no-such-skill-match");
     expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
 
     await user.clear(filterInput);
@@ -198,7 +199,7 @@ describe("SkillCandidateList", () => {
       i18n.t("capabilities:skill.import.targetName", { name: "Skill 0199" }),
     ) as HTMLInputElement;
     await user.clear(lastInput);
-    await user.type(lastInput, "renamed-199");
+    await fillInput(user, lastInput, "renamed-199");
     expect(lastInput.value).toBe("renamed-199");
     expect(scroller.scrollTop).toBe(realBottom);
 

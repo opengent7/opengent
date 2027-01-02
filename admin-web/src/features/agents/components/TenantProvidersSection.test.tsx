@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -552,7 +553,7 @@ describe("TenantProvidersSection", () => {
     const combo = await screen.findByRole("combobox", {
       name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
     });
-    await user.type(combo, "my-custom-slug");
+    await fillInput(user, combo, "my-custom-slug");
     expect(await screen.findByText(i18n.t("agents:providers.defaultModelNoMatch"))).toBeVisible();
     await user.keyboard("{Escape}{Enter}");
     await waitFor(() =>
@@ -644,7 +645,7 @@ describe("TenantProvidersSection", () => {
       name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Codex" }),
     });
     expect(routeGroupsList).not.toHaveBeenCalled();
-    await user.type(input, "gpt-5.4");
+    await fillInput(user, input, "gpt-5.4");
     await waitFor(() => expect(routeGroupsList).toHaveBeenCalledTimes(1));
     await user.tab();
     await waitFor(() =>

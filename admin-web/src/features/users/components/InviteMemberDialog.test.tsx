@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
@@ -47,7 +48,7 @@ it("rejects an invalid e-mail address without calling the API", async () => {
   const user = userEvent.setup();
   const { invite, onOpenChange } = setup();
 
-  await user.type(screen.getByLabelText("邮箱"), "not-an-email");
+  await fillInput(user, screen.getByLabelText("邮箱"), "not-an-email");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   expect(await screen.findByText("请输入有效的邮箱地址")).toBeVisible();
   expect(screen.getByLabelText("邮箱")).toHaveAttribute("aria-invalid", "true");
@@ -66,7 +67,7 @@ it("adds a registered account to the selected active projects and closes", async
 
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   expect(screen.queryByRole("checkbox", { name: "Legacy" })).not.toBeInTheDocument();
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
 
   await waitFor(() =>
@@ -104,7 +105,7 @@ it("invalidates the checklist probe and target project queries without invalidat
   });
 
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
 
@@ -129,7 +130,7 @@ it("skips project and probe invalidation when a joined member has no selected pr
   const { client, invalidate, onOpenChange } = setup({ status: "joined", email_sent: false });
   client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
 
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
 
@@ -147,7 +148,7 @@ it("skips project and probe invalidation when status is invited even if projects
   client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
 
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
 
@@ -163,7 +164,7 @@ it("confirms an invitation that was e-mailed", async () => {
   const user = userEvent.setup();
   const { add, onOpenChange } = setup({ status: "invited", email_sent: true });
 
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
   expect(add).toHaveBeenCalledExactlyOnceWith({ type: "success", title: "邀请已创建" });
@@ -173,7 +174,7 @@ it("stays open to warn that the invitation e-mail was not delivered", async () =
   const user = userEvent.setup();
   const { add, onOpenChange } = setup({ status: "invited", email_sent: false });
 
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("邀请邮件未发出");
@@ -194,7 +195,7 @@ it("keeps the form open with its values when the invitation fails", async () => 
     new ApiError(409, "CONFLICT", "Untranslated server error", {}, "req_invite"),
   );
 
-  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("请求 ID：req_invite");

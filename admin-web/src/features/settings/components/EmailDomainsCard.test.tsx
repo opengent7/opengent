@@ -8,7 +8,7 @@ import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { domainsPageQuery } from "~/features/settings/api";
 import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type Domain = components["schemas"]["TenantDomain"];
 
@@ -129,7 +129,7 @@ describe("EmailDomainsCard", () => {
     renderWithQueryClient(<EmailDomainsCard tenantId="tnt_acme" tenantSlug="acme" />);
 
     const input = await screen.findByLabelText(i18n.t("settings:domains.domain"));
-    await user.type(input, "NEW.EXAMPLE.ORG");
+    await fillInput(user, input, "NEW.EXAMPLE.ORG");
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.add") }));
 
     await waitFor(() =>

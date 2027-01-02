@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { AgentVersionsSheet } from "~/features/agents/components/AgentVersionsSheet";
@@ -142,7 +143,7 @@ describe("scoped tenantKeys.root invalidations (180 -> targeted subset)", () => 
     const card = await screen.findByTestId("plugin-cliproxyapi");
     await user.click(within(card).getByRole("button", { name: "禁止" }));
     const dialog = await screen.findByRole("alertdialog");
-    await user.type(within(dialog).getByRole("textbox"), "cliproxyapi");
+    await fillInput(user, within(dialog).getByRole("textbox"), "cliproxyapi");
     await user.click(within(dialog).getByRole("button", { name: "禁止" }));
 
     await waitFor(() => expect(invalidatedKeys(client, keys)).toHaveLength(10));
@@ -320,7 +321,7 @@ describe("scoped tenantKeys.root invalidations (180 -> targeted subset)", () => 
       </QueryClientProvider>,
     );
     const org = await screen.findByLabelText(i18n.t("platform:t3Policy.organization"));
-    await user.type(org, " 2");
+    await fillInput(user, org, " 2");
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
     await waitFor(() => expect(invalidatedKeys(client, keys)).toHaveLength(20));
@@ -430,7 +431,7 @@ describe("scoped instanceKeys invalidations (71 instance queries -> exact affect
       await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
     );
     const org = await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization"));
-    await user.type(org, "Acme");
+    await fillInput(user, org, "Acme");
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
     await waitFor(() => expect(invalidatedKeys(client, keys)).toHaveLength(10));
@@ -494,7 +495,7 @@ describe("scoped instanceKeys invalidations (71 instance queries -> exact affect
     );
 
     const rangeInput = await screen.findByLabelText(i18n.t("agents:tenant.versionRange"));
-    await user.type(rangeInput, ">=1.0.0");
+    await fillInput(user, rangeInput, ">=1.0.0");
     await user.click(screen.getByRole("button", { name: i18n.t("agents:tenant.saveRange") }));
 
     await waitFor(() => expect(invalidatedKeys(client, keys)).toHaveLength(20));

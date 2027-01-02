@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -140,7 +141,7 @@ describe("ImageSettingsCard (unified metadata + verification)", () => {
 
     const nameInput = await screen.findByLabelText(i18n.t("customImages:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "Base Go 2");
+    await fillInput(user, nameInput, "Base Go 2");
 
     await user.click(screen.getByRole("button", { name: "指定项目" }));
     await user.click(await screen.findByRole("checkbox", { name: /Alpha/ }));

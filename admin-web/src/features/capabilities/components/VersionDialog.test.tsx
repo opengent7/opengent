@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import * as capApi from "~/features/capabilities/api";
 import { VersionDialog } from "~/features/capabilities/components/VersionDialog";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: () => false,
@@ -46,7 +46,7 @@ describe("VersionDialog git validation", () => {
     );
 
     await user.click(screen.getByRole("tab", { name: "Git 仓库" }));
-    await user.type(screen.getByLabelText("从链接或命令填入（可选）"), "acme/skills");
+    await fillInput(user, screen.getByLabelText("从链接或命令填入（可选）"), "acme/skills");
     await user.click(screen.getByRole("button", { name: "填入" }));
 
     const urlField = (await screen.findByLabelText("仓库地址")).closest("[data-slot='field']");
@@ -63,7 +63,7 @@ describe("VersionDialog git validation", () => {
     expect(pickerField).toHaveAttribute("data-invalid", "true");
     expect(screen.getByRole("button", { name: "上传" })).toBeDisabled();
 
-    await user.type(screen.getByLabelText("子目录（可选）"), "skills/alpha");
+    await fillInput(user, screen.getByLabelText("子目录（可选）"), "skills/alpha");
     expect(pathField).not.toHaveAttribute("data-invalid", "true");
     expect(pickerField).not.toHaveAttribute("data-invalid", "true");
     expect(screen.getByRole("button", { name: "上传" })).toBeEnabled();
@@ -87,7 +87,7 @@ describe("VersionDialog git validation", () => {
 
     await user.click(screen.getByRole("tab", { name: "Git 仓库" }));
     const urlInput = screen.getByLabelText("仓库地址");
-    await user.type(urlInput, "http://insecure.example.com/repo.git");
+    await fillInput(user, urlInput, "http://insecure.example.com/repo.git");
 
     expect(urlInput.closest("[data-slot='field']")).toHaveAttribute("data-invalid", "true");
     expect(screen.getByRole("button", { name: "上传" })).toBeDisabled();

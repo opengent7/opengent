@@ -7,7 +7,7 @@ import { api } from "~/api/client";
 import { ROLLOUT_POLL_INTERVAL_MS } from "~/features/platform/api";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Rollout = components["schemas"]["RuntimeRollout"];
@@ -102,7 +102,8 @@ describe("RuntimeRolloutsSection rollback", () => {
     });
     expect(confirmBtn).toBeEnabled();
 
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("platform:rollouts.rollbackReason")),
       "target runtime regression",
     );

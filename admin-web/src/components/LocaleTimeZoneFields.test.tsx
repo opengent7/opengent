@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { LocaleTimeZoneFields } from "~/components/LocaleTimeZoneFields";
 import { i18n } from "~/i18n";
@@ -100,7 +101,7 @@ describe("LocaleTimeZoneFields", () => {
         i18n.t("common:search.placeholderTimeZone"),
       );
       dtfSpy.mockClear();
-      await user.type(searchInput, "a");
+      await fillInput(user, searchInput, "a");
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
     } finally {
       window.requestIdleCallback = origRic;

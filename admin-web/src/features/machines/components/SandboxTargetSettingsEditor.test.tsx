@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { SandboxTargetSettingsEditor } from "~/features/machines/components/SandboxTargetSettingsEditor";
@@ -54,14 +55,14 @@ describe("SandboxTargetSettingsEditor", () => {
     ).toBeVisible();
     const retention = screen.getByLabelText(i18n.t("machines:targetSettings.snapshotRetention"));
     await user.clear(retention);
-    await user.type(retention, "0");
+    await fillInput(user, retention, "0");
     expect(retention).toHaveAttribute("aria-invalid", "true");
     expect(
       screen.getByText(i18n.t("machines:targetSettings.snapshotRetentionInvalid")),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
     await user.clear(retention);
-    await user.type(retention, "10");
+    await fillInput(user, retention, "10");
     expect(retention).not.toHaveAttribute("aria-invalid");
     expect(screen.getByText(i18n.t("machines:targetSettings.effectWithSnapshots"))).toBeVisible();
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
@@ -93,13 +94,13 @@ describe("SandboxTargetSettingsEditor", () => {
     );
     const exp = screen.getByLabelText(i18n.t("machines:targetSettings.snapshotExpirationDays"));
     await user.clear(exp);
-    await user.type(exp, "400");
+    await fillInput(user, exp, "400");
     expect(exp).toHaveAttribute("aria-invalid", "true");
     expect(
       screen.getByText(i18n.t("machines:targetSettings.snapshotExpirationDaysInvalid")),
     ).toBeVisible();
     await user.clear(exp);
-    await user.type(exp, "30");
+    await fillInput(user, exp, "30");
     expect(exp).not.toHaveAttribute("aria-invalid");
     expect(
       screen.getByText(i18n.t("machines:targetSettings.snapshotExpiryRisk.title")),

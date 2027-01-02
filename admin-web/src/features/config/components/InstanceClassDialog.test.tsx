@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
@@ -51,8 +52,8 @@ it("forces the standard sandbox when SSH is allowed and submits the SSH target t
 
   await user.click(dialog.getByRole("checkbox", { name: "SSH" }));
   await user.click(dialog.getByRole("checkbox", { name: "Docker" }));
-  await user.type(dialog.getByLabelText("名称"), "SSH standard");
-  await user.type(dialog.getByLabelText("标识"), "ssh-standard");
+  await fillInput(user, dialog.getByLabelText("名称"), "SSH standard");
+  await fillInput(user, dialog.getByLabelText("标识"), "ssh-standard");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -166,8 +167,8 @@ it("displays server error inline inside the dialog when saving fails", async () 
     </QueryClientProvider>,
   );
   const dialog = within(await screen.findByRole("dialog"));
-  await user.type(dialog.getByLabelText("名称"), "QA Class");
-  await user.type(dialog.getByLabelText("标识"), "qa-class-1c1g");
+  await fillInput(user, dialog.getByLabelText("名称"), "QA Class");
+  await fillInput(user, dialog.getByLabelText("标识"), "qa-class-1c1g");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(await dialog.findByText(/req_icl_409/)).toBeVisible();

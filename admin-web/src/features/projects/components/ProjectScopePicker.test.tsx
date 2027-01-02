@@ -4,6 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
@@ -74,7 +75,7 @@ describe("ProjectScopePicker", () => {
     } as never);
     renderPicker(["prj_1"]);
     const search = await screen.findByPlaceholderText(i18n.t("projects:scope.searchPlaceholder"));
-    await user.type(search, "beta");
+    await fillInput(user, search, "beta");
     expect(screen.queryByRole("checkbox", { name: "Alpha" })).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "Beta" }));
     await user.clear(search);
@@ -264,7 +265,7 @@ describe("ProjectScopePicker", () => {
     );
 
     const search = screen.getByPlaceholderText(i18n.t("projects:scope.searchPlaceholder"));
-    await user.type(search, "group-a");
+    await fillInput(user, search, "group-a");
     expect(screen.getAllByRole("checkbox")).toHaveLength(60);
 
     await user.click(screen.getByRole("button", { name: i18n.t("projects:scope.selectAll") }));

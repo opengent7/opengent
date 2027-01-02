@@ -6,7 +6,7 @@ import { api } from "~/api/client";
 import { CreateTenantDialog } from "~/features/platform/components/CreateTenantDialog";
 import { i18n } from "~/i18n";
 import { getTimeZones } from "~/lib/timezones";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === "undefined") {
@@ -66,7 +66,7 @@ describe("CreateTenantDialog", () => {
         i18n.t("common:search.placeholderTimeZone"),
       );
       dtfSpy.mockClear();
-      await user.type(searchInput, "a");
+      await fillInput(user, searchInput, "a");
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
     } finally {
       window.requestIdleCallback = origRic;

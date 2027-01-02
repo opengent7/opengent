@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { ModelVirtualKey } from "~/features/model-keys/api";
@@ -608,7 +609,7 @@ describe("ModelKeyFormFields boundary matrix", () => {
     expect(screen.getByRole("button", { name: "model-119" })).toBeVisible();
 
     await user.clear(modelSearch);
-    await user.type(modelSearch, "no-such-model");
+    await fillInput(user, modelSearch, "no-such-model");
     expect(screen.getByText(i18n.t("common:table.noMatch"))).toBeVisible();
 
     rerender(

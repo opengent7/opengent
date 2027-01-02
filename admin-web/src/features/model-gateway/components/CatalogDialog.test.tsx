@@ -6,7 +6,7 @@ import { api } from "~/api/client";
 import type { CatalogEntry, GatewayProvider, UpstreamModel } from "~/features/model-gateway/api";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -52,21 +52,21 @@ it("requires input and output prices when a price is set and defaults to USD", a
   const { create } = setup();
   const dialog = within(await screen.findByRole("dialog"));
 
-  await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
-  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await fillInput(user, dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
+  await fillInput(user, dialog.getByLabelText("对外模型名"), "sonnet");
   await user.click(dialog.getByRole("switch", { name: "设置价格" }));
   expect(dialog.getByText("美元（USD）")).toBeVisible();
-  await user.type(dialog.getByLabelText("缓存读"), "0.12345678901");
+  await fillInput(user, dialog.getByLabelText("缓存读"), "0.12345678901");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(await dialog.findAllByText("设置价格时必须填写。")).toHaveLength(2);
   expect(dialog.getByText("请输入不超过 1000000 的非负数，最多 10 位小数。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("输入"), "3");
-  await user.type(dialog.getByLabelText("输出"), "15");
+  await fillInput(user, dialog.getByLabelText("输入"), "3");
+  await fillInput(user, dialog.getByLabelText("输出"), "15");
   await user.clear(dialog.getByLabelText("缓存读"));
-  await user.type(dialog.getByLabelText("缓存读"), "0.3");
+  await fillInput(user, dialog.getByLabelText("缓存读"), "0.3");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
@@ -84,7 +84,7 @@ it("rejects prices above 1,000,000", async () => {
   const dialog = within(await screen.findByRole("dialog"));
 
   await user.clear(dialog.getByLabelText("输出"));
-  await user.type(dialog.getByLabelText("输出"), "1000001");
+  await fillInput(user, dialog.getByLabelText("输出"), "1000001");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(dialog.getByText("请输入不超过 1000000 的非负数，最多 10 位小数。")).toBeVisible();
@@ -119,7 +119,7 @@ it("fills the backend model, display name and context length from an upstream mo
   });
   const dialog = within(await screen.findByRole("dialog"));
 
-  await user.type(dialog.getByLabelText("显示名称"), "我的 Sonnet");
+  await fillInput(user, dialog.getByLabelText("显示名称"), "我的 Sonnet");
   await user.click(dialog.getByRole("button", { name: "从上游获取" }));
   expect(list).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
@@ -134,7 +134,7 @@ it("fills the backend model, display name and context length from an upstream mo
   expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
   expect(dialog.queryByRole("list", { name: "上游模型" })).toBeNull();
 
-  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await fillInput(user, dialog.getByLabelText("对外模型名"), "sonnet");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   expect(create.mock.calls[0]![0].body).toMatchObject({
@@ -173,9 +173,9 @@ it("allows editing backend_model, backend_route_ref and picking upstream models 
   expect(routeRefInput).toBeEnabled();
 
   await user.clear(backendInput);
-  await user.type(backendInput, "claude-sonnet-5");
+  await fillInput(user, backendInput, "claude-sonnet-5");
   await user.clear(routeRefInput);
-  await user.type(routeRefInput, "group-b");
+  await fillInput(user, routeRefInput, "group-b");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -199,7 +199,7 @@ it("prefills an upstream model listed by model sync and still needs confirmation
   expect(dialog.getByLabelText("上下文长度")).toHaveValue("200000");
   expect(create).not.toHaveBeenCalled();
   await user.clear(dialog.getByLabelText("对外模型名"));
-  await user.type(dialog.getByLabelText("对外模型名"), "opus");
+  await fillInput(user, dialog.getByLabelText("对外模型名"), "opus");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   expect(create.mock.calls[0]![0].body).toEqual(
@@ -221,8 +221,8 @@ it("preselects chat when a legacy anthropic provider explicitly sets base_api=ch
     />,
   );
   const dialog = within(await screen.findByRole("dialog"));
-  await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
-  await user.type(dialog.getByLabelText("对外模型名"), "sonnet");
+  await fillInput(user, dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");
+  await fillInput(user, dialog.getByLabelText("对外模型名"), "sonnet");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   expect(create.mock.calls[0]![0].body.protocols).toEqual(["chat"]);

@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { readRawSources } from "~/test/rawSources";
+
 const ROOTS = new Set(["platform", "me", "public", "catalog"]);
 const TENANT_ROOT_OWNER = "../features/tenants/api.ts";
 
-const sources = import.meta.glob<string>(
-  ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../routeTree.gen.ts"],
-  {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  },
-);
+const sources = readRawSources(import.meta.url, {
+  dir: "..",
+  extensions: [".ts", ".tsx"],
+  exclude: (rel) => /\.test\.tsx?$/.test(rel) || rel === "../routeTree.gen.ts",
+});
 
 function firstElements(source: string): string[] {
   const out: string[] = [];

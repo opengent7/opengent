@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { ImageBuildSettings } from "~/features/platform/components/ImageBuildSettings";
@@ -66,7 +67,7 @@ it("consolidates into 2 cards without raw doc filenames and saves limits, archit
   expect(saveButton).toBeDisabled();
   expect(saveButton.closest(".sticky")).toBeNull();
   await user.clear(concurrent);
-  await user.type(concurrent, "3");
+  await fillInput(user, concurrent, "3");
   await user.click(screen.getByRole("checkbox", { name: "linux/arm64" }));
   await user.click(screen.getByRole("button", { name: "高危及以上" }));
   await user.click(screen.getByRole("switch", { name: "允许租户豁免扫描阻断" }));
@@ -90,7 +91,7 @@ it("validates core and advanced limits before saving", async () => {
   await user.click(await screen.findByRole("button", { name: "高级构建限额、日志与节点回收" }));
   const total = screen.getByLabelText("整次构建超时（分钟）");
   await user.clear(total);
-  await user.type(total, "10");
+  await fillInput(user, total, "10");
   expect(screen.getByText("不能短于构建步骤超时")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.clear(screen.getByLabelText("CPU（核）"));
@@ -110,11 +111,11 @@ it("saves tenant policy floor, super admin access, advanced audit/notifications,
   await user.click(screen.getByRole("switch", { name: "允许租户在 Runtime 被拉黑时保留原版本" }));
   const grace = screen.getByLabelText("回退等待上限（小时）");
   await user.clear(grace);
-  await user.type(grace, "721");
+  await fillInput(user, grace, "721");
   expect(screen.getByText("必须是 1–720 之间的整数")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.clear(grace);
-  await user.type(grace, "72");
+  await fillInput(user, grace, "72");
   await user.click(screen.getByRole("button", { name: "只读" }));
 
   expect(screen.queryByRole("switch", { name: "逐次审计仓库令牌的签发" })).toBeNull();
@@ -124,10 +125,10 @@ it("saves tenant policy floor, super admin access, advanced audit/notifications,
   await user.click(screen.getByRole("switch", { name: "开启构建服务时补发 K8s 凭据告警" }));
   const cache = screen.getByLabelText("Docker：未使用镜像合计上限（GiB）");
   await user.clear(cache);
-  await user.type(cache, "20000");
+  await fillInput(user, cache, "20000");
   expect(screen.getByText("必须是 1–10240 之间的整数")).toBeVisible();
   await user.clear(cache);
-  await user.type(cache, "50");
+  await fillInput(user, cache, "50");
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({

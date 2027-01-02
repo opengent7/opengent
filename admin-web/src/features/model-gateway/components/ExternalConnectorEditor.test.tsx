@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
@@ -87,15 +88,15 @@ it("requires the inference URL and credential for an external connection and hid
   expect(dialog.queryByLabelText("管理凭据")).toBeNull();
   expect(dialog.queryByLabelText("隔离范围")).toBeNull();
 
-  await user.type(dialog.getByLabelText("名称"), "CLIProxy 研发");
+  await fillInput(user, dialog.getByLabelText("名称"), "CLIProxy 研发");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(await dialog.findByText("请填写推理地址。")).toBeVisible();
   expect(dialog.getByText("请填写推理凭据。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
-  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "cpa-inference-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -133,7 +134,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
   expect(dialog.getByRole("combobox", { name: "类型" })).not.toHaveAttribute("data-disabled");
 
   await user.clear(dialog.getByLabelText("名称"));
-  await user.type(dialog.getByLabelText("名称"), "CLIProxy 生产");
+  await fillInput(user, dialog.getByLabelText("名称"), "CLIProxy 生产");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
@@ -168,7 +169,7 @@ it("requires fresh credentials when switching plugin_key on an external connecto
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(update).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-litellm-rebound-key");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-litellm-rebound-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -194,9 +195,9 @@ it("lets an external connection delegate protocol conversion to the backend", as
   await user.click(dialog.getByRole("button", { name: "高级" }));
   await user.click(dialog.getByRole("combobox", { name: "协议转换由谁执行" }));
   await user.click(await screen.findByRole("option", { name: "由后端转换" }));
-  await user.type(dialog.getByLabelText("名称"), "CLIProxy 后端转换");
-  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
-  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await fillInput(user, dialog.getByLabelText("名称"), "CLIProxy 后端转换");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "cpa-inference-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -285,7 +286,7 @@ it("explains a name conflict by error code", async () => {
   update.mockRejectedValue(new OpenGentApiError(409, "CONFLICT", "conflict", { field: "name" }));
   const dialog = within(await screen.findByRole("dialog"));
   await user.clear(dialog.getByLabelText("名称"));
-  await user.type(dialog.getByLabelText("名称"), "Existing Connector");
+  await fillInput(user, dialog.getByLabelText("名称"), "Existing Connector");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(await dialog.findByText("该名称已被占用，请更换一个名称。")).toBeVisible();
   expect(onClose).not.toHaveBeenCalled();
@@ -385,15 +386,15 @@ it("offers the single-user management level for New API only and requires the ba
   await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
   expect(await screen.findByText(/个人访问令牌/)).toBeVisible();
   await user.click(within(scopeField).getByRole("button", { name: "查看说明" }));
-  await user.type(dialog.getByLabelText("名称"), "New API 研发");
-  await user.type(dialog.getByLabelText("推理地址"), "https://napi.example.com");
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-napi");
+  await fillInput(user, dialog.getByLabelText("名称"), "New API 研发");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://napi.example.com");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-napi");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(await dialog.findByText("单用户凭据需要管理地址与管理凭据")).toBeVisible();
   expect(dialog.getByText("单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("管理地址"), "ftp://bad");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "ftp://bad");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(
     await dialog.findByText(
@@ -403,9 +404,9 @@ it("offers the single-user management level for New API only and requires the ba
   expect(create).not.toHaveBeenCalled();
 
   await user.clear(dialog.getByLabelText("管理地址"));
-  await user.type(dialog.getByLabelText("管理地址"), "https://napi.example.com");
-  await user.type(dialog.getByLabelText("管理凭据"), "nap_personal");
-  await user.type(dialog.getByLabelText("隔离范围"), "42");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "https://napi.example.com");
+  await fillInput(user, dialog.getByLabelText("管理凭据"), "nap_personal");
+  await fillInput(user, dialog.getByLabelText("隔离范围"), "42");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -459,22 +460,22 @@ it("gates the dedicated level on the platform switch and requires the typed conn
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
-  await user.type(dialog.getByLabelText("名称"), "cpa-dedicated");
-  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
-  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await fillInput(user, dialog.getByLabelText("名称"), "cpa-dedicated");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "cpa-inference-key");
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
   expect(dialog.queryByTestId("dedicated-not-allowed")).toBeNull();
   expect(dialog.getByTestId("dedicated-warning")).toHaveTextContent("全局管理凭据可控制整个后端");
   const save = dialog.getByRole("button", { name: "保存" });
   expect(save).toBeDisabled();
-  await user.type(dialog.getByLabelText("管理地址"), "https://cpa.example.com");
-  await user.type(dialog.getByLabelText("管理凭据"), "cpa-management-key");
-  await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-other");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "https://cpa.example.com");
+  await fillInput(user, dialog.getByLabelText("管理凭据"), "cpa-management-key");
+  await fillInput(user, dialog.getByLabelText("输入连接名确认"), "cpa-other");
   expect(dialog.getByText("输入与连接名「cpa-dedicated」不一致")).toBeVisible();
   expect(save).toBeDisabled();
   await user.clear(dialog.getByLabelText("输入连接名确认"));
-  await user.type(dialog.getByLabelText("输入连接名确认"), "cpa-dedicated");
+  await fillInput(user, dialog.getByLabelText("输入连接名确认"), "cpa-dedicated");
   expect(dialog.queryByText("输入与连接名「cpa-dedicated」不一致")).toBeNull();
   expect(save).toBeEnabled();
   await user.click(save);
@@ -498,24 +499,24 @@ it("needs the numeric group of a dedicated Sub2API connection", async () => {
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "Sub2API" }));
-  await user.type(dialog.getByLabelText("名称"), "s2a");
-  await user.type(dialog.getByLabelText("推理地址"), "https://s2a.example.com");
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-s2a");
+  await fillInput(user, dialog.getByLabelText("名称"), "s2a");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://s2a.example.com");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-s2a");
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
-  await user.type(dialog.getByLabelText("管理地址"), "https://s2a.example.com");
-  await user.type(dialog.getByLabelText("管理凭据"), "admin-key");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "https://s2a.example.com");
+  await fillInput(user, dialog.getByLabelText("管理凭据"), "admin-key");
   const refField = dialog.getByLabelText("隔离范围").closest('[data-slot="field"]') as HTMLElement;
   await user.click(within(refField).getByRole("button", { name: "查看说明" }));
   expect(await screen.findByText(/推理 Key 所属的 Sub2API 分组的数字 ID/)).toBeVisible();
   await user.click(within(refField).getByRole("button", { name: "查看说明" }));
-  await user.type(dialog.getByLabelText("隔离范围"), "acme");
-  await user.type(dialog.getByLabelText("输入连接名确认"), "s2a");
+  await fillInput(user, dialog.getByLabelText("隔离范围"), "acme");
+  await fillInput(user, dialog.getByLabelText("输入连接名确认"), "s2a");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(await dialog.findByText("请填写 Sub2API 分组的数字 ID")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
   await user.clear(dialog.getByLabelText("隔离范围"));
-  await user.type(dialog.getByLabelText("隔离范围"), "7");
+  await fillInput(user, dialog.getByLabelText("隔离范围"), "7");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -546,11 +547,11 @@ it("asks for the connection name again when a dedicated connection moves", async
   expect(update.mock.calls[0]?.[0].body.management_scope).toBeUndefined();
 
   await user.clear(dialog.getByLabelText("推理地址"));
-  await user.type(dialog.getByLabelText("推理地址"), "https://cpa2.example.com");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://cpa2.example.com");
   const save = dialog.getByRole("button", { name: "保存" });
   expect(save).toBeDisabled();
   await user.type(dialog.getByLabelText("输入连接名确认"), EXTERNAL.name);
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-cpa2-rebound-key");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-cpa2-rebound-key");
   await user.click(save);
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith(
@@ -612,7 +613,7 @@ it("hides management fields for LiteLLM and clears prior management inputs on pl
   await user.click(
     await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
   );
-  await user.type(dialog.getByLabelText("管理地址"), "https://mgmt.example.com");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "https://mgmt.example.com");
 
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
@@ -621,9 +622,9 @@ it("hides management fields for LiteLLM and clears prior management inputs on pl
   expect(dialog.queryByLabelText("隔离范围")).toBeNull();
   expect(dialog.getByTestId("management-not-offered")).toBeVisible();
 
-  await user.type(dialog.getByLabelText("名称"), "LiteLLM Corp");
-  await user.type(dialog.getByLabelText("推理地址"), "https://litellm.example.com/v1");
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-litellm-12345678");
+  await fillInput(user, dialog.getByLabelText("名称"), "LiteLLM Corp");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://litellm.example.com/v1");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-litellm-12345678");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -655,14 +656,14 @@ it("asks before discarding an edited connection and bypasses the prompt on save"
   const { update, onClose } = setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
   await user.clear(dialog.getByLabelText("推理地址"));
-  await user.type(dialog.getByLabelText("推理地址"), "https://other.example.com");
+  await fillInput(user, dialog.getByLabelText("推理地址"), "https://other.example.com");
   await user.click(dialog.getByRole("button", { name: "取消" }));
   expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "取消" }));
   await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
   expect(onClose).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-other-rebound-key");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-other-rebound-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
@@ -683,13 +684,13 @@ it("D-150: prompts for inference key rebind when adding management URL for the f
   await user.click(
     await screen.findByRole("option", { name: "单用户凭据（New API 普通用户 PAT）" }),
   );
-  await user.type(dialog.getByLabelText("管理地址"), "https://mgmt-new.example.com");
-  await user.type(dialog.getByLabelText("管理凭据"), "mgmt-new-token-1234");
-  await user.type(dialog.getByLabelText("隔离范围"), "42");
+  await fillInput(user, dialog.getByLabelText("管理地址"), "https://mgmt-new.example.com");
+  await fillInput(user, dialog.getByLabelText("管理凭据"), "mgmt-new-token-1234");
+  await fillInput(user, dialog.getByLabelText("隔离范围"), "42");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).not.toHaveBeenCalled());
 
-  await user.type(dialog.getByLabelText("推理凭据"), "sk-newapi-rebound-5678");
+  await fillInput(user, dialog.getByLabelText("推理凭据"), "sk-newapi-rebound-5678");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
 });

@@ -9,7 +9,7 @@ import * as access from "~/features/access/useCan";
 import { McpTable } from "~/features/capabilities/components/CapabilityTables";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
 import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type Mcp = components["schemas"]["McpServer"];
 type ProxyReq = components["schemas"]["McpProxyRequest"];
@@ -94,9 +94,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.type(await screen.findByLabelText(/名称|Name/), "linear");
+    await fillInput(user, await screen.findByLabelText(/名称|Name/), "linear");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
-    await user.type(screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
+    await fillInput(user, screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
     await user.click(screen.getByRole("button", { name: /平台网关代理|Platform gateway proxy/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 
@@ -136,7 +136,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     renderWithQueryClient(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
     const descInput = await screen.findByLabelText(/说明|描述|Description/);
     await user.clear(descInput);
-    await user.type(descInput, "Updated desc");
+    await fillInput(user, descInput, "Updated desc");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateGatewaySpy).not.toHaveBeenCalled();
@@ -160,7 +160,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
     const urlInput = screen.getByLabelText(/地址|URL/);
     await user.clear(urlInput);
-    await user.type(urlInput, "https://mcp.linear.app/v2");
+    await fillInput(user, urlInput, "https://mcp.linear.app/v2");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
     expect(updateSpy).not.toHaveBeenCalled();
@@ -228,7 +228,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     renderWithQueryClient(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
     const descInput = await screen.findByLabelText(/说明|描述|Description/);
     await user.clear(descInput);
-    await user.type(descInput, "Only description changed");
+    await fillInput(user, descInput, "Only description changed");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateSpy.mock.calls[0]?.[0]?.body).toEqual({
@@ -251,7 +251,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
     const cmdInput = screen.getByLabelText(/命令|Command/);
     await user.clear(cmdInput);
-    await user.type(cmdInput, "uvx");
+    await fillInput(user, cmdInput, "uvx");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
     expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toEqual({
@@ -315,10 +315,10 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
     const urlInput = screen.getByLabelText(/地址|URL/);
     await user.clear(urlInput);
-    await user.type(urlInput, "https://mcp.jira.test/v2#frag");
+    await fillInput(user, urlInput, "https://mcp.jira.test/v2#frag");
     expect(screen.getByRole("button", { name: /保存|Save/ })).toBeDisabled();
     await user.clear(urlInput);
-    await user.type(urlInput, "https://mcp.jira.test/v2");
+    await fillInput(user, urlInput, "https://mcp.jira.test/v2");
     expect(urlInput).toHaveValue("https://mcp.jira.test/v2");
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
     expect(saveBtn).toBeEnabled();
@@ -580,9 +580,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(await screen.findByLabelText(/名称|Name/), "search-mcp");
+    await fillInput(user, await screen.findByLabelText(/名称|Name/), "search-mcp");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
-    await user.type(screen.getByLabelText(/地址|URL/), "https://stale.example.com/mcp");
+    await fillInput(user, screen.getByLabelText(/地址|URL/), "https://stale.example.com/mcp");
     await user.click(screen.getByRole("button", { name: /内置联网搜索|Web search/ }));
     await user.click(screen.getByRole("button", { name: "JSON" }));
 

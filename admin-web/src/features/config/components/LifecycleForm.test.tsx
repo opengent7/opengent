@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -136,7 +137,7 @@ describe("LifecycleForm", () => {
       name: i18n.t("config:lifecycle.fields.idle_timeout_minutes"),
     });
     await user.clear(input);
-    await user.type(input, "240");
+    await fillInput(user, input, "240");
     expect(lastValid).toBe(false);
     expect(screen.getByText(i18n.t("config:lifecycle.aboveUpper", { max: 120 }))).toBeVisible();
   });

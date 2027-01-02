@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import {
   applyDriverSwitch,
@@ -217,7 +218,7 @@ it("prefills E2B Cloud defaults and renders a single-line editable compliance ac
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
   const region = screen.getByLabelText(/数据驻留地域|Data residency region/);
   await user.clear(region);
-  await user.type(region, "eu-central");
+  await fillInput(user, region, "eu-central");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 
@@ -270,7 +271,11 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
       name: i18n.t("machines:sandbox.platformChoices.cubesandbox_self_hosted"),
     }),
   );
-  await user.type(screen.getByLabelText(i18n.t("machines:sandbox.endpoint")), "http://10.0.0.5:80");
+  await fillInput(
+    user,
+    screen.getByLabelText(i18n.t("machines:sandbox.endpoint")),
+    "http://10.0.0.5:80",
+  );
   expect(latest.sandboxUrl).toBe("http://10.0.0.5:80");
   expect(screen.getByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeVisible();
   expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
@@ -285,7 +290,8 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
       name: i18n.t("machines:sandbox.platformChoices.e2b_self_hosted"),
     }),
   );
-  await user.type(
+  await fillInput(
+    user,
     screen.getByLabelText(i18n.t("machines:sandbox.endpoint")),
     "http://10.0.0.5:3000",
   );
@@ -299,7 +305,8 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
     }),
   );
   expect(screen.getByText(i18n.t("machines:sandbox.spaceRequirements"))).toBeVisible();
-  await user.type(
+  await fillInput(
+    user,
     screen.getByLabelText(i18n.t("machines:sandbox.endpoint")),
     "http://10.0.0.5:8080",
   );
@@ -349,7 +356,7 @@ it("fills Daytona defaults and prompts inline for unknown data residency region"
   });
   expect(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
   const residency = screen.getByLabelText(/数据驻留地域|Data residency region/);
-  await user.type(residency, "us-east-1");
+  await fillInput(user, residency, "us-east-1");
   expect(screen.getByLabelText(/数据驻留地域|Data residency region/)).toHaveValue("us-east-1");
   expect(latest.region).toBe("us-east-1");
   await user.click(screen.getByRole("checkbox"));

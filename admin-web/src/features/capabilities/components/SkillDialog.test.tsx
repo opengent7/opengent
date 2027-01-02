@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import * as capApi from "~/features/capabilities/api";
 import { SkillDialog } from "~/features/capabilities/components/SkillDialog";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: () => false,
@@ -59,7 +59,8 @@ describe("SkillDialog 4-tab creation", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
 
-    await user.type(
+    await fillInput(
+      user,
       await screen.findByLabelText("仓库链接或命令", {}, { timeout: 5000 }),
       "acme/skills",
     );
@@ -150,9 +151,13 @@ describe("SkillDialog 4-tab creation", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
     await user.click(await screen.findByRole("tab", { name: "手动编写" }, { timeout: 5000 }));
-    await user.type(screen.getByLabelText("名称"), "release-notes");
-    await user.type(screen.getByLabelText("说明"), "Draft release notes");
-    await user.type(screen.getByLabelText("SKILL.md 内容（可选）"), "# Instructions\nBe concise.");
+    await fillInput(user, screen.getByLabelText("名称"), "release-notes");
+    await fillInput(user, screen.getByLabelText("说明"), "Draft release notes");
+    await fillInput(
+      user,
+      screen.getByLabelText("SKILL.md 内容（可选）"),
+      "# Instructions\nBe concise.",
+    );
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
@@ -234,7 +239,8 @@ describe("SkillDialog 4-tab creation", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
 
-    await user.type(
+    await fillInput(
+      user,
       await screen.findByLabelText("仓库链接或命令", {}, { timeout: 5000 }),
       "acme/skills",
     );
@@ -263,7 +269,7 @@ describe("SkillDialog 4-tab creation", () => {
 
     const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
-    await user.type(betaName, "beta-fixed");
+    await fillInput(user, betaName, "beta-fixed");
     await user.click(screen.getByRole("button", { name: "导入 2 个 Skill" }));
 
     await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(2));
@@ -285,7 +291,7 @@ describe("SkillDialog 4-tab creation", () => {
 
     const gammaName = screen.getByLabelText("Gamma 导入后的名称");
     await user.clear(gammaName);
-    await user.type(gammaName, "gamma-fixed");
+    await fillInput(user, gammaName, "gamma-fixed");
     await user.click(screen.getByRole("button", { name: "导入 1 个 Skill" }));
 
     await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(3));
@@ -344,7 +350,7 @@ describe("SkillDialog 4-tab creation", () => {
 
     const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
-    await user.type(betaName, "beta-zip");
+    await fillInput(user, betaName, "beta-zip");
     await user.click(screen.getByRole("button", { name: "导入 1 个 Skill" }));
 
     await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(2));

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { parseOfflineManifest, RuntimesPage } from "~/features/platform/components/RuntimesPage";
@@ -229,7 +230,11 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     await user.click(
       dialog.getByRole("button", { name: i18n.t("platform:runtimes.offlineOptionsToggle") }),
     );
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")), "0.5.0");
+    await fillInput(
+      user,
+      dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")),
+      "0.5.0",
+    );
     await user.click(
       dialog.getByRole("checkbox", { name: i18n.t("platform:runtimes.skipAutoVerify") }),
     );
@@ -310,7 +315,11 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
       name: i18n.t("platform:runtimes.offlineOptionsToggle"),
     });
     await user.click(toggle);
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")), "0.5.2");
+    await fillInput(
+      user,
+      dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride")),
+      "0.5.2",
+    );
     const manifestInput = dialog.getByLabelText(i18n.t("platform:runtimes.manifestJson"));
     await user.click(manifestInput);
     await user.paste("{invalid");
@@ -341,8 +350,8 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     await user.click(
       dialog.getByRole("button", { name: i18n.t("platform:runtimes.switchToManual") }),
     );
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.version")), "0.5.0");
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.version")), "0.5.0");
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
     await user.type(
       dialog.getByLabelText(i18n.t("platform:runtimes.image")),
       `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
@@ -381,8 +390,8 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     );
     const versionInput = dialog.getByLabelText(i18n.t("platform:runtimes.version"));
     const imageInput = dialog.getByLabelText(i18n.t("platform:runtimes.image"));
-    await user.type(versionInput, "0.5.9");
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
+    await fillInput(user, versionInput, "0.5.9");
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
     await user.type(imageInput, `registry.example.com/opengent/runtime@sha256:${"e".repeat(64)}`);
     await user.click(
       dialog.getByRole("checkbox", { name: i18n.t("platform:runtimes.publishNow") }),
@@ -517,7 +526,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const skipVerifyCheckbox = dialog.getByRole("checkbox", {
       name: i18n.t("platform:runtimes.skipAutoVerify"),
     });
-    await user.type(versionInput, "0.6.0");
+    await fillInput(user, versionInput, "0.6.0");
     await user.click(
       dialog.getByRole("button", { name: i18n.t("platform:runtimes.registerFromImage") }),
     );

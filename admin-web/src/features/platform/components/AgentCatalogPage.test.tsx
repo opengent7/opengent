@@ -7,7 +7,7 @@ import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import { AgentCatalogPage } from "~/features/platform/components/AgentCatalogPage";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 const tableRenderCounter = vi.hoisted(() => ({ versionsTableRenders: 0 }));
 
@@ -224,7 +224,7 @@ describe("AgentCatalogPage", () => {
     const policyCard = await screen.findByTestId("agent-policy-claude-code");
     const rangeInput = within(policyCard).getByLabelText(i18n.t("platform:agents.policy.range"));
     await user.clear(rangeInput);
-    await user.type(rangeInput, ">=2.1.310 <3.0.0");
+    await fillInput(user, rangeInput, ">=2.1.310 <3.0.0");
 
     await user.click(
       within(policyCard).getByRole("button", { name: i18n.t("platform:agents.policy.save") }),
@@ -263,7 +263,7 @@ describe("AgentCatalogPage", () => {
     const policyCard = screen.getByTestId("agent-policy-claude-code");
     const rangeInput = within(policyCard).getByLabelText(i18n.t("platform:agents.policy.range"));
     await user.clear(rangeInput);
-    await user.type(rangeInput, "not-a-semver!!");
+    await fillInput(user, rangeInput, "not-a-semver!!");
     expect(
       within(policyCard).getByText(i18n.t("platform:agents.policy.rangeInvalid")),
     ).toBeVisible();
@@ -300,7 +300,7 @@ describe("AgentCatalogPage", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
     const dialog = await screen.findByRole("dialog");
     const verInput = within(dialog).getByLabelText(i18n.t("agents:fields.version"));
-    await user.type(verInput, "nightly");
+    await fillInput(user, verInput, "nightly");
     expect(within(dialog).getByText(i18n.t("platform:agents.validation.semver"))).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: i18n.t("common:actions.add") }),
@@ -326,7 +326,7 @@ describe("AgentCatalogPage", () => {
 
     await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(i18n.t("agents:fields.version")), "2.2.0");
+    await fillInput(user, within(dialog).getByLabelText(i18n.t("agents:fields.version")), "2.2.0");
     await user.click(
       within(dialog).getByRole("checkbox", {
         name: i18n.t("platform:agents.packages.optionalToggle"),
@@ -364,7 +364,7 @@ describe("AgentCatalogPage", () => {
     const runtimeInput = dialog.getByLabelText(i18n.t("agents:fields.runtime"));
     const npmInput = dialog.getByLabelText(i18n.t("platform:agents.packages.npmSpec"));
     const integrityInput = dialog.getByLabelText(i18n.t("platform:agents.packages.integrity"));
-    await user.type(verInput, "2.3.0");
+    await fillInput(user, verInput, "2.3.0");
     await user.type(integrityInput, `sha512-${"a".repeat(86)}==`);
     await user.click(
       dialog.getByRole("checkbox", { name: i18n.t("platform:agents.publishStableNow") }),
@@ -413,7 +413,7 @@ describe("AgentCatalogPage", () => {
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
-    await user.type(input, "   ");
+    await fillInput(user, input, "   ");
     expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
 
@@ -423,7 +423,7 @@ describe("AgentCatalogPage", () => {
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
-    await user.type(input, "  Claude Code Pro  ");
+    await fillInput(user, input, "  Claude Code Pro  ");
     expect(saveBtn).not.toBeDisabled();
     await user.click(saveBtn);
 
@@ -502,7 +502,7 @@ describe("AgentCatalogPage", () => {
     const card = within(await screen.findByTestId("agent-policy-claude-code"));
     const save = card.getByRole("button", { name: i18n.t("platform:agents.policy.save") });
     expect(save).toBeDisabled();
-    await user.type(card.getByLabelText(i18n.t("platform:agents.policy.range")), "<2");
+    await fillInput(user, card.getByLabelText(i18n.t("platform:agents.policy.range")), "<2");
     await user.click(save);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
@@ -612,7 +612,7 @@ describe("AgentCatalogPage", () => {
     const sha512 = "a".repeat(128);
     const url =
       "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
-    await user.type(dialog.getByLabelText(i18n.t("agents:fields.version")), "1.5.28");
+    await fillInput(user, dialog.getByLabelText(i18n.t("agents:fields.version")), "1.5.28");
     const urlInput = dialog.getByLabelText(
       i18n.t("platform:agents.packages.url", { platform: "linux-x64" }),
     );
@@ -623,7 +623,8 @@ describe("AgentCatalogPage", () => {
     );
     await user.click(checksumInput);
     await user.paste(sha512);
-    await user.type(
+    await fillInput(
+      user,
       dialog.getByLabelText(i18n.t("platform:agents.packages.command", { platform: "linux-x64" })),
       "antigravity",
     );

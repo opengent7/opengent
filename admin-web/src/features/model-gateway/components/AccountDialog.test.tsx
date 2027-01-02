@@ -8,7 +8,7 @@ import {
   isValidServiceTokenJson,
 } from "~/features/model-gateway/components/AccountDialog";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -59,7 +59,8 @@ describe("AccountDialog service_token JSON validation", () => {
       />,
     );
 
-    await user.type(
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("modelGateway:accounts.fields.label")),
       "Bedrock Prod",
     );
@@ -139,7 +140,11 @@ describe("AccountDialog service_token JSON validation", () => {
     );
     const invSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    await user.type(screen.getByLabelText(i18n.t("modelGateway:accounts.fields.label")), "Pool");
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("modelGateway:accounts.fields.label")),
+      "Pool",
+    );
     await user.click(
       screen.getByRole("button", { name: i18n.t("modelGateway:accounts.bulkMode") }),
     );

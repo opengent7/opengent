@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -159,7 +160,7 @@ it("collapses advanced switches, enforces conditional visibility, and does not b
 
   const grace = within(region).getByLabelText("回退前等待（小时）");
   await user.clear(grace);
-  await user.type(grace, "49");
+  await fillInput(user, grace, "49");
   expect(within(region).getByText("必须是 1–48 之间的整数")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 

@@ -11,7 +11,7 @@ import {
   SandboxDriverSettingsForm,
 } from "~/features/platform/components/SandboxDriverSettingsCard";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -144,7 +144,8 @@ it("quarantines a driver and manual custom driver via explicit buttons with audi
   );
 
   let dialog = await screen.findByRole("dialog");
-  await user.type(
+  await fillInput(
+    user,
     within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
     "Upstream outage INC-42",
   );
@@ -165,7 +166,8 @@ it("quarantines a driver and manual custom driver via explicit buttons with audi
   await user.click(
     screen.getByRole("button", { name: i18n.t("platform:sandboxDrivers.manualQuarantineTitle") }),
   );
-  await user.type(
+  await fillInput(
+    user,
     screen.getByLabelText(i18n.t("platform:multiCloud.quarantine.customLabel")),
     "custom-cloud",
   );
@@ -176,7 +178,8 @@ it("quarantines a driver and manual custom driver via explicit buttons with audi
   );
 
   dialog = await screen.findByRole("dialog");
-  await user.type(
+  await fillInput(
+    user,
     within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
     "Pre-block custom-cloud",
   );
@@ -233,7 +236,8 @@ it("aborts quarantine submit on concurrent server drift, preserves external addi
     }),
   );
   const dialog = await screen.findByRole("dialog");
-  await user.type(
+  await fillInput(
+    user,
     within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
     "Isolate daytona incident",
   );
@@ -302,7 +306,8 @@ it("aborts quarantine cache write and updateMultiCloudRollout if session epoch a
     }),
   );
   const dialog = await screen.findByRole("dialog");
-  await user.type(
+  await fillInput(
+    user,
     within(dialog).getByLabelText(i18n.t("platform:multiCloud.reasonLabel")),
     "Isolate daytona",
   );

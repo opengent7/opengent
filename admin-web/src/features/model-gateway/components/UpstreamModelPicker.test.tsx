@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
@@ -51,12 +52,12 @@ it("filters the upstream models and notes a truncated list", async () => {
   const list = await screen.findByRole("list", { name: "上游模型" });
   expect(screen.getByText("只列出前 2 个模型，其他模型可以直接输入。")).toBeVisible();
 
-  await user.type(screen.getByLabelText("筛选模型"), "gpt");
+  await fillInput(user, screen.getByLabelText("筛选模型"), "gpt");
   expect(within(list).queryByText("cpa-claude")).toBeNull();
-  await user.type(screen.getByLabelText("筛选模型"), "-none");
+  await fillInput(user, screen.getByLabelText("筛选模型"), "-none");
   expect(within(list).getByText("没有匹配的模型")).toBeVisible();
   await user.clear(screen.getByLabelText("筛选模型"));
-  await user.type(screen.getByLabelText("筛选模型"), "claude");
+  await fillInput(user, screen.getByLabelText("筛选模型"), "claude");
   await user.click(within(list).getByRole("button", { name: /cpa-claude/ }));
   expect(onPick).toHaveBeenCalledWith({ id: "cpa-claude", display_name: "Claude" });
 });
@@ -116,7 +117,7 @@ it("renders 60 models without capping and caps 5,000 models with refine hint, sh
   expect(screen.getByText(/仅显示前 120 \/ 5000 个结果/)).toBeVisible();
 
   const filters = screen.getAllByLabelText("筛选模型");
-  await user.type(filters[filters.length - 1]!, "4999");
+  await fillInput(user, filters[filters.length - 1]!, "4999");
   await waitFor(() => expect(within(bigList).getAllByRole("listitem")).toHaveLength(1));
   await user.click(within(bigList).getByRole("button", { name: /upstream-model-4999/ }));
   expect(big.onPick).toHaveBeenCalledWith({

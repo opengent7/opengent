@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -177,11 +178,11 @@ describe("ProjectMachinesTab AssignDialog", () => {
     const search = screen.getByRole("textbox", {
       name: i18n.t("common:search.placeholderGeneric"),
     });
-    await user.type(search, "Worker 115");
+    await fillInput(user, search, "Worker 115");
     await user.click(await screen.findByRole("checkbox", { name: "Worker 115" }));
 
     await user.clear(search);
-    await user.type(search, "no-such-machine");
+    await fillInput(user, search, "no-such-machine");
     expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.clear") }));
     expect(await screen.findByRole("checkbox", { name: "Worker 000" })).toBeChecked();

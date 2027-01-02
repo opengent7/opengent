@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -53,12 +54,12 @@ describe("SSOCard", () => {
     expect(testBtn).toBeDisabled();
 
     const issuer = screen.getByLabelText("Issuer");
-    await user.type(issuer, "http://invalid-http");
+    await fillInput(user, issuer, "http://invalid-http");
     expect(screen.getByText(i18n.t("settings:sso.issuerInvalid"))).toBeVisible();
     expect(testBtn).toBeDisabled();
 
     await user.clear(issuer);
-    await user.type(issuer, "https://idp.example.com");
+    await fillInput(user, issuer, "https://idp.example.com");
     expect(testBtn).toBeEnabled();
     await user.click(testBtn);
 
@@ -105,7 +106,7 @@ describe("SSOCard", () => {
     await waitFor(() => expect(testSaved).toHaveBeenCalledTimes(1));
 
     const issuer = screen.getByLabelText("Issuer");
-    await user.type(issuer, "/v2");
+    await fillInput(user, issuer, "/v2");
 
     expect(testBtn).toBeEnabled();
     await user.click(testBtn);
@@ -142,11 +143,11 @@ describe("SSOCard", () => {
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
     expect(saveBtn).toBeDisabled();
 
-    await user.type(issuer, "/v2");
+    await fillInput(user, issuer, "/v2");
     expect(saveBtn).toBeDisabled();
 
     const secretInput = screen.getByLabelText(/Client Secret|应用密钥/);
-    await user.type(secretInput, "new-secret-value");
+    await fillInput(user, secretInput, "new-secret-value");
     expect(saveBtn).toBeEnabled();
 
     await user.click(screen.getByRole("combobox", { name: i18n.t("settings:sso.protocol") }));
@@ -154,7 +155,7 @@ describe("SSOCard", () => {
       await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.wecom") }),
     );
     const agentInput = screen.getByLabelText(i18n.t("settings:sso.agentId"));
-    await user.type(agentInput, "abc");
+    await fillInput(user, agentInput, "abc");
     expect(screen.getByText(i18n.t("settings:sso.agentIdInvalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
   });
@@ -185,7 +186,7 @@ describe("SSOCard", () => {
     expect(screen.getByPlaceholderText(i18n.t("settings:sso.groupPlaceholder"))).toBeVisible();
 
     const secretInput = screen.getByLabelText(/Client Secret|应用密钥/);
-    await user.type(secretInput, "rotated-secret-abcd");
+    await fillInput(user, secretInput, "rotated-secret-abcd");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 
     await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
@@ -207,8 +208,13 @@ describe("SSOCard", () => {
       await screen.findByRole("option", { name: i18n.t("settings:sso.protocols.feishu") }),
     );
 
-    await user.type(screen.getByLabelText(i18n.t("settings:sso.clientIdLabel.feishu")), "cli_fs");
-    await user.type(
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("settings:sso.clientIdLabel.feishu")),
+      "cli_fs",
+    );
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("settings:sso.clientSecretLabel.feishu")),
       "feishu-secret-123",
     );
@@ -250,12 +256,12 @@ describe("SSOCard", () => {
     const issuer = await screen.findByLabelText("Issuer");
     const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
 
-    await user.type(issuer, "https://idp-a.example.com");
+    await fillInput(user, issuer, "https://idp-a.example.com");
     await user.click(testBtn);
     await waitFor(() => expect(testDraft).toHaveBeenCalledTimes(1));
 
     await user.clear(issuer);
-    await user.type(issuer, "https://idp-b.example.com");
+    await fillInput(user, issuer, "https://idp-b.example.com");
 
     resolveFirst({ ok: true, authorization_endpoint: "https://idp-a.example.com/authorize" });
     await Promise.resolve();
@@ -264,7 +270,7 @@ describe("SSOCard", () => {
     await user.click(testBtn);
     expect(await screen.findByText("https://idp-b.example.com/authorize")).toBeVisible();
 
-    await user.type(issuer, "/changed");
+    await fillInput(user, issuer, "/changed");
     expect(screen.queryByText("https://idp-b.example.com/authorize")).toBeNull();
   });
 
@@ -333,7 +339,7 @@ describe("SSOCard", () => {
 
     const issuer = await screen.findByLabelText("Issuer");
     const testBtn = screen.getByRole("button", { name: /测试连接|Test connection/ });
-    await user.type(issuer, "https://idp-ok.example.com");
+    await fillInput(user, issuer, "https://idp-ok.example.com");
 
     await user.click(testBtn);
     expect(await screen.findByText("https://idp-ok.example.com/authorize")).toBeVisible();
@@ -346,7 +352,7 @@ describe("SSOCard", () => {
     await user.click(testBtn);
     await waitFor(() => expect(testDraft).toHaveBeenCalledTimes(3));
 
-    await user.type(issuer, "/edited");
+    await fillInput(user, issuer, "/edited");
     rejectStale(new ApiError(500, "INTERNAL", "stale failure"));
     await Promise.resolve();
     await Promise.resolve();

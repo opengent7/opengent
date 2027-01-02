@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, type RenderOptions, type RenderResult } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 
 export function createTestQueryClient(): QueryClient {
@@ -26,4 +27,11 @@ export function renderWithQueryClient(
   }
   const result = render(ui, { wrapper: Wrapper, ...options });
   return { ...result, queryClient: client };
+}
+
+export async function fillInput(user: UserEvent, element: Element, value: string): Promise<void> {
+  await user.click(element);
+  if (value.length > 0) {
+    await user.paste(value);
+  }
 }

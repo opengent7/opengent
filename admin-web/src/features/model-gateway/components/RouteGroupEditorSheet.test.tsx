@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { RouteGroup } from "~/features/model-gateway/api";
@@ -182,7 +183,7 @@ describe("RouteGroupEditorSheet", () => {
     const firstWeight = screen.getByRole("spinbutton", { name: "第 1 个成员的权重" });
     await user.clear(firstWeight);
     expect(firstWeight).toHaveValue(null);
-    await user.type(firstWeight, "10");
+    await fillInput(user, firstWeight, "10");
     expect(firstWeight).toHaveValue(10);
 
     await user.click(screen.getByRole("button", { name: "移除第 1 个成员" }));

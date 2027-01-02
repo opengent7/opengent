@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { readRawSources } from "~/test/rawSources";
+
 const TECHNICAL = new Set(["Streamable HTTP", "SSE", "⌘K", "kubeconfig"]);
 
-const sources = import.meta.glob<string>(
-  ["../**/*.tsx", "!../**/*.test.tsx", "!../components/ui/**"],
-  { query: "?raw", import: "default", eager: true },
-);
+const sources = readRawSources(import.meta.url, {
+  dir: "..",
+  extensions: [".tsx"],
+  exclude: (rel) => rel.endsWith(".test.tsx") || rel.startsWith("../components/ui/"),
+});
 
 describe("JSX text", () => {
   it("has no hard-coded user-visible text", () => {

@@ -14,7 +14,7 @@ import {
   supportUrlCases,
 } from "~/features/agents/t3PolicyValidation.fixtures";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type PlatformT3Policy = components["schemas"]["PlatformT3Policy"];
 
@@ -102,8 +102,9 @@ describe("PlatformT3PolicyCard", () => {
     expect(localBrowserCheckbox).toHaveAttribute("aria-disabled", "true");
 
     await user.clear(orgInput);
-    await user.type(orgInput, "Acme Corp");
-    await user.type(
+    await fillInput(user, orgInput, "Acme Corp");
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("platform:t3Policy.supportUrl")),
       "https://help.acme.example",
     );
@@ -174,7 +175,8 @@ describe("PlatformT3PolicyCard", () => {
     const update = vi.spyOn(api.platform, "updateT3Policy").mockResolvedValue(BASE_POLICY);
     const user = userEvent.setup();
     renderWithQueryClient(<PlatformT3PolicyCard />);
-    await user.type(
+    await fillInput(
+      user,
       await screen.findByLabelText(i18n.t("platform:t3Policy.organization")),
       " Test",
     );
@@ -207,7 +209,7 @@ describe("PlatformT3PolicyCard", () => {
     const urlInput = await screen.findByLabelText(i18n.t("platform:t3Policy.supportUrl"));
     const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
 
-    await user.type(urlInput, "not-a-valid-url");
+    await fillInput(user, urlInput, "not-a-valid-url");
     expect(screen.getByText(i18n.t("platform:t3Policy.supportUrlInvalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
     await user.clear(urlInput);

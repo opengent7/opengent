@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { navLeaves, TENANT_NAV } from "~/features/shell/nav";
+import { readRawSources } from "~/test/rawSources";
 
 const OPEN: Record<string, string> = {
   "_app/t/$tenantSlug/instances.tsx":
@@ -10,10 +11,9 @@ const OPEN: Record<string, string> = {
     "202 操作的进度页，发起操作的成员都能打开，可见性由后端判定",
 };
 
-const routes = import.meta.glob<string>("../../routes/_app/**/*.tsx", {
-  query: "?raw",
-  import: "default",
-  eager: true,
+const routes = readRawSources(import.meta.url, {
+  dir: "../../routes/_app",
+  extensions: [".tsx"],
 });
 const files = Object.fromEntries(
   Object.entries(routes).map(([k, v]) => [k.slice("../../routes/".length), v]),

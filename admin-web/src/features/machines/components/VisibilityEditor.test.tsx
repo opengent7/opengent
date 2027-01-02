@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -150,7 +151,7 @@ describe("VisibilityEditor", () => {
     expect(match).toBeChecked();
 
     await user.clear(search);
-    await user.type(search, "nonexistent");
+    await fillInput(user, search, "nonexistent");
     expect(screen.getByText(i18n.t("common:table.noMatch"))).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.clear") }));

@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -59,11 +60,11 @@ describe("SpecFields isolation", () => {
 
     await user.click(screen.getByRole("button", { name: /自定义选择|Custom/ }));
     await user.click(screen.getByRole("checkbox", { name: /Codex/ }));
-    await user.type(screen.getByLabelText(/系统包（apt）|System packages/), "curl");
+    await fillInput(user, screen.getByLabelText(/系统包（apt）|System packages/), "curl");
     await user.click(screen.getByRole("button", { name: /添加变量|Add variable/ }));
-    await user.type(screen.getByLabelText(/第 1 个变量的名称|Variable 1 name/), "FOO");
+    await fillInput(user, screen.getByLabelText(/第 1 个变量的名称|Variable 1 name/), "FOO");
     await user.click(screen.getByRole("button", { name: /添加命令|Add command/ }));
-    await user.type(screen.getByLabelText(/^第 1 条命令$|^Command 1$/), "echo hi");
+    await fillInput(user, screen.getByLabelText(/^第 1 条命令$|^Command 1$/), "echo hi");
 
     expect(filesRenders).toBe(baseline);
   });

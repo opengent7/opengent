@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import type { Protocol } from "~/features/model-gateway/api";
 import { ProviderModelsSection } from "~/features/model-gateway/components/ProviderModelsSection";
@@ -193,7 +194,7 @@ describe("ProviderModelsSection progressive family batching", () => {
 
     await user.click(screen.getByRole("button", { name: "添加模型别名" }));
     const aliasInput = screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名");
-    await user.type(aliasInput, "deepseek-flash");
+    await fillInput(user, aliasInput, "deepseek-flash");
     expect(onModelSlugChange).toHaveBeenCalled();
 
     rerender(

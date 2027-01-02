@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -128,7 +129,7 @@ describe("CreateInstanceWorkspace", () => {
       const retry = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
       const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
       await user.clear(nameInput);
-      await user.type(nameInput, "dev");
+      await fillInput(user, nameInput, "dev");
       const submit = screen.getByRole("button", { name: i18n.t("instances:create.submit") });
       if (dependency === "projects") expect(submit).toBeDisabled();
       else expect(submit).toBeEnabled();
@@ -154,7 +155,7 @@ describe("CreateInstanceWorkspace", () => {
     const { client } = setupWorkspace();
     const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "dev");
+    await fillInput(user, nameInput, "dev");
     await user.click(
       await screen.findByRole("radio", {
         name: new RegExp(i18n.t("instances:create.imageStandard")),
@@ -215,7 +216,7 @@ describe("CreateInstanceWorkspace", () => {
 
     const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "dev-t3");
+    await fillInput(user, nameInput, "dev-t3");
 
     const stdCard = await screen.findByRole("radio", { name: /Standard/ });
     expect(stdCard).toHaveAttribute("aria-checked", "true");
@@ -262,7 +263,7 @@ describe("CreateInstanceWorkspace", () => {
 
     const nameInput = await screen.findByLabelText(i18n.t("instances:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "dup-box");
+    await fillInput(user, nameInput, "dup-box");
     await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
     expect(await screen.findByText(/req_ins_409/)).toBeVisible();
@@ -653,13 +654,13 @@ describe("CreateInstanceWorkspace", () => {
     );
 
     const search = await screen.findByPlaceholderText(i18n.t("instances:create.searchTemplates"));
-    await user.type(search, "no-such-template");
+    await fillInput(user, search, "no-such-template");
     const clearButtons = screen.getAllByRole("button", { name: i18n.t("common:actions.clear") });
     expect(clearButtons.length).toBeGreaterThanOrEqual(2);
     await user.click(clearButtons.at(-1)!);
     expect(await screen.findByRole("radio", { name: /Alpha One/ })).toBeVisible();
 
-    await user.type(search, "Alpha One");
+    await fillInput(user, search, "Alpha One");
     expect(screen.queryByRole("radio", { name: /Alpha Two/ })).toBeNull();
 
     await user.click(screen.getByRole("combobox", { name: i18n.t("instances:fields.project") }));
@@ -914,7 +915,7 @@ describe("CreateInstanceWorkspace", () => {
 
     const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "fb-box");
+    await fillInput(user, nameInput, "fb-box");
     await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
     await waitFor(() =>
@@ -1036,7 +1037,7 @@ describe("CreateInstanceWorkspace", () => {
 
     const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "no-fb-box");
+    await fillInput(user, nameInput, "no-fb-box");
     await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
     await waitFor(() =>
@@ -1311,7 +1312,7 @@ describe("CreateInstanceWorkspace", () => {
     );
 
     const searchInput = screen.getByPlaceholderText(i18n.t("instances:create.searchTemplates"));
-    await user.type(searchInput, "d");
+    await fillInput(user, searchInput, "d");
     await waitFor(() => expect(within(templateGroup).getAllByRole("radio")).toHaveLength(25));
     expect(within(templateGroup).getByRole("radio", { name: /Dev Image 0900/ })).toHaveAttribute(
       "aria-checked",

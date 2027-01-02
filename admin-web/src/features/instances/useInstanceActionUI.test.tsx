@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
@@ -107,7 +108,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     expect(await within(dialog).findByText("请输入归档原因")).toBeVisible();
     expect(mocks.run).not.toHaveBeenCalled();
 
-    await user.type(reason, "   ");
+    await fillInput(user, reason, "   ");
     await user.click(submit);
     expect(await within(dialog).findByText("请输入归档原因")).toBeVisible();
     expect(mocks.run).not.toHaveBeenCalled();
@@ -118,7 +119,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     expect(mocks.run).not.toHaveBeenCalled();
 
     await user.clear(reason);
-    await user.type(reason, "  到期回收  ");
+    await fillInput(user, reason, "  到期回收  ");
     await user.click(submit);
 
     await waitFor(() =>

@@ -8,7 +8,7 @@ import { PolicyApplication } from "~/features/agents/components/PolicyApplicatio
 import { TenantT3PolicySection } from "~/features/agents/components/TenantT3PolicySection";
 import { checkSupportUrlControls } from "~/features/agents/t3PolicyValidation.fixtures";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type TenantT3Policy = components["schemas"]["TenantT3Policy"];
 
@@ -537,7 +537,11 @@ describe("TenantT3PolicySection", () => {
     await user.click(
       await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
     );
-    await user.type(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), "Acme");
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")),
+      "Acme",
+    );
     const preview = screen.getByTestId("t3-policy-preview-button");
     const save = screen.getByRole("button", { name: i18n.t("common:actions.save") });
     expect(preview).toBeDisabled();
@@ -571,7 +575,11 @@ describe("TenantT3PolicySection", () => {
     await user.click(
       await screen.findByRole("button", { name: i18n.t("agents:t3Policy.orgSectionTitle") }),
     );
-    await user.type(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), "Acme");
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")),
+      "Acme",
+    );
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
 
     await waitFor(() =>

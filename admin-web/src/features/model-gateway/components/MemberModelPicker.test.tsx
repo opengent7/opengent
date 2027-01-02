@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { createQueryClient } from "~/api/queryClient";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 import { createCatalogQueue, EAGER_PROVIDER_LIMIT, MemberModelPicker } from "./MemberModelPicker";
 import { makeGatewayProvider } from "./providerTestFixtures";
 
@@ -216,7 +216,7 @@ describe("MemberModelPicker scale and memoization", () => {
     expect(listCatalog).toHaveBeenCalledTimes(2);
 
     const searchInput = screen.getByRole("textbox");
-    await user.type(searchInput, "p_12-model-599");
+    await fillInput(user, searchInput, "p_12-model-599");
     expect(await screen.findByText("p_12-model-599")).toBeVisible();
     expect(listCatalog).toHaveBeenCalledTimes(4);
   });

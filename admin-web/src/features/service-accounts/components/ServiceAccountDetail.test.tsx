@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { ServiceAccountDetail } from "~/features/service-accounts/components/ServiceAccountDetail";
@@ -90,7 +91,7 @@ it("generates a key, shows the secret once and keeps it out of the query cache",
 
   expect(await screen.findByText("暂无 API Key")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "生成 Key" }));
-  await user.type(await screen.findByLabelText("名称"), "release");
+  await fillInput(user, await screen.findByLabelText("名称"), "release");
   await user.click(screen.getByRole("button", { name: "创建" }));
 
   expect(await screen.findByDisplayValue("ogk_one-time-secret")).toHaveAttribute("readonly");
@@ -119,7 +120,7 @@ it("rotates a key with the default 24 hour overlap", async () => {
   await waitFor(() => expect(within(row).getByRole("button", { name: "轮换 Key" })).toBeEnabled());
   await user.click(within(row).getByRole("button", { name: "轮换 Key" }));
   expect(await screen.findByText("替换 deploy。旧 Key 在重叠期内仍然有效。")).toBeVisible();
-  await user.type(screen.getByLabelText("名称"), "deploy-2");
+  await fillInput(user, screen.getByLabelText("名称"), "deploy-2");
   await user.click(screen.getByRole("button", { name: "轮换" }));
 
   await waitFor(() =>

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { SearchPicker } from "~/components/SearchPicker";
 import "~/i18n";
@@ -117,7 +118,7 @@ describe("SearchPicker", () => {
     expect(screen.getByText(/60.*200/)).toBeVisible();
 
     const searchInput = screen.getByPlaceholderText(/搜索|Search/);
-    await user.type(searchInput, "Option 185");
+    await fillInput(user, searchInput, "Option 185");
     const targetOption = await screen.findByRole("option", { name: "Option 185" });
     await user.click(targetOption);
     expect(onChange).toHaveBeenCalledWith({ value: "opt_185", label: "Option 185" });
@@ -245,7 +246,7 @@ it.each(["value", "label"])("puts an exact %s before 60 substring matches", asyn
   render(<OptionSelect options={options} label="Choice" value="v159" onChange={onChange} />);
   await user.click(screen.getByRole("combobox"));
   const input = screen.getByPlaceholderText("输入关键词搜索…");
-  await user.type(input, "v1");
+  await fillInput(user, input, "v1");
   expect(screen.getAllByRole("option")[0]).toHaveTextContent(options[60]!.label);
   await user.keyboard("{Enter}");
   expect(onChange).toHaveBeenCalledWith(options[60]!.value);

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
@@ -183,7 +184,7 @@ it("paginates via Show more, filters 500 capabilities by search, and toggles fil
   expect(screen.getByText("skill-0099")).toBeVisible();
 
   const searchInput = screen.getByLabelText(i18n.t("instances:capabilities.searchPlaceholder"));
-  await user.type(searchInput, "skill-0499");
+  await fillInput(user, searchInput, "skill-0499");
   expect(await screen.findByText("skill-0499")).toBeVisible();
   expect(container.querySelectorAll("li")).toHaveLength(1);
 
@@ -201,7 +202,7 @@ it("paginates via Show more, filters 500 capabilities by search, and toggles fil
   );
 
   await user.clear(searchInput);
-  await user.type(searchInput, "no-such-capability");
+  await fillInput(user, searchInput, "no-such-capability");
   expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.clear") }).at(-1)!);
   expect(await screen.findByText("skill-0000")).toBeVisible();

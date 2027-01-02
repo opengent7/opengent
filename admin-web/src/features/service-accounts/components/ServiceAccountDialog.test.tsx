@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { ServiceAccountDialog } from "~/features/service-accounts/components/ServiceAccountDialog";
@@ -75,7 +76,7 @@ it("requires a project for project roles and sends the selected projects", async
   const user = userEvent.setup();
   const { create, onClose, onSaved } = setup();
 
-  await user.type(screen.getByLabelText("名称"), "  deploy-bot ");
+  await fillInput(user, screen.getByLabelText("名称"), "  deploy-bot ");
   expect(screen.queryByRole("checkbox", { name: "Web" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("combobox", { name: "角色" }));
   await user.click(await screen.findByRole("option", { name: "项目管理员" }));
@@ -106,7 +107,7 @@ it("filters projects without submitting the form when Enter is pressed in the se
   const user = userEvent.setup();
   const { create } = setup();
 
-  await user.type(screen.getByLabelText("名称"), "deploy-bot");
+  await fillInput(user, screen.getByLabelText("名称"), "deploy-bot");
   await user.click(screen.getByRole("combobox", { name: "角色" }));
   await user.click(await screen.findByRole("option", { name: "项目管理员" }));
   const search = await screen.findByRole("textbox", { name: "搜索项目…" });
@@ -176,7 +177,7 @@ it("keeps the dialog open and reports the error when saving fails", async () => 
   const { create, onClose, onSaved } = setup();
   create.mockRejectedValue(new ApiError(409, "CONFLICT", "duplicate", {}, "req_dup"));
 
-  await user.type(screen.getByLabelText("名称"), "ci-bot");
+  await fillInput(user, screen.getByLabelText("名称"), "ci-bot");
   await user.click(screen.getByRole("button", { name: "创建服务账号" }));
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   await waitFor(() => expect(screen.getByRole("button", { name: "创建服务账号" })).toBeEnabled());

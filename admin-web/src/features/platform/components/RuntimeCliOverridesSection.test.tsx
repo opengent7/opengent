@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { RuntimeCliOverridesSection } from "~/features/platform/components/RuntimeCliOverridesSection";
@@ -50,9 +51,13 @@ describe("RuntimeCliOverridesSection", () => {
     const validIntegrity = `sha512-${"A".repeat(86)}==`;
     await user.click(screen.getByRole("button", { name: "添加 CLI 覆盖" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("版本"), "2.5.0");
-    await user.type(within(dialog).getByLabelText("npm 规格"), "@anthropic-ai/claude-code@2.5.0");
-    await user.type(within(dialog).getByLabelText("integrity"), "sha512-bad");
+    await fillInput(user, within(dialog).getByLabelText("版本"), "2.5.0");
+    await fillInput(
+      user,
+      within(dialog).getByLabelText("npm 规格"),
+      "@anthropic-ai/claude-code@2.5.0",
+    );
+    await fillInput(user, within(dialog).getByLabelText("integrity"), "sha512-bad");
     expect(within(dialog).getByText(/integrity 必须是 sha512/)).toBeVisible();
     await user.clear(within(dialog).getByLabelText("integrity"));
     await user.type(within(dialog).getByLabelText("integrity"), validIntegrity);
@@ -102,7 +107,7 @@ describe("RuntimeCliOverridesSection", () => {
     await user.click(screen.getByRole("button", { name: "opencode 2.4.7 的操作" }));
     await user.click(await screen.findByRole("menuitem", { name: "拉黑" }));
     const blockDialog = await screen.findByRole("dialog");
-    await user.type(within(blockDialog).getByRole("textbox"), "CVE-2026-9999");
+    await fillInput(user, within(blockDialog).getByRole("textbox"), "CVE-2026-9999");
     await user.click(within(blockDialog).getByRole("button", { name: "拉黑" }));
     await waitFor(() =>
       expect(blockSpy).toHaveBeenCalledWith({
@@ -129,8 +134,8 @@ describe("RuntimeCliOverridesSection", () => {
     );
     await user.click(await screen.findByRole("button", { name: "添加 CLI 覆盖" }));
     let dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("版本"), "1.0.0");
-    await user.type(within(dialog).getByLabelText("npm 规格"), "@other/pkg@1.0.0");
+    await fillInput(user, within(dialog).getByLabelText("版本"), "1.0.0");
+    await fillInput(user, within(dialog).getByLabelText("npm 规格"), "@other/pkg@1.0.0");
     expect(within(dialog).getByText(/必须是该 Agent 的包名/)).toBeVisible();
     unmount();
 
@@ -150,13 +155,13 @@ describe("RuntimeCliOverridesSection", () => {
     const sha512 = "b".repeat(128);
     const url =
       "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
-    await user.type(within(dialog).getByLabelText("版本"), "1.5.28");
+    await fillInput(user, within(dialog).getByLabelText("版本"), "1.5.28");
     await user.type(within(dialog).getByLabelText("linux-x64 下载地址"), url);
     await user.type(
       within(dialog).getByLabelText("linux-x64 校验摘要（SHA-256 / SHA-512）"),
       sha512,
     );
-    await user.type(within(dialog).getByLabelText("linux-x64 命令路径"), "antigravity");
+    await fillInput(user, within(dialog).getByLabelText("linux-x64 命令路径"), "antigravity");
     await user.click(within(dialog).getByRole("button", { name: "添加" }));
     await waitFor(() =>
       expect(createSpy).toHaveBeenCalledWith({
