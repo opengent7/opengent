@@ -32,6 +32,8 @@ const (
 	otlpHTTPTimeout           = 10 * time.Second
 	otlpMaxRespBytes          = 16 << 10
 	tenantCacheTTL            = 10 * time.Second
+	otlpMaxPlatformWorkers    = 16
+	otlpMaxWorkersPerTarget   = 8
 	otlpMaxTargetWorkers      = 128
 	otlpMaxTrackedTargets     = 512
 	otlpTargetMaxQueuedEvents = 256
@@ -134,7 +136,7 @@ type targetQueue struct {
 	head          int
 	queuedEvents  int
 	servedBatches uint64
-	running       bool
+	activeWorkers int
 	inPending     bool
 }
 
@@ -156,6 +158,22 @@ func (q *targetQueue) enqueue(tgt Target, events []LLMSpanEvent, epoch uint64, m
 	q.batches = append(q.batches, targetBatch{target: tgt, events: events, epoch: epoch})
 	q.queuedEvents += len(events)
 	return dropped
+}
+
+func (q *targetQueue) prependBatch(tgt Target, events []LLMSpanEvent, epoch uint64) {
+	if len(events) == 0 {
+		return
+	}
+	b := targetBatch{target: tgt, events: events, epoch: epoch}
+	if q.head > 0 {
+		q.head--
+		q.batches[q.head] = b
+	} else {
+		q.batches = append(q.batches, targetBatch{})
+		copy(q.batches[1:], q.batches[:len(q.batches)-1])
+		q.batches[0] = b
+	}
+	q.queuedEvents += len(events)
 }
 
 func (q *targetQueue) popBatch(maxBatch int) (Target, []LLMSpanEvent, uint64, bool) {
@@ -337,10 +355,12 @@ type Exporter struct {
 	pendingHead         int
 	activeTenantWorkers int
 
-	cacheMu             sync.RWMutex
-	cache               map[string]cachedTenantTargets
-	cacheEpoch          map[string]uint64
-	cacheEpochBase      uint64
+	cacheMu        sync.RWMutex
+	cache          map[string]cachedTenantTargets
+	cacheEpoch     map[string]uint64
+	cacheEpochBase uint64
+
+	cancelsMu           sync.Mutex
 	activeTenantCancels map[string]map[uint64]context.CancelFunc
 	nextSendID          uint64
 
@@ -457,20 +477,24 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 		e.cacheEpochBase = maxEpoch + 1
 		clear(e.cacheEpoch)
 		clear(e.cache)
+		e.cancelsMu.Lock()
 		for _, m := range e.activeTenantCancels {
 			for _, cancel := range m {
 				toCancel = append(toCancel, cancel)
 			}
 		}
 		clear(e.activeTenantCancels)
+		e.cancelsMu.Unlock()
 	} else {
 		e.cacheEpoch[tenantID] = next
+		e.cancelsMu.Lock()
 		if m := e.activeTenantCancels[tenantID]; len(m) > 0 {
 			for _, cancel := range m {
 				toCancel = append(toCancel, cancel)
 			}
 			delete(e.activeTenantCancels, tenantID)
 		}
+		e.cancelsMu.Unlock()
 	}
 	e.cacheMu.Unlock()
 
@@ -480,13 +504,14 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 }
 
 func (e *Exporter) beginTenantSend(parentCtx context.Context, tenantID string, batchEpoch uint64) (context.Context, func(), uint64, bool) {
-	e.cacheMu.Lock()
+	e.cacheMu.RLock()
 	curEpoch := e.tenantEpochLocked(tenantID)
 	if curEpoch != batchEpoch {
-		e.cacheMu.Unlock()
+		e.cacheMu.RUnlock()
 		return nil, nil, curEpoch, false
 	}
 	sendCtx, cancel := context.WithTimeout(parentCtx, otlpHTTPTimeout)
+	e.cancelsMu.Lock()
 	e.nextSendID++
 	sendID := e.nextSendID
 	if e.activeTenantCancels == nil {
@@ -498,17 +523,18 @@ func (e *Exporter) beginTenantSend(parentCtx context.Context, tenantID string, b
 		e.activeTenantCancels[tenantID] = m
 	}
 	m[sendID] = cancel
-	e.cacheMu.Unlock()
+	e.cancelsMu.Unlock()
+	e.cacheMu.RUnlock()
 
 	finish := func() {
-		e.cacheMu.Lock()
+		e.cancelsMu.Lock()
 		if active := e.activeTenantCancels[tenantID]; active != nil {
 			delete(active, sendID)
 			if len(active) == 0 {
 				delete(e.activeTenantCancels, tenantID)
 			}
 		}
-		e.cacheMu.Unlock()
+		e.cancelsMu.Unlock()
 		cancel()
 	}
 	return sendCtx, finish, curEpoch, true
@@ -732,16 +758,21 @@ func (e *Exporter) enqueuePlatform(ctx context.Context, events []LLMSpanEvent) {
 	if e.platformTarget == nil || len(events) == 0 || ctx.Err() != nil {
 		return
 	}
+	bs := e.effectiveBatchSize()
 	e.platformMu.Lock()
 	if ctx.Err() != nil {
 		e.platformMu.Unlock()
 		return
 	}
 	dropped := e.platformQ.enqueue(*e.platformTarget, events, 0, e.platformMaxEvents())
-	if !e.platformQ.running && e.platformQ.queuedEvents > 0 {
-		e.platformQ.running = true
+	for e.platformQ.queuedEvents > 0 && e.platformQ.activeWorkers < otlpMaxPlatformWorkers {
+		tgt, batchEvents, _, ok := e.platformQ.popBatch(bs)
+		if !ok {
+			break
+		}
+		e.platformQ.activeWorkers++
 		e.workerWG.Add(1)
-		go e.runPlatformWorker(ctx)
+		go e.runPlatformWorker(ctx, tgt, batchEvents)
 	}
 	e.platformMu.Unlock()
 	if dropped > 0 {
@@ -749,29 +780,36 @@ func (e *Exporter) enqueuePlatform(ctx context.Context, events []LLMSpanEvent) {
 	}
 }
 
-func (e *Exporter) runPlatformWorker(ctx context.Context) {
+func (e *Exporter) runPlatformWorker(ctx context.Context, tgt Target, events []LLMSpanEvent) {
 	defer e.workerWG.Done()
 	bs := e.effectiveBatchSize()
 	for {
 		if ctx.Err() != nil {
 			e.platformMu.Lock()
 			e.platformQ.clear()
-			e.platformQ.running = false
+			e.platformQ.activeWorkers--
 			e.platformMu.Unlock()
 			return
 		}
+		tctx, cancel := context.WithTimeout(ctx, otlpHTTPTimeout)
+		e.sendToTarget(tctx, e.platformClient, tgt, events)
+		cancel()
+
 		e.platformMu.Lock()
-		tgt, events, _, ok := e.platformQ.popBatch(bs)
+		if ctx.Err() != nil {
+			e.platformQ.clear()
+			e.platformQ.activeWorkers--
+			e.platformMu.Unlock()
+			return
+		}
+		nextTgt, nextEvents, _, ok := e.platformQ.popBatch(bs)
 		if !ok {
-			e.platformQ.running = false
+			e.platformQ.activeWorkers--
 			e.platformMu.Unlock()
 			return
 		}
 		e.platformMu.Unlock()
-
-		tctx, cancel := context.WithTimeout(ctx, otlpHTTPTimeout)
-		e.sendToTarget(tctx, e.platformClient, tgt, events)
-		cancel()
+		tgt, events = nextTgt, nextEvents
 	}
 }
 
@@ -910,12 +948,27 @@ func (e *Exporter) shouldSkipTarget(key string, now time.Time) bool {
 	return ok && now.Before(st.skipUntil)
 }
 
-func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) {
+func (e *Exporter) targetConcurrencyCap(key string, now time.Time) (int, bool) {
+	e.backoffMu.Lock()
+	st, ok := e.backoff[key]
+	e.backoffMu.Unlock()
+	if ok {
+		if now.Before(st.skipUntil) {
+			return 0, true
+		}
+		if st.failures > 0 {
+			return 1, false
+		}
+	}
+	return otlpMaxWorkersPerTarget, false
+}
+
+func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) (int, bool) {
 	e.backoffMu.Lock()
 	defer e.backoffMu.Unlock()
 	if ok {
 		delete(e.backoff, key)
-		return
+		return otlpMaxWorkersPerTarget, false
 	}
 	if len(e.backoff) >= otlpBackoffMaxEntries {
 		for k, v := range e.backoff {
@@ -931,8 +984,11 @@ func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) {
 	st.failures++
 	if st.failures >= otlpBackoffThreshold {
 		st.skipUntil = now.Add(otlpBackoffDuration)
+		e.backoff[key] = st
+		return 0, true
 	}
 	e.backoff[key] = st
+	return 1, false
 }
 
 func (e *Exporter) flushBatch(events []LLMSpanEvent) {
@@ -1005,6 +1061,7 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 	if len(events) == 0 || ctx.Err() != nil {
 		return
 	}
+	bs := e.effectiveBatchSize()
 	maxEvents := e.targetMaxEvents()
 	var (
 		evictedTenantID string
@@ -1013,6 +1070,17 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 
 	e.targetsMu.Lock()
 	if ctx.Err() != nil {
+		e.targetsMu.Unlock()
+		return
+	}
+	maxPerTarget, skip := e.targetConcurrencyCap(key, time.Now())
+	if skip {
+		if q := e.targets[key]; q != nil {
+			q.clear()
+			if q.activeWorkers == 0 && !q.inPending {
+				delete(e.targets, key)
+			}
+		}
 		e.targetsMu.Unlock()
 		return
 	}
@@ -1038,18 +1106,24 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 		e.targets[key] = q
 	}
 	dropped := q.enqueue(tgt, events, epoch, maxEvents)
-	if q.queuedEvents == 0 && !q.running && !q.inPending {
-		delete(e.targets, key)
-	} else if !q.running {
-		if e.activeTenantWorkers < otlpMaxTargetWorkers {
-			q.running = true
-			e.activeTenantWorkers++
-			e.workerWG.Add(1)
-			go e.runTenantWorker(ctx, q)
-		} else if !q.inPending {
-			q.inPending = true
-			e.pendingTargets = append(e.pendingTargets, q)
+	for q.queuedEvents > 0 && q.activeWorkers < maxPerTarget && e.activeTenantWorkers < otlpMaxTargetWorkers {
+		popTgt, popEvents, popEpoch, ok := q.popBatch(bs)
+		if !ok {
+			break
 		}
+		if q.inPending {
+			q.inPending = false
+		}
+		q.activeWorkers++
+		e.activeTenantWorkers++
+		e.workerWG.Add(1)
+		go e.runTenantWorker(ctx, q, popTgt, popEvents, popEpoch)
+	}
+	if q.queuedEvents == 0 && q.activeWorkers == 0 && !q.inPending {
+		delete(e.targets, key)
+	} else if q.queuedEvents > 0 && q.activeWorkers == 0 && !q.inPending {
+		q.inPending = true
+		e.pendingTargets = append(e.pendingTargets, q)
 	}
 	e.targetsMu.Unlock()
 
@@ -1061,32 +1135,63 @@ func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string
 	}
 }
 
-func (e *Exporter) runTenantWorker(ctx context.Context, q *targetQueue) {
+func (e *Exporter) runTenantWorker(ctx context.Context, q *targetQueue, initTgt Target, initEvents []LLMSpanEvent, initEpoch uint64) {
 	defer e.workerWG.Done()
+	hasInit := len(initEvents) > 0
 	for q != nil {
-		q = e.drainTenantTargetAndNext(ctx, q)
+		q = e.drainTenantTargetAndNext(ctx, q, initTgt, initEvents, initEpoch, hasInit)
+		hasInit = false
+		initTgt = Target{}
+		initEvents = nil
+		initEpoch = 0
 	}
 }
 
-func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue) *targetQueue {
+func (e *Exporter) drainTenantTargetAndNext(
+	ctx context.Context,
+	q *targetQueue,
+	initTgt Target,
+	initEvents []LLMSpanEvent,
+	initEpoch uint64,
+	hasInit bool,
+) *targetQueue {
 	bs := e.effectiveBatchSize()
 
 	for {
+		e.targetsMu.Lock()
 		if ctx.Err() != nil {
-			e.targetsMu.Lock()
 			q.clear()
-			q.running = false
-			delete(e.targets, q.key)
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
 			e.activeTenantWorkers--
 			e.clearPendingLocked()
 			e.targetsMu.Unlock()
 			return nil
 		}
-		if e.shouldSkipTarget(q.key, time.Now()) {
-			e.targetsMu.Lock()
+		maxPerTarget, skip := e.targetConcurrencyCap(q.key, time.Now())
+		if skip {
 			q.clear()
-			q.running = false
-			delete(e.targets, q.key)
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+		if q.activeWorkers > maxPerTarget {
+			if hasInit {
+				q.prependBatch(initTgt, initEvents, initEpoch)
+			}
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
 			next := e.popPendingLocked()
 			if next == nil {
 				e.activeTenantWorkers--
@@ -1095,17 +1200,32 @@ func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue)
 			return next
 		}
 
-		e.targetsMu.Lock()
-		tgt, events, batchEpoch, ok := q.popBatch(bs)
-		if !ok {
-			q.running = false
-			delete(e.targets, q.key)
-			next := e.popPendingLocked()
-			if next == nil {
-				e.activeTenantWorkers--
+		var (
+			tgt        Target
+			events     []LLMSpanEvent
+			batchEpoch uint64
+		)
+		if hasInit {
+			tgt, events, batchEpoch = initTgt, initEvents, initEpoch
+			hasInit = false
+			initTgt = Target{}
+			initEvents = nil
+			initEpoch = 0
+		} else {
+			var ok bool
+			tgt, events, batchEpoch, ok = q.popBatch(bs)
+			if !ok {
+				q.activeWorkers--
+				if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+					delete(e.targets, q.key)
+				}
+				next := e.popPendingLocked()
+				if next == nil {
+					e.activeTenantWorkers--
+				}
+				e.targetsMu.Unlock()
+				return next
 			}
-			e.targetsMu.Unlock()
-			return next
 		}
 		e.targetsMu.Unlock()
 
@@ -1130,24 +1250,48 @@ func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue)
 			}
 			continue
 		}
-		if ctx.Err() == nil {
-			e.recordTargetResult(q.key, okSend, time.Now())
-		}
 
 		e.targetsMu.Lock()
 		q.servedBatches++
 		if ctx.Err() != nil {
 			q.clear()
-			q.running = false
-			delete(e.targets, q.key)
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
 			e.activeTenantWorkers--
 			e.clearPendingLocked()
 			e.targetsMu.Unlock()
 			return nil
 		}
+		postMax, postSkip := e.recordTargetResult(q.key, okSend, time.Now())
+		if postSkip {
+			q.clear()
+			q.activeWorkers--
+			if q.activeWorkers == 0 && q.queuedEvents == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
 		if q.queuedEvents == 0 {
-			q.running = false
-			delete(e.targets, q.key)
+			q.activeWorkers--
+			if q.activeWorkers == 0 && !q.inPending {
+				delete(e.targets, q.key)
+			}
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+		if q.activeWorkers > postMax {
+			q.activeWorkers--
 			next := e.popPendingLocked()
 			if next == nil {
 				e.activeTenantWorkers--
@@ -1156,11 +1300,23 @@ func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue)
 			return next
 		}
 		if next := e.popPendingLocked(); next != nil {
-			q.running = false
-			q.inPending = true
-			e.pendingTargets = append(e.pendingTargets, q)
+			q.activeWorkers--
+			if q.activeWorkers == 0 && !q.inPending {
+				q.inPending = true
+				e.pendingTargets = append(e.pendingTargets, q)
+			}
 			e.targetsMu.Unlock()
 			return next
+		}
+		for q.queuedEvents > bs && q.activeWorkers < postMax && e.activeTenantWorkers < otlpMaxTargetWorkers {
+			popTgt, popEvents, popEpoch, ok := q.popBatch(bs)
+			if !ok {
+				break
+			}
+			q.activeWorkers++
+			e.activeTenantWorkers++
+			e.workerWG.Add(1)
+			go e.runTenantWorker(ctx, q, popTgt, popEvents, popEpoch)
 		}
 		e.targetsMu.Unlock()
 	}
@@ -1182,17 +1338,21 @@ func (e *Exporter) dropInvalidatedTenantBatch(q *targetQueue, curEpoch uint64, b
 		yield bool
 	)
 	if q.queuedEvents == 0 {
-		q.running = false
-		delete(e.targets, q.key)
+		q.activeWorkers--
+		if q.activeWorkers == 0 && !q.inPending {
+			delete(e.targets, q.key)
+		}
 		next = e.popPendingLocked()
 		if next == nil {
 			e.activeTenantWorkers--
 		}
 		yield = true
 	} else if next = e.popPendingLocked(); next != nil {
-		q.running = false
-		q.inPending = true
-		e.pendingTargets = append(e.pendingTargets, q)
+		q.activeWorkers--
+		if q.activeWorkers == 0 && !q.inPending {
+			q.inPending = true
+			e.pendingTargets = append(e.pendingTargets, q)
+		}
 		yield = true
 	}
 	e.targetsMu.Unlock()
@@ -1205,7 +1365,7 @@ func (e *Exporter) dropInvalidatedTenantBatch(q *targetQueue, curEpoch uint64, b
 func (e *Exporter) evictPendingVictimLocked(maxEvents int) (tenantID string, dropped int, evicted bool) {
 	for i := e.pendingHead; i < len(e.pendingTargets); i++ {
 		cand := e.pendingTargets[i]
-		if cand == nil || cand.running || !cand.inPending {
+		if cand == nil || cand.activeWorkers > 0 || !cand.inPending {
 			continue
 		}
 		if cand.servedBatches > 0 || cand.queuedEvents >= maxEvents {
@@ -1248,15 +1408,17 @@ func (e *Exporter) popPendingLocked() *targetQueue {
 		e.pendingTargets[e.pendingHead] = nil
 		e.pendingHead++
 		e.compactPendingLocked()
-		if next == nil {
+		if next == nil || !next.inPending {
 			continue
 		}
 		next.inPending = false
 		if next.queuedEvents == 0 {
-			delete(e.targets, next.key)
+			if next.activeWorkers == 0 {
+				delete(e.targets, next.key)
+			}
 			continue
 		}
-		next.running = true
+		next.activeWorkers++
 		return next
 	}
 	return nil
@@ -1266,12 +1428,14 @@ func (e *Exporter) clearPendingLocked() {
 	for i := e.pendingHead; i < len(e.pendingTargets); i++ {
 		pq := e.pendingTargets[i]
 		e.pendingTargets[i] = nil
-		if pq == nil {
+		if pq == nil || !pq.inPending {
 			continue
 		}
 		pq.clear()
 		pq.inPending = false
-		delete(e.targets, pq.key)
+		if pq.activeWorkers == 0 {
+			delete(e.targets, pq.key)
+		}
 	}
 	e.pendingTargets = e.pendingTargets[:0]
 	e.pendingHead = 0

@@ -1,7 +1,14 @@
 package telemetry
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -98,4 +105,128 @@ func BenchmarkBuildMetricsPayload_512Spans_Direct(b *testing.B) {
 			b.Fatal("empty metrics payload")
 		}
 	}
+}
+
+func benchmarkOTLPWAN(b *testing.B, mode string, totalEvents int, rtt time.Duration, pacePer64 time.Duration) {
+	b.Helper()
+	discardLogger := slog.New(slog.DiscardHandler)
+	var (
+		totalIters      int64
+		sumThroughput   float64
+		sumDropPct      float64
+		sumPeakInFlight float64
+	)
+
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		var (
+			delivered atomic.Int64
+			inFlight  atomic.Int64
+			peakInFly atomic.Int64
+		)
+		makeClient := func() *http.Client {
+			return &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					spans := countRequestSpans(r)
+					cur := inFlight.Add(1)
+					for {
+						prev := peakInFly.Load()
+						if cur <= prev || peakInFly.CompareAndSwap(prev, cur) {
+							break
+						}
+					}
+					defer inFlight.Add(-1)
+					if err := sleepCtx(r.Context(), rtt); err != nil {
+						return nil, err
+					}
+					delivered.Add(spans)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+				}),
+			}
+		}
+
+		opts := ExporterOptions{
+			BatchSize:     64,
+			FlushInterval: 5 * time.Millisecond,
+			Logger:        discardLogger,
+		}
+		if mode == "platform" {
+			opts.PlatformTarget = &Target{
+				Endpoint:     "https://platform-wan.example.com",
+				ServiceName:  "opengent-gateway",
+				ExportTraces: true,
+			}
+			opts.PlatformClient = makeClient()
+		} else {
+			opts.TenantLoader = &staticBatchLoader{targets: map[string][]Target{
+				"tnt_busy": {{
+					ID:           "exp_busy",
+					Endpoint:     "https://tenant-wan.example.com/tnt_busy",
+					ServiceName:  "opengent-gateway",
+					ExportTraces: true,
+				}},
+			}}
+			opts.TenantClient = makeClient()
+		}
+		exp := NewExporter(opts)
+		now := time.Now().UTC()
+
+		b.StartTimer()
+		t0 := time.Now()
+		for i := range totalEvents {
+			exp.Emit(LLMSpanEvent{
+				RequestID:      fmt.Sprintf("lrq_wan_%s_%d", mode, i),
+				TenantID:       "tnt_busy",
+				ProjectID:      "prj_1",
+				RequestedModel: "gpt-5.2",
+				ClientProtocol: "openai",
+				Status:         "ok",
+				StatusCode:     200,
+				LatencyMS:      120,
+				InputTokens:    100,
+				OutputTokens:   50,
+				OccurredAt:     now,
+			})
+			if pacePer64 > 0 && (i+1)%64 == 0 {
+				time.Sleep(pacePer64)
+			}
+		}
+		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := exp.Close(closeCtx)
+		cancel()
+		elapsed := time.Since(t0)
+		b.StopTimer()
+		if err != nil {
+			b.Fatalf("Close failed: %v", err)
+		}
+
+		del := delivered.Load()
+		sumThroughput += float64(del) / elapsed.Seconds()
+		sumDropPct += 100.0 * float64(int64(totalEvents)-del) / float64(totalEvents)
+		sumPeakInFlight += float64(peakInFly.Load())
+		totalIters++
+	}
+
+	if totalIters > 0 {
+		b.ReportMetric(sumThroughput/float64(totalIters), "spans/s")
+		b.ReportMetric(sumDropPct/float64(totalIters), "drop_%")
+		b.ReportMetric(sumPeakInFlight/float64(totalIters), "peak_in_flight")
+	}
+}
+
+func BenchmarkExporter_WAN_Platform_2048_100ms(b *testing.B) {
+	benchmarkOTLPWAN(b, "platform", 2048, 100*time.Millisecond, 0)
+}
+
+func BenchmarkExporter_WAN_Platform_4096_200ms(b *testing.B) {
+	benchmarkOTLPWAN(b, "platform", 4096, 200*time.Millisecond, 10*time.Millisecond)
+}
+
+func BenchmarkExporter_WAN_SingleTenant_2048_100ms(b *testing.B) {
+	benchmarkOTLPWAN(b, "tenant", 2048, 100*time.Millisecond, 0)
+}
+
+func BenchmarkExporter_WAN_SingleTenant_4096_100ms_Paced(b *testing.B) {
+	benchmarkOTLPWAN(b, "tenant", 4096, 100*time.Millisecond, 15*time.Millisecond)
 }

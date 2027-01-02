@@ -28,6 +28,7 @@ import (
 
 type PasswordHasher interface {
 	Hash(password string) (string, error)
+	HashContext(ctx context.Context, password string) (string, error)
 }
 
 type TenantService struct {
@@ -507,9 +508,9 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 	if err != nil {
 		return nil, fmt.Errorf("generate tenant admin initial password: %w", err)
 	}
-	hash, err := s.hasher.Hash(password)
+	hash, err := s.hasher.HashContext(ctx, password)
 	if err != nil {
-		return nil, fmt.Errorf("hash tenant admin initial password: %w", err)
+		return nil, passwordHashError("hash tenant admin initial password", err)
 	}
 
 	res := &CreateTenantResult{AdminEmail: email}

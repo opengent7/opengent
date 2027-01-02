@@ -503,9 +503,9 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 		user, err := q.GetUserByEmail(ctx, inv.Email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			hash, err := s.hasher.Hash(in.Password)
+			hash, err := s.hasher.HashContext(ctx, in.Password)
 			if err != nil {
-				return err
+				return passwordHashError("hash member password", err)
 			}
 			user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
 				ID: ids.New(ids.User), Email: inv.Email, Name: name, PasswordHash: pgtype.Text{String: hash, Valid: true},

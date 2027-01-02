@@ -161,25 +161,31 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	pairBlocked, _ := s.pairFailures.Blocked(pairKey)
 	dbLocked := !unknownUser && domain.LockedFor(timePtr(user.LockedUntil), now) > 0
 	if pairBlocked || dbLocked {
-		s.hasher.VerifyDummy(in.Password)
+		if err := s.hasher.VerifyDummyContext(ctx, in.Password); err != nil {
+			return nil, passwordHashError("verify password", err)
+		}
 		if unknownUser {
 			return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
 		}
 		return nil, s.loginFailed(ctx, user.ID, email, "locked", errInvalidCredentials)
 	}
 	if unknownUser {
-		s.hasher.VerifyDummy(in.Password)
+		if err := s.hasher.VerifyDummyContext(ctx, in.Password); err != nil {
+			return nil, passwordHashError("verify password", err)
+		}
 		s.recordLoginThrottleFailure(pairKey, emailKey)
 		return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
 	}
 	if !user.PasswordHash.Valid {
-		s.hasher.VerifyDummy(in.Password)
+		if err := s.hasher.VerifyDummyContext(ctx, in.Password); err != nil {
+			return nil, passwordHashError("verify password", err)
+		}
 		s.recordLoginThrottleFailure(pairKey, emailKey)
 		return nil, s.loginFailed(ctx, user.ID, email, "no_local_password", errInvalidCredentials)
 	}
-	ok, err := s.hasher.Verify(in.Password, user.PasswordHash.String)
+	ok, err := s.hasher.VerifyContext(ctx, in.Password, user.PasswordHash.String)
 	if err != nil {
-		return nil, fmt.Errorf("verify password for %s: %w", user.ID, err)
+		return nil, passwordHashError(fmt.Sprintf("verify password for %s", user.ID), err)
 	}
 	if !ok {
 		pairLocked := s.recordLoginThrottleFailure(pairKey, emailKey)
@@ -831,18 +837,20 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	}
 	ok := false
 	if user.PasswordHash.Valid {
-		if ok, err = s.hasher.Verify(current, user.PasswordHash.String); err != nil {
-			return fmt.Errorf("verify password for %s: %w", user.ID, err)
+		if ok, err = s.hasher.VerifyContext(ctx, current, user.PasswordHash.String); err != nil {
+			return passwordHashError(fmt.Sprintf("verify password for %s", user.ID), err)
 		}
 	} else {
-		s.hasher.VerifyDummy(current)
+		if err = s.hasher.VerifyDummyContext(ctx, current); err != nil {
+			return passwordHashError("verify password", err)
+		}
 	}
 	if !ok {
 		return s.recordBadCurrentPassword(ctx, id, user.Email)
 	}
-	hash, err := s.hasher.Hash(next)
+	hash, err := s.hasher.HashContext(ctx, next)
 	if err != nil {
-		return err
+		return passwordHashError("hash password", err)
 	}
 	now := s.clock.Now()
 	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -963,9 +971,9 @@ func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (
 		if err != nil || n > 0 {
 			return err
 		}
-		hash, err := s.hasher.Hash(password)
+		hash, err := s.hasher.HashContext(ctx, password)
 		if err != nil {
-			return err
+			return passwordHashError("", err)
 		}
 		user, err := q.CreateUser(ctx, sqlc.CreateUserParams{
 			ID: ids.New(ids.User), Email: domain.NormalizeEmail(in.Email), Name: in.Name,
@@ -1015,6 +1023,16 @@ func randomPasswordFrom(reader io.Reader) (string, error) {
 		b[i] = alphabet[n.Int64()]
 	}
 	return string(b), nil
+}
+
+func passwordHashError(op string, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return errs.Wrap(errs.CodeUnavailable, "password service is busy; retry shortly", err)
+	}
+	if op == "" {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }
 
 func rateLimited(retry time.Duration) error {
