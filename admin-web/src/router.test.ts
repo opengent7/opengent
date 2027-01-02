@@ -1,11 +1,19 @@
 import { QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { lazyRouteComponent } from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createQueryClient } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 import { llmUsageKeys, usageKeys } from "~/features/usage/api";
-import { createAppRouter, evictPreviousTenantCache } from "~/router";
+import { createAppRouter, evictPreviousTenantCache, wrapOfflineSafeLazyComponent } from "~/router";
 import { extractTenantSlugFromPath } from "~/routes/_app";
+
+afterEach(() => {
+  Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+  vi.restoreAllMocks();
+});
 
 describe("evictPreviousTenantCache", () => {
   it("removes both slug and id tenant query namespaces while keeping next tenant and platform caches", () => {
@@ -205,6 +213,66 @@ describe("createAppRouter", () => {
     expect(qc.getQueryData(tenantKeys.detail("acme"))).toEqual({ id: "tnt_acme", slug: "acme" });
     unsubscribe();
     qc.clear();
+  });
+});
+
+describe("wrapOfflineSafeLazyComponent", () => {
+  it("prevents offline chunk errors from reloading the document and recovers once online", async () => {
+    const importer = vi.fn(async () => ({
+      default: function LoadedPage() {
+        return createElement("div", null, "Loaded route");
+      },
+    }));
+    const rawLazy = lazyRouteComponent(importer);
+    const wrapped = wrapOfflineSafeLazyComponent(
+      rawLazy as unknown as Parameters<typeof wrapOfflineSafeLazyComponent>[0],
+    );
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    await expect(wrapped.preload?.()).rejects.toThrow("Network offline");
+    expect(importer).not.toHaveBeenCalled();
+
+    expect(() => (wrapped as unknown as (props: Record<string, unknown>) => unknown)({})).toThrow(
+      "Network offline",
+    );
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    await wrapped.preload?.();
+    expect(importer).toHaveBeenCalledTimes(1);
+    expect(wrapped.preload).toBeUndefined();
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    render(createElement(wrapped, {}));
+    expect(screen.getByText("Loaded route")).toBeVisible();
+  });
+
+  it("rejects cleanly instead of reloading when network drops mid-flight during preload", async () => {
+    const importer = vi.fn<() => Promise<{ default: () => ReturnType<typeof createElement> }>>(
+      async () => {
+        Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+        throw new TypeError("Failed to fetch dynamically imported module: /admin/assets/page.js");
+      },
+    );
+    const rawLazy = lazyRouteComponent(importer);
+    const wrapped = wrapOfflineSafeLazyComponent(
+      rawLazy as unknown as Parameters<typeof wrapOfflineSafeLazyComponent>[0],
+    );
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    await expect(wrapped.preload?.()).rejects.toThrow("Network offline");
+    expect(wrapped.preload).toBeTypeOf("function");
+
+    importer.mockResolvedValueOnce({
+      default: function RecoveredPage() {
+        return createElement("div", null, "Recovered route");
+      },
+    });
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    await wrapped.preload?.();
+    expect(wrapped.preload).toBeUndefined();
+
+    render(createElement(wrapped, {}));
+    expect(screen.getByText("Recovered route")).toBeVisible();
   });
 });
 

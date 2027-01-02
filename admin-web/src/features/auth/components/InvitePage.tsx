@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -27,8 +27,6 @@ export function InvitePage() {
   const [preview, setPreview] = useState<InvitationPreview>();
   const [acceptedTenant, setAcceptedTenant] = useState<string>();
   const [previewAttempt, setPreviewAttempt] = useState(0);
-  const startedAttempt = useRef<number | undefined>(undefined);
-  const mountedRef = useRef(false);
   const [loading, setLoading] = useState(Boolean(token));
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
@@ -36,28 +34,21 @@ export function InvitePage() {
   useStripLocationHash();
 
   useEffect(() => {
-    if (!token) return;
-    mountedRef.current = true;
-    const attempt = previewAttempt;
-    if (startedAttempt.current === attempt) {
-      return () => {
-        mountedRef.current = false;
-      };
-    }
-    startedAttempt.current = attempt;
+    if (!token || previewAttempt < 0) return;
+    const ac = new AbortController();
     void api.invitations
-      .preview({ body: { token } })
+      .preview({ body: { token }, signal: ac.signal })
       .then((value) => {
-        if (mountedRef.current && startedAttempt.current === attempt) setPreview(value);
+        if (!ac.signal.aborted) setPreview(value);
       })
       .catch((err: unknown) => {
-        if (mountedRef.current && startedAttempt.current === attempt) setPreviewError(err);
+        if (!ac.signal.aborted) setPreviewError(err);
       })
       .finally(() => {
-        if (mountedRef.current && startedAttempt.current === attempt) setLoading(false);
+        if (!ac.signal.aborted) setLoading(false);
       });
     return () => {
-      mountedRef.current = false;
+      ac.abort();
     };
   }, [token, previewAttempt]);
 

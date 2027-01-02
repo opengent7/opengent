@@ -660,3 +660,29 @@ it("caps DashboardCapacityChart to top 20 utilized targets while preserving orde
   expect(container.querySelectorAll("svg *").length).toBeLessThan(300);
   unmount();
 });
+
+it("virtualizes 5,000 offline node alerts to <300 DOM nodes and isolates alerts from 7d/30d days toggles", async () => {
+  const user = userEvent.setup();
+  setupMocks();
+  const fiveThousandOffline = Array.from({ length: 5000 }, (_, i) => ({
+    id: `nod_${i}`,
+    hostname: `offline-${i}`,
+    status: "not_ready",
+    capacity: { cpu_millis: 4000, memory_bytes: 8 * 1024 ** 3, disk_bytes: 40 * 1024 ** 3 },
+    used: { cpu_millis: 0, memory_bytes: 0, disk_bytes: 0 },
+  }));
+  vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: fiveThousandOffline } as never);
+  const utilSpy = vi.spyOn(dashboardAlertsMod, "targetUtilization");
+
+  renderDashboard();
+
+  const alertList = await screen.findByRole("list", { name: "告警" });
+  expect(alertList.querySelectorAll("li").length).toBeLessThan(30);
+  expect(alertList.querySelectorAll("*").length).toBeLessThan(300);
+  expect(screen.getByText("5,000")).toBeVisible();
+
+  utilSpy.mockClear();
+  await user.click(screen.getByRole("button", { name: "30 天" }));
+  expect(await screen.findByText("近 30 天运行时长")).toBeVisible();
+  expect(utilSpy).not.toHaveBeenCalled();
+});

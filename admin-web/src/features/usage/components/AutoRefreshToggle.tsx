@@ -30,6 +30,8 @@ export function AutoRefreshToggle({
     const isHidden = () =>
       typeof document !== "undefined" &&
       (document.hidden === true || document.visibilityState === "hidden");
+    const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+    const isPaused = () => isHidden() || isOffline();
 
     const stop = () => {
       if (id !== null) {
@@ -39,7 +41,7 @@ export function AutoRefreshToggle({
     };
 
     const tick = () => {
-      if (isHidden()) {
+      if (isPaused()) {
         stop();
         return;
       }
@@ -64,12 +66,12 @@ export function AutoRefreshToggle({
     };
 
     const start = () => {
-      if (id !== null || isHidden()) return;
+      if (id !== null || isPaused()) return;
       id = window.setInterval(tick, intervalMs);
     };
 
-    const onVisibilityChange = () => {
-      if (isHidden()) {
+    const onAvailabilityChange = () => {
+      if (isPaused()) {
         stop();
       } else {
         start();
@@ -78,12 +80,20 @@ export function AutoRefreshToggle({
 
     start();
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
+      document.addEventListener("visibilitychange", onAvailabilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onAvailabilityChange);
+      window.addEventListener("offline", onAvailabilityChange);
     }
     return () => {
       stop();
       if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange);
+        document.removeEventListener("visibilitychange", onAvailabilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onAvailabilityChange);
+        window.removeEventListener("offline", onAvailabilityChange);
       }
     };
   }, [autoRefresh, intervalMs, queryClient]);

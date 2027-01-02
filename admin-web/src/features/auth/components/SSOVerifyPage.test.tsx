@@ -119,12 +119,23 @@ describe("SSOVerifyPage", () => {
     await user.click(retry);
 
     expect(await screen.findByText(/租户:\s*Acme/)).toBeVisible();
-    expect(mocks.getOIDCVerificationInfo).toHaveBeenNthCalledWith(2, "ogv_info_retry");
+    expect(mocks.getOIDCVerificationInfo).toHaveBeenNthCalledWith(
+      2,
+      "ogv_info_retry",
+      expect.any(AbortSignal),
+    );
   });
 
-  it("retains the in-memory token when StrictMode clears the fragment", async () => {
+  it("retains the in-memory token when StrictMode clears the fragment and aborts on unmount", async () => {
     setToken("ogv_strict");
-    render(
+    const signals: Array<AbortSignal | undefined> = [];
+    mocks.getOIDCVerificationInfo.mockImplementation(
+      async (_token: string, signal?: AbortSignal) => {
+        signals.push(signal);
+        return { tenantName: "Acme" };
+      },
+    );
+    const view = render(
       <StrictMode>
         <SSOVerifyPage />
       </StrictMode>,
@@ -132,7 +143,14 @@ describe("SSOVerifyPage", () => {
 
     expect(window.location.hash).toBe("");
     expect(await screen.findByText(/租户:\s*Acme/)).toBeVisible();
-    expect(mocks.getOIDCVerificationInfo).toHaveBeenCalledWith("ogv_strict");
+    expect(mocks.getOIDCVerificationInfo).toHaveBeenCalledWith(
+      "ogv_strict",
+      expect.any(AbortSignal),
+    );
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    view.unmount();
+    expect(signals[1]?.aborted).toBe(true);
   });
 
   it("strips _og_sso_nonce from returnTo and surfaces unconfirmed previous logout notice", async () => {

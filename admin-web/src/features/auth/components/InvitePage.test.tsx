@@ -22,32 +22,39 @@ afterEach(() => {
 });
 
 describe("InvitePage", () => {
-  it("resolves preview once and leaves the loading state under React StrictMode", async () => {
+  it("aborts superseded StrictMode preview request and resolves cleanly on the active request", async () => {
     window.history.replaceState(null, "", "/invite#token=inv_strict");
-    let resolvePreview!: (value: {
+    const signals: Array<AbortSignal | undefined> = [];
+    let resolveActive!: (value: {
       email: string;
       role: "member";
       tenant_name: string;
       tenant_slug: string;
       expires_at: string;
     }) => void;
-    const previewSpy = vi.spyOn(api.invitations, "preview").mockReturnValue(
-      new Promise((resolve) => {
-        resolvePreview = resolve;
-      }),
-    );
+    const previewSpy = vi.spyOn(api.invitations, "preview").mockImplementation((opts) => {
+      signals.push(opts?.signal);
+      return new Promise((resolve) => {
+        resolveActive = resolve;
+      });
+    });
 
-    render(
+    const view = render(
       <StrictMode>
         <InvitePage />
       </StrictMode>,
     );
 
     expect(window.location.hash).toBe("");
-    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
-    expect(previewSpy).toHaveBeenCalledWith({ body: { token: "inv_strict" } });
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
+    expect(previewSpy).toHaveBeenLastCalledWith({
+      body: { token: "inv_strict" },
+      signal: expect.any(AbortSignal),
+    });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
 
-    resolvePreview({
+    resolveActive({
       email: "alice@example.com",
       role: "member",
       tenant_name: "Acme",
@@ -57,20 +64,28 @@ describe("InvitePage", () => {
 
     expect(await screen.findByText("alice@example.com")).toBeVisible();
     expect(screen.getByRole("button", { name: i18n.t("auth:invite.submit") })).toBeVisible();
+
+    view.unmount();
+    expect(signals[1]?.aborted).toBe(true);
   });
 
   it("shows the error and retries when preview fails under React StrictMode", async () => {
     window.history.replaceState(null, "", "/invite#token=inv_retry");
-    const previewSpy = vi
-      .spyOn(api.invitations, "preview")
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValueOnce({
+    const previewSpy = vi.spyOn(api.invitations, "preview").mockImplementation((opts) => {
+      if (opts?.signal?.aborted) {
+        return Promise.reject(new DOMException("Aborted", "AbortError"));
+      }
+      if (previewSpy.mock.calls.length <= 2) {
+        return Promise.reject(new Error("boom"));
+      }
+      return Promise.resolve({
         email: "bob@example.com",
         role: "member",
         tenant_name: "Acme",
         tenant_slug: "acme",
         expires_at: "2099-01-01T00:00:00Z",
       });
+    });
     const user = userEvent.setup();
 
     render(
@@ -83,6 +98,5 @@ describe("InvitePage", () => {
     await user.click(retry);
 
     expect(await screen.findByText("bob@example.com")).toBeVisible();
-    expect(previewSpy).toHaveBeenCalledTimes(2);
   });
 });

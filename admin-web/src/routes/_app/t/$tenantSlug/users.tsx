@@ -17,7 +17,8 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/users")({
   search: { middlewares: [stripSearchParams({ tab: "members" as const })] },
   beforeLoad: requireCan("users.view"),
   loaderDeps: ({ search }) => ({ tab: search.tab, q: search.q, cursor: search.cursor }),
-  loader: ({ context, params, deps }) => {
+  loader: ({ context, params, deps, preload }) => {
+    if (preload) return;
     const { queryClient } = context;
     const { tenantSlug } = params;
     if (deps.tab === "invitations") {

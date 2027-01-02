@@ -8,7 +8,8 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/lifecycle")({
   beforeLoad: requireCan("config.view"),
-  loader: ({ context, params }) => {
+  loader: ({ context, params, preload }) => {
+    if (preload) return;
     const { queryClient } = context;
     const { tenantSlug } = params;
     void queryClient.prefetchQuery(lifecyclePoliciesQuery(tenantSlug));

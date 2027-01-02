@@ -2,6 +2,7 @@ import { OpenGentApiError } from "@opengent/sdk";
 import {
   type EnsureQueryDataOptions,
   keepPreviousData,
+  onlineManager,
   type Query,
   QueryClient,
   type QueryKey,
@@ -292,7 +293,24 @@ export function isPinnedTenantKey(queryKey: QueryKey): boolean {
   );
 }
 
+function syncOnlineManager(): void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  onlineManager.setEventListener((setOnline) => {
+    const sync = () => setOnline(typeof navigator === "undefined" || navigator.onLine !== false);
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    sync();
+    window.addEventListener("online", onOnline, false);
+    window.addEventListener("offline", onOffline, false);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  });
+}
+
 export function createQueryClient(options?: { maxInactiveQueries?: number }): QueryClient {
+  syncOnlineManager();
   const maxInactive = Math.max(0, options?.maxInactiveQueries ?? MAX_INACTIVE_QUERIES);
   const client = new QueryClient({
     defaultOptions: {
@@ -301,6 +319,7 @@ export function createQueryClient(options?: { maxInactiveQueries?: number }): Qu
         retryDelay: queryRetryDelay,
         staleTime: 15_000,
         refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
       },
       mutations: { retry: false, networkMode: "always" },
     },

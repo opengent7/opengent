@@ -28,7 +28,8 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
     ...filters,
     target: filters.target ?? target_id,
   }),
-  loader: ({ context, params, deps }) => {
+  loader: ({ context, params, deps, preload }) => {
+    if (preload) return;
     const { queryClient } = context;
     const { tenantSlug } = params;
     const filters = deps;

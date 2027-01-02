@@ -13,6 +13,7 @@ import type { TenantAccess } from "~/features/access/permissions";
 import { BrandingFields } from "~/features/settings/components/BrandingFields";
 import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
+import { advanceSessionEpoch } from "~/features/auth/session";
 import { TenantExportCard } from "~/features/settings/components/TenantExportCard";
 import { TenantSettingsPage } from "~/features/settings/components/TenantSettingsPage";
 import { i18n } from "~/i18n";
@@ -261,8 +262,56 @@ describe("TenantExportCard", () => {
               to: "2026-10-16T00:00:00.000Z",
             },
           },
+          signal: expect.any(AbortSignal),
         }),
       ),
     );
+  });
+
+  it("aborts in-flight export on unmount and never triggers saveDownload after unmount or logout", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveExport!: (value: { data: Blob; error: undefined; response: Response }) => void;
+    vi.spyOn(api.raw, "GET").mockImplementation(((
+      _path: unknown,
+      opts?: { signal?: AbortSignal },
+    ) => {
+      capturedSignal = opts?.signal;
+      return new Promise((resolve) => {
+        resolveExport = resolve;
+      });
+    }) as never);
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:leaked");
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const user = userEvent.setup();
+
+    const first = wrap(<TenantExportCard tenant="acme" />);
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:export.download") }));
+    await waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(capturedSignal?.aborted).toBe(false);
+
+    first.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+    resolveExport({
+      data: new Blob(["secret-zip"]),
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createObjectURL).not.toHaveBeenCalled();
+
+    capturedSignal = undefined;
+    const second = wrap(<TenantExportCard tenant="acme" />);
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:export.download") }));
+    await waitFor(() => expect(capturedSignal).toBeDefined());
+    advanceSessionEpoch();
+    resolveExport({
+      data: new Blob(["post-logout-zip"]),
+      error: undefined,
+      response: new Response(null, { status: 200 }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    second.unmount();
   });
 });

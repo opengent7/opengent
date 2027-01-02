@@ -46,7 +46,6 @@ export function backoffPollInterval(
   if (baseMs === false || baseMs <= 0) return false;
   const { state } = query;
   if (state.fetchStatus === "paused") return false;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
 
   const dataCount = state.dataUpdateCount ?? 0;
   const errorCount = state.errorUpdateCount ?? 0;

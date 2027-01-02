@@ -7,7 +7,8 @@ import { signupRequestsSearch } from "~/features/platform/verification";
 export const Route = createFileRoute("/_app/platform/signup-requests")({
   validateSearch: signupRequestsSearch,
   loaderDeps: ({ search }) => ({ status: search.status, cursor: search.cursor }),
-  loader: ({ context, deps }) => {
+  loader: ({ context, deps, preload }) => {
+    if (preload) return;
     void context.queryClient.prefetchQuery(
       signupRequestsQuery(deps.status === "all" ? undefined : deps.status, deps.cursor),
     );

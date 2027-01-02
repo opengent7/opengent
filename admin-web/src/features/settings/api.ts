@@ -8,7 +8,7 @@ import { meKeys } from "~/features/auth/api";
 import { configKeys } from "~/features/config/api";
 import { platformKeys } from "~/features/platform/api";
 import { tenantKeys } from "~/features/tenants/api";
-import { downloadFilename, saveDownload } from "~/features/usage/download";
+import { downloadFilename } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
@@ -176,7 +176,16 @@ export function useDomainMutations(tenantId: string) {
   return { add, verify, update, remove };
 }
 
-export async function exportTenantData(tenant: string, range: { from: string; to: string }) {
+export type TenantExportResult = {
+  blob: Blob;
+  filename: string;
+};
+
+export async function exportTenantData(
+  tenant: string,
+  range: { from: string; to: string },
+  signal?: AbortSignal,
+): Promise<TenantExportResult> {
   const DAY_MS = 86_400_000;
   const query =
     range.from && range.to
@@ -188,11 +197,15 @@ export async function exportTenantData(tenant: string, range: { from: string; to
   const { data, error, response } = await api.raw.GET("/tenants/{tenant}/export", {
     params: { path: { tenant }, query },
     parseAs: "blob",
+    ...(signal ? { signal } : {}),
   });
   if (!response.ok || error !== undefined) throw await ApiError.fromResponse(response, error);
   if (!data) throw await ApiError.fromResponse(response);
-  saveDownload(
-    data,
-    downloadFilename(response.headers.get("Content-Disposition"), `opengent-${tenant}.zip`),
-  );
+  return {
+    blob: data,
+    filename: downloadFilename(
+      response.headers.get("Content-Disposition"),
+      `opengent-${tenant}.zip`,
+    ),
+  };
 }

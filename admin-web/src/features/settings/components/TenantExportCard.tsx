@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -18,6 +18,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { exportTenantData } from "~/features/settings/api";
 import { exportRangeSchema } from "~/features/settings/schema";
+import { saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantExportCardProps = { tenant: string };
@@ -31,8 +32,37 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
   const valid = mode === "default" || (customFilled && exportRangeSchema.safeParse(range).success);
   const showCustomError = mode === "custom" && (range.from !== "" || range.to !== "") && !valid;
 
+  const activeTenantRef = useRef<string | null>(tenant);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    activeTenantRef.current = tenant;
+    return () => {
+      activeTenantRef.current = null;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [tenant]);
+
   const download = useApiMutation({
-    mutationFn: () => exportTenantData(tenant, mode === "custom" ? range : { from: "", to: "" }),
+    mutationFn: () => {
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
+      return exportTenantData(
+        tenant,
+        mode === "custom" ? range : { from: "", to: "" },
+        ac.signal,
+      ).finally(() => {
+        if (abortRef.current === ac) {
+          abortRef.current = null;
+        }
+      });
+    },
+    onSuccess: ({ blob, filename }) => {
+      if (activeTenantRef.current !== tenant) return;
+      saveDownload(blob, filename);
+    },
     toastError: false,
   });
 

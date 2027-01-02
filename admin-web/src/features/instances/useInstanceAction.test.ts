@@ -1,3 +1,4 @@
+import { OpenGentApiError, OpenGentOperationError } from "@opengent/sdk";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { act } from "react";
@@ -70,6 +71,8 @@ import {
   BULK_ACTION_CONCURRENCY,
   BULK_POLL_BATCH_SIZE,
   invalidateInstanceViews,
+  isTransientPollError,
+  MAX_CONSECUTIVE_POLL_ERRORS,
   useBulkInstanceAction,
   useInstanceAction,
 } from "~/features/instances/useInstanceAction";
@@ -853,7 +856,7 @@ describe("Runtime upgrade responses", () => {
     await waitFor(() => expect(mocks.toastClose).toHaveBeenCalledWith("toast"));
     expect(mocks.toastUpdate).not.toHaveBeenCalled();
 
-    mocks.getOperation.mockRejectedValueOnce(new Error("network offline"));
+    mocks.getOperation.mockRejectedValue(new OpenGentApiError(404, "NOT_FOUND", "missing"));
     await act(() => result.current("restore", { id: "ins_2", name: "Staging" }));
     await waitFor(() =>
       expect(mocks.toastUpdate).toHaveBeenCalledWith(
@@ -861,6 +864,106 @@ describe("Runtime upgrade responses", () => {
         expect.objectContaining({ type: "warning" }),
       ),
     );
+  });
+
+  it("retries bounded transient errors in single and bulk operation polling while failing fast on 4xx and AbortError", async () => {
+    const matrix: Array<[string, unknown, boolean]> = [
+      ["OpenGentOperationError", new OpenGentOperationError("op_1", "FAIL", "failed"), false],
+      ["AbortError", new DOMException("Aborted", "AbortError"), false],
+      ["400", new OpenGentApiError(400, "INVALID", "bad"), false],
+      ["401", new OpenGentApiError(401, "UNAUTH", "unauth"), false],
+      ["403", new OpenGentApiError(403, "FORBIDDEN", "denied"), false],
+      ["404", new OpenGentApiError(404, "NOT_FOUND", "missing"), false],
+      ["408", new OpenGentApiError(408, "TIMEOUT", "timeout"), true],
+      ["429", new OpenGentApiError(429, "RATE_LIMITED", "slow", { retry_after_seconds: 6 }), true],
+      ["500", new OpenGentApiError(500, "INTERNAL", "err"), true],
+      ["503", new OpenGentApiError(503, "UNAVAILABLE", "down"), true],
+      ["TimeoutError", new DOMException("Timed out", "TimeoutError"), true],
+      ["TypeError network", new TypeError("Failed to fetch"), true],
+    ];
+    for (const [label, err, expected] of matrix) {
+      expect(isTransientPollError(err), label).toBe(expected);
+    }
+
+    vi.useFakeTimers();
+    let singleAttempt = 0;
+    mocks.getOperation.mockImplementation(async () => {
+      singleAttempt += 1;
+      if (singleAttempt <= MAX_CONSECUTIVE_POLL_ERRORS) {
+        throw new TypeError("Failed to fetch");
+      }
+      if (singleAttempt === MAX_CONSECUTIVE_POLL_ERRORS + 1) {
+        return { id: "op_restore", status: "running" };
+      }
+      if (singleAttempt === MAX_CONSECUTIVE_POLL_ERRORS + 2) {
+        throw new OpenGentApiError(503, "UNAVAILABLE", "down");
+      }
+      return { id: "op_restore", status: "succeeded" };
+    });
+
+    const single = renderHook(() => useInstanceAction("acme"));
+    await act(async () => {
+      await single.result.current("restore", { id: "ins_flaky", name: "Flaky" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(singleAttempt).toBe(MAX_CONSECUTIVE_POLL_ERRORS + 3);
+    expect(mocks.toastUpdate).toHaveBeenLastCalledWith(
+      "toast",
+      expect.objectContaining({ type: "success" }),
+    );
+    single.unmount();
+
+    mocks.toastUpdate.mockClear();
+    let fourXxCalls = 0;
+    mocks.getOperation.mockImplementation(async () => {
+      fourXxCalls += 1;
+      throw new OpenGentApiError(403, "PERMISSION_DENIED", "denied");
+    });
+    const fastStop = renderHook(() => useInstanceAction("acme"));
+    await act(async () => {
+      await fastStop.result.current("restore", { id: "ins_403", name: "Denied" });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(fourXxCalls).toBe(1);
+    expect(mocks.toastUpdate).toHaveBeenLastCalledWith(
+      "toast",
+      expect.objectContaining({ type: "warning" }),
+    );
+    fastStop.unmount();
+
+    mocks.toastUpdate.mockClear();
+    const bulkCallsByOp = new Map<string, number>();
+    mocks.restore
+      .mockResolvedValueOnce({ operation: { id: "op_b1", status: "queued" } })
+      .mockResolvedValueOnce({ operation: { id: "op_b2", status: "queued" } });
+    mocks.getOperation.mockImplementation(async (args: { path: { operation: string } }) => {
+      const id = args.path.operation;
+      const n = (bulkCallsByOp.get(id) ?? 0) + 1;
+      bulkCallsByOp.set(id, n);
+      if (n <= 2) throw new TypeError("Failed to fetch");
+      return { id, status: "succeeded" };
+    });
+    const bulk = renderHook(() => useBulkInstanceAction("acme"));
+    let bulkPromise!: Promise<void>;
+    act(() => {
+      bulkPromise = bulk.result.current("restore", [
+        { id: "ins_b1", name: "B1" },
+        { id: "ins_b2", name: "B2" },
+      ]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+      await bulkPromise;
+    });
+    expect(mocks.toastUpdate).toHaveBeenLastCalledWith(
+      "toast",
+      expect.objectContaining({ type: "success" }),
+    );
+    bulk.unmount();
   });
 
   it("does not start polling when a late 202 response resolves after unmount or session expiry", async () => {
@@ -927,6 +1030,7 @@ describe("Runtime upgrade responses", () => {
   });
 
   it("reports unknown bulk poll outcomes separately from confirmed failures", async () => {
+    vi.useFakeTimers();
     mocks.restore
       .mockResolvedValueOnce({ operation: { id: "op_ok", status: "queued" } })
       .mockResolvedValueOnce({ operation: { id: "op_fail", status: "queued" } })
@@ -945,13 +1049,18 @@ describe("Runtime upgrade responses", () => {
     });
 
     const { result } = renderHook(() => useBulkInstanceAction("acme"));
-    await act(() =>
-      result.current("restore", [
+    let bulkPromise!: Promise<void>;
+    act(() => {
+      bulkPromise = result.current("restore", [
         { id: "ins_1", name: "One" },
         { id: "ins_2", name: "Two" },
         { id: "ins_3", name: "Three" },
-      ]),
-    );
+      ]);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      await bulkPromise;
+    });
     expect(mocks.toastUpdate).toHaveBeenCalledWith(
       "toast",
       expect.objectContaining({

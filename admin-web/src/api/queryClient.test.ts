@@ -1,5 +1,10 @@
 import { createClient, OpenGentApiError } from "@opengent/sdk";
-import { type InvalidateQueryFilters, type QueryKey, QueryObserver } from "@tanstack/react-query";
+import {
+  type InvalidateQueryFilters,
+  onlineManager,
+  type QueryKey,
+  QueryObserver,
+} from "@tanstack/react-query";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -320,8 +325,121 @@ it("refreshes automatic and affected manual routes without invalidating immutabl
 describe("eviction bypass & timeout boundary matrix", () => {
   afterEach(() => {
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    onlineManager.setOnline(true);
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("keeps browser-mode QueryObserver polling alive across offline rerenders and long offline pauses", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+    let calls = 0;
+    const options = {
+      queryKey: ["tenant", "acme", "live-poller"] as const,
+      queryFn: async () => {
+        calls += 1;
+        return { tick: calls };
+      },
+      staleTime: 15_000,
+      refetchInterval: (q: {
+        state: {
+          status: "pending" | "error" | "success";
+          fetchStatus?: "fetching" | "paused" | "idle";
+        };
+      }) => backoffPollInterval(3_000, q),
+    };
+    const observer = new QueryObserver(qc, options);
+    const unsub = observer.subscribe(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    observer.setOptions({ ...options });
+    await vi.advanceTimersByTimeAsync(1_000);
+    observer.setOptions({ ...options });
+    expect(calls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    const callsBeforeShortReconnect = calls;
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(calls - callsBeforeShortReconnect).toBeGreaterThanOrEqual(2);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    const callsAtLongOfflineStart = calls;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toBe(callsAtLongOfflineStart);
+    expect(observer.getCurrentResult().fetchStatus).toBe("paused");
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(calls - callsAtLongOfflineStart).toBeGreaterThanOrEqual(2);
+
+    unsub();
+    qc.unmount();
+    qc.clear();
+  });
+
+  it("prevents blanket reconnect thundering herd on stale static queries while resuming paused pollers", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+    let staticCalls = 0;
+    let pollerCalls = 0;
+
+    const unsubs: Array<() => void> = [];
+    for (let i = 0; i < 20; i += 1) {
+      const obs = new QueryObserver(qc, {
+        queryKey: ["tenant", "acme", "static-dashboard", i],
+        queryFn: async () => {
+          staticCalls += 1;
+          return i;
+        },
+        staleTime: 15_000,
+      });
+      unsubs.push(obs.subscribe(() => undefined));
+    }
+
+    const pollObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "dashboard-poller"],
+      queryFn: async () => {
+        pollerCalls += 1;
+        return pollerCalls;
+      },
+      staleTime: 15_000,
+      refetchInterval: (q) => backoffPollInterval(10_000, q),
+    });
+    unsubs.push(pollObs.subscribe(() => undefined));
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(staticCalls).toBe(20);
+    expect(pollerCalls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(staticCalls).toBe(20);
+    expect(pollerCalls).toBe(1);
+    expect(pollObs.getCurrentResult().fetchStatus).toBe("paused");
+
+    staticCalls = 0;
+    pollerCalls = 0;
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(staticCalls).toBe(0);
+    expect(pollerCalls).toBe(1);
+
+    unsubs.forEach((u) => u());
+    qc.unmount();
+    qc.clear();
   });
 
   it("pins exact singleton keys and evicts paginated me, deep catalog, and project child keys", async () => {

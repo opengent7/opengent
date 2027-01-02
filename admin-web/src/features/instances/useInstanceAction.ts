@@ -1,4 +1,4 @@
-import { OpenGentOperationError } from "@opengent/sdk";
+import { OpenGentApiError, OpenGentOperationError } from "@opengent/sdk";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
+import { retryAfterMs } from "~/api/queryClient";
 import { toast } from "~/components/ui/toast";
 import { getSessionEpoch } from "~/features/auth/session";
 import { dashboardKeys } from "~/features/dashboard/api";
@@ -30,10 +31,30 @@ export type RunOptions = {
 export const SNAPSHOT_FALLBACK_NOT_CONFIRMED = "SNAPSHOT_FALLBACK_NOT_CONFIRMED";
 export const BULK_ACTION_CONCURRENCY = 6;
 export const BULK_POLL_BATCH_SIZE = 6;
+export const MAX_CONSECUTIVE_POLL_ERRORS = 3;
 
 const OPERATION_POLL_TIMEOUT_MS = 10 * 60_000;
 const POLL_BACKOFF_STEPS_MS = [1_500, 3_000, 5_000] as const;
 const POLL_JITTER = 0.2;
+
+export function isTransientPollError(error: unknown): boolean {
+  if (error instanceof OpenGentOperationError) return false;
+  if (
+    (error instanceof DOMException ||
+      error instanceof Error ||
+      Object.prototype.toString.call(error) === "[object DOMException]") &&
+    (error as { name?: unknown }).name === "AbortError"
+  ) {
+    return false;
+  }
+  if (error instanceof OpenGentApiError) {
+    if (error.status >= 400 && error.status < 500) {
+      return error.status === 408 || error.status === 429;
+    }
+    return error.status >= 500;
+  }
+  return true;
+}
 
 const activeOperationPollers = new Set<AbortController>();
 
@@ -206,9 +227,31 @@ async function waitForOperationVisibilityAware(
 ): Promise<void> {
   const deadline = Date.now() + OPERATION_POLL_TIMEOUT_MS;
   let step = 0;
+  let consecutiveErrors = 0;
   for (;;) {
     await waitUntilActive(signal);
-    const status = await pollOperationOnce(tenant, operationId, signal);
+    let status: "succeeded" | "pending";
+    try {
+      status = await pollOperationOnce(tenant, operationId, signal);
+    } catch (err) {
+      if (signal.aborted || !isTransientPollError(err)) {
+        throw err;
+      }
+      consecutiveErrors += 1;
+      if (consecutiveErrors > MAX_CONSECUTIVE_POLL_ERRORS) {
+        throw err;
+      }
+      const retryDelay = Math.max(
+        nextPollDelayMs(Math.max(step, consecutiveErrors - 1)),
+        retryAfterMs(err),
+      );
+      if (Date.now() + retryDelay > deadline) {
+        throw err;
+      }
+      await sleepVisibilityAware(retryDelay, signal);
+      continue;
+    }
+    consecutiveErrors = 0;
     if (status === "succeeded") return;
     const delay = nextPollDelayMs(step);
     if (Date.now() + delay > deadline) {
@@ -591,6 +634,7 @@ type PendingBulkOp = {
   idx: number;
   inst: Target;
   opId: string;
+  consecutiveErrors: number;
 };
 
 async function executeBulkInstanceAction(args: {
@@ -637,7 +681,7 @@ async function executeBulkInstanceAction(args: {
             if (ac.signal.aborted) return;
             const op = result?.operation;
             if (op && op.status !== "succeeded") {
-              pendingOps.push({ idx, inst, opId: op.id });
+              pendingOps.push({ idx, inst, opId: op.id, consecutiveErrors: 0 });
             } else {
               outcomes[idx] = { kind: "succeeded" };
             }
@@ -674,10 +718,12 @@ async function executeBulkInstanceAction(args: {
       }
 
       const resolvedIds = new Set<string>();
+      let maxRetryAfterMs = 0;
       await Promise.all(
         batch.map(async (item) => {
           try {
             const status = await pollOperationOnce(tenant, item.opId, ac.signal);
+            item.consecutiveErrors = 0;
             if (status === "succeeded") {
               outcomes[item.idx] = { kind: "succeeded" };
               resolvedIds.add(item.opId);
@@ -686,10 +732,18 @@ async function executeBulkInstanceAction(args: {
             if (ac.signal.aborted) return;
             if (pollErr instanceof OpenGentOperationError) {
               outcomes[item.idx] = { kind: "failed", detail: bulkFailureDetail(pollErr) };
-            } else {
+              resolvedIds.add(item.opId);
+            } else if (!isTransientPollError(pollErr)) {
               outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
+              resolvedIds.add(item.opId);
+            } else {
+              item.consecutiveErrors += 1;
+              maxRetryAfterMs = Math.max(maxRetryAfterMs, retryAfterMs(pollErr));
+              if (item.consecutiveErrors > MAX_CONSECUTIVE_POLL_ERRORS) {
+                outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
+                resolvedIds.add(item.opId);
+              }
             }
-            resolvedIds.add(item.opId);
           }
         }),
       );
@@ -726,7 +780,7 @@ async function executeBulkInstanceAction(args: {
         unpolledInSweep = pendingOps.length;
       }
 
-      const delay = nextPollDelayMs(idleStep);
+      const delay = Math.max(nextPollDelayMs(idleStep), maxRetryAfterMs);
       if (Date.now() + delay > deadline) {
         for (const item of pendingOps) {
           outcomes[item.idx] = {
