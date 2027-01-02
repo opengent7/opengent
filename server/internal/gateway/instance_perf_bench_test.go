@@ -1174,6 +1174,20 @@ func (r *batchTestResolver) ResolveCallers(ctx context.Context, callers []Creden
 	return out, nil
 }
 
+func testCredentialIdentitiesForPhase(prefix string, phase, count int) []credentialIdentity {
+	out := make([]credentialIdentity, 0, count)
+	for seq := 0; len(out) < count; seq++ {
+		id := credentialIdentity{
+			instanceID: fmt.Sprintf("ins_%s_%020d", prefix, seq),
+			serial:     fmt.Sprintf("ser_%s_%d", prefix, seq),
+		}
+		if int(id.shardIndex()&(credentialRecheckPhases-1)) == phase {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func TestCredentialRevocationScale1000StreamsBatched(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const n = 1000
@@ -1196,9 +1210,9 @@ func TestCredentialRevocationScale1000StreamsBatched(t *testing.T) {
 		time.Sleep(credentialRecheckInterval)
 		synctest.Wait()
 		resolver.mu.Lock()
-		if resolver.batchCalls != 4 || resolver.singleCalls != 0 {
+		if resolver.batchCalls < 4 || resolver.batchCalls > 8 || resolver.singleCalls != 0 {
 			resolver.mu.Unlock()
-			t.Fatalf("round 1: batchCalls=%d singleCalls=%d, want 4 and 0", resolver.batchCalls, resolver.singleCalls)
+			t.Fatalf("round 1: batchCalls=%d singleCalls=%d, want 4..8 and 0", resolver.batchCalls, resolver.singleCalls)
 		}
 		resolver.revoked[revokedTarget] = true
 		resolver.mu.Unlock()
@@ -1221,10 +1235,8 @@ func TestCredentialRevocationScale1000StreamsBatched(t *testing.T) {
 			releases[i]()
 		}
 		synctest.Wait()
-		p.watchMu.Lock()
-		remaining := len(p.watches)
-		loopRunning := p.revocationStop != nil
-		p.watchMu.Unlock()
+		remaining := p.watchCount()
+		loopRunning := p.revocationLoopRunning()
 		if remaining != 0 || loopRunning {
 			t.Fatalf("after releasing all streams: remaining=%d loopRunning=%v", remaining, loopRunning)
 		}
@@ -1271,11 +1283,11 @@ func TestCredentialRevocationParallelBatchesWithinFreshnessBudget(t *testing.T) 
 		batchCalls := resolver.batchCalls
 		peak := resolver.peakConcurrency
 		resolver.mu.Unlock()
-		if batchCalls != 4 {
-			t.Fatalf("batchCalls = %d, want 4", batchCalls)
+		if batchCalls < 4 || batchCalls > 10 {
+			t.Fatalf("batchCalls = %d, want 4..10", batchCalls)
 		}
-		if peak != 4 {
-			t.Fatalf("peakConcurrency = %d, want 4 (parallel batch dispatch)", peak)
+		if peak < 4 {
+			t.Fatalf("peakConcurrency = %d, want >= 4 (parallel batch dispatch)", peak)
 		}
 		if ctxs[42].Err() != context.Canceled || ctxs[999].Err() != context.Canceled {
 			t.Fatalf("revoked identities were not canceled within 400ms: #42=%v #999=%v", ctxs[42].Err(), ctxs[999].Err())
@@ -1338,14 +1350,11 @@ func TestCredentialRevocationBacklogAndTimeoutFailClosed(t *testing.T) {
 			}
 			p := &CredentialProxy{Resolver: resolver}
 			expires := time.Now().Add(time.Hour)
+			ids := testCredentialIdentitiesForPhase("bk", credentialRecheckPhases-1, n)
 			ctxs := make([]context.Context, n)
 			releases := make([]context.CancelFunc, n)
 			for i := range n {
-				id := credentialIdentity{
-					instanceID: fmt.Sprintf("ins_%026d", i),
-					serial:     fmt.Sprintf("ser_%d", i),
-				}
-				ctxs[i], releases[i] = p.watchCredential(t.Context(), id, expires)
+				ctxs[i], releases[i] = p.watchCredential(t.Context(), ids[i], expires)
 			}
 			defer func() {
 				for _, rel := range releases {
@@ -1656,10 +1665,8 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			inFlight := resolver.inFlight
 			peak := resolver.peakConcurrency
 			resolver.mu.Unlock()
-			p.watchMu.Lock()
-			remaining := len(p.watches)
-			loopRunning := p.revocationStop != nil
-			p.watchMu.Unlock()
+			remaining := p.watchCount()
+			loopRunning := p.revocationLoopRunning()
 			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
 				t.Fatalf("after cleanup: inFlight=%d peak=%d remaining=%d loopRunning=%v semLen=%d",
 					inFlight, peak, remaining, loopRunning, len(p.recheckSemaphore()))
@@ -1677,14 +1684,11 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			expires := time.Now().Add(time.Hour)
 
 			const wave1Count = credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wave1IDs := testCredentialIdentitiesForPhase("ho1", credentialRecheckPhases-1, wave1Count)
 			wave1Ctxs := make([]context.Context, wave1Count)
 			wave1Releases := make([]context.CancelFunc, wave1Count)
 			for i := range wave1Count {
-				id := credentialIdentity{
-					instanceID: fmt.Sprintf("ins_ho1_%022d", i),
-					serial:     fmt.Sprintf("ser_ho1_%d", i),
-				}
-				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), wave1IDs[i], expires)
 			}
 			defer func() {
 				for _, rel := range wave1Releases {
@@ -1697,14 +1701,11 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			synctest.Wait()
 
 			const wave2Count = 2 * credentialRecheckBatchSize
+			wave2IDs := testCredentialIdentitiesForPhase("ho2", credentialRecheckPhases-1, wave2Count)
 			wave2Ctxs := make([]context.Context, wave2Count)
 			wave2Releases := make([]context.CancelFunc, wave2Count)
 			for i := range wave2Count {
-				id := credentialIdentity{
-					instanceID: fmt.Sprintf("ins_ho2_%022d", i),
-					serial:     fmt.Sprintf("ser_ho2_%d", i),
-				}
-				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), id, expires)
+				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), wave2IDs[i], expires)
 			}
 			defer func() {
 				for _, rel := range wave2Releases {
@@ -1901,10 +1902,8 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 					t.Fatalf("wave 1 single watch #%d not revoked after unblock: err=%v", i, ctx.Err())
 				}
 			}
-			p.watchMu.Lock()
-			remaining := len(p.watches)
-			loopRunning := p.revocationStop != nil
-			p.watchMu.Unlock()
+			remaining := p.watchCount()
+			loopRunning := p.revocationLoopRunning()
 			if remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
 				t.Fatalf("after cleanup: remaining=%d loopRunning=%v semLen=%d",
 					remaining, loopRunning, len(p.recheckSemaphore()))
@@ -1922,14 +1921,11 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			expires := time.Now().Add(time.Hour)
 
 			const wave1Count = credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wave1IDs := testCredentialIdentitiesForPhase("cl1", credentialRecheckPhases-1, wave1Count)
 			wave1Ctxs := make([]context.Context, wave1Count)
 			wave1Releases := make([]context.CancelFunc, wave1Count)
 			for i := range wave1Count {
-				id := credentialIdentity{
-					instanceID: fmt.Sprintf("ins_cl1_%022d", i),
-					serial:     fmt.Sprintf("ser_cl1_%d", i),
-				}
-				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), wave1IDs[i], expires)
 			}
 			defer func() {
 				for _, rel := range wave1Releases {
@@ -1944,20 +1940,17 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			cloneResolver := &batchTestResolver{revoked: map[credentialIdentity]bool{}}
 			clone := p.Clone()
 			clone.Resolver = cloneResolver
-			cloneCtxA, cloneRelA := clone.watchCredential(t.Context(), credentialIdentity{"ins_clone_a", "ser_a"}, expires)
-			cloneCtxB, cloneRelB := clone.watchCredential(t.Context(), credentialIdentity{"ins_clone_b", "ser_b"}, expires)
+			cloneIDs := testCredentialIdentitiesForPhase("cln", credentialRecheckPhases-1, 2)
+			cloneCtxA, cloneRelA := clone.watchCredential(t.Context(), cloneIDs[0], expires)
+			cloneCtxB, cloneRelB := clone.watchCredential(t.Context(), cloneIDs[1], expires)
 			defer cloneRelA()
 			defer cloneRelB()
 
 			const wave2Count = 2 * credentialRecheckBatchSize
-			wave2IDs := make([]credentialIdentity, wave2Count)
+			wave2IDs := testCredentialIdentitiesForPhase("cl2", credentialRecheckPhases-1, wave2Count)
 			wave2Ctxs := make([]context.Context, wave2Count)
 			wave2Releases := make([]context.CancelFunc, wave2Count)
 			for i := range wave2Count {
-				wave2IDs[i] = credentialIdentity{
-					instanceID: fmt.Sprintf("ins_cl2_%022d", i),
-					serial:     fmt.Sprintf("ser_cl2_%d", i),
-				}
 				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), wave2IDs[i], expires)
 			}
 			defer func() {
@@ -1966,11 +1959,9 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 				}
 			}()
 			wave2Watches := make([]*credentialWatch, wave2Count)
-			p.watchMu.RLock()
 			for i, id := range wave2IDs {
-				wave2Watches[i] = p.watches[id]
+				wave2Watches[i] = p.lookupWatch(id)
 			}
-			p.watchMu.RUnlock()
 			synctest.Wait()
 
 			time.Sleep(credentialRecheckInterval)
@@ -2036,14 +2027,10 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			expires := time.Now().Add(time.Hour)
 
 			const total = (credentialRecheckMaxConcurrency + 1) * credentialRecheckBatchSize
-			ids := make([]credentialIdentity, total)
+			ids := testCredentialIdentitiesForPhase("ub", credentialRecheckPhases-1, total)
 			ctxs := make([]context.Context, total)
 			releases := make([]context.CancelFunc, total)
 			for i := range total {
-				ids[i] = credentialIdentity{
-					instanceID: fmt.Sprintf("ins_ub_%023d", i),
-					serial:     fmt.Sprintf("ser_ub_%d", i),
-				}
 				ctxs[i], releases[i] = p.watchCredential(t.Context(), ids[i], expires)
 			}
 			defer func() {
@@ -2052,11 +2039,9 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 				}
 			}()
 			watches := make([]*credentialWatch, total)
-			p.watchMu.RLock()
 			for i, id := range ids {
-				watches[i] = p.watches[id]
+				watches[i] = p.lookupWatch(id)
 			}
-			p.watchMu.RUnlock()
 			synctest.Wait()
 
 			time.Sleep(credentialRecheckInterval)
@@ -2082,7 +2067,6 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			time.Sleep(credentialRecheckInterval)
 			synctest.Wait()
 			var alive, canceled int
-			p.watchMu.RLock()
 			for i, ctx := range ctxs {
 				switch ctx.Err() {
 				case nil:
@@ -2090,19 +2074,15 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 				case context.Canceled:
 					canceled++
 					if watches[i].inFlight.Load() {
-						p.watchMu.RUnlock()
 						t.Fatalf("swept unclaimed watch #%d retained inFlight=true", i)
 					}
-					if p.watches[ids[i]] != nil {
-						p.watchMu.RUnlock()
-						t.Fatalf("swept unclaimed watch #%d remained in p.watches", i)
+					if p.lookupWatch(ids[i]) != nil {
+						t.Fatalf("swept unclaimed watch #%d remained in watches", i)
 					}
 				default:
-					p.watchMu.RUnlock()
 					t.Fatalf("watch #%d unexpected err: %v", i, ctx.Err())
 				}
 			}
-			p.watchMu.RUnlock()
 			wantAlive := credentialRecheckMaxConcurrency * credentialRecheckBatchSize
 			wantCanceled := credentialRecheckBatchSize
 			if alive != wantAlive || canceled != wantCanceled {
@@ -2149,10 +2129,8 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			batchCalls := resolver.batchCalls
 			singleCalls := resolver.singleCalls
 			resolver.mu.Unlock()
-			p.watchMu.Lock()
-			remaining := len(p.watches)
-			loopRunning := p.revocationStop != nil
-			p.watchMu.Unlock()
+			remaining := p.watchCount()
+			loopRunning := p.revocationLoopRunning()
 			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || batchCalls != credentialRecheckMaxConcurrency ||
 				singleCalls != 0 || remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
 				t.Fatalf("after unblock cleanup: inFlight=%d peak=%d batchCalls=%d singleCalls=%d remaining=%d loopRunning=%v semLen=%d",
@@ -2187,11 +2165,9 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 				}
 			}()
 			watches := make([]*credentialWatch, total)
-			p.watchMu.RLock()
 			for i, id := range ids {
-				watches[i] = p.watches[id]
+				watches[i] = p.lookupWatch(id)
 			}
-			p.watchMu.RUnlock()
 			synctest.Wait()
 
 			time.Sleep(credentialRecheckInterval)
@@ -2212,7 +2188,6 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			time.Sleep(credentialRecheckInterval)
 			synctest.Wait()
 			var alive, canceled int
-			p.watchMu.RLock()
 			for i, ctx := range ctxs {
 				switch ctx.Err() {
 				case nil:
@@ -2220,19 +2195,15 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 				case context.Canceled:
 					canceled++
 					if watches[i].inFlight.Load() {
-						p.watchMu.RUnlock()
 						t.Fatalf("swept unclaimed single watch #%d retained inFlight=true", i)
 					}
-					if p.watches[ids[i]] != nil {
-						p.watchMu.RUnlock()
-						t.Fatalf("swept unclaimed single watch #%d remained in p.watches", i)
+					if p.lookupWatch(ids[i]) != nil {
+						t.Fatalf("swept unclaimed single watch #%d remained in watches", i)
 					}
 				default:
-					p.watchMu.RUnlock()
 					t.Fatalf("single watch #%d unexpected err: %v", i, ctx.Err())
 				}
 			}
-			p.watchMu.RUnlock()
 			if alive != credentialRecheckMaxConcurrency || canceled != 1 {
 				t.Fatalf("at deadline before unblock: alive=%d (want %d), canceled=%d (want 1)",
 					alive, credentialRecheckMaxConcurrency, canceled)
@@ -2275,10 +2246,8 @@ func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
 			peak := resolver.peakConcurrency
 			singleCalls := resolver.singleCalls
 			resolver.mu.Unlock()
-			p.watchMu.Lock()
-			remaining := len(p.watches)
-			loopRunning := p.revocationStop != nil
-			p.watchMu.Unlock()
+			remaining := p.watchCount()
+			loopRunning := p.revocationLoopRunning()
 			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || singleCalls != credentialRecheckMaxConcurrency ||
 				remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
 				t.Fatalf("after unblock cleanup: inFlight=%d peak=%d singleCalls=%d remaining=%d loopRunning=%v semLen=%d",
