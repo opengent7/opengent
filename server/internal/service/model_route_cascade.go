@@ -4,21 +4,17 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func pickSupportedProtocol(p sqlc.ModelGatewayProvider, allowed []string) string {
+func pickSupportedProtocolCached(p sqlc.ModelGatewayProvider, allowed []string, cache map[string]domain.UpstreamCloudConfig) string {
 	for _, proto := range allowed {
-		if providerHasProtocolURL(p, proto) {
+		if providerHasProtocolURLCached(p, proto, cache) {
 			return proto
 		}
 	}
@@ -26,8 +22,12 @@ func pickSupportedProtocol(p sqlc.ModelGatewayProvider, allowed []string) string
 }
 
 func pickUniqueSupportedProtocol(p sqlc.ModelGatewayProvider, allowed []string, members []domain.RouteMember, selfIdx int, cand domain.RouteMember) string {
+	return pickUniqueSupportedProtocolCached(p, allowed, members, selfIdx, cand, nil)
+}
+
+func pickUniqueSupportedProtocolCached(p sqlc.ModelGatewayProvider, allowed []string, members []domain.RouteMember, selfIdx int, cand domain.RouteMember, cache map[string]domain.UpstreamCloudConfig) string {
 	for _, proto := range allowed {
-		if !providerHasProtocolURL(p, proto) {
+		if !providerHasProtocolURLCached(p, proto, cache) {
 			continue
 		}
 		dup := false
@@ -100,6 +100,8 @@ func cascadeCatalogEntryUpdateTx(
 			oldEntry.BackendRouteRef == ""
 	}
 
+	provCloudCache := make(map[string]domain.UpstreamCloudConfig, 1)
+
 	return rewriteRouteGroupsTx(ctx, q, clk, rec, tenantID, userID, "catalog_entry_updated",
 		matchMember, matchDecision,
 		func(strategy, manualRef string, draftMembers []domain.RouteMember, draftCR *domain.ContentRoutingPolicy) routeGroupRewrite {
@@ -127,7 +129,7 @@ func cascadeCatalogEntryUpdateTx(
 						}
 					}
 				} else if !slices.Contains(newEntry.Protocols, cp.Protocol) {
-					if alt := pickUniqueSupportedProtocol(provider, newEntry.Protocols, rw.Members, i, cp); alt != "" {
+					if alt := pickUniqueSupportedProtocolCached(provider, newEntry.Protocols, rw.Members, i, cp, provCloudCache); alt != "" {
 						cp.Protocol = alt
 					} else if wasEnabled {
 						en := false
@@ -153,7 +155,7 @@ func cascadeCatalogEntryUpdateTx(
 				} else {
 					dm.BackendModel = newEntry.BackendModel
 					if !slices.Contains(newEntry.Protocols, dm.Protocol) {
-						if alt := pickSupportedProtocol(provider, newEntry.Protocols); alt != "" {
+						if alt := pickSupportedProtocolCached(provider, newEntry.Protocols, provCloudCache); alt != "" {
 							dm.Protocol = alt
 						} else {
 							cloned.DecisionModel = nil
@@ -189,6 +191,8 @@ func cascadeProviderUpdateTx(
 	oldProv, newProv sqlc.ModelGatewayProvider,
 ) ([]DetachedRouteGroup, error) {
 	pluginChanged := oldProv.PluginKey != newProv.PluginKey
+	oldCloudCache := make(map[string]domain.UpstreamCloudConfig, 1)
+	newCloudCache := make(map[string]domain.UpstreamCloudConfig, 1)
 	var removedProtos []string
 	for _, proto := range []string{
 		domain.GatewayProtocolChat,
@@ -196,7 +200,7 @@ func cascadeProviderUpdateTx(
 		domain.GatewayProtocolAnthropic,
 		domain.GatewayProtocolGemini,
 	} {
-		if providerHasProtocolURL(oldProv, proto) && !providerHasProtocolURL(newProv, proto) {
+		if providerHasProtocolURLCached(oldProv, proto, oldCloudCache) && !providerHasProtocolURLCached(newProv, proto, newCloudCache) {
 			removedProtos = append(removedProtos, proto)
 		}
 	}
@@ -208,13 +212,13 @@ func cascadeProviderUpdateTx(
 		if m.ProviderID != newProv.ID {
 			return false
 		}
-		return pluginChanged || !providerHasProtocolURL(newProv, m.Protocol)
+		return pluginChanged || !providerHasProtocolURLCached(newProv, m.Protocol, newCloudCache)
 	}
 	matchDecision := func(dm *domain.DecisionModelConfig) bool {
 		if dm == nil || dm.ProviderID != newProv.ID {
 			return false
 		}
-		return pluginChanged || !providerHasProtocolURL(newProv, dm.Protocol)
+		return pluginChanged || !providerHasProtocolURLCached(newProv, dm.Protocol, newCloudCache)
 	}
 
 	catalogByModel := map[string][]string{}
@@ -239,12 +243,12 @@ func cascadeProviderUpdateTx(
 			}
 			copy(rw.Members, draftMembers)
 			for i, m := range draftMembers {
-				if m.ProviderID != newProv.ID || providerHasProtocolURL(newProv, m.Protocol) {
+				if m.ProviderID != newProv.ID || providerHasProtocolURLCached(newProv, m.Protocol, newCloudCache) {
 					continue
 				}
 				cp := m
 				entryProtos := catalogByModel[m.BackendModel+"\x00"+m.BackendRouteRef]
-				if alt := pickUniqueSupportedProtocol(newProv, entryProtos, rw.Members, i, cp); alt != "" {
+				if alt := pickUniqueSupportedProtocolCached(newProv, entryProtos, rw.Members, i, cp, newCloudCache); alt != "" {
 					cp.Protocol = alt
 				} else if cp.IsEnabled() {
 					en := false
@@ -260,11 +264,11 @@ func cascadeProviderUpdateTx(
 			}
 
 			if draftCR != nil && draftCR.DecisionModel != nil && draftCR.DecisionModel.ProviderID == newProv.ID &&
-				!providerHasProtocolURL(newProv, draftCR.DecisionModel.Protocol) {
+				!providerHasProtocolURLCached(newProv, draftCR.DecisionModel.Protocol, newCloudCache) {
 				cloned := *draftCR
 				dm := *draftCR.DecisionModel
 				entryProtos := catalogByModel[dm.BackendModel+"\x00"]
-				if alt := pickSupportedProtocol(newProv, entryProtos); alt != "" {
+				if alt := pickSupportedProtocolCached(newProv, entryProtos, newCloudCache); alt != "" {
 					dm.Protocol = alt
 					cloned.DecisionModel = &dm
 				} else {
@@ -354,37 +358,74 @@ func rewriteRouteGroupsTx(
 
 	minAutoProviders := domain.DefaultAutoGroupMinProviders
 
-	updatedGroups := make([]DetachedRouteGroup, 0, len(candidateIDs))
+	lockedGroups, err := lockRouteGroupsForUpdateBatch(ctx, q, tenantID, candidateIDs, resetCooldownPrepareTimeout)
+	if err != nil {
+		return nil, err
+	}
+	lockedIDs := make([]string, 0, len(lockedGroups))
+	pubRevIDs := make([]string, 0, len(lockedGroups))
 	for _, gid := range candidateIDs {
-		cur, err := lockRouteGroupForUpdate(ctx, q, tenantID, gid, resetCooldownPrepareTimeout)
-		if errors.Is(err, pgx.ErrNoRows) || (err != nil && errs.From(err).Code == errs.CodeNotFound) {
+		cur, ok := lockedGroups[gid]
+		if !ok {
 			continue
 		}
-		if err != nil {
-			return nil, err
+		lockedIDs = append(lockedIDs, cur.ID)
+		if cur.Status == domain.RouteGroupPublished && cur.PublishedRevisionID.Valid {
+			pubRevIDs = append(pubRevIDs, cur.PublishedRevisionID.String)
 		}
+	}
+	if len(lockedIDs) == 0 {
+		return nil, nil
+	}
 
-		rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID})
-		if err != nil {
-			return nil, err
-		}
-		draftMembers := rowsToRouteMembers(rows)
-		draftCR, err := domain.ParseContentRouting(cur.ContentRouting)
-		if err != nil {
-			return nil, err
-		}
+	freshMemberRows, err := q.ListModelRouteMembersByGroups(ctx, sqlc.ListModelRouteMembersByGroupsParams{
+		TenantID:      tenantID,
+		RouteGroupIds: lockedIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	freshMembersByGroup := groupRouteMembersByGroupID(freshMemberRows)
 
+	revByID := make(map[string]sqlc.ModelRouteRevision, len(pubRevIDs))
+	if len(pubRevIDs) > 0 {
+		revs, rerr := q.ListModelRouteRevisionsByIDs(ctx, sqlc.ListModelRouteRevisionsByIDsParams{
+			TenantID: tenantID,
+			Ids:      pubRevIDs,
+		})
+		if rerr != nil {
+			return nil, rerr
+		}
+		for _, r := range revs {
+			revByID[r.ID] = r
+		}
+	}
+
+	type rewriteWorkItem struct {
+		cur              sqlc.ModelRouteGroup
+		rw               routeGroupRewrite
+		canRepublish     bool
+		willRepublish    bool
+		willDisable      bool
+		action           string
+		pluginByProvider map[string]string
+		normalizedCR     *domain.ContentRoutingPolicy
+	}
+
+	workItems := make([]rewriteWorkItem, 0, len(lockedIDs))
+	var allLookupMembers []domain.RouteMember
+	for _, gid := range lockedIDs {
+		cur := lockedGroups[gid]
+		draftMembers := freshMembersByGroup[cur.ID]
+		draftCR, perr := domain.ParseContentRouting(cur.ContentRouting)
+		if perr != nil {
+			return nil, perr
+		}
 		rw := transform(cur.Strategy, cur.ManualMemberRef, draftMembers, draftCR)
 
 		publishedAffected := false
 		if cur.Status == domain.RouteGroupPublished && cur.PublishedRevisionID.Valid {
-			prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-				TenantID: tenantID, RouteGroupID: cur.ID, ID: cur.PublishedRevisionID.String,
-			})
-			if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
-				return nil, rerr
-			}
-			if rerr == nil {
+			if prevRev, ok := revByID[cur.PublishedRevisionID.String]; ok && prevRev.RouteGroupID == cur.ID {
 				publishedAffected = publishedRevisionMatches(prevRev.StrategySnapshot, prevRev.MembersSnapshot, matchMember, matchDecision)
 			}
 		}
@@ -392,88 +433,188 @@ func rewriteRouteGroupsTx(
 			continue
 		}
 
-		if rw.MembersChanged {
-			if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID}); err != nil {
-				return nil, err
-			}
-			if err := insertModelRouteMembersBatch(ctx, q, tenantID, cur.ID, rw.Members); err != nil {
-				return nil, err
-			}
+		item := rewriteWorkItem{
+			cur:    cur,
+			rw:     rw,
+			action: routeDetachActionDraftUpdated,
 		}
-
-		updated := cur
-		if rw.changed() {
-			arg := sqlc.UpdateModelRouteGroupDraftParams{
-				TenantID:           tenantID,
-				ID:                 cur.ID,
-				KeepPublishedClean: false,
-			}
-			if rw.ManualRefChanged {
-				arg.ManualMemberRef = text(rw.ManualMemberRef)
-			}
-			if rw.ContentChanged {
-				arg.ContentRouting = domain.MarshalContentRouting(rw.ContentRouting)
-			}
-			updated, err = q.UpdateModelRouteGroupDraft(ctx, arg)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		action := routeDetachActionDraftUpdated
 		if cur.Status == domain.RouteGroupPublished {
 			enabledCount, distinctProviders := countEnabledMembersAndProviders(rw.Members)
-			canRepublish := !rw.ManualPickDisabled && enabledCount > 0 &&
+			item.canRepublish = !rw.ManualPickDisabled && enabledCount > 0 &&
 				(cur.ManagedMode != domain.RouteGroupManagedAuto || distinctProviders >= minAutoProviders)
-
-			republished := false
-			if canRepublish {
-				if _, _, perr := publishRouteGroupTx(ctx, q, clk, rec, tenantID, userID, updated, updated.DraftVersion); perr == nil {
-					republished = true
-					action = routeDetachActionRepublished
-				} else if !isPublishFallbackErr(perr) {
-					return nil, perr
+			if item.canRepublish {
+				allLookupMembers = append(allLookupMembers, rw.Members...)
+				if rw.ContentRouting.Active() && cur.Strategy != domain.RouteStrategyManual && rw.ContentRouting.DecisionModel != nil {
+					d := rw.ContentRouting.DecisionModel
+					allLookupMembers = append(allLookupMembers, domain.RouteMember{
+						ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
+					})
 				}
 			}
-			if !republished {
-				if _, uerr := q.UpdateModelRouteGroupDraft(ctx, sqlc.UpdateModelRouteGroupDraftParams{
-					TenantID:           tenantID,
-					ID:                 cur.ID,
-					Status:             text(domain.RouteGroupDisabled),
-					KeepPublishedClean: false,
-				}); uerr != nil {
-					return nil, uerr
+		}
+		workItems = append(workItems, item)
+	}
+	if len(workItems) == 0 {
+		return nil, nil
+	}
+
+	var (
+		providersByID map[string]sqlc.ModelGatewayProvider
+		entriesByKey  map[catalogMemberKey]sqlc.ModelCatalogEntry
+	)
+	if len(allLookupMembers) > 0 {
+		providersByID, entriesByKey, err = batchLookupCatalog(ctx, q, tenantID, allLookupMembers, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cloudCfgCache := make(map[string]domain.UpstreamCloudConfig, len(providersByID))
+
+	deleteMemberGroupIDs := make([]string, 0, len(workItems))
+	memberBatchItems := make([]routeGroupMembersBatchItem, 0, len(workItems))
+	draftBuilder := newRouteGroupDraftBatchBuilder(tenantID, len(workItems))
+	republishCount := 0
+
+	for i := range workItems {
+		it := &workItems[i]
+		if it.cur.Status == domain.RouteGroupPublished {
+			if it.canRepublish {
+				validateGroup := it.cur
+				if it.rw.ManualRefChanged {
+					validateGroup.ManualMemberRef = it.rw.ManualMemberRef
 				}
-				action = routeDetachActionDisabled
+				if it.rw.ContentChanged {
+					validateGroup.ContentRouting = domain.MarshalContentRouting(it.rw.ContentRouting)
+				}
+				pluginByProv, normalizedCR, verr := validateRouteGroupPublishFromCatalog(
+					validateGroup, it.rw.Members, it.rw.ContentRouting, providersByID, entriesByKey, cloudCfgCache,
+				)
+				if verr == nil {
+					it.willRepublish = true
+					it.pluginByProvider = pluginByProv
+					it.normalizedCR = normalizedCR
+					it.action = routeDetachActionRepublished
+					republishCount++
+				} else if isPublishFallbackErr(verr) {
+					it.willDisable = true
+					it.action = routeDetachActionDisabled
+				} else {
+					return nil, verr
+				}
+			} else {
+				it.willDisable = true
+				it.action = routeDetachActionDisabled
 			}
 		}
 
+		if it.rw.MembersChanged {
+			deleteMemberGroupIDs = append(deleteMemberGroupIDs, it.cur.ID)
+			if len(it.rw.Members) > 0 {
+				memberBatchItems = append(memberBatchItems, routeGroupMembersBatchItem{
+					groupID: it.cur.ID,
+					members: it.rw.Members,
+				})
+			}
+		}
+		if it.rw.changed() || it.willDisable {
+			upd := routeGroupDraftUpdate{
+				SetManualMemberRef: it.rw.ManualRefChanged,
+				ManualMemberRef:    it.rw.ManualMemberRef,
+				SetContentRouting:  it.rw.ContentChanged,
+				SetStatus:          it.willDisable,
+				Status:             domain.RouteGroupDisabled,
+				KeepPublishedClean: false,
+			}
+			if it.rw.ContentChanged {
+				upd.ContentRouting = domain.MarshalContentRouting(it.rw.ContentRouting)
+			}
+			if err := draftBuilder.add(it.cur.ID, upd); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if len(deleteMemberGroupIDs) > 0 {
+		if err := q.DeleteModelRouteMembersByGroups(ctx, sqlc.DeleteModelRouteMembersByGroupsParams{
+			TenantID:      tenantID,
+			RouteGroupIds: deleteMemberGroupIDs,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if err := insertModelRouteMembersMultiGroupBatch(ctx, q, tenantID, memberBatchItems); err != nil {
+		return nil, err
+	}
+
+	updatedByID, err := draftBuilder.execute(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	publishJobs := make([]routeGroupPublishJob, 0, republishCount)
+	for i := range workItems {
+		it := &workItems[i]
+		if !it.willRepublish {
+			continue
+		}
+		g := it.cur
+		if upd, ok := updatedByID[it.cur.ID]; ok {
+			g = upd
+		}
+		publishJobs = append(publishJobs, routeGroupPublishJob{
+			group:            g,
+			expectedVersion:  g.DraftVersion,
+			members:          it.rw.Members,
+			pluginByProvider: it.pluginByProvider,
+			normalizedCR:     it.normalizedCR,
+			isNewGroup:       false,
+		})
+	}
+	_, pubAuditsByGroup, err := publishRouteGroupsBatchTx(ctx, q, clk, tenantID, userID, publishJobs)
+	if err != nil {
+		return nil, err
+	}
+
+	updatedGroups := make([]DetachedRouteGroup, 0, len(workItems))
+	var auditEntries []audit.Entry
+	if rec != nil {
+		auditEntries = make([]audit.Entry, 0, len(workItems)+republishCount)
+	}
+	for i := range workItems {
+		it := &workItems[i]
 		if rec != nil {
+			if it.willRepublish {
+				if pubEntry, ok := pubAuditsByGroup[it.cur.ID]; ok {
+					auditEntries = append(auditEntries, pubEntry)
+				}
+			}
 			params := map[string]any{
 				"reason":  reason,
-				"action":  action,
-				"members": membersParam(rw.Members),
+				"action":  it.action,
+				"members": membersParam(it.rw.Members),
 			}
-			if action == routeDetachActionDisabled {
+			if it.action == routeDetachActionDisabled {
 				params["status"] = domain.RouteGroupDisabled
 			}
-			if err := rec.Record(ctx, q, audit.Entry{
+			auditEntries = append(auditEntries, audit.Entry{
 				TenantID:     tenantID,
 				Action:       "updateModelRouteGroup",
 				ResourceType: "model_route_group",
-				ResourceID:   cur.ID,
+				ResourceID:   it.cur.ID,
 				Params:       params,
-			}); err != nil {
-				return nil, err
-			}
+			})
 		}
-
 		updatedGroups = append(updatedGroups, DetachedRouteGroup{
-			ID:        cur.ID,
-			Name:      cur.Name,
-			ModelSlug: cur.ModelSlug,
-			Action:    action,
+			ID:        it.cur.ID,
+			Name:      it.cur.Name,
+			ModelSlug: it.cur.ModelSlug,
+			Action:    it.action,
 		})
+	}
+	if rec != nil && len(auditEntries) > 0 {
+		if err := rec.RecordBatch(ctx, q, auditEntries); err != nil {
+			return nil, err
+		}
 	}
 	return updatedGroups, nil
 }
@@ -489,42 +630,90 @@ func updateGatewayPoliciesForUpdateTx(
 	if err != nil {
 		return 0, err
 	}
-	updatedCount := 0
+	type policyUpdate struct {
+		row        sqlc.ModelGatewayPolicy
+		enabled    bool
+		conditions []byte
+		actions    []byte
+	}
+	var (
+		updates      []policyUpdate
+		auditEntries []audit.Entry
+	)
 	for _, row := range rows {
-		enabled, conditions, actions, params, changed, err := rewrite(row)
-		if err != nil {
-			return updatedCount, err
+		enabled, conditions, actions, params, changed, rerr := rewrite(row)
+		if rerr != nil {
+			return 0, rerr
 		}
 		if !changed {
 			continue
 		}
-		if _, err := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
-			TenantID:    tenantID,
-			ID:          row.ID,
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     enabled,
-			Priority:    row.Priority,
-			Mode:        row.Mode,
-			Conditions:  conditions,
-			Actions:     actions,
-		}); err != nil {
-			return updatedCount, err
-		}
-		updatedCount++
+		updates = append(updates, policyUpdate{
+			row:        row,
+			enabled:    enabled,
+			conditions: conditions,
+			actions:    actions,
+		})
 		if rec != nil {
-			if err := rec.Record(ctx, q, audit.Entry{
+			auditEntries = append(auditEntries, audit.Entry{
 				TenantID:     tenantID,
 				Action:       "updateModelGatewayPolicy",
 				ResourceType: "model_gateway_policy",
 				ResourceID:   row.ID,
 				Params:       params,
-			}); err != nil {
-				return updatedCount, err
-			}
+			})
 		}
 	}
-	return updatedCount, nil
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	if len(updates) == 1 {
+		u := updates[0]
+		if _, err := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
+			TenantID:    tenantID,
+			ID:          u.row.ID,
+			Name:        u.row.Name,
+			Description: u.row.Description,
+			Enabled:     u.enabled,
+			Priority:    u.row.Priority,
+			Mode:        u.row.Mode,
+			Conditions:  u.conditions,
+			Actions:     u.actions,
+		}); err != nil {
+			return 0, err
+		}
+	} else {
+		arg := sqlc.UpdateModelGatewayPoliciesBatchParams{
+			TenantID:       tenantID,
+			Ids:            make([]string, len(updates)),
+			Enableds:       make([]bool, len(updates)),
+			ConditionsList: make([]string, len(updates)),
+			ActionsList:    make([]string, len(updates)),
+		}
+		for i, u := range updates {
+			arg.Ids[i] = u.row.ID
+			arg.Enableds[i] = u.enabled
+			if len(u.conditions) > 0 {
+				arg.ConditionsList[i] = string(u.conditions)
+			} else {
+				arg.ConditionsList[i] = "{}"
+			}
+			if len(u.actions) > 0 {
+				arg.ActionsList[i] = string(u.actions)
+			} else {
+				arg.ActionsList[i] = "{}"
+			}
+		}
+		if err := q.UpdateModelGatewayPoliciesBatch(ctx, arg); err != nil {
+			return 0, err
+		}
+	}
+	if rec != nil && len(auditEntries) > 0 {
+		if err := rec.RecordBatch(ctx, q, auditEntries); err != nil {
+			return 0, err
+		}
+	}
+	return len(updates), nil
 }
 
 func updateVirtualKeyBindingsForUpdateTx(
@@ -538,34 +727,78 @@ func updateVirtualKeyBindingsForUpdateTx(
 	if err != nil {
 		return 0, err
 	}
-	updatedCount := 0
+	type vkUpdate struct {
+		id            string
+		routeGroupIDs []string
+		modelPatterns []string
+	}
+	var (
+		updates      []vkUpdate
+		auditEntries []audit.Entry
+	)
 	for _, k := range rows {
 		routeGroupIDs, modelPatterns, params, changed := rewrite(k)
 		if !changed {
 			continue
 		}
-		if err := q.UpdateModelVirtualKeyBindings(ctx, sqlc.UpdateModelVirtualKeyBindingsParams{
-			TenantID:      tenantID,
-			ID:            k.ID,
-			RouteGroupIds: routeGroupIDs,
-			ModelPatterns: modelPatterns,
-		}); err != nil {
-			return updatedCount, err
-		}
-		updatedCount++
+		updates = append(updates, vkUpdate{
+			id:            k.ID,
+			routeGroupIDs: routeGroupIDs,
+			modelPatterns: modelPatterns,
+		})
 		if rec != nil {
-			if err := rec.Record(ctx, q, audit.Entry{
+			auditEntries = append(auditEntries, audit.Entry{
 				TenantID:     tenantID,
 				Action:       "updateModelVirtualKey",
 				ResourceType: "model_virtual_key",
 				ResourceID:   k.ID,
 				Params:       params,
-			}); err != nil {
-				return updatedCount, err
-			}
+			})
 		}
 	}
-	return updatedCount, nil
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	if len(updates) == 1 {
+		u := updates[0]
+		if err := q.UpdateModelVirtualKeyBindings(ctx, sqlc.UpdateModelVirtualKeyBindingsParams{
+			TenantID:      tenantID,
+			ID:            u.id,
+			RouteGroupIds: u.routeGroupIDs,
+			ModelPatterns: u.modelPatterns,
+		}); err != nil {
+			return 0, err
+		}
+	} else {
+		arg := sqlc.UpdateModelVirtualKeyBindingsBatchParams{
+			TenantID:          tenantID,
+			Ids:               make([]string, len(updates)),
+			RouteGroupIdsJson: make([]string, len(updates)),
+			ModelPatternsJson: make([]string, len(updates)),
+		}
+		for i, u := range updates {
+			arg.Ids[i] = u.id
+			rgJSON, merr := marshalStringSliceJSON(u.routeGroupIDs)
+			if merr != nil {
+				return 0, merr
+			}
+			mpJSON, merr := marshalStringSliceJSON(u.modelPatterns)
+			if merr != nil {
+				return 0, merr
+			}
+			arg.RouteGroupIdsJson[i] = rgJSON
+			arg.ModelPatternsJson[i] = mpJSON
+		}
+		if err := q.UpdateModelVirtualKeyBindingsBatch(ctx, arg); err != nil {
+			return 0, err
+		}
+	}
+	if rec != nil && len(auditEntries) > 0 {
+		if err := rec.RecordBatch(ctx, q, auditEntries); err != nil {
+			return 0, err
+		}
+	}
+	return len(updates), nil
 }
 
 func removeExactString(list []string, target string) ([]string, bool) {

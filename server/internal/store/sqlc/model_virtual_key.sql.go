@@ -1077,3 +1077,37 @@ func (q *Queries) UpdateModelVirtualKeyBindings(ctx context.Context, arg UpdateM
 	)
 	return err
 }
+
+const updateModelVirtualKeyBindingsBatch = `-- name: UpdateModelVirtualKeyBindingsBatch :exec
+WITH req AS (
+    SELECT
+        unnest($2::text[]) AS id,
+        unnest($3::text[]) AS route_group_ids_json,
+        unnest($4::text[]) AS model_patterns_json
+)
+UPDATE model_virtual_keys k
+SET route_group_ids = ARRAY(SELECT jsonb_array_elements_text(req.route_group_ids_json::jsonb)),
+    model_patterns = ARRAY(SELECT jsonb_array_elements_text(req.model_patterns_json::jsonb)),
+    updated_at = now()
+FROM req
+WHERE k.tenant_id = $1
+  AND k.id = req.id
+  AND k.revoked_at IS NULL
+`
+
+type UpdateModelVirtualKeyBindingsBatchParams struct {
+	TenantID          string
+	Ids               []string
+	RouteGroupIdsJson []string
+	ModelPatternsJson []string
+}
+
+func (q *Queries) UpdateModelVirtualKeyBindingsBatch(ctx context.Context, arg UpdateModelVirtualKeyBindingsBatchParams) error {
+	_, err := q.db.Exec(ctx, updateModelVirtualKeyBindingsBatch,
+		arg.TenantID,
+		arg.Ids,
+		arg.RouteGroupIdsJson,
+		arg.ModelPatternsJson,
+	)
+	return err
+}

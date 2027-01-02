@@ -85,6 +85,101 @@ func (q *Queries) CreateAutoModelRouteGroup(ctx context.Context, arg CreateAutoM
 	return i, err
 }
 
+const createAutoModelRouteGroupsBatch = `-- name: CreateAutoModelRouteGroupsBatch :many
+INSERT INTO model_route_groups (
+    id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
+    first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
+    created_by, content_routing, managed_mode, auto_model_key
+)
+SELECT
+    unnest($1::text[]),
+    $2::text,
+    unnest($3::text[]),
+    unnest($4::text[]),
+    '',
+    $5::text,
+    $6::text,
+    $7::text,
+    0,
+    0,
+    '',
+    string_to_array(unnest($8::text[]), ','),
+    $9::text,
+    '{}'::jsonb,
+    'auto',
+    unnest($10::text[])
+RETURNING id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override
+`
+
+type CreateAutoModelRouteGroupsBatchParams struct {
+	Ids                  []string
+	TenantID             string
+	Names                []string
+	ModelSlugs           []string
+	Strategy             string
+	AffinityMode         string
+	SinkMode             string
+	AllowedProjectIdsCsv []string
+	CreatedBy            pgtype.Text
+	AutoModelKeys        []string
+}
+
+func (q *Queries) CreateAutoModelRouteGroupsBatch(ctx context.Context, arg CreateAutoModelRouteGroupsBatchParams) ([]ModelRouteGroup, error) {
+	rows, err := q.db.Query(ctx, createAutoModelRouteGroupsBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.Names,
+		arg.ModelSlugs,
+		arg.Strategy,
+		arg.AffinityMode,
+		arg.SinkMode,
+		arg.AllowedProjectIdsCsv,
+		arg.CreatedBy,
+		arg.AutoModelKeys,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteGroup{}
+	for rows.Next() {
+		var i ModelRouteGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.Description,
+			&i.Strategy,
+			&i.Status,
+			&i.DraftVersion,
+			&i.PublishedRevisionID,
+			&i.PublishedAt,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createModelRouteGroup = `-- name: CreateModelRouteGroup :one
 INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
                                 first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
@@ -246,6 +341,56 @@ func (q *Queries) CreateModelRouteMembersBatch(ctx context.Context, arg CreateMo
 	return err
 }
 
+const createModelRouteMembersMultiGroupBatch = `-- name: CreateModelRouteMembersMultiGroupBatch :exec
+INSERT INTO model_route_members (
+    id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
+    priority, weight, enabled, reasoning_effort
+)
+SELECT
+    unnest($1::text[]),
+    $2::text,
+    unnest($3::text[]),
+    unnest($4::text[]),
+    unnest($5::text[]),
+    unnest($6::text[]),
+    unnest($7::text[]),
+    unnest($8::integer[]),
+    unnest($9::integer[]),
+    unnest($10::boolean[]),
+    unnest($11::text[])
+`
+
+type CreateModelRouteMembersMultiGroupBatchParams struct {
+	Ids              []string
+	TenantID         string
+	RouteGroupIds    []string
+	ProviderIds      []string
+	BackendModels    []string
+	BackendRouteRefs []string
+	Protocols        []string
+	Priorities       []int32
+	Weights          []int32
+	Enableds         []bool
+	ReasoningEfforts []string
+}
+
+func (q *Queries) CreateModelRouteMembersMultiGroupBatch(ctx context.Context, arg CreateModelRouteMembersMultiGroupBatchParams) error {
+	_, err := q.db.Exec(ctx, createModelRouteMembersMultiGroupBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.RouteGroupIds,
+		arg.ProviderIds,
+		arg.BackendModels,
+		arg.BackendRouteRefs,
+		arg.Protocols,
+		arg.Priorities,
+		arg.Weights,
+		arg.Enableds,
+		arg.ReasoningEfforts,
+	)
+	return err
+}
+
 const createModelRouteRevision = `-- name: CreateModelRouteRevision :one
 INSERT INTO model_route_revisions (id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot,
                                    published_by, published_at)
@@ -291,6 +436,47 @@ func (q *Queries) CreateModelRouteRevision(ctx context.Context, arg CreateModelR
 	return i, err
 }
 
+const createModelRouteRevisionsBatch = `-- name: CreateModelRouteRevisionsBatch :exec
+INSERT INTO model_route_revisions (
+    id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot,
+    published_by, published_at
+)
+SELECT
+    unnest($1::text[]),
+    $2::text,
+    unnest($3::text[]),
+    unnest($4::integer[]),
+    unnest($5::text[])::jsonb,
+    unnest($6::text[])::jsonb,
+    $7::text,
+    $8::timestamptz
+`
+
+type CreateModelRouteRevisionsBatchParams struct {
+	Ids               []string
+	TenantID          string
+	RouteGroupIds     []string
+	RevisionNos       []int32
+	StrategySnapshots []string
+	MembersSnapshots  []string
+	PublishedBy       pgtype.Text
+	PublishedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) CreateModelRouteRevisionsBatch(ctx context.Context, arg CreateModelRouteRevisionsBatchParams) error {
+	_, err := q.db.Exec(ctx, createModelRouteRevisionsBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.RouteGroupIds,
+		arg.RevisionNos,
+		arg.StrategySnapshots,
+		arg.MembersSnapshots,
+		arg.PublishedBy,
+		arg.PublishedAt,
+	)
+	return err
+}
+
 const deleteModelRouteGroup = `-- name: DeleteModelRouteGroup :execrows
 DELETE FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
@@ -319,6 +505,22 @@ type DeleteModelRouteMembersParams struct {
 
 func (q *Queries) DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRouteMembersParams) error {
 	_, err := q.db.Exec(ctx, deleteModelRouteMembers, arg.TenantID, arg.RouteGroupID)
+	return err
+}
+
+const deleteModelRouteMembersByGroups = `-- name: DeleteModelRouteMembersByGroups :exec
+DELETE FROM model_route_members
+WHERE tenant_id = $1
+  AND route_group_id = ANY($2::text[])
+`
+
+type DeleteModelRouteMembersByGroupsParams struct {
+	TenantID      string
+	RouteGroupIds []string
+}
+
+func (q *Queries) DeleteModelRouteMembersByGroups(ctx context.Context, arg DeleteModelRouteMembersByGroupsParams) error {
+	_, err := q.db.Exec(ctx, deleteModelRouteMembersByGroups, arg.TenantID, arg.RouteGroupIds)
 	return err
 }
 
@@ -1124,6 +1326,64 @@ func (q *Queries) ListModelRouteGroups(ctx context.Context, arg ListModelRouteGr
 	return items, nil
 }
 
+const listModelRouteGroupsForUpdateByIDs = `-- name: ListModelRouteGroupsForUpdateByIDs :many
+SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at, content_routing, affinity_mode, sink_mode, first_token_timeout_sec, patience_sec, manual_member_ref, published_draft_version, managed_mode, auto_model_key, pii_masking_override FROM model_route_groups
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+ORDER BY id
+FOR UPDATE
+`
+
+type ListModelRouteGroupsForUpdateByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListModelRouteGroupsForUpdateByIDs(ctx context.Context, arg ListModelRouteGroupsForUpdateByIDsParams) ([]ModelRouteGroup, error) {
+	rows, err := q.db.Query(ctx, listModelRouteGroupsForUpdateByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteGroup{}
+	for rows.Next() {
+		var i ModelRouteGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.Description,
+			&i.Strategy,
+			&i.Status,
+			&i.DraftVersion,
+			&i.PublishedRevisionID,
+			&i.PublishedAt,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelRouteMembers = `-- name: ListModelRouteMembers :many
 SELECT id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight, constraints, created_at, updated_at, enabled, reasoning_effort FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 ORDER BY priority
 `
@@ -1459,6 +1719,26 @@ func (q *Queries) LockModelRouteGroup(ctx context.Context, arg LockModelRouteGro
 	return err
 }
 
+const lockModelRouteGroupsBatch = `-- name: LockModelRouteGroupsBatch :exec
+WITH ordered AS MATERIALIZED (
+    SELECT DISTINCT id
+    FROM unnest($2::text[]) AS id
+    ORDER BY id
+)
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || $1::text || ':' || ordered.id, 0))
+FROM ordered
+`
+
+type LockModelRouteGroupsBatchParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) LockModelRouteGroupsBatch(ctx context.Context, arg LockModelRouteGroupsBatchParams) error {
+	_, err := q.db.Exec(ctx, lockModelRouteGroupsBatch, arg.TenantID, arg.Ids)
+	return err
+}
+
 const lockTenantModelRouteAutoGroups = `-- name: LockTenantModelRouteAutoGroups :exec
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_auto:' || $1::text, 0))
 `
@@ -1482,6 +1762,44 @@ func (q *Queries) NextModelRouteRevisionNo(ctx context.Context, arg NextModelRou
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const nextModelRouteRevisionNosByGroups = `-- name: NextModelRouteRevisionNosByGroups :many
+SELECT route_group_id, (coalesce(max(revision_no), 0) + 1)::integer AS next_revision_no
+FROM model_route_revisions
+WHERE tenant_id = $1
+  AND route_group_id = ANY($2::text[])
+GROUP BY route_group_id
+`
+
+type NextModelRouteRevisionNosByGroupsParams struct {
+	TenantID      string
+	RouteGroupIds []string
+}
+
+type NextModelRouteRevisionNosByGroupsRow struct {
+	RouteGroupID   string
+	NextRevisionNo int32
+}
+
+func (q *Queries) NextModelRouteRevisionNosByGroups(ctx context.Context, arg NextModelRouteRevisionNosByGroupsParams) ([]NextModelRouteRevisionNosByGroupsRow, error) {
+	rows, err := q.db.Query(ctx, nextModelRouteRevisionNosByGroups, arg.TenantID, arg.RouteGroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NextModelRouteRevisionNosByGroupsRow{}
+	for rows.Next() {
+		var i NextModelRouteRevisionNosByGroupsRow
+		if err := rows.Scan(&i.RouteGroupID, &i.NextRevisionNo); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publishModelRouteGroup = `-- name: PublishModelRouteGroup :one
@@ -1541,6 +1859,86 @@ func (q *Queries) PublishModelRouteGroup(ctx context.Context, arg PublishModelRo
 		&i.PiiMaskingOverride,
 	)
 	return i, err
+}
+
+const publishModelRouteGroupsBatch = `-- name: PublishModelRouteGroupsBatch :many
+WITH req AS (
+    SELECT
+        unnest($3::text[]) AS id,
+        unnest($4::bigint[]) AS expected_version,
+        unnest($5::text[]) AS revision_id
+)
+UPDATE model_route_groups g
+SET published_revision_id = req.revision_id,
+    published_at = $1::timestamptz,
+    status = 'published',
+    draft_version = g.draft_version + 1,
+    published_draft_version = g.draft_version + 1,
+    updated_at = now()
+FROM req
+WHERE g.tenant_id = $2
+  AND g.id = req.id
+  AND g.draft_version = req.expected_version
+RETURNING g.id, g.tenant_id, g.name, g.model_slug, g.description, g.strategy, g.status, g.draft_version, g.published_revision_id, g.published_at, g.allowed_project_ids, g.created_by, g.created_at, g.updated_at, g.content_routing, g.affinity_mode, g.sink_mode, g.first_token_timeout_sec, g.patience_sec, g.manual_member_ref, g.published_draft_version, g.managed_mode, g.auto_model_key, g.pii_masking_override
+`
+
+type PublishModelRouteGroupsBatchParams struct {
+	PublishedAt      pgtype.Timestamptz
+	TenantID         string
+	Ids              []string
+	ExpectedVersions []int64
+	RevisionIds      []string
+}
+
+func (q *Queries) PublishModelRouteGroupsBatch(ctx context.Context, arg PublishModelRouteGroupsBatchParams) ([]ModelRouteGroup, error) {
+	rows, err := q.db.Query(ctx, publishModelRouteGroupsBatch,
+		arg.PublishedAt,
+		arg.TenantID,
+		arg.Ids,
+		arg.ExpectedVersions,
+		arg.RevisionIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteGroup{}
+	for rows.Next() {
+		var i ModelRouteGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.Description,
+			&i.Strategy,
+			&i.Status,
+			&i.DraftVersion,
+			&i.PublishedRevisionID,
+			&i.PublishedAt,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setLocalLockTimeout = `-- name: SetLocalLockTimeout :exec
@@ -1655,4 +2053,118 @@ func (q *Queries) UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateMode
 		&i.PiiMaskingOverride,
 	)
 	return i, err
+}
+
+const updateModelRouteGroupsDraftBatch = `-- name: UpdateModelRouteGroupsDraftBatch :many
+WITH req AS (
+    SELECT
+        unnest($2::text[]) AS id,
+        unnest($3::boolean[]) AS set_strategy,
+        unnest($4::text[]) AS strategy,
+        unnest($5::boolean[]) AS set_status,
+        unnest($6::text[]) AS status,
+        unnest($7::boolean[]) AS set_manual_member_ref,
+        unnest($8::text[]) AS manual_member_ref,
+        unnest($9::boolean[]) AS set_allowed_project_ids,
+        unnest($10::text[]) AS allowed_project_ids_json,
+        unnest($11::boolean[]) AS set_content_routing,
+        unnest($12::text[]) AS content_routing,
+        unnest($13::boolean[]) AS keep_published_clean
+)
+UPDATE model_route_groups g
+SET strategy = CASE WHEN req.set_strategy THEN req.strategy ELSE g.strategy END,
+    status = CASE WHEN req.set_status THEN req.status ELSE g.status END,
+    manual_member_ref = CASE WHEN req.set_manual_member_ref THEN req.manual_member_ref ELSE g.manual_member_ref END,
+    allowed_project_ids = CASE
+        WHEN req.set_allowed_project_ids THEN ARRAY(SELECT jsonb_array_elements_text(req.allowed_project_ids_json::jsonb))
+        ELSE g.allowed_project_ids
+    END,
+    content_routing = CASE WHEN req.set_content_routing THEN req.content_routing::jsonb ELSE g.content_routing END,
+    draft_version = g.draft_version + 1,
+    published_draft_version = CASE
+        WHEN req.keep_published_clean
+             AND g.published_revision_id IS NOT NULL
+             AND g.published_draft_version = g.draft_version
+        THEN g.draft_version + 1
+        ELSE g.published_draft_version
+    END,
+    updated_at = now()
+FROM req
+WHERE g.tenant_id = $1 AND g.id = req.id
+RETURNING g.id, g.tenant_id, g.name, g.model_slug, g.description, g.strategy, g.status, g.draft_version, g.published_revision_id, g.published_at, g.allowed_project_ids, g.created_by, g.created_at, g.updated_at, g.content_routing, g.affinity_mode, g.sink_mode, g.first_token_timeout_sec, g.patience_sec, g.manual_member_ref, g.published_draft_version, g.managed_mode, g.auto_model_key, g.pii_masking_override
+`
+
+type UpdateModelRouteGroupsDraftBatchParams struct {
+	TenantID              string
+	Ids                   []string
+	SetStrategies         []bool
+	Strategies            []string
+	SetStatuses           []bool
+	Statuses              []string
+	SetManualMemberRefs   []bool
+	ManualMemberRefs      []string
+	SetAllowedProjectIds  []bool
+	AllowedProjectIdsJson []string
+	SetContentRoutings    []bool
+	ContentRoutings       []string
+	KeepPublishedCleans   []bool
+}
+
+func (q *Queries) UpdateModelRouteGroupsDraftBatch(ctx context.Context, arg UpdateModelRouteGroupsDraftBatchParams) ([]ModelRouteGroup, error) {
+	rows, err := q.db.Query(ctx, updateModelRouteGroupsDraftBatch,
+		arg.TenantID,
+		arg.Ids,
+		arg.SetStrategies,
+		arg.Strategies,
+		arg.SetStatuses,
+		arg.Statuses,
+		arg.SetManualMemberRefs,
+		arg.ManualMemberRefs,
+		arg.SetAllowedProjectIds,
+		arg.AllowedProjectIdsJson,
+		arg.SetContentRoutings,
+		arg.ContentRoutings,
+		arg.KeepPublishedCleans,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteGroup{}
+	for rows.Next() {
+		var i ModelRouteGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.ModelSlug,
+			&i.Description,
+			&i.Strategy,
+			&i.Status,
+			&i.DraftVersion,
+			&i.PublishedRevisionID,
+			&i.PublishedAt,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContentRouting,
+			&i.AffinityMode,
+			&i.SinkMode,
+			&i.FirstTokenTimeoutSec,
+			&i.PatienceSec,
+			&i.ManualMemberRef,
+			&i.PublishedDraftVersion,
+			&i.ManagedMode,
+			&i.AutoModelKey,
+			&i.PiiMaskingOverride,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

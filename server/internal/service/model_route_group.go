@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,6 +199,66 @@ func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q 
 	return lockRouteGroupForUpdate(ctx, q, tenantID, id, s.resetPrepareTimeout())
 }
 
+func lockRouteGroupsForUpdateBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	groupIDs []string,
+	baseTimeout time.Duration,
+) (map[string]sqlc.ModelRouteGroup, error) {
+	out := make(map[string]sqlc.ModelRouteGroup, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return out, nil
+	}
+	sortedIDs := slices.Clone(groupIDs)
+	slices.Sort(sortedIDs)
+	sortedIDs = slices.Compact(sortedIDs)
+
+	prevSetting, err := q.GetLocalLockTimeout(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prevMS := store.ParsePGLockTimeoutMS(prevSetting)
+	wantMS := int64(routeGroupLockTimeoutMS(ctx, baseTimeout))
+	changed := false
+	if prevMS == 0 || wantMS < prevMS {
+		if err := q.SetLocalLockTimeout(ctx, fmt.Sprintf("%dms", wantMS)); err != nil {
+			return nil, err
+		}
+		changed = true
+	}
+	if len(sortedIDs) == 1 {
+		err = q.LockModelRouteGroup(ctx, sqlc.LockModelRouteGroupParams{TenantID: tenantID, ID: sortedIDs[0]})
+	} else {
+		err = q.LockModelRouteGroupsBatch(ctx, sqlc.LockModelRouteGroupsBatchParams{TenantID: tenantID, Ids: sortedIDs})
+	}
+	if err != nil {
+		if isLockNotAvailable(err) {
+			return nil, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return nil, err
+	}
+	rows, err := q.ListModelRouteGroupsForUpdateByIDs(ctx, sqlc.ListModelRouteGroupsForUpdateByIDsParams{
+		TenantID: tenantID,
+		Ids:      sortedIDs,
+	})
+	if err != nil {
+		if isLockNotAvailable(err) {
+			return nil, errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err)
+		}
+		return nil, err
+	}
+	if changed {
+		if err := q.SetLocalLockTimeout(ctx, prevSetting); err != nil {
+			return nil, err
+		}
+	}
+	for _, g := range rows {
+		out[g.ID] = g
+	}
+	return out, nil
+}
+
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	var err error
@@ -388,6 +449,182 @@ func insertModelRouteMembersBatch(ctx context.Context, q *sqlc.Queries, tenantID
 	return q.CreateModelRouteMembersBatch(ctx, params)
 }
 
+type routeGroupMembersBatchItem struct {
+	groupID string
+	members []domain.RouteMember
+}
+
+func insertModelRouteMembersMultiGroupBatch(ctx context.Context, q *sqlc.Queries, tenantID string, items []routeGroupMembersBatchItem) error {
+	total := 0
+	nonEmptyCount := 0
+	var single routeGroupMembersBatchItem
+	for _, it := range items {
+		if len(it.members) == 0 {
+			continue
+		}
+		total += len(it.members)
+		nonEmptyCount++
+		single = it
+	}
+	if total == 0 {
+		return nil
+	}
+	if nonEmptyCount == 1 {
+		return insertModelRouteMembersBatch(ctx, q, tenantID, single.groupID, single.members)
+	}
+	params := sqlc.CreateModelRouteMembersMultiGroupBatchParams{
+		Ids:              make([]string, 0, total),
+		TenantID:         tenantID,
+		RouteGroupIds:    make([]string, 0, total),
+		ProviderIds:      make([]string, 0, total),
+		BackendModels:    make([]string, 0, total),
+		BackendRouteRefs: make([]string, 0, total),
+		Protocols:        make([]string, 0, total),
+		Priorities:       make([]int32, 0, total),
+		Weights:          make([]int32, 0, total),
+		Enableds:         make([]bool, 0, total),
+		ReasoningEfforts: make([]string, 0, total),
+	}
+	for _, it := range items {
+		for _, m := range it.members {
+			params.Ids = append(params.Ids, m.ID)
+			params.RouteGroupIds = append(params.RouteGroupIds, it.groupID)
+			params.ProviderIds = append(params.ProviderIds, m.ProviderID)
+			params.BackendModels = append(params.BackendModels, m.BackendModel)
+			params.BackendRouteRefs = append(params.BackendRouteRefs, m.BackendRouteRef)
+			params.Protocols = append(params.Protocols, m.Protocol)
+			params.Priorities = append(params.Priorities, m.Priority)
+			params.Weights = append(params.Weights, m.Weight)
+			params.Enableds = append(params.Enableds, m.IsEnabled())
+			params.ReasoningEfforts = append(params.ReasoningEfforts, m.ReasoningEffort)
+		}
+	}
+	return q.CreateModelRouteMembersMultiGroupBatch(ctx, params)
+}
+
+func safeInt32(n int) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n)
+}
+
+func marshalStringSliceJSON(xs []string) (string, error) {
+	if len(xs) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal(xs)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+type routeGroupDraftUpdate struct {
+	SetStrategy          bool
+	Strategy             string
+	SetStatus            bool
+	Status               string
+	SetManualMemberRef   bool
+	ManualMemberRef      string
+	SetAllowedProjectIDs bool
+	AllowedProjectIDs    []string
+	SetContentRouting    bool
+	ContentRouting       []byte
+	KeepPublishedClean   bool
+}
+
+type routeGroupDraftBatchBuilder struct {
+	params sqlc.UpdateModelRouteGroupsDraftBatchParams
+}
+
+func newRouteGroupDraftBatchBuilder(tenantID string, capacity int) *routeGroupDraftBatchBuilder {
+	return &routeGroupDraftBatchBuilder{
+		params: sqlc.UpdateModelRouteGroupsDraftBatchParams{
+			TenantID:              tenantID,
+			Ids:                   make([]string, 0, capacity),
+			SetStrategies:         make([]bool, 0, capacity),
+			Strategies:            make([]string, 0, capacity),
+			SetStatuses:           make([]bool, 0, capacity),
+			Statuses:              make([]string, 0, capacity),
+			SetManualMemberRefs:   make([]bool, 0, capacity),
+			ManualMemberRefs:      make([]string, 0, capacity),
+			SetAllowedProjectIds:  make([]bool, 0, capacity),
+			AllowedProjectIdsJson: make([]string, 0, capacity),
+			SetContentRoutings:    make([]bool, 0, capacity),
+			ContentRoutings:       make([]string, 0, capacity),
+			KeepPublishedCleans:   make([]bool, 0, capacity),
+		},
+	}
+}
+
+func (b *routeGroupDraftBatchBuilder) add(id string, upd routeGroupDraftUpdate) error {
+	allowedJSON := "[]"
+	if upd.SetAllowedProjectIDs {
+		var err error
+		if allowedJSON, err = marshalStringSliceJSON(upd.AllowedProjectIDs); err != nil {
+			return err
+		}
+	}
+	crJSON := "{}"
+	if upd.SetContentRouting && len(upd.ContentRouting) > 0 {
+		crJSON = string(upd.ContentRouting)
+	}
+	b.params.Ids = append(b.params.Ids, id)
+	b.params.SetStrategies = append(b.params.SetStrategies, upd.SetStrategy)
+	b.params.Strategies = append(b.params.Strategies, upd.Strategy)
+	b.params.SetStatuses = append(b.params.SetStatuses, upd.SetStatus)
+	b.params.Statuses = append(b.params.Statuses, upd.Status)
+	b.params.SetManualMemberRefs = append(b.params.SetManualMemberRefs, upd.SetManualMemberRef)
+	b.params.ManualMemberRefs = append(b.params.ManualMemberRefs, upd.ManualMemberRef)
+	b.params.SetAllowedProjectIds = append(b.params.SetAllowedProjectIds, upd.SetAllowedProjectIDs)
+	b.params.AllowedProjectIdsJson = append(b.params.AllowedProjectIdsJson, allowedJSON)
+	b.params.SetContentRoutings = append(b.params.SetContentRoutings, upd.SetContentRouting)
+	b.params.ContentRoutings = append(b.params.ContentRoutings, crJSON)
+	b.params.KeepPublishedCleans = append(b.params.KeepPublishedCleans, upd.KeepPublishedClean)
+	return nil
+}
+
+func (b *routeGroupDraftBatchBuilder) execute(ctx context.Context, q *sqlc.Queries) (map[string]sqlc.ModelRouteGroup, error) {
+	out := make(map[string]sqlc.ModelRouteGroup, len(b.params.Ids))
+	if len(b.params.Ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.UpdateModelRouteGroupsDraftBatch(ctx, b.params)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range rows {
+		out[g.ID] = g
+	}
+	return out, nil
+}
+
+func validateMembersAgainstCatalog(
+	members []domain.RouteMember,
+	providersByID map[string]sqlc.ModelGatewayProvider,
+	entriesByKey map[catalogMemberKey]sqlc.ModelCatalogEntry,
+) error {
+	for i, m := range members {
+		field := fmt.Sprintf("members[%d]", i)
+		p, ok := providersByID[m.ProviderID]
+		if !ok || p.ID == "" {
+			return invalidArgument(field+".provider_id", fmt.Errorf("provider %s does not exist", m.ProviderID))
+		}
+		e, hasEntry := entriesByKey[catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}]
+		if !hasEntry {
+			return invalidArgument(field+".backend_model", fmt.Errorf("model %s is not in the catalog of %s", m.BackendModel, m.ProviderID))
+		}
+		if !slices.Contains(e.Protocols, m.Protocol) {
+			return invalidArgument(field+".protocol", fmt.Errorf("the catalog entry does not support protocol %s", m.Protocol))
+		}
+	}
+	return nil
+}
+
 func groupRouteMembersByGroupID(rows []sqlc.ModelRouteMember) map[string][]domain.RouteMember {
 	byGroup := make(map[string][]domain.RouteMember)
 	for _, r := range rows {
@@ -413,19 +650,8 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 	if err != nil {
 		return nil, nil, err
 	}
-	for i, m := range members {
-		field := fmt.Sprintf("members[%d]", i)
-		p, ok := providersByID[m.ProviderID]
-		if !ok || p.ID == "" {
-			return nil, nil, invalidArgument(field+".provider_id", fmt.Errorf("provider %s does not exist", m.ProviderID))
-		}
-		e, hasEntry := entriesByKey[catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}]
-		if !hasEntry {
-			return nil, nil, invalidArgument(field+".backend_model", fmt.Errorf("model %s is not in the catalog of %s", m.BackendModel, m.ProviderID))
-		}
-		if !slices.Contains(e.Protocols, m.Protocol) {
-			return nil, nil, invalidArgument(field+".protocol", fmt.Errorf("the catalog entry does not support protocol %s", m.Protocol))
-		}
+	if err := validateMembersAgainstCatalog(members, providersByID, entriesByKey); err != nil {
+		return nil, nil, err
 	}
 	if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: groupID}); err != nil {
 		return nil, nil, err
@@ -1133,11 +1359,153 @@ func publishRouteGroupTx(ctx context.Context, q *sqlc.Queries, clk clock.Clock, 
 	return newRouteGroup(g, draft.Members), rev, nil
 }
 
-func providerHasProtocolURL(p sqlc.ModelGatewayProvider, proto string) bool {
+type routeGroupPublishJob struct {
+	group            sqlc.ModelRouteGroup
+	expectedVersion  int64
+	members          []domain.RouteMember
+	pluginByProvider map[string]string
+	normalizedCR     *domain.ContentRoutingPolicy
+	isNewGroup       bool
+}
+
+func publishRouteGroupsBatchTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	clk clock.Clock,
+	tenantID, userID string,
+	jobs []routeGroupPublishJob,
+) (map[string]sqlc.ModelRouteGroup, map[string]audit.Entry, error) {
+	publishedByID := make(map[string]sqlc.ModelRouteGroup, len(jobs))
+	auditsByGroup := make(map[string]audit.Entry, len(jobs))
+	if len(jobs) == 0 {
+		return publishedByID, auditsByGroup, nil
+	}
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	existingIDs := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		if job.expectedVersion != job.group.DraftVersion {
+			return nil, nil, versionConflict(job.group.DraftVersion)
+		}
+		if !job.isNewGroup {
+			existingIDs = append(existingIDs, job.group.ID)
+		}
+	}
+	nextRevNo := make(map[string]int32, len(existingIDs))
+	if len(existingIDs) > 0 {
+		rows, err := q.NextModelRouteRevisionNosByGroups(ctx, sqlc.NextModelRouteRevisionNosByGroupsParams{
+			TenantID:      tenantID,
+			RouteGroupIds: existingIDs,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, r := range rows {
+			nextRevNo[r.RouteGroupID] = r.NextRevisionNo
+		}
+	}
+
+	now := pgtype.Timestamptz{Time: clk.Now().UTC(), Valid: true}
+	revParams := sqlc.CreateModelRouteRevisionsBatchParams{
+		Ids:               make([]string, len(jobs)),
+		TenantID:          tenantID,
+		RouteGroupIds:     make([]string, len(jobs)),
+		RevisionNos:       make([]int32, len(jobs)),
+		StrategySnapshots: make([]string, len(jobs)),
+		MembersSnapshots:  make([]string, len(jobs)),
+		PublishedBy:       text(userID),
+		PublishedAt:       now,
+	}
+	pubParams := sqlc.PublishModelRouteGroupsBatchParams{
+		PublishedAt:      now,
+		TenantID:         tenantID,
+		Ids:              make([]string, len(jobs)),
+		ExpectedVersions: make([]int64, len(jobs)),
+		RevisionIds:      make([]string, len(jobs)),
+	}
+	for i, job := range jobs {
+		g := job.group
+		revNo := int32(1)
+		if !job.isNewGroup {
+			if n := nextRevNo[g.ID]; n > 0 {
+				revNo = n
+			}
+		}
+		stratSnap, snapMembers := domain.CompilePublishSnapshot(
+			g.Strategy, g.AffinityMode, g.SinkMode,
+			g.FirstTokenTimeoutSec, g.PatienceSec, g.ManualMemberRef,
+			job.members, job.pluginByProvider, job.normalizedCR,
+		)
+		strategyRaw, err := json.Marshal(stratSnap)
+		if err != nil {
+			return nil, nil, err
+		}
+		membersRaw, err := json.Marshal(snapMembers)
+		if err != nil {
+			return nil, nil, err
+		}
+		revID := ids.New(ids.ModelRouteRevision)
+		revParams.Ids[i] = revID
+		revParams.RouteGroupIds[i] = g.ID
+		revParams.RevisionNos[i] = revNo
+		revParams.StrategySnapshots[i] = string(strategyRaw)
+		revParams.MembersSnapshots[i] = string(membersRaw)
+
+		pubParams.Ids[i] = g.ID
+		pubParams.ExpectedVersions[i] = job.expectedVersion
+		pubParams.RevisionIds[i] = revID
+
+		auditsByGroup[g.ID] = audit.Entry{
+			TenantID:     tenantID,
+			Action:       "publishModelRouteGroup",
+			ResourceType: "model_route_group",
+			ResourceID:   g.ID,
+			Params: map[string]any{
+				"revision_id":   revID,
+				"revision_no":   revNo,
+				"strategy":      g.Strategy,
+				"affinity_mode": g.AffinityMode,
+				"sink_mode":     g.SinkMode,
+				"members":       membersParam(snapMembers),
+			},
+		}
+	}
+
+	if err := q.CreateModelRouteRevisionsBatch(ctx, revParams); err != nil {
+		return nil, nil, err
+	}
+	pubRows, err := q.PublishModelRouteGroupsBatch(ctx, pubParams)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, g := range pubRows {
+		publishedByID[g.ID] = g
+	}
+	if len(publishedByID) != len(jobs) {
+		for _, job := range jobs {
+			if _, ok := publishedByID[job.group.ID]; !ok {
+				return nil, nil, versionConflict(job.group.DraftVersion)
+			}
+		}
+	}
+	return publishedByID, auditsByGroup, nil
+}
+
+func providerHasProtocolURLCached(p sqlc.ModelGatewayProvider, proto string, cache map[string]domain.UpstreamCloudConfig) bool {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		return strings.TrimSpace(p.InferenceBaseUrl) != ""
 	}
-	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	var cloudCfg domain.UpstreamCloudConfig
+	if cache != nil {
+		var ok bool
+		if cloudCfg, ok = cache[p.ID]; !ok {
+			cloudCfg, _ = domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+			cache[p.ID] = cloudCfg
+		}
+	} else {
+		cloudCfg, _ = domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	}
 	_, ok := domain.ResolveNativeProviderURLWithGemini(
 		p.UpstreamProvider, cloudCfg, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl, proto,
 	)
@@ -1353,11 +1721,10 @@ func validateRouteGroupPublishCandidatesWithMode(
 	forShare bool,
 ) (map[string]string, *domain.ContentRoutingPolicy, error) {
 	lookupMembers := members
-	var normalizedCR *domain.ContentRoutingPolicy
 	checkCR := contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual
 	if checkCR {
-		var err error
-		if normalizedCR, err = domain.NormalizeContentRouting(contentRouting, len(members)); err != nil {
+		normalizedCR, err := domain.NormalizeContentRouting(contentRouting, len(members))
+		if err != nil {
 			return nil, nil, gatewayFieldErr(err)
 		}
 		if normalizedCR != nil && normalizedCR.DecisionModel != nil {
@@ -1373,6 +1740,25 @@ func validateRouteGroupPublishCandidatesWithMode(
 	if err != nil {
 		return nil, nil, err
 	}
+	return validateRouteGroupPublishFromCatalog(cur, members, contentRouting, providersByID, entriesByKey, nil)
+}
+
+func validateRouteGroupPublishFromCatalog(
+	cur sqlc.ModelRouteGroup,
+	members []domain.RouteMember,
+	contentRouting *domain.ContentRoutingPolicy,
+	providersByID map[string]sqlc.ModelGatewayProvider,
+	entriesByKey map[catalogMemberKey]sqlc.ModelCatalogEntry,
+	cloudCfgCache map[string]domain.UpstreamCloudConfig,
+) (map[string]string, *domain.ContentRoutingPolicy, error) {
+	var normalizedCR *domain.ContentRoutingPolicy
+	checkCR := contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual
+	if checkCR {
+		var err error
+		if normalizedCR, err = domain.NormalizeContentRouting(contentRouting, len(members)); err != nil {
+			return nil, nil, gatewayFieldErr(err)
+		}
+	}
 	cands := make([]domain.PublishCandidate, 0, len(members))
 	pluginByProvider := make(map[string]string, len(members))
 	for _, m := range members {
@@ -1382,7 +1768,7 @@ func validateRouteGroupPublishCandidatesWithMode(
 			ProviderPluginKey: p.PluginKey,
 		}
 		if hasProv && p.ID != "" {
-			hasURL := providerHasProtocolURL(p, m.Protocol)
+			hasURL := providerHasProtocolURLCached(p, m.Protocol, cloudCfgCache)
 			c.ProviderHasURL = &hasURL
 			pluginByProvider[p.ID] = p.PluginKey
 			if e, hasEntry := entriesByKey[catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}]; hasEntry {

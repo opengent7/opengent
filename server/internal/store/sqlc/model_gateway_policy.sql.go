@@ -428,6 +428,43 @@ func (q *Queries) LockTenantModelGatewayPolicies(ctx context.Context, tenantID s
 	return err
 }
 
+const updateModelGatewayPoliciesBatch = `-- name: UpdateModelGatewayPoliciesBatch :exec
+WITH req AS (
+    SELECT
+        unnest($2::text[]) AS id,
+        unnest($3::boolean[]) AS enabled,
+        unnest($4::text[]) AS conditions,
+        unnest($5::text[]) AS actions
+)
+UPDATE model_gateway_policies p
+SET enabled    = req.enabled,
+    conditions = req.conditions::jsonb,
+    actions    = req.actions::jsonb,
+    updated_at = now()
+FROM req
+WHERE p.tenant_id = $1
+  AND p.id = req.id
+`
+
+type UpdateModelGatewayPoliciesBatchParams struct {
+	TenantID       string
+	Ids            []string
+	Enableds       []bool
+	ConditionsList []string
+	ActionsList    []string
+}
+
+func (q *Queries) UpdateModelGatewayPoliciesBatch(ctx context.Context, arg UpdateModelGatewayPoliciesBatchParams) error {
+	_, err := q.db.Exec(ctx, updateModelGatewayPoliciesBatch,
+		arg.TenantID,
+		arg.Ids,
+		arg.Enableds,
+		arg.ConditionsList,
+		arg.ActionsList,
+	)
+	return err
+}
+
 const updateModelGatewayPolicy = `-- name: UpdateModelGatewayPolicy :one
 UPDATE model_gateway_policies
 SET name        = $3,

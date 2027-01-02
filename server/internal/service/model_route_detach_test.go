@@ -125,9 +125,33 @@ type fakeDetachDB struct {
 
 func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	switch {
+	case strings.Contains(sql, "-- name: DeleteModelRouteMembersByGroups"):
+		for _, gid := range args[1].([]string) {
+			d.members[gid] = nil
+		}
 	case strings.Contains(sql, "DELETE FROM model_route_members"):
 		gid := args[1].(string)
 		d.members[gid] = nil
+	case strings.Contains(sql, "-- name: CreateModelRouteMembersMultiGroupBatch"):
+		ids := args[0].([]string)
+		tid := args[1].(string)
+		gids := args[2].([]string)
+		pids := args[3].([]string)
+		models := args[4].([]string)
+		refs := args[5].([]string)
+		protos := args[6].([]string)
+		prios := args[7].([]int32)
+		weights := args[8].([]int32)
+		enableds := args[9].([]bool)
+		efforts := args[10].([]string)
+		for i := range ids {
+			d.members[gids[i]] = append(d.members[gids[i]], sqlc.ModelRouteMember{
+				ID: ids[i], TenantID: tid, RouteGroupID: gids[i],
+				ProviderID: pids[i], BackendModel: models[i], BackendRouteRef: refs[i],
+				Protocol: protos[i], Priority: prios[i], Weight: weights[i],
+				Enabled: enableds[i], ReasoningEffort: efforts[i],
+			})
+		}
 	case strings.Contains(sql, "-- name: CreateModelRouteMembersBatch"):
 		ids := args[0].([]string)
 		tid := args[1].(string)
@@ -148,6 +172,23 @@ func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.
 				Enabled: enableds[i], ReasoningEffort: efforts[i],
 			})
 		}
+	case strings.Contains(sql, "-- name: CreateModelRouteRevisionsBatch"):
+		ids := args[0].([]string)
+		tid := args[1].(string)
+		gids := args[2].([]string)
+		revNos := args[3].([]int32)
+		strats := args[4].([]string)
+		members := args[5].([]string)
+		pubBy := args[6].(pgtype.Text)
+		pubAt := args[7].(pgtype.Timestamptz)
+		for i := range ids {
+			r := sqlc.ModelRouteRevision{
+				ID: ids[i], TenantID: tid, RouteGroupID: gids[i], RevisionNo: revNos[i],
+				StrategySnapshot: []byte(strats[i]), MembersSnapshot: []byte(members[i]),
+				PublishedBy: pubBy, PublishedAt: pubAt,
+			}
+			d.revisions[r.ID] = r
+		}
 	case strings.Contains(sql, "INSERT INTO model_route_members"):
 		gid := args[2].(string)
 		d.members[gid] = append(d.members[gid], sqlc.ModelRouteMember{
@@ -156,6 +197,10 @@ func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.
 			Protocol: args[6].(string), Priority: args[7].(int32), Weight: args[8].(int32),
 			Enabled: args[9].(bool), ReasoningEffort: args[10].(string),
 		})
+	case strings.Contains(sql, "-- name: InsertAuditLogsBatch"):
+		if actions, ok := args[7].([]string); ok {
+			d.audits = append(d.audits, actions...)
+		}
 	case strings.Contains(sql, "INSERT INTO audit_logs"):
 		if action, ok := args[7].(string); ok {
 			d.audits = append(d.audits, action)
@@ -250,6 +295,100 @@ func scanRouteGroup(g sqlc.ModelRouteGroup, dest []any) {
 
 func (d *fakeDetachDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	switch {
+	case strings.Contains(sql, "-- name: ListModelRouteGroupsForUpdateByIDs"):
+		gids := args[1].([]string)
+		var items []sqlc.ModelRouteGroup
+		for _, gid := range gids {
+			if g, ok := d.groups[gid]; ok {
+				items = append(items, *g)
+			}
+		}
+		return &fakeGroupRows{items: items}, nil
+	case strings.Contains(sql, "-- name: ListModelRouteMembersByGroups"):
+		gids := args[1].([]string)
+		var items []sqlc.ModelRouteMember
+		for _, gid := range gids {
+			items = append(items, d.members[gid]...)
+		}
+		return &fakeMemberRows{items: items}, nil
+	case strings.Contains(sql, "-- name: ListModelRouteRevisionsByIDs"):
+		rids := args[1].([]string)
+		var items []sqlc.ModelRouteRevision
+		for _, rid := range rids {
+			if r, ok := d.revisions[rid]; ok {
+				items = append(items, r)
+			}
+		}
+		return &t3StructRows[sqlc.ModelRouteRevision]{rows: items}, nil
+	case strings.Contains(sql, "-- name: NextModelRouteRevisionNosByGroups"):
+		gids := args[1].([]string)
+		var items []sqlc.NextModelRouteRevisionNosByGroupsRow
+		for _, gid := range gids {
+			var maxNo int32
+			for _, r := range d.revisions {
+				if r.RouteGroupID == gid && r.RevisionNo > maxNo {
+					maxNo = r.RevisionNo
+				}
+			}
+			if maxNo > 0 {
+				items = append(items, sqlc.NextModelRouteRevisionNosByGroupsRow{
+					RouteGroupID:   gid,
+					NextRevisionNo: maxNo + 1,
+				})
+			}
+		}
+		return &t3StructRows[sqlc.NextModelRouteRevisionNosByGroupsRow]{rows: items}, nil
+	case strings.Contains(sql, "-- name: UpdateModelRouteGroupsDraftBatch"):
+		gids := args[1].([]string)
+		setStrats := args[2].([]bool)
+		strats := args[3].([]string)
+		setStatuses := args[4].([]bool)
+		statuses := args[5].([]string)
+		setRefs := args[6].([]bool)
+		refs := args[7].([]string)
+		setCRs := args[10].([]bool)
+		crs := args[11].([]string)
+		var items []sqlc.ModelRouteGroup
+		for i, gid := range gids {
+			g, ok := d.groups[gid]
+			if !ok {
+				continue
+			}
+			if setStrats[i] {
+				g.Strategy = strats[i]
+			}
+			if setStatuses[i] {
+				g.Status = statuses[i]
+			}
+			if setRefs[i] {
+				g.ManualMemberRef = refs[i]
+			}
+			if setCRs[i] {
+				g.ContentRouting = []byte(crs[i])
+			}
+			g.DraftVersion++
+			items = append(items, *g)
+		}
+		return &fakeGroupRows{items: items}, nil
+	case strings.Contains(sql, "-- name: PublishModelRouteGroupsBatch"):
+		pubAt := args[0].(pgtype.Timestamptz)
+		gids := args[2].([]string)
+		expVers := args[3].([]int64)
+		revIDs := args[4].([]string)
+		var items []sqlc.ModelRouteGroup
+		for i, gid := range gids {
+			g, ok := d.groups[gid]
+			if !ok || g.DraftVersion != expVers[i] {
+				continue
+			}
+			g.PublishedRevisionID = text(revIDs[i])
+			g.PublishedAt = pubAt
+			g.Status = domain.RouteGroupPublished
+			g.DraftVersion++
+			g.PublishedDraftVersion = pgtype.Int8{Int64: g.DraftVersion, Valid: true}
+			items = append(items, *g)
+		}
+		return &fakeGroupRows{items: items}, nil
 	case strings.Contains(sql, "-- name: ListPublishedModelRouteRevisions"):
 		var items []sqlc.ModelRouteRevision
 		for _, g := range d.groups {
