@@ -26,7 +26,15 @@ export type AutoPublishSummary = {
   failed: { model: string; error: unknown }[];
 };
 
+export type AutoPublishOptions = {
+  signal?: AbortSignal;
+  knownProviderStatuses?: ReadonlyMap<string, GatewayProvider["status"]>;
+  knownDisabledProviderIds?: ReadonlySet<string>;
+  onGroupMutated?: (group: RouteGroup) => void;
+};
+
 const MODEL_GAPS_RE = /[\s_-]+/g;
+const CIRCUIT_BREAKER_THRESHOLD = 3;
 
 function isDigitChar(ch: string): boolean {
   return ch >= "0" && ch <= "9";
@@ -106,10 +114,11 @@ export function preferredProtocolForModel(
 export function providerCoversRouteGroupScope(
   providerProjects: readonly string[],
   groupProjects: readonly string[],
+  providerProjectSet?: ReadonlySet<string>,
 ): boolean {
   if (providerProjects.length === 0) return true;
   if (groupProjects.length === 0) return false;
-  const set = new Set(providerProjects);
+  const set = providerProjectSet ?? new Set(providerProjects);
   return groupProjects.every((id) => set.has(id));
 }
 
@@ -121,6 +130,19 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
       "name" in error &&
       (error as { name?: unknown }).name === "AbortError")
   );
+}
+
+function isTransientConnectivityError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (typeof error === "object" && error !== null) {
+    const rec = error as { status?: unknown; code?: unknown };
+    if (typeof rec.status === "number" && rec.status >= 500) return true;
+    if (rec.code === "INTERNAL" || rec.code === "UNAVAILABLE" || rec.code === "DEADLINE_EXCEEDED") {
+      return true;
+    }
+  }
+  return false;
 }
 
 function invalidMemberIndexFromError(error: unknown): number | null {
@@ -141,20 +163,20 @@ function isConflictError(error: unknown): boolean {
   );
 }
 
-function candidateRank(
+function staticCandidateRank(
   group: RouteGroup,
   provider: GatewayProvider,
-  backendModel: string,
   canonical: string,
+  providerProjectSet: ReadonlySet<string> | undefined,
 ): number {
-  const hasSameMember = group.members.some(
-    (m) => m.provider_id === provider.id && m.backend_model === backendModel,
-  );
-  if (hasSameMember) return 0;
   const cleanPublished =
     group.status === "published" &&
     !group.has_unpublished_changes &&
-    providerCoversRouteGroupScope(provider.allowed_project_ids, group.allowed_project_ids);
+    providerCoversRouteGroupScope(
+      provider.allowed_project_ids,
+      group.allowed_project_ids,
+      providerProjectSet,
+    );
   if (cleanPublished) {
     if (group.managed_mode === "auto" && group.auto_model_key?.toLowerCase() === canonical) {
       return 1;
@@ -166,10 +188,17 @@ function candidateRank(
   return 5;
 }
 
+type CanonicalIndexEntry = {
+  bestStatic: RouteGroup;
+  byMemberModel: Map<string, RouteGroup>;
+};
+
 function findMatchingRouteGroup(
   bySlugLower: ReadonlyMap<string, RouteGroup>,
   byCanonical: ReadonlyMap<string, RouteGroup[]>,
+  canonicalIndexCache: Map<string, CanonicalIndexEntry>,
   provider: GatewayProvider,
+  providerProjectSet: ReadonlySet<string> | undefined,
   slug: string,
   backendModel: string,
 ): RouteGroup | undefined {
@@ -182,43 +211,66 @@ function findMatchingRouteGroup(
   const matches = byCanonical.get(canonical);
   if (!matches || matches.length === 0) return undefined;
   if (matches.length === 1) return matches[0];
-  let best = matches[0]!;
-  let bestRank = candidateRank(best, provider, backendModel, canonical);
-  for (let i = 1; i < matches.length; i += 1) {
-    const cand = matches[i]!;
-    const rank = candidateRank(cand, provider, backendModel, canonical);
-    if (rank < bestRank) {
-      best = cand;
-      bestRank = rank;
+  let entry = canonicalIndexCache.get(canonical);
+  if (!entry) {
+    const byMemberModel = new Map<string, RouteGroup>();
+    let bestStatic = matches[0]!;
+    let bestRank = staticCandidateRank(bestStatic, provider, canonical, providerProjectSet);
+    for (let i = 0; i < matches.length; i += 1) {
+      const cand = matches[i]!;
+      for (const m of cand.members) {
+        if (m.provider_id === provider.id && !byMemberModel.has(m.backend_model)) {
+          byMemberModel.set(m.backend_model, cand);
+        }
+      }
+      if (i > 0) {
+        const rank = staticCandidateRank(cand, provider, canonical, providerProjectSet);
+        if (rank < bestRank) {
+          bestStatic = cand;
+          bestRank = rank;
+        }
+      }
     }
+    entry = { bestStatic, byMemberModel };
+    canonicalIndexCache.set(canonical, entry);
   }
-  return best;
+  return entry.byMemberModel.get(backendModel) ?? entry.bestStatic;
 }
 
-async function isProviderDisabled(
+function isProviderDisabled(
   tenant: string,
   providerId: string,
-  cache: Map<string, boolean>,
+  cache: Map<string, Promise<boolean>>,
+  knownDisabledIds: Set<string>,
   signalOpt: { signal?: AbortSignal },
 ): Promise<boolean> {
   const cached = cache.get(providerId);
-  if (cached !== undefined) return cached;
-  try {
-    const prov = await api.modelGateway.getProvider({
+  if (cached) return cached;
+  const pending = api.modelGateway
+    .getProvider({
       headers: { "X-OpenGent-Tenant": tenant },
       path: { provider: providerId },
       ...signalOpt,
-    });
-    const disabled = prov.status === "disabled";
-    cache.set(providerId, disabled);
-    return disabled;
-  } catch (err) {
-    if (isAbortError(err, signalOpt.signal)) {
-      throw err;
-    }
-    cache.set(providerId, false);
-    return false;
-  }
+    })
+    .then(
+      (prov) => {
+        const disabled = prov.status === "disabled";
+        if (disabled) {
+          knownDisabledIds.add(providerId);
+        }
+        return disabled;
+      },
+      (err: unknown) => {
+        if (isAbortError(err, signalOpt.signal)) {
+          cache.delete(providerId);
+          throw err;
+        }
+        cache.set(providerId, Promise.resolve(false));
+        return false;
+      },
+    );
+  cache.set(providerId, pending);
+  return pending;
 }
 
 async function publishUpdatedMembers(opts: {
@@ -226,15 +278,33 @@ async function publishUpdatedMembers(opts: {
   current: RouteGroup;
   providerId: string;
   nextMembers: RouteMemberInput[];
-  targetIndex: number;
+  targetIndices: ReadonlySet<number>;
   reviveDisabled: boolean;
-  disabledProviderCache: Map<string, boolean>;
+  disabledProviderCache: Map<string, Promise<boolean>>;
+  knownDisabledIds: Set<string>;
   signalOpt: { signal?: AbortSignal };
 }): Promise<RouteGroup> {
   const members = opts.nextMembers.map((m) => ({ ...m }));
   const preserveAuto =
     opts.current.managed_mode === "auto" && Boolean(opts.current.auto_model_key?.trim());
   const maxRetries = opts.current.strategy === "manual" ? 0 : opts.current.members.length;
+
+  const disableKnownMembers = () => {
+    if (opts.current.strategy === "manual" || opts.knownDisabledIds.size === 0) return;
+    for (let i = 0; i < members.length; i += 1) {
+      const m = members[i]!;
+      if (
+        !opts.targetIndices.has(i) &&
+        m.provider_id !== opts.providerId &&
+        m.enabled !== false &&
+        opts.knownDisabledIds.has(m.provider_id)
+      ) {
+        members[i] = { ...m, enabled: false };
+      }
+    }
+  };
+  disableKnownMembers();
+
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       return await api.modelRouteGroups.update({
@@ -256,17 +326,19 @@ async function publishUpdatedMembers(opts: {
         badIdx !== null &&
         badIdx >= 0 &&
         badIdx < members.length &&
-        badIdx !== opts.targetIndex &&
+        !opts.targetIndices.has(badIdx) &&
         members[badIdx]!.provider_id !== opts.providerId &&
         members[badIdx]!.enabled !== false &&
         (await isProviderDisabled(
           opts.tenant,
           members[badIdx]!.provider_id,
           opts.disabledProviderCache,
+          opts.knownDisabledIds,
           opts.signalOpt,
         ))
       ) {
         members[badIdx] = { ...members[badIdx]!, enabled: false };
+        disableKnownMembers();
         continue;
       }
       throw error;
@@ -275,12 +347,35 @@ async function publishUpdatedMembers(opts: {
   throw new Error("unreachable");
 }
 
+function resolveTargetProtocols(target: AutoPublishModelTarget): {
+  allowedProtos: readonly Protocol[];
+  chosenProtocol: Protocol;
+} {
+  const allowedProtos =
+    target.protocols && target.protocols.length > 0 ? target.protocols : [target.protocol];
+  const chosenProtocol =
+    target.protocols && target.protocols.length > 0
+      ? preferredProtocolForModel(target.backendModel, target.protocols)
+      : target.protocol;
+  return { allowedProtos, chosenProtocol };
+}
+
+function normalizeOptions(signalOrOpts?: AbortSignal | AutoPublishOptions): AutoPublishOptions {
+  if (!signalOrOpts) return {};
+  if (typeof signalOrOpts === "object" && "aborted" in signalOrOpts) {
+    return { signal: signalOrOpts };
+  }
+  return signalOrOpts;
+}
+
 export async function autoPublishRouteGroupsForProvider(
   tenant: string,
   provider: GatewayProvider,
   targets: readonly AutoPublishModelTarget[],
-  signal?: AbortSignal,
+  signalOrOpts?: AbortSignal | AutoPublishOptions,
 ): Promise<AutoPublishSummary> {
+  const opts = normalizeOptions(signalOrOpts);
+  const { signal } = opts;
   const summary: AutoPublishSummary = {
     created: 0,
     updated: 0,
@@ -294,7 +389,27 @@ export async function autoPublishRouteGroupsForProvider(
 
   const headers = { "X-OpenGent-Tenant": tenant };
   const signalOpt = signal ? { signal } : {};
-  const disabledProviderCache = new Map<string, boolean>();
+  const providerProjectSet =
+    provider.allowed_project_ids.length > 0 ? new Set(provider.allowed_project_ids) : undefined;
+  const disabledProviderCache = new Map<string, Promise<boolean>>();
+  const knownDisabledIds = new Set<string>();
+  if (opts.knownProviderStatuses) {
+    for (const [id, status] of opts.knownProviderStatuses) {
+      if (status === "disabled") {
+        knownDisabledIds.add(id);
+        disabledProviderCache.set(id, Promise.resolve(true));
+      } else {
+        disabledProviderCache.set(id, Promise.resolve(false));
+      }
+    }
+  }
+  if (opts.knownDisabledProviderIds) {
+    for (const id of opts.knownDisabledProviderIds) {
+      knownDisabledIds.add(id);
+      disabledProviderCache.set(id, Promise.resolve(true));
+    }
+  }
+
   const existingGroups = await collect((page_token) =>
     api.modelRouteGroups.list({
       headers,
@@ -334,6 +449,7 @@ export async function autoPublishRouteGroupsForProvider(
     items: TargetBucketItem[];
   };
 
+  const canonicalIndexCache = new Map<string, CanonicalIndexEntry>();
   const buckets: TargetBucket[] = [];
   const bucketByKey = new Map<string, TargetBucket>();
   for (let i = 0; i < targets.length; i += 1) {
@@ -343,7 +459,9 @@ export async function autoPublishRouteGroupsForProvider(
     const matched = findMatchingRouteGroup(
       bySlugLower,
       byCanonical,
+      canonicalIndexCache,
       provider,
+      providerProjectSet,
       slug,
       target.backendModel,
     );
@@ -361,148 +479,233 @@ export async function autoPublishRouteGroupsForProvider(
     | { order: number; kind: "created" | "updated" | "skipped" | "skippedDraftsOrScope" }
     | { order: number; kind: "failed"; model: string; error: unknown };
 
+  let consecutiveTransientFailures = 0;
+  let circuitTrippedError: unknown = null;
+
+  const recordSuccess = () => {
+    consecutiveTransientFailures = 0;
+  };
+
+  const recordFailure = (error: unknown) => {
+    if (isTransientConnectivityError(error)) {
+      consecutiveTransientFailures += 1;
+      if (
+        consecutiveTransientFailures >= CIRCUIT_BREAKER_THRESHOLD &&
+        circuitTrippedError === null
+      ) {
+        circuitTrippedError = error;
+      }
+    } else {
+      consecutiveTransientFailures = 0;
+    }
+  };
+
+  const mergeAndPublishExisting = async (
+    current: RouteGroup,
+    items: readonly TargetBucketItem[],
+  ): Promise<Outcome[]> => {
+    const first = items[0]!;
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    }
+    if (circuitTrippedError !== null) {
+      return [
+        { order: first.order, kind: "failed", model: first.slug, error: circuitTrippedError },
+      ];
+    }
+    const isEmptyDisabled = current.status === "disabled" && current.members.length === 0;
+    if (current.status === "disabled" && !isEmptyDisabled) {
+      return [{ order: first.order, kind: "skipped" }];
+    }
+    if (
+      !providerCoversRouteGroupScope(
+        provider.allowed_project_ids,
+        current.allowed_project_ids,
+        providerProjectSet,
+      ) ||
+      (!isEmptyDisabled &&
+        (current.status !== "published" || Boolean(current.has_unpublished_changes)))
+    ) {
+      return [{ order: first.order, kind: "skippedDraftsOrScope" }];
+    }
+
+    const workingMembers = current.members.map(toMemberInput);
+    const memberIndicesByBackend = new Map<string, number[]>();
+    for (let i = 0; i < workingMembers.length; i += 1) {
+      const m = workingMembers[i]!;
+      if (m.provider_id !== provider.id) continue;
+      const list = memberIndicesByBackend.get(m.backend_model);
+      if (list) list.push(i);
+      else memberIndicesByBackend.set(m.backend_model, [i]);
+    }
+    const targetIndices = new Set<number>();
+    const pendingItems: TargetBucketItem[] = [];
+
+    for (const item of items) {
+      const { allowedProtos, chosenProtocol } = resolveTargetProtocols(item.target);
+      const matchingIndices = memberIndicesByBackend.get(item.target.backendModel);
+      const alreadyActive =
+        matchingIndices !== undefined &&
+        matchingIndices.some((idx) => {
+          const m = workingMembers[idx]!;
+          return (
+            m.enabled !== false &&
+            (m.protocol === chosenProtocol || allowedProtos.includes(m.protocol))
+          );
+        });
+      if (alreadyActive) continue;
+
+      let reusableIdx = -1;
+      if (matchingIndices) {
+        for (const idx of matchingIndices) {
+          if (workingMembers[idx]!.protocol === chosenProtocol) {
+            reusableIdx = idx;
+            break;
+          }
+        }
+        if (reusableIdx < 0) {
+          for (const idx of matchingIndices) {
+            if (allowedProtos.includes(workingMembers[idx]!.protocol)) {
+              reusableIdx = idx;
+              break;
+            }
+          }
+        }
+        if (reusableIdx < 0 && matchingIndices.length > 0) {
+          reusableIdx = matchingIndices[0]!;
+        }
+      }
+
+      if (reusableIdx >= 0) {
+        const existing = workingMembers[reusableIdx]!;
+        const nextProto = allowedProtos.includes(existing.protocol)
+          ? existing.protocol
+          : chosenProtocol;
+        workingMembers[reusableIdx] = { ...existing, protocol: nextProto, enabled: true };
+        targetIndices.add(reusableIdx);
+      } else {
+        const newIdx = workingMembers.length;
+        workingMembers.push({
+          provider_id: provider.id,
+          backend_model: item.target.backendModel,
+          protocol: chosenProtocol,
+          weight: 1,
+          enabled: true,
+        });
+        if (matchingIndices) matchingIndices.push(newIdx);
+        else memberIndicesByBackend.set(item.target.backendModel, [newIdx]);
+        targetIndices.add(newIdx);
+      }
+      pendingItems.push(item);
+    }
+
+    if (pendingItems.length === 0) {
+      return [{ order: first.order, kind: "skipped" }];
+    }
+
+    try {
+      const updated = await publishUpdatedMembers({
+        tenant,
+        current,
+        providerId: provider.id,
+        nextMembers: workingMembers,
+        targetIndices,
+        reviveDisabled: isEmptyDisabled,
+        disabledProviderCache,
+        knownDisabledIds,
+        signalOpt,
+      });
+      recordSuccess();
+      opts.onGroupMutated?.(updated);
+      return [{ order: pendingItems[0]!.order, kind: "updated" }];
+    } catch (error) {
+      if (isAbortError(error, signal)) {
+        throw error;
+      }
+      recordFailure(error);
+      return [
+        { order: pendingItems[0]!.order, kind: "failed", model: pendingItems[0]!.slug, error },
+      ];
+    }
+  };
+
   const bucketOutcomes = await mapWithConcurrency(
     buckets,
     DEFAULT_BULK_CONCURRENCY,
     async (bucket): Promise<Outcome[]> => {
+      if (bucket.initialGroup) {
+        return mergeAndPublishExisting(bucket.initialGroup, bucket.items);
+      }
       const outcomes: Outcome[] = [];
-      let current = bucket.initialGroup;
-      for (const { order, slug, target } of bucket.items) {
+      let current: RouteGroup | undefined;
+      let startIdx = 0;
+
+      while (startIdx < bucket.items.length && !current) {
+        const item = bucket.items[startIdx]!;
+        startIdx += 1;
         if (signal?.aborted) {
           throw signal.reason ?? new DOMException("Aborted", "AbortError");
         }
-        const allowedProtos =
-          target.protocols && target.protocols.length > 0 ? target.protocols : [target.protocol];
-        const chosenProtocol =
-          target.protocols && target.protocols.length > 0
-            ? preferredProtocolForModel(target.backendModel, target.protocols)
-            : target.protocol;
+        if (circuitTrippedError !== null) {
+          outcomes.push({
+            order: item.order,
+            kind: "failed",
+            model: item.slug,
+            error: circuitTrippedError,
+          });
+          continue;
+        }
+        const { chosenProtocol } = resolveTargetProtocols(item.target);
         try {
-          if (current) {
-            const isEmptyDisabled = current.status === "disabled" && current.members.length === 0;
-            if (current.status === "disabled" && !isEmptyDisabled) {
-              outcomes.push({ order, kind: "skipped" });
-              continue;
-            }
-            if (
-              !providerCoversRouteGroupScope(
-                provider.allowed_project_ids,
-                current.allowed_project_ids,
-              ) ||
-              (!isEmptyDisabled &&
-                (current.status !== "published" || Boolean(current.has_unpublished_changes)))
-            ) {
-              outcomes.push({ order, kind: "skippedDraftsOrScope" });
-              continue;
-            }
-            const alreadyActive = current.members.some(
-              (m) =>
-                m.provider_id === provider.id &&
-                m.backend_model === target.backendModel &&
-                m.enabled !== false &&
-                (m.protocol === chosenProtocol || allowedProtos.includes(m.protocol)),
-            );
-            if (alreadyActive) {
-              outcomes.push({ order, kind: "skipped" });
-              continue;
-            }
-            const existingMembers = current.members.map(toMemberInput);
-            let reusableIdx = current.members.findIndex(
-              (m) =>
-                m.provider_id === provider.id &&
-                m.backend_model === target.backendModel &&
-                m.protocol === chosenProtocol,
-            );
-            if (reusableIdx < 0) {
-              reusableIdx = current.members.findIndex(
-                (m) =>
-                  m.provider_id === provider.id &&
-                  m.backend_model === target.backendModel &&
-                  allowedProtos.includes(m.protocol),
-              );
-            }
-            if (reusableIdx < 0) {
-              reusableIdx = current.members.findIndex(
-                (m) => m.provider_id === provider.id && m.backend_model === target.backendModel,
-              );
-            }
-            let nextMembers: RouteMemberInput[];
-            let targetIndex: number;
-            if (reusableIdx >= 0) {
-              const existing = existingMembers[reusableIdx]!;
-              const nextProto = allowedProtos.includes(existing.protocol)
-                ? existing.protocol
-                : chosenProtocol;
-              nextMembers = existingMembers.map((m, idx) =>
-                idx === reusableIdx ? { ...m, protocol: nextProto, enabled: true } : m,
-              );
-              targetIndex = reusableIdx;
-            } else {
-              nextMembers = [
-                ...existingMembers,
-                {
-                  provider_id: provider.id,
-                  backend_model: target.backendModel,
-                  protocol: chosenProtocol,
-                  weight: 1,
-                  enabled: true,
-                },
-              ];
-              targetIndex = nextMembers.length - 1;
-            }
-            current = await publishUpdatedMembers({
-              tenant,
-              current,
-              providerId: provider.id,
-              nextMembers,
-              targetIndex,
-              reviveDisabled: isEmptyDisabled,
-              disabledProviderCache,
-              signalOpt,
+          const preferredName = (item.target.displayName?.trim() || item.slug).slice(0, 100);
+          const fallbackName = item.slug.slice(0, 100);
+          const createWith = (name: string) =>
+            api.modelRouteGroups.create({
+              headers,
+              body: {
+                name,
+                model_slug: item.slug,
+                strategy: "order",
+                allowed_project_ids: provider.allowed_project_ids,
+                members: [
+                  {
+                    provider_id: provider.id,
+                    backend_model: item.target.backendModel,
+                    protocol: chosenProtocol,
+                    weight: 1,
+                    enabled: true,
+                  },
+                ],
+                publish: true,
+              },
+              ...signalOpt,
             });
-            outcomes.push({ order, kind: "updated" });
-          } else {
-            const preferredName = (target.displayName?.trim() || slug).slice(0, 100);
-            const fallbackName = slug.slice(0, 100);
-            const createWith = (name: string) =>
-              api.modelRouteGroups.create({
-                headers,
-                body: {
-                  name,
-                  model_slug: slug,
-                  strategy: "order",
-                  allowed_project_ids: provider.allowed_project_ids,
-                  members: [
-                    {
-                      provider_id: provider.id,
-                      backend_model: target.backendModel,
-                      protocol: chosenProtocol,
-                      weight: 1,
-                      enabled: true,
-                    },
-                  ],
-                  publish: true,
-                },
-                ...signalOpt,
-              });
-            try {
-              current = await createWith(preferredName);
-            } catch (createErr) {
-              if (preferredName !== fallbackName && isConflictError(createErr)) {
-                current = await createWith(fallbackName);
-              } else {
-                throw createErr;
-              }
+          try {
+            current = await createWith(preferredName);
+          } catch (createErr) {
+            if (preferredName !== fallbackName && isConflictError(createErr)) {
+              current = await createWith(fallbackName);
+            } else {
+              throw createErr;
             }
-            outcomes.push({ order, kind: "created" });
           }
+          recordSuccess();
+          opts.onGroupMutated?.(current);
+          outcomes.push({ order: item.order, kind: "created" });
         } catch (error) {
           if (isAbortError(error, signal)) {
             throw error;
           }
-          outcomes.push({ order, kind: "failed", model: slug, error });
+          recordFailure(error);
+          outcomes.push({ order: item.order, kind: "failed", model: item.slug, error });
         }
       }
+
+      if (current && startIdx < bucket.items.length) {
+        const restOutcomes = await mergeAndPublishExisting(current, bucket.items.slice(startIdx));
+        outcomes.push(...restOutcomes);
+      }
+
       return outcomes;
     },
     signal,

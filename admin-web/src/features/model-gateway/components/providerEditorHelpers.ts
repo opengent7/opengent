@@ -1,11 +1,19 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { GatewayProvider, Protocol, UpstreamCloudConfig } from "~/features/model-gateway/api";
+import {
+  type GatewayProvider,
+  modelGatewayKeys,
+  type Protocol,
+  type RouteGroup,
+  type UpstreamCloudConfig,
+} from "~/features/model-gateway/api";
 import {
   autoPublishRouteGroupsForProvider,
   type AutoPublishModelTarget,
+  isExplicitModelAlias,
 } from "~/features/model-gateway/autoPublishRoutes";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import type { DraftUrls } from "~/features/model-gateway/providerDraft";
@@ -174,12 +182,110 @@ export function computeVertexSyncedUrls(opts: {
   };
 }
 
+export function projectScopeWidened(
+  prevProjects: readonly string[],
+  nextProjects: readonly string[],
+): boolean {
+  if (prevProjects.length === 0) return false;
+  if (nextProjects.length === 0) return true;
+  const prevSet = new Set(prevProjects);
+  return nextProjects.some((id) => !prevSet.has(id));
+}
+
+function sameProtocolList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  if (a.length === 1) return a[0] === b[0];
+  const sortedA = [...a].sort();
+  const sortedB = [...b].sort();
+  return sortedA.every((p, i) => p === sortedB[i]);
+}
+
+export function selectEditAutoPublishTargets(opts: {
+  initial: GatewayProvider;
+  updated: GatewayProvider;
+  selectedModels: readonly ProviderDraftModel[];
+  sendPerProtocolUrls: boolean;
+  routableProtos: (protos: Protocol[], enforceConfigured: boolean) => Protocol[];
+  explicitlyEnabledAutoPublish?: boolean;
+}): AutoPublishModelTarget[] {
+  const becameActive = opts.initial.status !== "active" && opts.updated.status === "active";
+  const widened = projectScopeWidened(
+    opts.initial.allowed_project_ids,
+    opts.updated.allowed_project_ids,
+  );
+  let hasRoutingChange = becameActive || widened || Boolean(opts.explicitlyEnabledAutoPublish);
+  const targets: AutoPublishModelTarget[] = [];
+  for (const m of opts.selectedModels) {
+    const protocols = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
+    if (protocols.length === 0) continue;
+    const slug = m.modelSlug?.trim() || m.id;
+    if (!hasRoutingChange) {
+      if (
+        !m.existingEntry ||
+        !m.existingEntry.enabled ||
+        slug !== m.existingEntry.model_slug ||
+        !sameProtocolList(protocols, m.existingEntry.protocols)
+      ) {
+        hasRoutingChange = true;
+      }
+    }
+    targets.push({
+      backendModel: m.id,
+      modelSlug: slug,
+      displayName: isExplicitModelAlias(m.id, slug)
+        ? undefined
+        : m.existingEntry?.display_name || m.displayName,
+      protocol: protocols[0]!,
+      protocols,
+    });
+  }
+  return hasRoutingChange ? targets : [];
+}
+
+export function collectKnownProviderStatuses(
+  queryClient: QueryClient,
+  tenant: string,
+): Map<string, GatewayProvider["status"]> {
+  const statuses = new Map<string, GatewayProvider["status"]>();
+  for (const [, data] of queryClient.getQueriesData<
+    GatewayProvider[] | { items?: GatewayProvider[] }
+  >({ queryKey: modelGatewayKeys.providers(tenant) })) {
+    const list = Array.isArray(data) ? data : data?.items;
+    if (!list) continue;
+    for (const item of list) {
+      if (item && typeof item.id === "string" && item.status) {
+        statuses.set(item.id, item.status);
+      }
+    }
+  }
+  for (const [, data] of queryClient.getQueriesData<GatewayProvider>({
+    queryKey: [...modelGatewayKeys.all(tenant), "provider"],
+  })) {
+    if (data && typeof data.id === "string" && data.status) {
+      statuses.set(data.id, data.status);
+    }
+  }
+  return statuses;
+}
+
+function isAbortErr(err: unknown, signal?: AbortSignal): boolean {
+  return (
+    Boolean(signal?.aborted) ||
+    (typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
 export async function runAutoPublishRoutes(opts: {
   tenant: string;
   created: GatewayProvider;
   targets: AutoPublishModelTarget[];
   invalidateRouteGroups?: () => void;
   signal?: AbortSignal;
+  knownProviderStatuses?: ReadonlyMap<string, GatewayProvider["status"]>;
+  onGroupMutated?: (group: RouteGroup) => void;
   t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
 }) {
   try {
@@ -187,8 +293,13 @@ export async function runAutoPublishRoutes(opts: {
       opts.tenant,
       opts.created,
       opts.targets,
-      opts.signal,
+      {
+        signal: opts.signal,
+        knownProviderStatuses: opts.knownProviderStatuses,
+        onGroupMutated: opts.onGroupMutated,
+      },
     );
+    if (opts.signal?.aborted) return;
     opts.invalidateRouteGroups?.();
     if (summary.created > 0 || summary.updated > 0) {
       toast.add({
@@ -218,6 +329,7 @@ export async function runAutoPublishRoutes(opts: {
       });
     }
   } catch (err) {
+    if (isAbortErr(err, opts.signal)) return;
     toast.add({
       type: "warning",
       title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
@@ -245,6 +357,7 @@ export async function syncProviderCatalogModels(opts: {
     Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
   >;
   invalidateModels?: () => void;
+  signal?: AbortSignal;
 }) {
   type CatalogListItem = Awaited<
     ReturnType<typeof api.modelGateway.listModelCatalogEntries>
@@ -311,70 +424,84 @@ export async function syncProviderCatalogModels(opts: {
   };
 
   try {
-    await mapWithConcurrency(ops, DEFAULT_BULK_CONCURRENCY, async (op) => {
-      if (op.kind === "update") {
-        await api.modelGateway.updateModelCatalogEntry({
-          headers: { "X-OpenGent-Tenant": opts.tenant },
-          path: { provider: opts.providerId, model: op.existingId },
-          body: {
-            enabled: op.enabled,
-            ...(op.protocols ? { protocols: op.protocols } : {}),
-            ...(op.modelSlug ? { model_slug: op.modelSlug } : {}),
-          },
-        });
-        return;
-      }
+    await mapWithConcurrency(
+      ops,
+      DEFAULT_BULK_CONCURRENCY,
+      async (op) => {
+        if (opts.signal?.aborted) {
+          throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
+        }
+        if (op.kind === "update") {
+          await api.modelGateway.updateModelCatalogEntry({
+            headers: { "X-OpenGent-Tenant": opts.tenant },
+            path: { provider: opts.providerId, model: op.existingId },
+            body: {
+              enabled: op.enabled,
+              ...(op.protocols ? { protocols: op.protocols } : {}),
+              ...(op.modelSlug ? { model_slug: op.modelSlug } : {}),
+            },
+          });
+          return;
+        }
 
-      const { model: m, desiredProtos, desiredSlug } = op;
-      try {
-        await api.modelGateway.createModelCatalogEntry({
-          headers: { "X-OpenGent-Tenant": opts.tenant },
-          path: { provider: opts.providerId },
-          body: {
-            backend_model: m.id,
-            model_slug: desiredSlug,
-            display_name: m.displayName || undefined,
-            protocols: desiredProtos,
-            context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-            enabled: true,
-          },
-        });
-        opts.committedCatalog.add(m.id);
-      } catch (err) {
-        if (
-          typeof err === "object" &&
-          err !== null &&
-          "code" in err &&
-          (err as { code?: unknown }).code === "CONFLICT"
-        ) {
-          opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
-          opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
-          const byModel = await getFreshCatalogByModel();
-          const existing = byModel.get(m.id);
-          if (!existing) {
+        const { model: m, desiredProtos, desiredSlug } = op;
+        try {
+          await api.modelGateway.createModelCatalogEntry({
+            headers: { "X-OpenGent-Tenant": opts.tenant },
+            path: { provider: opts.providerId },
+            body: {
+              backend_model: m.id,
+              model_slug: desiredSlug,
+              display_name: m.displayName || undefined,
+              protocols: desiredProtos,
+              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+              enabled: true,
+            },
+          });
+          opts.committedCatalog.add(m.id);
+        } catch (err) {
+          if (isAbortErr(err, opts.signal)) {
             throw err;
           }
-          const sameProtos =
-            JSON.stringify([...existing.protocols].sort()) ===
-            JSON.stringify([...desiredProtos].sort());
-          const sameSlug = existing.model_slug === desiredSlug;
-          if (!existing.enabled || !sameProtos || !sameSlug) {
-            await api.modelGateway.updateModelCatalogEntry({
-              headers: { "X-OpenGent-Tenant": opts.tenant },
-              path: { provider: opts.providerId, model: existing.id },
-              body: {
-                enabled: true,
-                ...(sameProtos ? {} : { protocols: desiredProtos }),
-                ...(sameSlug ? {} : { model_slug: desiredSlug }),
-              },
-            });
+          if (
+            typeof err === "object" &&
+            err !== null &&
+            "code" in err &&
+            (err as { code?: unknown }).code === "CONFLICT"
+          ) {
+            opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
+            opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
+            const byModel = await getFreshCatalogByModel();
+            if (opts.signal?.aborted) {
+              throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
+            }
+            const existing = byModel.get(m.id);
+            if (!existing) {
+              throw err;
+            }
+            const sameProtos =
+              JSON.stringify([...existing.protocols].sort()) ===
+              JSON.stringify([...desiredProtos].sort());
+            const sameSlug = existing.model_slug === desiredSlug;
+            if (!existing.enabled || !sameProtos || !sameSlug) {
+              await api.modelGateway.updateModelCatalogEntry({
+                headers: { "X-OpenGent-Tenant": opts.tenant },
+                path: { provider: opts.providerId, model: existing.id },
+                body: {
+                  enabled: true,
+                  ...(sameProtos ? {} : { protocols: desiredProtos }),
+                  ...(sameSlug ? {} : { model_slug: desiredSlug }),
+                },
+              });
+            }
+            opts.committedCatalog.add(m.id);
+          } else {
+            throw err;
           }
-          opts.committedCatalog.add(m.id);
-        } else {
-          throw err;
         }
-      }
-    });
+      },
+      opts.signal,
+    );
   } catch (err) {
     opts.invalidateModels?.();
     throw err;

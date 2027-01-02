@@ -56,6 +56,7 @@ function makeModelsController(
     setFetchError: vi.fn(),
     onClearDiscovered: vi.fn(),
     autoPublishRoutes: false,
+    explicitlyEnabledAutoPublish: false,
     onAutoPublishRoutesChange: vi.fn(),
     reconcileForUrls: vi.fn(),
     applyPresetSelection: vi.fn(),
@@ -246,5 +247,31 @@ describe("ProviderModelsSection progressive family batching", () => {
     expect(probeBtn).toBeVisible();
     await user.click(probeBtn);
     expect(onProbeSelectedModels).toHaveBeenCalledOnce();
+  });
+
+  it("windows large alias lists (>25 rows), lazily loads options on picker open, and pins newly added rows", async () => {
+    const user = userEvent.setup();
+    const onModelSlugChange = vi.fn();
+    const items: ProviderDraftModel[] = Array.from({ length: 120 }, (_, i) => ({
+      id: `model-${String(i).padStart(3, "0")}`,
+      modelSlug: i < 80 ? `alias-${String(i).padStart(3, "0")}` : undefined,
+      protocols: ["chat"],
+      selected: true,
+    }));
+
+    renderSection("chat", items, { onModelSlugChange }, true);
+
+    expect(screen.getByTestId("model-aliases-scroller")).toBeVisible();
+    const comboboxes = screen.getAllByRole("combobox", { name: "供应商模型" });
+    expect(comboboxes.length).toBeLessThan(30);
+
+    await user.click(comboboxes[0]!);
+    expect(await screen.findByRole("option", { name: "model-080" })).toBeVisible();
+    await user.click(screen.getByRole("option", { name: "model-080" }));
+    expect(onModelSlugChange).toHaveBeenCalledWith("model-000", "");
+    expect(onModelSlugChange).toHaveBeenCalledWith("model-080", "alias-000");
+
+    await user.click(screen.getByRole("button", { name: "添加模型别名" }));
+    expect(screen.getByLabelText("model-081 的模型别名")).toBeVisible();
   });
 });

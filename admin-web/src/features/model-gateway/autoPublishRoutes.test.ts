@@ -815,4 +815,216 @@ describe("autoPublishRouteGroupsForProvider", () => {
       }),
     );
   });
+
+  it("merges 12 snapshot variants targeting one existing route group into a single PUT", async () => {
+    const claudeGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_claude_45",
+      model_slug: "claude-sonnet-4-5",
+      auto_model_key: "claude-sonnet-4-5",
+      managed_mode: "auto",
+      members: [
+        {
+          id: "mrm_other",
+          provider_id: "mgw_other",
+          backend_model: "claude-sonnet-4-5",
+          backend_route_ref: "",
+          protocol: "anthropic",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [claudeGroup] });
+    const update = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      ...claudeGroup,
+      draft_version: 3,
+    });
+    const mutated: string[] = [];
+
+    const targets = Array.from({ length: 12 }, (_, i) => {
+      const model = `claude-sonnet-4-5-202601${String(i + 10).padStart(2, "0")}`;
+      return { backendModel: model, modelSlug: model, protocol: "anthropic" as const };
+    });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets, {
+      onGroupMutated: (g) => mutated.push(g.id),
+    });
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]![0].body.members).toHaveLength(13);
+    expect(summary).toEqual({
+      created: 0,
+      updated: 1,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(mutated).toEqual(["mrg_claude_45"]);
+  });
+
+  it("coalesces concurrent getProvider lookups and proactively disables known disabled providers", async () => {
+    const disabledIds = Array.from({ length: 10 }, (_, i) => `mgw_dead_${i}`);
+    const disabledSet = new Set(disabledIds);
+    const groups: RouteGroup[] = Array.from({ length: 20 }, (_, g) => ({
+      ...EXISTING_GROUP,
+      id: `mrg_d_${g}`,
+      model_slug: `model-d-${g}`,
+      strategy: "order",
+      members: disabledIds.map((pid, idx) => ({
+        id: `mrm_${g}_${idx}`,
+        provider_id: pid,
+        backend_model: `model-d-${g}`,
+        backend_route_ref: "",
+        protocol: "chat",
+        priority: idx,
+        weight: 1,
+        enabled: true,
+      })),
+    }));
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: groups });
+    const getProvider = vi
+      .spyOn(api.modelGateway, "getProvider")
+      .mockImplementation(async ({ path }) => {
+        await new Promise((r) => setTimeout(r, 2));
+        return {
+          ...PROVIDER,
+          id: path.provider,
+          status: disabledSet.has(path.provider) ? "disabled" : "active",
+        };
+      });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path, body }) => {
+        const members = body.members ?? [];
+        for (let i = 0; i < members.length; i += 1) {
+          if (disabledSet.has(members[i]!.provider_id) && members[i]!.enabled !== false) {
+            throw {
+              code: "INVALID_STATE",
+              message: `members[${i}] disabled`,
+              details: { member_index: i },
+            };
+          }
+        }
+        return { ...EXISTING_GROUP, id: path.route_group, draft_version: 3 };
+      });
+    const targets = Array.from({ length: 20 }, (_, g) => ({
+      backendModel: `model-d-${g}`,
+      modelSlug: `model-d-${g}`,
+      protocol: "chat" as const,
+    }));
+
+    const coldSummary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets);
+    expect(coldSummary.updated).toBe(20);
+    expect(coldSummary.failed).toEqual([]);
+    expect(getProvider).toHaveBeenCalledTimes(10);
+
+    update.mockClear();
+    getProvider.mockClear();
+    const knownStatuses = new Map<string, GatewayProvider["status"]>(
+      disabledIds.map((id) => [id, "disabled"]),
+    );
+    const seededSummary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets, {
+      knownProviderStatuses: knownStatuses,
+    });
+    expect(seededSummary.updated).toBe(20);
+    expect(seededSummary.failed).toEqual([]);
+    expect(update).toHaveBeenCalledTimes(20);
+    expect(getProvider).not.toHaveBeenCalled();
+  });
+
+  it("circuit-breaks consecutive network/5xx failures without silently dropping items, while allowing 4xx items to continue", async () => {
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    let count = 0;
+    const createOffline = vi.spyOn(api.modelRouteGroups, "create").mockImplementation(async () => {
+      count += 1;
+      if (count <= 2) {
+        return { ...EXISTING_GROUP, id: `mrg_ok_${count}` };
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    const offlineTargets = Array.from({ length: 50 }, (_, i) => ({
+      backendModel: `m-${i}`,
+      modelSlug: `m-${i}`,
+      protocol: "chat" as const,
+    }));
+
+    const offlineSummary = await autoPublishRouteGroupsForProvider(
+      "acme",
+      PROVIDER,
+      offlineTargets,
+    );
+    expect(createOffline.mock.calls.length).toBeLessThanOrEqual(8);
+    expect(offlineSummary.created).toBe(2);
+    expect(offlineSummary.failed).toHaveLength(48);
+    expect(offlineSummary.failed[0]!.error).toBeInstanceOf(TypeError);
+
+    createOffline.mockReset();
+    createOffline.mockRejectedValue({ status: 400, code: "INVALID_ARGUMENT", message: "bad" });
+    const fourXxTargets = Array.from({ length: 10 }, (_, i) => ({
+      backendModel: `bad-${i}`,
+      modelSlug: `bad-${i}`,
+      protocol: "chat" as const,
+    }));
+    const fourXxSummary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, fourXxTargets);
+    expect(createOffline).toHaveBeenCalledTimes(10);
+    expect(fourXxSummary.failed).toHaveLength(10);
+  });
+
+  it("preserves canonical tie-breaking across large provider project scopes", async () => {
+    const projectIds = Array.from({ length: 500 }, (_, i) => `prj_${i}`);
+    const wideScopedProvider: GatewayProvider = { ...PROVIDER, allowed_project_ids: projectIds };
+    const candidates: RouteGroup[] = [
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_manual_clean",
+        model_slug: "gpt-5-6-manual",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "manual",
+        allowed_project_ids: ["prj_1"],
+      },
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_auto_clean",
+        model_slug: "gpt-5-6-auto",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "auto",
+        allowed_project_ids: ["prj_499"],
+      },
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_has_member",
+        model_slug: "gpt-5-6-member",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "manual",
+        allowed_project_ids: ["prj_2"],
+        members: [
+          {
+            id: "mrm_disabled_self",
+            provider_id: wideScopedProvider.id,
+            backend_model: "gpt-5.6-20260101",
+            backend_route_ref: "",
+            protocol: "chat",
+            priority: 0,
+            weight: 1,
+            enabled: false,
+          },
+        ],
+      },
+    ];
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: candidates });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path }) => ({ ...EXISTING_GROUP, id: path.route_group }));
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", wideScopedProvider, [
+      { backendModel: "gpt-5.6-20260101", modelSlug: "gpt-5.6-20260101", protocol: "chat" },
+      { backendModel: "gpt-5.6-20260202", modelSlug: "gpt-5.6-20260202", protocol: "chat" },
+    ]);
+
+    expect(summary.updated).toBe(2);
+    const updatedIds = update.mock.calls.map(([req]) => req.path.route_group).sort();
+    expect(updatedIds).toEqual(["mrg_auto_clean", "mrg_has_member"]);
+  });
 });

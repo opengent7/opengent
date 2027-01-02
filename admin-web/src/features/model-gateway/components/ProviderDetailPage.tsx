@@ -6,6 +6,8 @@ import { useTranslation } from "react-i18next";
 import { BackLink } from "~/components/BackLink";
 import { maskSecretLast4 } from "~/lib/format";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
@@ -16,27 +18,87 @@ import {
   gatewayProviderQuery,
   type UpstreamModel,
 } from "~/features/model-gateway/api";
-import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
-import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
-import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ConnectionTestButton } from "~/features/model-gateway/components/ConnectionTestButton";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
-import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
-import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
-import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
-import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
-import {
-  type ProviderEditorDuplicate,
-  ProviderEditorSheet,
-} from "~/features/model-gateway/components/ProviderEditorSheet";
+import type { ProviderEditorDuplicate } from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
-import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 import { SINGLE_ACCOUNT_PLUGINS } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { PROVIDER_TABS, type ProviderTab } from "~/features/model-gateway/search";
+
+const loadProviderEditorSheet = () =>
+  import("~/features/model-gateway/components/ProviderEditorSheet").then((m) => ({
+    default: m.ProviderEditorSheet,
+  }));
+
+const loadCatalogDialog = () =>
+  import("~/features/model-gateway/components/CatalogDialog").then((m) => ({
+    default: m.CatalogDialog,
+  }));
+
+const loadAccountsTable = () =>
+  import("~/features/model-gateway/components/AccountsTable").then((m) => ({
+    default: m.AccountsTable,
+  }));
+
+const loadModelsTab = () =>
+  Promise.all([
+    import("~/features/model-gateway/components/ModelSyncCard"),
+    import("~/features/model-gateway/components/CatalogTable"),
+  ]).then(([syncMod, catalogMod]) => ({
+    default: function ProviderModelsTab({
+      tenant,
+      provider,
+      onAdd,
+    }: {
+      tenant: string;
+      provider: GatewayProvider;
+      onAdd: (model: UpstreamModel) => void;
+    }) {
+      return (
+        <>
+          {provider.fetch_models !== false ? (
+            <syncMod.ModelSyncCard tenant={tenant} provider={provider} onAdd={onAdd} />
+          ) : null}
+          <catalogMod.CatalogTable tenant={tenant} provider={provider} />
+        </>
+      );
+    },
+  }));
+
+const loadExternalAccountsTab = () =>
+  Promise.all([
+    import("~/features/model-gateway/components/KeyRotationCard"),
+    import("~/features/model-gateway/components/ExternalAccountsCard"),
+  ]).then(([rotationMod, accountsMod]) => ({
+    default: function ProviderExternalAccountsTab({
+      tenant,
+      provider,
+    }: {
+      tenant: string;
+      provider: GatewayProvider;
+    }) {
+      return (
+        <>
+          <rotationMod.KeyRotationCard tenant={tenant} provider={provider} />
+          <accountsMod.ExternalAccountsCard tenant={tenant} provider={provider} />
+        </>
+      );
+    },
+  }));
+
+const loadExternalUsageCard = () =>
+  import("~/features/model-gateway/components/ExternalUsageCard").then((m) => ({
+    default: m.ExternalUsageCard,
+  }));
+
+const loadReconciliationCard = () =>
+  import("~/features/model-gateway/components/ReconciliationCard").then((m) => ({
+    default: m.ReconciliationCard,
+  }));
 
 type ProviderDetailPageProps = {
   tenant: string;
@@ -137,68 +199,100 @@ function ProviderDetail({
         </TabsList>
         {!external ? (
           <TabsContent value="accounts" className="pt-4">
-            <AccountsTable tenant={tenant} provider={p} />
+            {current === "accounts" ? (
+              <LazyPanelBoundary
+                load={loadAccountsTable}
+                componentProps={{ tenant, provider: p }}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
         <TabsContent value="models" className="flex flex-col gap-4 pt-4">
-          {p.fetch_models !== false ? (
-            <ModelSyncCard tenant={tenant} provider={p} onAdd={setAdding} />
+          {current === "models" ? (
+            <LazyPanelBoundary
+              load={loadModelsTab}
+              componentProps={{ tenant, provider: p, onAdd: setAdding }}
+            />
           ) : null}
-          <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
         {external ? (
           <TabsContent value="externalAccounts" className="flex flex-col gap-4 pt-4">
-            <KeyRotationCard tenant={tenant} provider={p} />
-            <ExternalAccountsCard tenant={tenant} provider={p} />
+            {current === "externalAccounts" ? (
+              <LazyPanelBoundary
+                load={loadExternalAccountsTab}
+                componentProps={{ tenant, provider: p }}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
         {external ? (
           <TabsContent value="externalUsage" className="pt-4">
-            <ExternalUsageCard tenant={tenant} provider={p} />
+            {current === "externalUsage" ? (
+              <LazyPanelBoundary
+                load={loadExternalUsageCard}
+                componentProps={{ tenant, provider: p }}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
         {external ? (
           <TabsContent value="reconciliation" className="flex flex-col gap-4 pt-4">
-            <ReconciliationCard tenant={tenant} provider={p} />
+            {current === "reconciliation" ? (
+              <LazyPanelBoundary
+                load={loadReconciliationCard}
+                componentProps={{ tenant, provider: p }}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
       </Tabs>
       {editing ? (
-        <ProviderEditorSheet
-          tenant={tenant}
-          initial={p}
-          defaultAutoPublishRoutes
+        <LazyDialogBoundary
+          load={loadProviderEditorSheet}
           onClose={() => setEditing(false)}
-          onRequestDelete={() => setDeleting(true)}
-          onRequestDuplicate={(tpl) => {
-            setEditing(false);
-            setDuplicateTemplate(tpl);
+          componentProps={{
+            tenant,
+            initial: p,
+            defaultAutoPublishRoutes: true,
+            onClose: () => setEditing(false),
+            onRequestDelete: () => setDeleting(true),
+            onRequestDuplicate: (tpl) => {
+              setEditing(false);
+              setDuplicateTemplate(tpl);
+            },
           }}
         />
       ) : null}
       {duplicateTemplate ? (
-        <ProviderEditorSheet
-          tenant={tenant}
-          initial={null}
-          duplicateFrom={duplicateTemplate}
-          defaultAutoPublishRoutes
+        <LazyDialogBoundary
+          load={loadProviderEditorSheet}
           onClose={() => setDuplicateTemplate(null)}
-          onSaved={(created) =>
-            navigate({
-              to: "/t/$tenantSlug/config/model-gateway/$providerId",
-              params: { tenantSlug: tenant, providerId: created.id },
-            })
-          }
+          componentProps={{
+            tenant,
+            initial: null,
+            duplicateFrom: duplicateTemplate,
+            defaultAutoPublishRoutes: true,
+            onClose: () => setDuplicateTemplate(null),
+            onSaved: (created) =>
+              navigate({
+                to: "/t/$tenantSlug/config/model-gateway/$providerId",
+                params: { tenantSlug: tenant, providerId: created.id },
+              }),
+          }}
         />
       ) : null}
       {adding ? (
-        <CatalogDialog
+        <LazyDialogBoundary
           key={adding.id}
-          tenant={tenant}
-          provider={p}
-          initial={null}
-          prefill={adding}
+          load={loadCatalogDialog}
           onClose={() => setAdding(null)}
+          componentProps={{
+            tenant,
+            provider: p,
+            initial: null,
+            prefill: adding,
+            onClose: () => setAdding(null),
+          }}
         />
       ) : null}
       <DeleteProviderDialog

@@ -405,4 +405,48 @@ describe("useProviderModels", () => {
     expect(result.current.selectedCount).toBe(0);
     expect(result.current.isDirty).toBe(false);
   });
+
+  it("skips no-op reconcileForUrls updates when configured protocols remain compatible", () => {
+    const { result } = renderHook(
+      () =>
+        useProviderModels({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          initialFetchModels: true,
+          defaultAutoPublishRoutes: false,
+          baseApi: "chat",
+          currentDraftUrls: () => ({
+            chat: "https://api.openai.com/v1",
+            responses: "",
+            anthropic: "",
+            gemini: "",
+            models: "",
+          }),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.onManualModelInputChange("gpt-5");
+    });
+    act(() => {
+      result.current.onAddManualModel();
+    });
+    const mergedBefore = result.current.mergedModels;
+    const overridesBefore = result.current.protocolOverrides;
+
+    act(() => {
+      result.current.reconcileForUrls({
+        chat: "https://api.openai.com/v1/extra",
+        responses: "",
+        anthropic: "",
+        gemini: "",
+        models: "",
+      });
+    });
+
+    expect(result.current.mergedModels).toBe(mergedBefore);
+    expect(result.current.protocolOverrides).toBe(overridesBefore);
+  });
 });

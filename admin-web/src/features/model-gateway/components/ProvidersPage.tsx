@@ -17,6 +17,7 @@ import { api } from "~/api/client";
 import { maskSecretLast4 } from "~/lib/format";
 import { DataTable } from "~/components/DataTable";
 import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VendorLogo } from "~/components/VendorLogo";
@@ -36,26 +37,29 @@ import { toast } from "~/components/ui/toast";
 import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
 import {
   allGatewayProvidersQuery,
+  catalogRouteFilters,
   type GatewayProvider,
   gatewayProvidersPageQuery,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
-import type { ExternalPluginKey } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { MagpieProviderPluginsDrawerButton } from "~/features/model-gateway/components/MagpieProviderPluginsDrawer";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PluginsDrawerButton } from "~/features/model-gateway/components/PluginsDrawer";
-import {
-  type ProviderEditorDuplicate,
-  ProviderEditorSheet,
-} from "~/features/model-gateway/components/ProviderEditorSheet";
+import type { ProviderEditorDuplicate } from "~/features/model-gateway/components/ProviderEditorSheet";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import type { ExternalPluginKey } from "~/features/model-gateway/constants";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+
+const loadProviderEditorSheet = () =>
+  import("~/features/model-gateway/components/ProviderEditorSheet").then((m) => ({
+    default: m.ProviderEditorSheet,
+  }));
 
 type ProvidersPageProps = {
   tenant: string;
@@ -153,7 +157,6 @@ function ProvidersTable({
     query.isPlaceholderData,
     { list: "gateway_providers", tenant },
   );
-  const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
@@ -165,6 +168,14 @@ function ProvidersTable({
     ...allGatewayProvidersQuery(tenant),
     enabled: Boolean(needle),
   });
+  const sourceItems = needle ? (allProvidersQuery.data ?? query.data?.items) : query.data?.items;
+  const hasScopedProviders = Boolean(
+    sourceItems?.some((p) => (p.allowed_project_ids?.length ?? 0) > 0),
+  );
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: Boolean(tenant) && hasScopedProviders,
+  });
   const toggleProvider = useApiMutation({
     mutationFn: ({ provider, active }: { provider: GatewayProvider; active: boolean }) =>
       api.modelGateway.updateProvider({
@@ -172,12 +183,8 @@ function ProvidersTable({
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [
-      modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidateFilters: ({ provider }) => catalogRouteFilters(queryClient, tenant, provider.id),
     onSuccess: (_, { provider }) => {
       void queryClient.invalidateQueries({
         queryKey: modelGatewayKeys.provider(tenant, provider.id),
@@ -189,7 +196,6 @@ function ProvidersTable({
   });
   const activeEditing = externalRequest ? "new" : editing;
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
-  const sourceItems = needle ? (allProvidersQuery.data ?? query.data?.items) : query.data?.items;
   const filteredItems = sourceItems
     ? needle
       ? sourceItems.filter((p) => {
@@ -380,7 +386,7 @@ function ProvidersTable({
         }
       />
       {activeEditing ? (
-        <ProviderEditorSheet
+        <LazyDialogBoundary
           key={
             externalRequest
               ? `ext-${externalRequest.pluginKey}-${externalRequest.nonce}`
@@ -388,30 +394,38 @@ function ProvidersTable({
                 ? `new-${duplicateTemplate?.name ?? ""}`
                 : activeEditing.id
           }
-          tenant={tenant}
-          initial={activeEditing === "new" ? null : activeEditing}
-          duplicateFrom={activeEditing === "new" ? duplicateTemplate : null}
-          initialMode={externalRequest ? "external" : "native"}
-          initialExternalPlugin={externalRequest?.pluginKey}
-          defaultAutoPublishRoutes={!externalRequest}
+          load={loadProviderEditorSheet}
           onClose={() => {
             setEditing(null);
             setDuplicateTemplate(null);
             onClearExternalRequest();
           }}
-          onRequestDelete={(p) => setDeleting(p)}
-          onRequestDuplicate={(tpl) => {
-            onClearExternalRequest();
-            setDuplicateTemplate(tpl);
-            setEditing("new");
-          }}
-          onSaved={(p) => {
-            if (activeEditing === "new" && p.provider_kind === "external_connector") {
-              void navigate({
-                to: "/t/$tenantSlug/config/model-gateway/$providerId",
-                params: { tenantSlug: tenant, providerId: p.id },
-              });
-            }
+          componentProps={{
+            tenant,
+            initial: activeEditing === "new" ? null : activeEditing,
+            duplicateFrom: activeEditing === "new" ? duplicateTemplate : null,
+            initialMode: externalRequest ? "external" : "native",
+            initialExternalPlugin: externalRequest?.pluginKey,
+            defaultAutoPublishRoutes: !externalRequest,
+            onClose: () => {
+              setEditing(null);
+              setDuplicateTemplate(null);
+              onClearExternalRequest();
+            },
+            onRequestDelete: (p) => setDeleting(p),
+            onRequestDuplicate: (tpl) => {
+              onClearExternalRequest();
+              setDuplicateTemplate(tpl);
+              setEditing("new");
+            },
+            onSaved: (p) => {
+              if (activeEditing === "new" && p.provider_kind === "external_connector") {
+                void navigate({
+                  to: "/t/$tenantSlug/config/model-gateway/$providerId",
+                  params: { tenantSlug: tenant, providerId: p.id },
+                });
+              }
+            },
           }}
         />
       ) : null}

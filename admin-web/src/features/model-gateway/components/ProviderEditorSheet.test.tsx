@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { GatewayProvider } from "~/features/model-gateway/api";
+import { type GatewayProvider, modelGatewayKeys } from "~/features/model-gateway/api";
 import { ProviderEditorSheet } from "~/features/model-gateway/components/ProviderEditorSheet";
 import {
   CREATED_PROVIDER,
@@ -706,5 +706,165 @@ describe("ProviderEditorSheet", () => {
     resolveSave(CREATED_PROVIDER);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(createAccount).not.toHaveBeenCalled();
+  });
+
+  it("skips route-group listing on rename-only edit even with defaultAutoPublishRoutes enabled", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: { model_gateway_auto_groups: false },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_1",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "gpt-5",
+          backend_route_ref: "",
+          model_slug: "gpt-5",
+          display_name: "GPT-5",
+          protocols: ["chat"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    const updateProvider = vi
+      .spyOn(api.modelGateway, "updateProvider")
+      .mockResolvedValue({ ...CREATED_PROVIDER, name: "Renamed Provider" });
+    const listGroups = vi.spyOn(api.modelRouteGroups, "list");
+    const onClose = vi.fn();
+
+    renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={CREATED_PROVIDER}
+        defaultAutoPublishRoutes
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => expect(api.modelGateway.listModelCatalogEntries).toHaveBeenCalled());
+    const nameInput = await screen.findByLabelText("名称");
+    await user.clear(nameInput);
+    await fillInput(user, nameInput, "Renamed Provider");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(updateProvider).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it("aborts remaining queued catalog sync and auto-publish calls when unmounted mid-save", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: { model_gateway_auto_groups: false },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    const catalog = Array.from({ length: 18 }, (_, i) => ({
+      id: `mce_${i}`,
+      provider_id: CREATED_PROVIDER.id,
+      backend_model: `model-${i}`,
+      backend_route_ref: "",
+      model_slug: `model-${i}`,
+      display_name: `Model ${i}`,
+      protocols: ["chat" as const],
+      source: "manual" as const,
+      enabled: false,
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    }));
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: catalog });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    const resolvers: (() => void)[] = [];
+    let catalogCalls = 0;
+    vi.spyOn(api.modelGateway, "updateModelCatalogEntry").mockImplementation(async ({ path }) => {
+      catalogCalls += 1;
+      await new Promise<void>((resolve) => {
+        if (catalogCalls <= 6) resolvers.push(resolve);
+        else resolve();
+      });
+      return catalog.find((c) => c.id === path.model)!;
+    });
+    const listGroups = vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+
+    const { unmount } = renderWithQueryClient(
+      <ProviderEditorSheet
+        tenant="acme"
+        initial={CREATED_PROVIDER}
+        defaultAutoPublishRoutes
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(api.modelGateway.listModelCatalogEntries).toHaveBeenCalled());
+    await user.click(await screen.findByRole("button", { name: "全选" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(catalogCalls).toBe(6));
+
+    unmount();
+    for (const r of resolvers) r();
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(catalogCalls).toBe(6);
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it("scopes save invalidations via catalogRouteFilters so immutable revision detail caches stay valid", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    const onClose = vi.fn();
+
+    const { queryClient } = renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />,
+    );
+    const affectedRevDetailKey = [
+      ...modelGatewayKeys.revisions("acme", "mrg_affected"),
+      "detail",
+      "mrr_1",
+    ] as const;
+    const affectedRevPageKey = [
+      ...modelGatewayKeys.revisions("acme", "mrg_affected"),
+      "page",
+      "",
+    ] as const;
+    const unrelatedGroupKey = modelGatewayKeys.routeGroup("acme", "mrg_unrelated");
+    queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_affected"), {
+      id: "mrg_affected",
+      managed_mode: "manual",
+      members: [{ provider_id: CREATED_PROVIDER.id }],
+    });
+    queryClient.setQueryData(unrelatedGroupKey, {
+      id: "mrg_unrelated",
+      managed_mode: "manual",
+      members: [{ provider_id: "mgw_other" }],
+    });
+    queryClient.setQueryData(affectedRevDetailKey, { id: "mrr_1" });
+    queryClient.setQueryData(affectedRevPageKey, { items: [] });
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    expect(queryClient.getQueryState(affectedRevDetailKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(unrelatedGroupKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(affectedRevPageKey)?.isInvalidated).toBe(true);
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_affected"))?.isInvalidated,
+    ).toBe(true);
   });
 });

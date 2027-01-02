@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
-import type { GatewayProvider } from "~/features/model-gateway/api";
+import { type GatewayProvider, modelGatewayKeys } from "~/features/model-gateway/api";
 import { ExternalConnectorEditor } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
@@ -74,7 +74,7 @@ function setup(initial: GatewayProvider | null = null, allowDedicated: string[] 
       <ExternalConnectorEditor tenant="acme" initial={initial} onClose={onClose} />
     </QueryClientProvider>,
   );
-  return { create, update, onClose };
+  return { create, update, onClose, client };
 }
 
 it("requires the inference URL and credential for an external connection and hides management fields when scope is none", async () => {
@@ -724,4 +724,44 @@ it("tracks dirty state cleanly across edit -> revert -> clean and isolates sibli
   fireEvent.change(nameInput, { target: { value: EXTERNAL.name } });
   await user.click(dialog.getByRole("button", { name: "取消" }));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("scopes save invalidations via catalogRouteFilters and preserves immutable revision details", async () => {
+  const user = userEvent.setup();
+  const { update, onClose, client } = setup(EXTERNAL);
+  const affectedGroupKey = modelGatewayKeys.routeGroup("acme", "mrg_ext_affected");
+  const unrelatedGroupKey = modelGatewayKeys.routeGroup("acme", "mrg_ext_unrelated");
+  const revDetailKey = [
+    ...modelGatewayKeys.revisions("acme", "mrg_ext_affected"),
+    "detail",
+    "mrr_9",
+  ] as const;
+  const revPageKey = [
+    ...modelGatewayKeys.revisions("acme", "mrg_ext_affected"),
+    "page",
+    "",
+  ] as const;
+
+  client.setQueryData(affectedGroupKey, {
+    id: "mrg_ext_affected",
+    managed_mode: "manual",
+    members: [{ provider_id: EXTERNAL.id }],
+  });
+  client.setQueryData(unrelatedGroupKey, {
+    id: "mrg_ext_unrelated",
+    managed_mode: "manual",
+    members: [{ provider_id: "mgw_other" }],
+  });
+  client.setQueryData(revDetailKey, { id: "mrr_9" });
+  client.setQueryData(revPageKey, { items: [] });
+
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+
+  expect(client.getQueryState(revDetailKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(unrelatedGroupKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(affectedGroupKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(revPageKey)?.isInvalidated).toBe(true);
 });

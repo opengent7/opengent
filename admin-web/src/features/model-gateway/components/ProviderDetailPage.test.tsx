@@ -1,4 +1,5 @@
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -36,6 +37,10 @@ vi.mock("~/features/model-gateway/components/ConnectionTestButton", () => ({
 
 vi.mock("~/features/model-gateway/components/ConnectorCompatNotice", () => ({
   ConnectorCompatNotice: () => null,
+}));
+
+vi.mock("~/features/model-gateway/components/ProviderEditorSheet", () => ({
+  ProviderEditorSheet: () => <div data-testid="lazy-detail-editor" />,
 }));
 
 beforeEach(() => {
@@ -130,5 +135,17 @@ describe("ProviderDetailPage project map lookup and query gating", () => {
     );
     expect(await screen.findByText("Manual Only")).toBeVisible();
     expect(screen.getAllByTestId("model-sync-card")).toHaveLength(1);
+  });
+
+  it("lazy-loads ProviderEditorSheet only when Edit is clicked", async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <ProviderDetailPage tenant="acme" providerId="mgw_1" onTabChange={vi.fn()} />,
+    );
+    expect(await screen.findByText("Primary OpenAI")).toBeVisible();
+    expect(screen.queryByTestId("lazy-detail-editor")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    expect(await screen.findByTestId("lazy-detail-editor")).toBeVisible();
   });
 });

@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlugIcon, TriangleAlertIcon } from "~/components/icons";
 import { memo, useEffect, useState } from "react";
 import {
@@ -38,6 +38,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   API_KEY_RE,
+  catalogRouteFilters,
   type GatewayProvider,
   gatewayPluginsQuery,
   modelGatewayKeys,
@@ -54,6 +55,7 @@ import {
   SINGLE_ACCOUNT_PLUGINS,
   SingleUpstreamAccountField,
 } from "~/features/model-gateway/components/SingleUpstreamAccountField";
+import { EXTERNAL_PLUGIN_KEYS, type ExternalPluginKey } from "~/features/model-gateway/constants";
 import { connectorCompat } from "~/features/model-gateway/connectorCompat";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { sameDestination } from "~/features/model-gateway/providerDraft";
@@ -61,8 +63,7 @@ import { ProjectScopePicker } from "~/features/projects/components/ProjectScopeP
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
-export const EXTERNAL_PLUGIN_KEYS = ["cliproxyapi", "litellm", "new-api", "sub2api"] as const;
-export type ExternalPluginKey = (typeof EXTERNAL_PLUGIN_KEYS)[number];
+export { EXTERNAL_PLUGIN_KEYS, type ExternalPluginKey };
 
 const GROUP_ID_RE = /^[1-9][0-9]{0,18}$/;
 const MANAGEMENT_SCOPES = ["none", "self", "dedicated"] as const;
@@ -818,6 +819,7 @@ export function ExternalConnectorEditor({
   onSaved,
 }: ExternalConnectorEditorProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const editing = initial !== null;
   const hadManagement = Boolean(initial?.management_base_url);
@@ -1078,12 +1080,10 @@ export function ExternalConnectorEditor({
     },
     invalidate: [
       modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
       ...(initial ? [modelGatewayKeys.provider(tenant, initial.id)] : []),
     ],
+    invalidateFilters: (_vars, saved) =>
+      catalogRouteFilters(queryClient, tenant, initial?.id ?? saved.id),
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
     toastError: false,
     onSuccess: (result) => {
