@@ -136,7 +136,7 @@ it("creates an SSH target in 2 steps with collapsed advanced labels and shows it
   expect(screen.getByRole("button", { name: i18n.t("machines:sshInstall.manual") })).toBeVisible();
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
   expect(screen.queryByLabelText("安装命令")).toBeNull();
-  expect(screen.getByLabelText(i18n.t("machines:sshInstall.host"))).toBeVisible();
+  expect(await screen.findByLabelText(i18n.t("machines:sshInstall.host"))).toBeVisible();
   await fillInput(
     user,
     screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
@@ -253,7 +253,7 @@ it("connects a sandbox target in a single screen with test-only, relay quick-swi
   setup({ onOpenChange });
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  await user.click(await screen.findByRole("button", { name: "E2B 自托管" }));
   expect(screen.getByLabelText("名称")).toHaveValue("e2b");
   await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
   expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:3002");
@@ -309,7 +309,7 @@ it("discards stale sandbox pre-check responses after editing connection paramete
   setup();
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await user.click(screen.getByRole("button", { name: "E2B Cloud" }));
+  await user.click(await screen.findByRole("button", { name: "E2B Cloud" }));
   await fillInput(user, screen.getByLabelText("API Key"), "first-key");
   await user.click(screen.getByRole("checkbox"));
   await user.click(screen.getByRole("button", { name: "仅测试" }));
@@ -610,7 +610,7 @@ it("preserves CubeSandbox custom traffic URL across target type switches and sub
   setup();
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:80");
+  await fillInput(user, await screen.findByLabelText("平台 API 地址"), "http://10.0.0.5:80");
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
   const trafficInput = screen.getByLabelText("沙箱流量地址");
   await user.clear(trafficInput);
@@ -659,7 +659,7 @@ it("blocks closing and disables relay switch & visibility while sandbox save is 
   setup({ onOpenChange });
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  await user.click(await screen.findByRole("button", { name: "E2B 自托管" }));
   await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
   await fillInput(user, screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "高级选项" }));
@@ -755,7 +755,7 @@ it("does not navigate when the wizard unmounts while a sandbox save is still in 
   const rendered = setup({ onOpenChange });
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
+  await user.click(await screen.findByRole("button", { name: "E2B 自托管" }));
   await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
   await fillInput(user, screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
@@ -899,4 +899,21 @@ it("invalidates machineKeys.allNodes when a node connects on an existing target 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: machineKeys.allNodes("acme") }),
   );
   client.clear();
+});
+
+it("gates GET /sandbox-drivers until the user selects Sandbox", async () => {
+  const driversSpy = vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [e2bDriver],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const user = userEvent.setup();
+  setup();
+
+  expect(await screen.findByLabelText("名称")).toBeVisible();
+  expect(driversSpy).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: /沙箱平台/ }));
+  await waitFor(() => expect(driversSpy).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole("button", { name: "E2B 自托管" })).toBeVisible();
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   computeLiveArmComparisons,
   type EvalArmSpec,
+  evalRunPollIntervalMs,
   type EvalTrial,
   isTrialActive,
   parseCommandArgs,
@@ -125,5 +126,19 @@ describe("trialTotalTokens and computeLiveArmComparisons", () => {
       trials_blocked: 1,
       pass_rate: 0,
     });
+  });
+});
+
+describe("evalRunPollIntervalMs", () => {
+  it.each([
+    [0, 3000],
+    [1, 3000],
+    [100, 3000],
+    [101, 8000],
+    [500, 8000],
+    [501, 15_000],
+    [2000, 15_000],
+  ] as const)("scales poll interval for %d trials to %d ms", (count, expected) => {
+    expect(evalRunPollIntervalMs(count)).toBe(expected);
   });
 });

@@ -216,7 +216,7 @@ it("allows editing sandbox platform endpoint, sandbox URL, session cap and concu
   wrap(<SandboxTargetCard tenant="acme" target={target} />);
 
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
-  const endpointInput = screen.getByLabelText(i18n.t("machines:sandbox.endpoint"));
+  const endpointInput = await screen.findByLabelText(i18n.t("machines:sandbox.endpoint"));
   await user.clear(endpointInput);
   await fillInput(user, endpointInput, "http://10.0.0.5:3000");
   const sandboxUrlInput = screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"));

@@ -29,6 +29,51 @@ type InstanceCapability = components["schemas"]["InstanceCapability"];
 const INITIAL_VISIBLE_COUNT = 50;
 const VISIBLE_STEP = 50;
 const SEARCH_THRESHOLD = 20;
+const EMPTY_CAPABILITIES: readonly InstanceCapability[] = [];
+
+type IndexedCapability = { item: InstanceCapability; haystack: string };
+type CapabilityIndexEntry = { lang: string; entries: IndexedCapability[] };
+
+const capabilityIndexCache = new WeakMap<readonly InstanceCapability[], CapabilityIndexEntry>();
+
+function getIndexedCapabilities(
+  items: readonly InstanceCapability[],
+  lang: string,
+  t: (key: never) => string,
+): IndexedCapability[] {
+  const cached = capabilityIndexCache.get(items);
+  if (cached && cached.lang === lang) return cached.entries;
+  const typeLabels = new Map<string, string>();
+  const sourceLabels = new Map<string, string>();
+  const modeLabels = new Map<string, string>();
+  const entries: IndexedCapability[] = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    let typeLabel = typeLabels.get(item.capability_type);
+    if (typeLabel === undefined) {
+      typeLabel = t(`instances:capabilities.types.${item.capability_type}` as never).toLowerCase();
+      typeLabels.set(item.capability_type, typeLabel);
+    }
+    let sourceLabel = sourceLabels.get(item.source);
+    if (sourceLabel === undefined) {
+      sourceLabel = t(`instances:capabilities.sources.${item.source}` as never).toLowerCase();
+      sourceLabels.set(item.source, sourceLabel);
+    }
+    let modeLabel = modeLabels.get(item.mode);
+    if (modeLabel === undefined) {
+      modeLabel = t(`instances:capabilities.modes.${item.mode}` as never).toLowerCase();
+      modeLabels.set(item.mode, modeLabel);
+    }
+    entries[i] = {
+      item,
+      haystack:
+        `${item.name} ${item.capability_id} ${item.capability_type}`.toLowerCase() +
+        ` ${typeLabel} ${sourceLabel} ${modeLabel}`,
+    };
+  }
+  capabilityIndexCache.set(items, { lang, entries });
+  return entries;
+}
 
 type InstanceCapabilitiesCardProps = {
   tenant: string;
@@ -41,7 +86,7 @@ export function InstanceCapabilitiesCard({
   instance,
   isOwner,
 }: InstanceCapabilitiesCardProps) {
-  const { t } = useTranslation(["instances", "common"]);
+  const { t, i18n } = useTranslation(["instances", "common"]);
   const queryClient = useQueryClient();
   const [listState, setListState] = useState<{
     instanceId: string;
@@ -75,31 +120,31 @@ export function InstanceCapabilitiesCard({
       }),
     onSuccess: (next) => {
       queryClient.setQueryData(instanceCapabilitiesQuery(tenant, instance.id).queryKey, next);
-      void queryClient.invalidateQueries({ queryKey: instanceKeys.detail(tenant, instance.id) });
+      void queryClient.invalidateQueries({
+        queryKey: instanceKeys.detail(tenant, instance.id),
+        exact: true,
+      });
     },
     success: t("capabilities.updated"),
   });
 
   if (!isOwner) return null;
 
-  const items = query.data?.items ?? [];
+  const items = query.data?.items ?? EMPTY_CAPABILITIES;
   const showSearch = items.length > SEARCH_THRESHOLD;
   const needle = showSearch ? deferredSearch.trim().toLowerCase() : "";
-  const filteredItems = needle
-    ? items.filter((item) => {
-        const hay = [
-          item.name,
-          item.capability_id,
-          item.capability_type,
-          t(`instances:capabilities.types.${item.capability_type}`),
-          t(`instances:capabilities.sources.${item.source}`),
-          t(`instances:capabilities.modes.${item.mode}`),
-        ]
-          .join(" ")
-          .toLowerCase();
-        return hay.includes(needle);
-      })
-    : items;
+  const lang = i18n.resolvedLanguage ?? i18n.language;
+  let filteredItems: readonly InstanceCapability[];
+  if (!needle) {
+    filteredItems = items;
+  } else {
+    const indexed = getIndexedCapabilities(items, lang, t);
+    const matched: InstanceCapability[] = [];
+    for (const entry of indexed) {
+      if (entry.haystack.includes(needle)) matched.push(entry.item);
+    }
+    filteredItems = matched;
+  }
   const visibleItems = filteredItems.slice(0, visibleCount);
   const hasMore = filteredItems.length > visibleItems.length;
 

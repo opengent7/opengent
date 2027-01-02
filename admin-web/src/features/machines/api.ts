@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
 import {
   type InvalidateQueryFilters,
+  type QueryClient,
   queryOptions,
   useMutation,
   useQuery,
@@ -244,11 +245,147 @@ export type UseAllNodesOptions = {
   poll?: boolean;
 };
 
+type AllNodesTarget = {
+  id: string;
+  name: string;
+  type?: string;
+  status?: string;
+  capabilities?: { nodes?: boolean };
+};
+
 type AllNodesFetchResult = {
   byTarget: Record<string, components["schemas"]["Node"][]>;
   firstError: unknown;
   failedCount: number;
 };
+
+export function isNodeTransitional(
+  node: Pick<components["schemas"]["Node"], "status" | "draining">,
+): boolean {
+  return node.draining || node.status !== "ready";
+}
+
+function isPagePollable(): boolean {
+  const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
+  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  return visible && online;
+}
+
+function getTransitionalTargetIds(
+  targets: readonly AllNodesTarget[],
+  data: AllNodesFetchResult | undefined,
+): string[] {
+  if (!data) return [];
+  const ids: string[] = [];
+  for (const t of targets) {
+    if (t.status === "pending" || !Object.hasOwn(data.byTarget, t.id)) {
+      ids.push(t.id);
+      continue;
+    }
+    const items = data.byTarget[t.id];
+    if (items?.some(isNodeTransitional)) {
+      ids.push(t.id);
+    }
+  }
+  ids.sort();
+  return ids;
+}
+
+function startTransitionalNodesPoller(args: {
+  tenant: string;
+  targetIds: readonly string[];
+  allTargetIds: readonly string[];
+  queryKey: readonly unknown[];
+  queryClient: QueryClient;
+}): () => void {
+  const { tenant, targetIds, allTargetIds, queryKey, queryClient } = args;
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let controller: AbortController | null = null;
+  let consecutiveFailures = 0;
+
+  const clearScheduled = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = () => {
+    if (disposed || timer !== null || controller !== null || !isPagePollable()) return;
+    const multiplier = consecutiveFailures === 0 ? 1 : Math.min(2 ** consecutiveFailures, 8);
+    const delay = ALL_NODES_POLL_INTERVAL_MS * multiplier;
+    timer = setTimeout(() => {
+      timer = null;
+      void runPoll();
+    }, delay);
+  };
+
+  const runPoll = async () => {
+    if (disposed || !isPagePollable()) return;
+    const nextController = new AbortController();
+    controller = nextController;
+    try {
+      const res = await fetchNodesForTargets(tenant, targetIds, nextController.signal);
+      if (disposed || nextController.signal.aborted) return;
+      consecutiveFailures = res.failedCount > 0 ? consecutiveFailures + 1 : 0;
+      queryClient.setQueryData<AllNodesFetchResult>(queryKey, (prev) => {
+        if (!prev) return res;
+        const nextByTarget = { ...prev.byTarget, ...res.byTarget };
+        let stillFailed = 0;
+        for (const id of allTargetIds) {
+          if (!Object.hasOwn(nextByTarget, id)) stillFailed += 1;
+        }
+        const firstError =
+          res.failedCount > 0 ? res.firstError : stillFailed > 0 ? prev.firstError : null;
+        return { byTarget: nextByTarget, firstError, failedCount: stillFailed };
+      });
+    } catch {
+      if (disposed || nextController.signal.aborted) return;
+      consecutiveFailures += 1;
+    } finally {
+      if (controller === nextController) {
+        controller = null;
+      }
+      if (!disposed) {
+        schedule();
+      }
+    }
+  };
+
+  const onStateChange = () => {
+    if (!isPagePollable()) {
+      clearScheduled();
+      controller?.abort();
+      controller = null;
+      return;
+    }
+    schedule();
+  };
+
+  schedule();
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onStateChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onStateChange);
+    window.addEventListener("offline", onStateChange);
+  }
+
+  return () => {
+    disposed = true;
+    clearScheduled();
+    controller?.abort();
+    controller = null;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onStateChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onStateChange);
+      window.removeEventListener("offline", onStateChange);
+    }
+  };
+}
 
 async function fetchNodesForTargets(
   tenant: string,
@@ -299,11 +436,10 @@ async function fetchNodesForTargets(
 
 export function useAllNodes(
   tenant: string,
-  targets:
-    | { id: string; name: string; type?: string; capabilities?: { nodes?: boolean } }[]
-    | undefined,
+  targets: AllNodesTarget[] | undefined,
   options?: UseAllNodesOptions,
 ) {
+  const queryClient = useQueryClient();
   const nodeTargets = (targets ?? []).filter(
     (t) => t.capabilities?.nodes !== false && t.type !== "sandbox",
   );
@@ -314,8 +450,27 @@ export function useAllNodes(
     queryKey: [...machineKeys.allNodes(tenant), sortedTargetIds] as const,
     queryFn: ({ signal }) => fetchNodesForTargets(tenant, sortedTargetIds, signal),
     enabled,
-    refetchInterval: poll ? (q) => backoffPollInterval(ALL_NODES_POLL_INTERVAL_MS, q) : false,
+    refetchInterval: false,
   });
+
+  const transitionalTargetIds =
+    poll && enabled && query.isSuccess ? getTransitionalTargetIds(nodeTargets, query.data) : [];
+  const allTargetIdsKey = sortedTargetIds.join("\0");
+  const transitionalIdsKey = transitionalTargetIds.join("\0");
+
+  useEffect(() => {
+    if (!poll || !enabled || transitionalIdsKey === "") return undefined;
+    const allIds = allTargetIdsKey ? allTargetIdsKey.split("\0") : [];
+    const targetIds = transitionalIdsKey.split("\0");
+    return startTransitionalNodesPoller({
+      tenant,
+      targetIds,
+      allTargetIds: allIds,
+      queryKey: [...machineKeys.allNodes(tenant), allIds] as const,
+      queryClient,
+    });
+  }, [allTargetIdsKey, enabled, poll, queryClient, tenant, transitionalIdsKey]);
+
   const nodesByTarget = query.data?.byTarget;
   const nodes =
     enabled && nodesByTarget

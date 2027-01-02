@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -18,10 +19,14 @@ import {
   useBreakGlassGrants,
 } from "~/features/breakGlass/api";
 import { BreakGlassError } from "~/features/breakGlass/components/BreakGlassError";
-import { RequestBreakGlassDialog } from "~/features/breakGlass/components/RequestBreakGlassDialog";
 import { useMemberNames } from "~/features/projects/api";
 import { useCurrentAccess, useMe } from "~/features/shell/context";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const loadRequestBreakGlassDialog = () =>
+  import("~/features/breakGlass/components/RequestBreakGlassDialog").then((m) => ({
+    default: m.RequestBreakGlassDialog,
+  }));
 
 type InstanceBreakGlassCardProps = {
   tenantId: string;
@@ -210,13 +215,17 @@ export function InstanceBreakGlassCard({
         />
       </CardContent>
       {requesting ? (
-        <RequestBreakGlassDialog
-          tenantId={tenantId}
-          instanceId={instance.id}
-          approvalMode={approvalMode}
-          onClose={() => {
-            setRequesting(false);
-            setCursors([undefined]);
+        <LazyDialogBoundary
+          load={loadRequestBreakGlassDialog}
+          onClose={() => setRequesting(false)}
+          componentProps={{
+            tenantId,
+            instanceId: instance.id,
+            approvalMode,
+            onClose: () => {
+              setRequesting(false);
+              setCursors([undefined]);
+            },
           }}
         />
       ) : null}

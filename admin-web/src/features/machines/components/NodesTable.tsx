@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon } from "~/components/icons";
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -26,6 +26,60 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber, formatRelative } from "~/lib/format";
 
 type Node = components["schemas"]["Node"] & { target?: { id: string; name: string } };
+
+type NodeMenuOpenIntent = "pointer" | "first" | "last";
+
+type NodeMenuStore = {
+  subscribeRow: (id: string, listener: () => void) => () => void;
+  getIntent: (id: string) => NodeMenuOpenIntent | null;
+  open: (id: string, intent: NodeMenuOpenIntent) => void;
+  clear: (id?: string) => void;
+};
+
+function createNodeMenuStore(): NodeMenuStore {
+  const listenersById = new Map<string, Set<() => void>>();
+  let activeId: string | null = null;
+  let activeIntent: NodeMenuOpenIntent | null = null;
+
+  const notify = (id: string | null) => {
+    if (!id) return;
+    const set = listenersById.get(id);
+    if (!set) return;
+    for (const listener of set) listener();
+  };
+
+  return {
+    subscribeRow: (id, listener) => {
+      let set = listenersById.get(id);
+      if (!set) {
+        set = new Set();
+        listenersById.set(id, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) listenersById.delete(id);
+      };
+    },
+    getIntent: (id) => (activeId === id ? activeIntent : null),
+    open: (id, intent) => {
+      if (activeId === id && activeIntent === intent) return;
+      const prevId = activeId;
+      activeId = id;
+      activeIntent = intent;
+      if (prevId && prevId !== id) notify(prevId);
+      notify(id);
+    },
+    clear: (id) => {
+      if (activeId === null) return;
+      if (id !== undefined && activeId !== id) return;
+      const prevId = activeId;
+      activeId = null;
+      activeIntent = null;
+      notify(prevId);
+    },
+  };
+}
 
 type IndexedNode = { node: Node; haystack: string };
 
@@ -122,6 +176,8 @@ export function NodesTable({
     node: Node;
     action: "cordon" | "drain" | "remove";
   } | null>(null);
+  const [menuStore] = useState(createNodeMenuStore);
+  useEffect(() => () => menuStore.clear(), [menuStore]);
   const op = useApiMutation({
     mutationFn: (v: { node: Node; action: "cordon" | "uncordon" | "drain" | "remove" }) => {
       const path = { target: v.node.target?.id ?? targetId!, node: v.node.id };
@@ -270,51 +326,14 @@ export function NodesTable({
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
       meta: { className: "w-10" },
-      cell: ({ row }) => {
-        const n = row.original;
-        return (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("machines:node.actionsFor", { name: n.hostname || n.id })}
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuGroup>
-                {n.cordoned ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ node: n, action: "uncordon" })}>
-                    {t("machines:nodeActions.uncordon")}
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onClick={() => setConfirming({ node: n, action: "cordon" })}>
-                    {t("machines:nodeActions.cordon")}
-                  </DropdownMenuItem>
-                )}
-                {n.draining ? null : (
-                  <DropdownMenuItem onClick={() => setConfirming({ node: n, action: "drain" })}>
-                    {t("machines:nodeActions.drain")}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => setConfirming({ node: n, action: "remove" })}
-                >
-                  {t("machines:nodeActions.remove")}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        );
-      },
+      cell: ({ row }) => (
+        <NodeActionsMenu
+          node={row.original}
+          menuStore={menuStore}
+          onUncordon={(node) => op.mutate({ node, action: "uncordon" })}
+          onConfirm={(node, action) => setConfirming({ node, action })}
+        />
+      ),
     },
   ];
 
@@ -401,5 +420,135 @@ export function NodesTable({
         }}
       />
     </>
+  );
+}
+
+function MountedNodeActionsMenu({
+  node,
+  onUncordon,
+  onConfirm,
+  initialOpenIntent,
+}: {
+  node: Node;
+  onUncordon: (node: Node) => void;
+  onConfirm: (node: Node, action: "cordon" | "drain" | "remove") => void;
+  initialOpenIntent: NodeMenuOpenIntent;
+}) {
+  const { t } = useTranslation(["machines", "common"]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const didReplayRef = useRef(false);
+  const isKeyboardMount = initialOpenIntent !== "pointer";
+
+  useLayoutEffect(() => {
+    if (didReplayRef.current) return;
+    didReplayRef.current = true;
+    if (!isKeyboardMount) return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: initialOpenIntent === "last" ? "ArrowUp" : "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, [initialOpenIntent, isKeyboardMount]);
+
+  return (
+    <DropdownMenu defaultOpen={!isKeyboardMount}>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            ref={triggerRef}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("machines:node.actionsFor", { name: node.hostname || node.id })}
+          />
+        }
+      >
+        <MoreHorizontalIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-44"
+        finalFocus={(closeType) => (closeType === "keyboard" ? triggerRef.current : true)}
+      >
+        <DropdownMenuGroup>
+          {node.cordoned ? (
+            <DropdownMenuItem onClick={() => onUncordon(node)}>
+              {t("machines:nodeActions.uncordon")}
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onClick={() => onConfirm(node, "cordon")}>
+              {t("machines:nodeActions.cordon")}
+            </DropdownMenuItem>
+          )}
+          {node.draining ? null : (
+            <DropdownMenuItem onClick={() => onConfirm(node, "drain")}>
+              {t("machines:nodeActions.drain")}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem variant="destructive" onClick={() => onConfirm(node, "remove")}>
+            {t("machines:nodeActions.remove")}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function NodeActionsMenu({
+  node,
+  menuStore,
+  onUncordon,
+  onConfirm,
+}: {
+  node: Node;
+  menuStore: NodeMenuStore;
+  onUncordon: (node: Node) => void;
+  onConfirm: (node: Node, action: "cordon" | "drain" | "remove") => void;
+}) {
+  const { t } = useTranslation(["machines", "common"]);
+  const openIntent = useSyncExternalStore(
+    (listener) => menuStore.subscribeRow(node.id, listener),
+    () => menuStore.getIntent(node.id),
+    () => null,
+  );
+
+  if (openIntent === null) {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("machines:node.actionsFor", { name: node.hostname || node.id })}
+        aria-haspopup="menu"
+        aria-expanded={false}
+        onClick={() => menuStore.open(node.id, "pointer")}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            menuStore.open(node.id, "last");
+          } else if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            menuStore.open(node.id, "first");
+          }
+        }}
+      >
+        <MoreHorizontalIcon />
+      </Button>
+    );
+  }
+
+  return (
+    <MountedNodeActionsMenu
+      node={node}
+      onUncordon={onUncordon}
+      onConfirm={onConfirm}
+      initialOpenIntent={openIntent}
+    />
   );
 }

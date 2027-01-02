@@ -566,17 +566,22 @@ function EvalFixturesTable({
                 </Badge>
                 {fix.secret_scan_findings.length > 0
                   ? (() => {
-                      const formatted = fix.secret_scan_findings.map(
-                        (f) => `${f.rule} (#${f.turn_index} / ${f.field})`,
-                      );
+                      const total = fix.secret_scan_findings.length;
+                      const preview = fix.secret_scan_findings
+                        .slice(0, 10)
+                        .map((f) => `${f.rule} (#${f.turn_index} / ${f.field})`);
+                      const title =
+                        total > 10
+                          ? `${preview.join(", ")}, … (+${total - 10})`
+                          : preview.join(", ");
                       return (
                         <span
                           className="max-w-[260px] truncate font-mono text-xs text-destructive"
-                          title={formatted.join(", ")}
+                          title={title}
                         >
                           {t("agentEval:suiteDetail.secretScanFindings", {
-                            count: formatted.length,
-                            items: formatted.slice(0, 3).join(", "),
+                            count: total,
+                            items: preview.slice(0, 3).join(", "),
                           })}
                         </span>
                       );

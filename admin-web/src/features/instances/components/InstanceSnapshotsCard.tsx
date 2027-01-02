@@ -2,7 +2,7 @@ import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -31,6 +31,11 @@ import {
 import { toast } from "~/components/ui/toast";
 import { canRun } from "~/features/instances/actions";
 import { useInstanceSnapshots } from "~/features/instances/api";
+import {
+  createRowMenuStore,
+  type RowMenuOpenIntent,
+  type RowMenuStore,
+} from "~/features/instances/components/InstanceActionsMenu";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
@@ -85,6 +90,9 @@ export function InstanceSnapshotsCard({
     enabled,
   } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 64);
   const [deleting, setDeleting] = useState<Snapshot | null>(null);
+  const [menuStore] = useState(createRowMenuStore);
+
+  useEffect(() => () => menuStore.clear(), [menuStore]);
 
   const remove = (snap: Snapshot) =>
     deleteInstanceSnapshot(
@@ -159,36 +167,14 @@ export function InstanceSnapshotsCard({
                   </TableCell>
                   <TableCell>
                     {canRebuild || canDelete ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={t("instances:snapshots.actionsFor", { id: snap.id })}
-                            />
-                          }
-                        >
-                          <MoreHorizontalIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          <DropdownMenuGroup>
-                            {canRebuild ? (
-                              <DropdownMenuItem onClick={() => onRebuildFrom(snap)}>
-                                {t("instances:snapshots.rebuildFrom")}
-                              </DropdownMenuItem>
-                            ) : null}
-                            {canDelete ? (
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() => setDeleting(snap)}
-                              >
-                                {t("instances:snapshots.delete.label")}
-                              </DropdownMenuItem>
-                            ) : null}
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <SnapshotActionsMenu
+                        snap={snap}
+                        canRebuild={canRebuild}
+                        canDelete={canDelete}
+                        onRebuildFrom={onRebuildFrom}
+                        onDelete={setDeleting}
+                        menuStore={menuStore}
+                      />
                     ) : null}
                   </TableCell>
                 </TableRow>
@@ -235,5 +221,135 @@ export function InstanceSnapshotsCard({
         />
       ) : null}
     </Card>
+  );
+}
+
+function MountedSnapshotActionsMenu({
+  snap,
+  canRebuild,
+  canDelete,
+  onRebuildFrom,
+  onDelete,
+  initialOpenIntent,
+}: {
+  snap: Snapshot;
+  canRebuild: boolean;
+  canDelete: boolean;
+  onRebuildFrom: (snapshot: Snapshot) => void;
+  onDelete: (snapshot: Snapshot) => void;
+  initialOpenIntent: RowMenuOpenIntent;
+}) {
+  const { t } = useTranslation(["instances", "common"]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const didReplayRef = useRef(false);
+  const isKeyboardMount = initialOpenIntent !== "pointer";
+
+  useLayoutEffect(() => {
+    if (didReplayRef.current) return;
+    didReplayRef.current = true;
+    if (!isKeyboardMount) return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: initialOpenIntent === "last" ? "ArrowUp" : "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, [initialOpenIntent, isKeyboardMount]);
+
+  return (
+    <DropdownMenu defaultOpen={!isKeyboardMount}>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            ref={triggerRef}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("instances:snapshots.actionsFor", { id: snap.id })}
+          />
+        }
+      >
+        <MoreHorizontalIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-44"
+        finalFocus={(closeType) => (closeType === "keyboard" ? triggerRef.current : true)}
+      >
+        <DropdownMenuGroup>
+          {canRebuild ? (
+            <DropdownMenuItem onClick={() => onRebuildFrom(snap)}>
+              {t("instances:snapshots.rebuildFrom")}
+            </DropdownMenuItem>
+          ) : null}
+          {canDelete ? (
+            <DropdownMenuItem variant="destructive" onClick={() => onDelete(snap)}>
+              {t("instances:snapshots.delete.label")}
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function SnapshotActionsMenu({
+  snap,
+  canRebuild,
+  canDelete,
+  onRebuildFrom,
+  onDelete,
+  menuStore,
+}: {
+  snap: Snapshot;
+  canRebuild: boolean;
+  canDelete: boolean;
+  onRebuildFrom: (snapshot: Snapshot) => void;
+  onDelete: (snapshot: Snapshot) => void;
+  menuStore: RowMenuStore;
+}) {
+  const { t } = useTranslation(["instances", "common"]);
+  const openIntent = useSyncExternalStore(
+    (listener) => menuStore.subscribeRow(snap.id, listener),
+    () => menuStore.getIntent(snap.id),
+    () => null,
+  );
+
+  if (openIntent === null) {
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("instances:snapshots.actionsFor", { id: snap.id })}
+        aria-haspopup="menu"
+        aria-expanded={false}
+        onClick={() => menuStore.open(snap.id, "pointer")}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            menuStore.open(snap.id, "last");
+          } else if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            menuStore.open(snap.id, "first");
+          }
+        }}
+      >
+        <MoreHorizontalIcon />
+      </Button>
+    );
+  }
+
+  return (
+    <MountedSnapshotActionsMenu
+      snap={snap}
+      canRebuild={canRebuild}
+      canDelete={canDelete}
+      onRebuildFrom={onRebuildFrom}
+      onDelete={onDelete}
+      initialOpenIntent={openIntent}
+    />
   );
 }

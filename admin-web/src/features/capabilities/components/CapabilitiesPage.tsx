@@ -12,15 +12,13 @@ import type {
   CapabilityDiscoverSection,
   CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import {
-  InstructionsTable,
-  McpTable,
-  PluginsTable,
-  SkillsTable,
-  SubagentsTable,
-} from "~/features/capabilities/components/CapabilityTables";
+import type { InstructionsTable } from "~/features/capabilities/components/InstructionsTable";
 import type { McpStdioScanPolicyBar } from "~/features/capabilities/components/McpStdioScanPolicyBar";
+import type { McpTable } from "~/features/capabilities/components/McpTable";
+import type { PluginsTable } from "~/features/capabilities/components/PluginsTable";
 import { SkillScanPolicyBar } from "~/features/capabilities/components/SkillScanPolicyBar";
+import { SkillsTable } from "~/features/capabilities/components/SkillsTable";
+import type { SubagentsTable } from "~/features/capabilities/components/SubagentsTable";
 import { CAPABILITY_TABS, type CapabilityTab } from "~/features/capabilities/search";
 
 const loadCapabilityDiscoverSection: LazyChunkLoader<
@@ -34,6 +32,22 @@ const loadMcpStdioScanPolicyBar: LazyChunkLoader<
 > = () =>
   import("~/features/capabilities/components/McpStdioScanPolicyBar").then((m) => ({
     default: m.McpStdioScanPolicyBar,
+  }));
+const loadMcpTable: LazyChunkLoader<ComponentProps<typeof McpTable>> = () =>
+  import("~/features/capabilities/components/McpTable").then((m) => ({
+    default: m.McpTable,
+  }));
+const loadPluginsTable: LazyChunkLoader<ComponentProps<typeof PluginsTable>> = () =>
+  import("~/features/capabilities/components/PluginsTable").then((m) => ({
+    default: m.PluginsTable,
+  }));
+const loadInstructionsTable: LazyChunkLoader<ComponentProps<typeof InstructionsTable>> = () =>
+  import("~/features/capabilities/components/InstructionsTable").then((m) => ({
+    default: m.InstructionsTable,
+  }));
+const loadSubagentsTable: LazyChunkLoader<ComponentProps<typeof SubagentsTable>> = () =>
+  import("~/features/capabilities/components/SubagentsTable").then((m) => ({
+    default: m.SubagentsTable,
   }));
 
 type CapabilitiesPageProps = {
@@ -87,7 +101,15 @@ export function CapabilitiesPage({ tenant, tab, oauthResult }: CapabilitiesPageP
             componentProps={{ tenant }}
             fallback={<Skeleton className="h-12 w-full" />}
           />
-          <McpTable tenant={tenant} prefill={customMcp} onClearPrefill={() => setCustomMcp(null)} />
+          <LazyChunkBoundary
+            load={loadMcpTable}
+            componentProps={{
+              tenant,
+              prefill: customMcp,
+              onClearPrefill: () => setCustomMcp(null),
+            }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
           <LazyChunkBoundary
             load={loadCapabilityDiscoverSection}
             componentProps={{
@@ -100,7 +122,11 @@ export function CapabilitiesPage({ tenant, tab, oauthResult }: CapabilitiesPageP
           />
         </TabsContent>
         <TabsContent value="plugins" className="flex flex-col gap-6 pt-4">
-          <PluginsTable tenant={tenant} />
+          <LazyChunkBoundary
+            load={loadPluginsTable}
+            componentProps={{ tenant }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
           <LazyChunkBoundary
             load={loadCapabilityDiscoverSection}
             componentProps={{ tenant, kind: "plugin", canInstall: canManage }}
@@ -108,10 +134,18 @@ export function CapabilitiesPage({ tenant, tab, oauthResult }: CapabilitiesPageP
           />
         </TabsContent>
         <TabsContent value="instructions" className="flex flex-col gap-6 pt-4">
-          <InstructionsTable tenant={tenant} />
+          <LazyChunkBoundary
+            load={loadInstructionsTable}
+            componentProps={{ tenant }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
         </TabsContent>
         <TabsContent value="subagents" className="flex flex-col gap-6 pt-4">
-          <SubagentsTable tenant={tenant} />
+          <LazyChunkBoundary
+            load={loadSubagentsTable}
+            componentProps={{ tenant }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
         </TabsContent>
       </Tabs>
     </div>

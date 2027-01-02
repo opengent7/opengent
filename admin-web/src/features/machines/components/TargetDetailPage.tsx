@@ -49,7 +49,6 @@ import {
   targetQuery,
   tenantHeaders,
 } from "~/features/machines/api";
-import { NodesTable } from "~/features/machines/components/NodesTable";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import type { Visibility } from "~/features/machines/components/VisibilityEditor";
@@ -100,6 +99,10 @@ const loadReclaimablePlacementsCard = () =>
 const loadTargetPoolGrantsTab = () =>
   import("~/features/machines/components/TargetPoolGrantsTab").then((m) => ({
     default: m.TargetPoolGrantsTab,
+  }));
+const loadNodesTable = () =>
+  import("~/features/machines/components/NodesTable").then((m) => ({
+    default: m.NodesTable,
   }));
 const loadVisibilityEditor = () =>
   import("~/features/machines/components/VisibilityEditor").then((m) => ({
@@ -337,31 +340,34 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               />
             ) : null}
             {query.data.type === "sandbox" ? null : (
-              <NodesTable
-                tenant={tenant}
-                targetId={targetId}
-                nodes={nodes.data?.items}
-                isPending={nodes.isPending}
-                error={nodes.error}
-                onRetry={() => void nodes.refetch()}
-                toolbar={
-                  query.data.access_mode !== "api" &&
-                  (query.data.type !== "kubernetes" ||
-                    (nodes.data && nodes.data.items.length === 0)) ? (
-                    <Button size="sm" onClick={() => setAddNode(true)}>
-                      <PlusIcon data-icon="inline-start" />
-                      {query.data.type === "kubernetes"
-                        ? t("machines:wizard.issue")
-                        : t("machines:addNode")}
-                    </Button>
-                  ) : null
-                }
-                empty={{
-                  title: t("machines:emptyNodes.title"),
-                  description:
-                    query.data.type === "kubernetes"
-                      ? t("machines:emptyNodes.kubernetesDescription")
-                      : t("machines:emptyNodes.description"),
+              <LazyPanelBoundary
+                load={loadNodesTable}
+                fallback={<Skeleton className="h-48 w-full" />}
+                componentProps={{
+                  tenant,
+                  targetId,
+                  nodes: nodes.data?.items,
+                  isPending: nodes.isPending,
+                  error: nodes.error,
+                  onRetry: () => void nodes.refetch(),
+                  toolbar:
+                    query.data.access_mode !== "api" &&
+                    (query.data.type !== "kubernetes" ||
+                      (nodes.data && nodes.data.items.length === 0)) ? (
+                      <Button size="sm" onClick={() => setAddNode(true)}>
+                        <PlusIcon data-icon="inline-start" />
+                        {query.data.type === "kubernetes"
+                          ? t("machines:wizard.issue")
+                          : t("machines:addNode")}
+                      </Button>
+                    ) : null,
+                  empty: {
+                    title: t("machines:emptyNodes.title"),
+                    description:
+                      query.data.type === "kubernetes"
+                        ? t("machines:emptyNodes.kubernetesDescription")
+                        : t("machines:emptyNodes.description"),
+                  },
                 }}
               />
             )}

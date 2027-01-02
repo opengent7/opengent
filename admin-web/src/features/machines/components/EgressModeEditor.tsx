@@ -16,7 +16,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { egressTranslationQuery, machineKeys, tenantHeaders } from "~/features/machines/api";
-import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxTargetSettingsEditor";
+import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxAlerts";
 import {
   isStaleSandboxRevision,
   type SandboxRevision,

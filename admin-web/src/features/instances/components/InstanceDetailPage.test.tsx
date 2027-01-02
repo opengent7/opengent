@@ -156,8 +156,8 @@ describe("InstanceDetailPage revokeSessions", () => {
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
 
-    const dialog = await screen.findByRole("dialog");
-    const input = within(dialog).getByLabelText("实例名称");
+    const input = await screen.findByLabelText("实例名称", {}, { timeout: 5000 });
+    const dialog = screen.getByRole("dialog");
     await user.clear(input);
     await fillInput(user, input, "payments-api");
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -347,5 +347,28 @@ describe("InstanceDetailPage revokeSessions", () => {
     expect(
       await screen.findByRole("heading", { name: i18n.t("instances:migrate.title") }),
     ).toBeVisible();
+  });
+
+  it("loads the instance project via single-resource projectQuery without listing all tenant projects", async () => {
+    mockInstanceDependencies();
+    const listProjectsSpy = vi
+      .spyOn(api.projects, "list")
+      .mockResolvedValue({ items: [] } as never);
+    const getProjectSpy = vi
+      .spyOn(api.projects, "get")
+      .mockResolvedValue({ id: "prj_1", name: "Core Platform" } as never);
+
+    renderPage();
+    expect(await screen.findByText("dev-box")).toBeVisible();
+    expect(await screen.findByText("Core Platform")).toBeVisible();
+
+    expect(getProjectSpy).toHaveBeenCalledTimes(1);
+    expect(getProjectSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { project: "prj_1" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
+    expect(listProjectsSpy).not.toHaveBeenCalled();
   });
 });

@@ -16,6 +16,7 @@ import { isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -27,6 +28,7 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
@@ -39,39 +41,65 @@ import {
   sandboxDriversQuery,
   tenantHeaders,
 } from "~/features/machines/api";
+import type { Visibility } from "~/features/machines/components/VisibilityEditor";
 import {
   emptyK8sCredential,
   extractK8sCheckError,
+  isK8sCredentialDirty,
   k8sCredentialBody,
-  K8sCredentialFields,
-  k8sCredentialValid,
-  K8sCheckResult,
   type K8sCredentialInputState,
-} from "~/features/machines/components/K8sCredentialForm";
+  k8sCredentialValid,
+} from "~/features/machines/k8sCredential";
+import { parseLabels } from "~/features/machines/labels";
 import {
   extractSandboxCheckError,
-  SandboxCheckResult,
-} from "~/features/machines/components/SandboxCredentialForm";
+  sameConfigurationSchema,
+} from "~/features/machines/sandboxCapabilities";
 import {
   applyPlatformChoice,
   emptySandboxInput,
   flattenSandboxOptions,
+  isSandboxInputDirty,
   sandboxAdvancedHasErrors,
-  SandboxAdvancedFields,
   sandboxBody,
+  type SandboxInput,
   sandboxInputValid,
-  SandboxTargetFields,
+  type SandboxPlatformOption,
   suggestSandboxName,
   usesSandboxTrafficUrl,
-  type SandboxInput,
-  type SandboxPlatformOption,
-} from "~/features/machines/components/SandboxTargetFields";
-import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
-import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
-import { parseLabels } from "~/features/machines/labels";
+} from "~/features/machines/sandboxInput";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
+
+const loadK8sCredentialFields = () =>
+  import("~/features/machines/components/K8sCredentialForm").then((m) => ({
+    default: m.K8sCredentialFields,
+  }));
+const loadK8sCheckResult = () =>
+  import("~/features/machines/components/K8sCredentialForm").then((m) => ({
+    default: m.K8sCheckResult,
+  }));
+const loadSandboxTargetFields = () =>
+  import("~/features/machines/components/SandboxTargetFields").then((m) => ({
+    default: m.SandboxTargetFields,
+  }));
+const loadSandboxAdvancedFields = () =>
+  import("~/features/machines/components/SandboxTargetFields").then((m) => ({
+    default: m.SandboxAdvancedFields,
+  }));
+const loadSandboxCheckResult = () =>
+  import("~/features/machines/components/SandboxCheckResult").then((m) => ({
+    default: m.SandboxCheckResult,
+  }));
+const loadSSHInstallForm = () =>
+  import("~/features/machines/components/SSHInstallForm").then((m) => ({
+    default: m.SSHInstallForm,
+  }));
+const loadVisibilityEditor = () =>
+  import("~/features/machines/components/VisibilityEditor").then((m) => ({
+    default: m.VisibilityEditor,
+  }));
 
 type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
@@ -107,6 +135,7 @@ export function ConnectTargetWizard({
   const [type, setType] = useState<TargetType>("docker");
   const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
   const [installMethod, setInstallMethod] = useState<"manual" | "ssh">("manual");
+  const [sshOpened, setSshOpened] = useState(false);
   const [sshInstalling, setSSHInstalling] = useState(false);
 
   const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
@@ -141,14 +170,14 @@ export function ConnectTargetWizard({
 
   const drivers = useQuery({
     ...sandboxDriversQuery(tenant),
-    enabled: open && !existing && !pool,
+    enabled: open && !existing && !pool && type === "sandbox",
   });
   const k8sRbac = useQuery({
     ...k8sRbacManifestQuery(tenant),
     enabled: open && !existing && !pool && type === "kubernetes" && accessMode === "api",
   });
 
-  const existingTargetNames =
+  const getExistingTargetNames = () =>
     queryClient
       .getQueryData<{ items: Target[] }>(machineKeys.targetList(tenant))
       ?.items.map((x) => x.name) ?? [];
@@ -169,9 +198,32 @@ export function ConnectTargetWizard({
       (o) =>
         o.driver === sandbox.driver &&
         o.hosting === sandbox.hosting &&
-        JSON.stringify(o.meta.configuration_schema) === JSON.stringify(sandbox.schema),
+        sameConfigurationSchema(o.meta.configuration_schema, sandbox.schema),
     ) &&
     (sandbox.platformEntry !== "relay" || drivers.data?.relay_selectable === true);
+
+  const singleSandboxOption =
+    isDirectSandbox &&
+    sandbox.driver === "" &&
+    !drivers.isPending &&
+    !drivers.isError &&
+    sandboxOptions.length === 1 &&
+    sandboxOptions[0]?.driver
+      ? sandboxOptions[0]
+      : undefined;
+
+  if (singleSandboxOption) {
+    setSandbox(applyPlatformChoice(sandbox, singleSandboxOption));
+    if (!nameTouched && name === "") {
+      setName(
+        suggestSandboxName(
+          singleSandboxOption.driver,
+          singleSandboxOption.hosting,
+          getExistingTargetNames(),
+        ),
+      );
+    }
+  }
 
   const labels = parseLabels(labelsText);
   const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
@@ -214,7 +266,7 @@ export function ConnectTargetWizard({
         const only = sandboxOptions[0];
         setSandbox((prev) => applyPlatformChoice(prev, only));
         if (!nameTouched) {
-          setName(suggestSandboxName(only.driver, only.hosting, existingTargetNames));
+          setName(suggestSandboxName(only.driver, only.hosting, getExistingTargetNames()));
         }
       }
       return;
@@ -250,7 +302,7 @@ export function ConnectTargetWizard({
     invalidateProbes();
     setSandboxApiKey("");
     if (!nameTouched) {
-      setName(suggestSandboxName(opt.driver, opt.hosting, existingTargetNames));
+      setName(suggestSandboxName(opt.driver, opt.hosting, getExistingTargetNames()));
     }
   }
 
@@ -479,6 +531,7 @@ export function ConnectTargetWizard({
     setType("docker");
     setAccessMode("agent");
     setInstallMethod("manual");
+    setSshOpened(false);
     setSSHInstalling(false);
     setSandbox(emptySandboxInput);
     setSandboxApiKey("");
@@ -505,8 +558,8 @@ export function ConnectTargetWizard({
       visibility.mode !== "tenant" ||
       visibility.project_ids.length > 0 ||
       sandboxApiKey.trim() !== "" ||
-      JSON.stringify(sandbox) !== JSON.stringify(emptySandboxInput) ||
-      JSON.stringify(k8sCred) !== JSON.stringify(emptyK8sCredential));
+      isSandboxInputDirty(sandbox) ||
+      isK8sCredentialDirty(k8sCred));
   const closeGuard = useDirtyGuard({
     dirty: configureDirty,
     onClose: resetAndClose,
@@ -722,15 +775,21 @@ export function ConnectTargetWizard({
                     {t("common:actions.retry")}
                   </Button>
                 </div>
+              ) : sandboxUnavailable ? (
+                <p className="text-xs text-muted-foreground">{t("machines:sandbox.noDriver")}</p>
               ) : (
-                <SandboxTargetFields
-                  drivers={driverList}
-                  value={sandbox}
-                  apiKey={sandboxApiKey}
-                  disabled={saving}
-                  onChange={handleSandboxChange}
-                  onApiKeyChange={handleSandboxApiKeyChange}
-                  onPlatformSelect={handleSandboxPlatformSelect}
+                <LazyPanelBoundary
+                  load={loadSandboxTargetFields}
+                  fallback={<Skeleton className="h-40 w-full" />}
+                  componentProps={{
+                    drivers: driverList,
+                    value: sandbox,
+                    apiKey: sandboxApiKey,
+                    disabled: saving,
+                    onChange: handleSandboxChange,
+                    onApiKeyChange: handleSandboxApiKeyChange,
+                    onPlatformSelect: handleSandboxPlatformSelect,
+                  }}
                 />
               )
             ) : null}
@@ -753,11 +812,15 @@ export function ConnectTargetWizard({
             ) : null}
 
             {isDirectK8s ? (
-              <K8sCredentialFields
-                rbac={k8sRbac}
-                value={k8sCred}
-                disabled={saving}
-                onChange={handleK8sCredChange}
+              <LazyPanelBoundary
+                load={loadK8sCredentialFields}
+                fallback={<Skeleton className="h-48 w-full" />}
+                componentProps={{
+                  rbac: k8sRbac,
+                  value: k8sCred,
+                  disabled: saving,
+                  onChange: handleK8sCredChange,
+                }}
               />
             ) : null}
 
@@ -784,12 +847,16 @@ export function ConnectTargetWizard({
                 {advancedOpen ? (
                   <div className="flex flex-col gap-4 border-t pt-3">
                     {isDirectSandbox ? (
-                      <SandboxAdvancedFields
-                        value={sandbox}
-                        relayAvailable={drivers.data?.relay_available ?? false}
-                        relaySelectable={drivers.data?.relay_selectable ?? false}
-                        disabled={saving}
-                        onChange={handleSandboxChange}
+                      <LazyPanelBoundary
+                        load={loadSandboxAdvancedFields}
+                        fallback={<Skeleton className="h-32 w-full" />}
+                        componentProps={{
+                          value: sandbox,
+                          relayAvailable: drivers.data?.relay_available ?? false,
+                          relaySelectable: drivers.data?.relay_selectable ?? false,
+                          disabled: saving,
+                          onChange: handleSandboxChange,
+                        }}
                       />
                     ) : null}
                     <FieldGroup>
@@ -816,11 +883,15 @@ export function ConnectTargetWizard({
                       </Field>
                     </FieldGroup>
                     {pool ? null : (
-                      <VisibilityEditor
-                        tenant={tenant}
-                        value={visibility}
-                        disabled={saving}
-                        onChange={setVisibility}
+                      <LazyPanelBoundary
+                        load={loadVisibilityEditor}
+                        fallback={<Skeleton className="h-24 w-full" />}
+                        componentProps={{
+                          tenant,
+                          value: visibility,
+                          disabled: saving,
+                          onChange: setVisibility,
+                        }}
                       />
                     )}
                   </div>
@@ -829,21 +900,29 @@ export function ConnectTargetWizard({
             ) : null}
 
             {isDirectSandbox && sandboxCheck ? (
-              <SandboxCheckResult
-                check={sandboxCheck}
-                selfHostedTrafficNote={
-                  (sandbox.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(sandbox.driver)) &&
-                  sandbox.hosting === "self-hosted"
-                }
-                onSwitchToRelay={
-                  canQuickSwitchRelay && !saving
-                    ? () => handleSandboxChange({ ...sandbox, platformEntry: "relay" })
-                    : undefined
-                }
+              <LazyPanelBoundary
+                load={loadSandboxCheckResult}
+                fallback={<Skeleton className="h-16 w-full" />}
+                componentProps={{
+                  check: sandboxCheck,
+                  selfHostedTrafficNote:
+                    (sandbox.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(sandbox.driver)) &&
+                    sandbox.hosting === "self-hosted",
+                  onSwitchToRelay:
+                    canQuickSwitchRelay && !saving
+                      ? () => handleSandboxChange({ ...sandbox, platformEntry: "relay" })
+                      : undefined,
+                }}
               />
             ) : null}
 
-            {isDirectK8s && k8sCheck ? <K8sCheckResult check={k8sCheck} /> : null}
+            {isDirectK8s && k8sCheck ? (
+              <LazyPanelBoundary
+                load={loadK8sCheckResult}
+                fallback={<Skeleton className="h-16 w-full" />}
+                componentProps={{ check: k8sCheck }}
+              />
+            ) : null}
           </div>
         ) : null}
 
@@ -871,21 +950,30 @@ export function ConnectTargetWizard({
               disabled={sshInstalling}
               value={[installMethod]}
               onValueChange={(values) => {
-                if (values[0] === "manual" || values[0] === "ssh") setInstallMethod(values[0]);
+                if (values[0] === "manual" || values[0] === "ssh") {
+                  setInstallMethod(values[0]);
+                  if (values[0] === "ssh") setSshOpened(true);
+                }
               }}
             >
               <ToggleGroupItem value="manual">{t("machines:sshInstall.manual")}</ToggleGroupItem>
               <ToggleGroupItem value="ssh">{t("machines:sshInstall.ssh")}</ToggleGroupItem>
             </ToggleGroup>
-            <div hidden={installMethod !== "ssh"}>
-              <SSHInstallForm
-                key={`${tenant}:${target.id}`}
-                tenant={tenant}
-                targetId={target.id}
-                active={installMethod === "ssh"}
-                onBusyChange={setSSHInstalling}
-              />
-            </div>
+            {sshOpened ? (
+              <div hidden={installMethod !== "ssh"}>
+                <LazyPanelBoundary
+                  key={`${tenant}:${target.id}`}
+                  load={loadSSHInstallForm}
+                  fallback={<Skeleton className="h-64 w-full" />}
+                  componentProps={{
+                    tenant,
+                    targetId: target.id,
+                    active: installMethod === "ssh",
+                    onBusyChange: setSSHInstalling,
+                  }}
+                />
+              </div>
+            ) : null}
           </>
         ) : null}
 

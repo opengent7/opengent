@@ -2,9 +2,11 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import {
   type ClipboardEvent,
+  type ComponentProps,
   type Dispatch,
   memo,
   type SetStateAction,
+  useDeferredValue,
   useRef,
   useState,
 } from "react";
@@ -14,6 +16,9 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { LockIcon } from "~/components/icons";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -25,6 +30,7 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
@@ -32,10 +38,9 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
-import { McpNameWarning } from "~/features/capabilities/components/McpNameWarning";
-import {
+import type {
   CapabilityDiscoverSection,
-  type CustomMcpPrefill,
+  CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { McpDisabledToolsField } from "~/features/capabilities/components/McpDisabledToolsField";
 import {
@@ -52,9 +57,7 @@ import {
   webSearchCanonicalUrl,
   type WebSearchProvider,
 } from "~/features/capabilities/components/mcpDialogTypes";
-import { McpPasteManyDialog } from "~/features/capabilities/components/McpPasteManyDialog";
-import { McpRemoteFields } from "~/features/capabilities/components/McpRemoteFields";
-import { McpStdioFields } from "~/features/capabilities/components/McpStdioFields";
+import { McpNameWarning } from "~/features/capabilities/components/McpNameWarning";
 import { legacyPlaintextKey, type ValueRef } from "~/features/capabilities/components/ValueRows";
 import {
   CAPABILITY_DESCRIPTION_MAX,
@@ -80,6 +83,25 @@ import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
+const loadCapabilityDiscoverSection: LazyChunkLoader<
+  ComponentProps<typeof CapabilityDiscoverSection>
+> = () =>
+  import("~/features/capabilities/components/CapabilityDiscoverSection").then((m) => ({
+    default: m.CapabilityDiscoverSection,
+  }));
+const loadMcpRemoteFields = () =>
+  import("~/features/capabilities/components/McpRemoteFields").then((m) => ({
+    default: m.McpRemoteFields,
+  }));
+const loadMcpStdioFields = () =>
+  import("~/features/capabilities/components/McpStdioFields").then((m) => ({
+    default: m.McpStdioFields,
+  }));
+const loadMcpPasteManyDialog = () =>
+  import("~/features/capabilities/components/McpPasteManyDialog").then((m) => ({
+    default: m.McpPasteManyDialog,
+  }));
+
 const MemoMcpDisabledToolsField = memo(McpDisabledToolsField);
 const MemoAgentPicker = memo(AgentPicker);
 
@@ -101,6 +123,20 @@ const MODE_VALUES: Record<"default" | "optional", ("default" | "optional")[]> = 
 
 type SecretItem = components["schemas"]["Secret"];
 
+const EMPTY_SECRETS: readonly SecretItem[] = [];
+const EMPTY_MCPS: readonly Mcp[] = [];
+const EMPTY_STRING_SET = new Set<string>();
+
+const legacyStdioKeysCache = new WeakMap<Mcp, Set<string>>();
+const legacyRemoteKeysCache = new WeakMap<Mcp, { targetUrl: string; keys: Set<string> }>();
+
+type SecretOptionsCacheEntry = {
+  existingMcpItems: readonly Mcp[];
+  initial: Mcp | null;
+  byKey: Map<string, { id: string; name: string }[]>;
+};
+const secretOptionsCache = new WeakMap<readonly SecretItem[], SecretOptionsCacheEntry>();
+
 function computeEffectiveArgs(argsText: string, editing: boolean): string[] {
   if (editing) return argsText === "" ? [] : argsText.split("\n");
   return argsText
@@ -110,21 +146,31 @@ function computeEffectiveArgs(argsText: string, editing: boolean): string[] {
 }
 
 function buildLegacyRemotePlaintextKeys(initial: Mcp | null, targetUrl: string): Set<string> {
+  if (!initial) return EMPTY_STRING_SET;
+  const cached = legacyRemoteKeysCache.get(initial);
+  if (cached && cached.targetUrl === targetUrl) return cached.keys;
   const s = new Set<string>();
-  if (sameOriginUrl(initial?.remote?.url, targetUrl)) {
-    for (const h of initial?.remote?.headers ?? []) {
+  if (sameOriginUrl(initial.remote?.url, targetUrl)) {
+    for (const h of initial.remote?.headers ?? []) {
       if (!h.secret_id && h.value) s.add(legacyPlaintextKey(h.name, h.value));
     }
   }
-  return s;
+  const result = s.size === 0 ? EMPTY_STRING_SET : s;
+  legacyRemoteKeysCache.set(initial, { targetUrl, keys: result });
+  return result;
 }
 
 function buildLegacyStdioPlaintextKeys(initial: Mcp | null): Set<string> {
+  if (!initial) return EMPTY_STRING_SET;
+  const cached = legacyStdioKeysCache.get(initial);
+  if (cached) return cached;
   const s = new Set<string>();
-  for (const e of initial?.stdio?.env ?? []) {
+  for (const e of initial.stdio?.env ?? []) {
     if (!e.secret_id && e.value) s.add(legacyPlaintextKey(e.name, e.value));
   }
-  return s;
+  const result = s.size === 0 ? EMPTY_STRING_SET : s;
+  legacyStdioKeysCache.set(initial, result);
+  return result;
 }
 
 function buildSecretOptions(params: {
@@ -137,9 +183,19 @@ function buildSecretOptions(params: {
   projectId?: string;
 }): { id: string; name: string }[] {
   const { secretsItems, existingMcpItems, initial, kind, deliveryMode, scope, projectId } = params;
+  const safeSecrets = secretsItems ?? EMPTY_SECRETS;
+  const safeMcps = existingMcpItems ?? EMPTY_MCPS;
+  const key = `${kind}\0${deliveryMode}\0${scope}\0${projectId ?? ""}`;
+  let entry = secretOptionsCache.get(safeSecrets);
+  if (!entry || entry.existingMcpItems !== safeMcps || entry.initial !== initial) {
+    entry = { existingMcpItems: safeMcps, initial, byKey: new Map() };
+    secretOptionsCache.set(safeSecrets, entry);
+  }
+  const cached = entry.byKey.get(key);
+  if (cached) return cached;
   const excludeIds =
     kind === "stdio" || deliveryMode === "direct"
-      ? gatewayMcpSecretIds((existingMcpItems ?? []).filter((m) => m.id !== initial?.id))
+      ? gatewayMcpSecretIds(safeMcps.filter((m) => m.id !== initial?.id))
       : undefined;
   const allowed = filterMcpSecrets(secretsItems as SecretItem[] | undefined, {
     scope,
@@ -157,12 +213,14 @@ function buildSecretOptions(params: {
   if (initial?.remote?.oauth?.client_secret_id) {
     referencedIds.add(initial.remote.oauth.client_secret_id);
   }
-  for (const s of secretsItems ?? []) {
+  for (const s of safeSecrets) {
     if (referencedIds.has(s.id) && !byId.has(s.id)) {
       byId.set(s.id, { id: s.id, name: s.name });
     }
   }
-  return [...byId.values()];
+  const result = [...byId.values()];
+  entry.byKey.set(key, result);
+  return result;
 }
 
 function indexSecretOptions(options: readonly { id: string; name: string }[]) {
@@ -243,30 +301,34 @@ const McpStdioSection = memo(function McpStdioSection({
   });
   const legacyPlaintextKeys = buildLegacyStdioPlaintextKeys(initial);
   return (
-    <McpStdioFields
-      tenant={tenant}
-      projectId={projectId}
-      serverName={serverName}
-      editing={editing}
-      advancedArgs={advancedArgs}
-      onAdvancedArgsChange={onAdvancedArgsChange}
-      canUseSingleLine={canUseSingleLine}
-      cmdLine={cmdLine}
-      onCmdLineChange={onCmdLineChange}
-      cmdLineError={cmdLineError}
-      onCmdLineErrorChange={onCmdLineErrorChange}
-      command={command}
-      onCommandChange={onCommandChange}
-      argsText={argsText}
-      onArgsTextChange={onArgsTextChange}
-      effectiveArgs={effectiveArgs}
-      detectedInstall={detectedInstall}
-      install={install}
-      onInstallChange={onInstallChange}
-      env={env}
-      onEnvChange={onEnvChange}
-      secretOptions={secretOptions}
-      legacyPlaintextKeys={legacyPlaintextKeys}
+    <LazyPanelBoundary
+      load={loadMcpStdioFields}
+      fallback={<Skeleton className="h-44 w-full" />}
+      componentProps={{
+        tenant,
+        projectId,
+        serverName,
+        editing,
+        advancedArgs,
+        onAdvancedArgsChange,
+        canUseSingleLine,
+        cmdLine,
+        onCmdLineChange,
+        cmdLineError,
+        onCmdLineErrorChange,
+        command,
+        onCommandChange,
+        argsText,
+        onArgsTextChange,
+        effectiveArgs,
+        detectedInstall,
+        install,
+        onInstallChange,
+        env,
+        onEnvChange,
+        secretOptions,
+        legacyPlaintextKeys,
+      }}
     />
   );
 });
@@ -371,48 +433,52 @@ const McpRemoteSection = memo(function McpRemoteSection({
   });
   const legacyPlaintextKeys = buildLegacyRemotePlaintextKeys(initial, url);
   return (
-    <McpRemoteFields
-      tenant={tenant}
-      projectId={projectId}
-      initial={initial}
-      serverName={serverName}
-      deliveryMode={deliveryMode}
-      onDeliveryModeChange={onDeliveryModeChange}
-      remoteMode={remoteMode}
-      onRemoteModeChange={onRemoteModeChange}
-      url={url}
-      onUrlChange={onUrlChange}
-      transport={transport}
-      onTransportChange={onTransportChange}
-      wsProvider={wsProvider}
-      onWsProviderChange={onWsProviderChange}
-      wsSecretId={wsSecretId}
-      onWsSecretIdChange={onWsSecretIdChange}
-      wsBaseUrl={wsBaseUrl}
-      onWsBaseUrlChange={onWsBaseUrlChange}
-      wsMaxResultsText={wsMaxResultsText}
-      onWsMaxResultsTextChange={onWsMaxResultsTextChange}
-      oauthIssuerUrl={oauthIssuerUrl}
-      onOauthIssuerUrlChange={onOauthIssuerUrlChange}
-      oauthAuthUrl={oauthAuthUrl}
-      onOauthAuthUrlChange={onOauthAuthUrlChange}
-      oauthTokenUrl={oauthTokenUrl}
-      onOauthTokenUrlChange={onOauthTokenUrlChange}
-      oauthClientId={oauthClientId}
-      onOauthClientIdChange={onOauthClientIdChange}
-      oauthClientSecretId={oauthClientSecretId}
-      onOauthClientSecretIdChange={onOauthClientSecretIdChange}
-      oauthScopesText={oauthScopesText}
-      onOauthScopesTextChange={onOauthScopesTextChange}
-      oauthTokenScope={oauthTokenScope}
-      onOauthTokenScopeChange={onOauthTokenScopeChange}
-      discoveringOAuth={discoveringOAuth}
-      onDiscoveringOAuthChange={onDiscoveringOAuthChange}
-      headers={headers}
-      onHeadersChange={onHeadersChange}
-      secretOptions={secretOptions}
-      legacyPlaintextKeys={legacyPlaintextKeys}
-      onError={onError}
+    <LazyPanelBoundary
+      load={loadMcpRemoteFields}
+      fallback={<Skeleton className="h-44 w-full" />}
+      componentProps={{
+        tenant,
+        projectId,
+        initial,
+        serverName,
+        deliveryMode,
+        onDeliveryModeChange,
+        remoteMode,
+        onRemoteModeChange,
+        url,
+        onUrlChange,
+        transport,
+        onTransportChange,
+        wsProvider,
+        onWsProviderChange,
+        wsSecretId,
+        onWsSecretIdChange,
+        wsBaseUrl,
+        onWsBaseUrlChange,
+        wsMaxResultsText,
+        onWsMaxResultsTextChange,
+        oauthIssuerUrl,
+        onOauthIssuerUrlChange,
+        oauthAuthUrl,
+        onOauthAuthUrlChange,
+        oauthTokenUrl,
+        onOauthTokenUrlChange,
+        oauthClientId,
+        onOauthClientIdChange,
+        oauthClientSecretId,
+        onOauthClientSecretIdChange,
+        oauthScopesText,
+        onOauthScopesTextChange,
+        oauthTokenScope,
+        onOauthTokenScopeChange,
+        discoveringOAuth,
+        onDiscoveringOAuthChange,
+        headers,
+        onHeadersChange,
+        secretOptions,
+        legacyPlaintextKeys,
+        onError,
+      }}
     />
   );
 });
@@ -683,7 +749,7 @@ export function McpDialogBody({
     draftEnv: ValueRef[],
   ) => {
     if (draftKind === "remote") {
-      let legacy: Set<string> | null = null;
+      let legacy: ReadonlySet<string> | null = null;
       return draftHeaders.some((h) => {
         if (h.secret_id || !h.value) return false;
         if (detectSensitiveCredential(h.name, h.value, "header") !== "block") return false;
@@ -691,7 +757,7 @@ export function McpDialogBody({
         return !legacy.has(legacyPlaintextKey(h.name, h.value));
       });
     }
-    let legacy: Set<string> | null = null;
+    let legacy: ReadonlySet<string> | null = null;
     return draftEnv.some((e) => {
       if (e.secret_id || !e.value) return false;
       if (detectSensitiveCredential(e.name, e.value, "env") !== "block") return false;
@@ -739,8 +805,8 @@ export function McpDialogBody({
   };
 
   const currentDraft: ResolvedDraft = currentSnapshot;
-
-  const jsonServers = !initial && viewMode === "json" ? parseMcpJson(jsonText) : null;
+  const deferredJsonText = useDeferredValue(jsonText);
+  const jsonServers = !initial && viewMode === "json" ? parseMcpJson(deferredJsonText) : null;
   const valid =
     viewMode === "json"
       ? jsonText.trim() !== ""
@@ -1112,17 +1178,21 @@ export function McpDialogBody({
       }
     }
     return (
-      <McpPasteManyDialog
-        tenant={tenant}
-        projectId={projectId}
-        servers={pasteMany}
-        existingNames={existingNames}
-        loadingExisting={existingMcps.isLoading}
-        secrets={getSecretOptions()}
+      <LazyDialogBoundary
+        load={loadMcpPasteManyDialog}
         onClose={() => setPasteMany(null)}
-        onDone={() => {
-          setPasteMany(null);
-          onClose();
+        componentProps={{
+          tenant,
+          projectId,
+          servers: pasteMany,
+          existingNames,
+          loadingExisting: existingMcps.isLoading,
+          secrets: getSecretOptions(),
+          onClose: () => setPasteMany(null),
+          onDone: () => {
+            setPasteMany(null);
+            onClose();
+          },
         }}
       />
     );
@@ -1188,19 +1258,23 @@ export function McpDialogBody({
         </DialogHeader>
 
         {viewMode === "market" ? (
-          <CapabilityDiscoverSection
-            tenant={tenant}
-            projectId={projectId}
-            kind="mcp"
-            compact
-            onInstalled={onClose}
-            onAddCustomMcp={(c) => {
-              setName(c.name);
-              setKind("remote");
-              setUrl(c.url ?? "");
-              setTransport(c.transport ?? "streamable_http");
-              setDeliveryMode("gateway");
-              setViewMode("form");
+          <LazyChunkBoundary
+            load={loadCapabilityDiscoverSection}
+            fallback={<Skeleton className="h-64 w-full" />}
+            componentProps={{
+              tenant,
+              projectId,
+              kind: "mcp",
+              compact: true,
+              onInstalled: onClose,
+              onAddCustomMcp: (c) => {
+                setName(c.name);
+                setKind("remote");
+                setUrl(c.url ?? "");
+                setTransport(c.transport ?? "streamable_http");
+                setDeliveryMode("gateway");
+                setViewMode("form");
+              },
             }}
           />
         ) : viewMode === "json" ? (
@@ -1229,7 +1303,7 @@ export function McpDialogBody({
                 id="mcp-json-editor"
                 data-mcp-json="true"
                 rows={12}
-                className="font-mono text-xs"
+                className="field-sizing-fixed max-h-64 overflow-y-auto font-mono text-xs"
                 value={jsonText}
                 onChange={(e) => {
                   setJsonText(e.target.value);

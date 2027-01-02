@@ -14,12 +14,8 @@ vi.mock("~/features/capabilities/components/SkillScanPolicyBar", () => ({
   SkillScanPolicyBar: () => <div data-testid="skill-scan-policy">Skill Policy</div>,
 }));
 
-vi.mock("~/features/capabilities/components/CapabilityTables", () => ({
+vi.mock("~/features/capabilities/components/SkillsTable", () => ({
   SkillsTable: () => <div data-testid="skills-table">Skills Table</div>,
-  McpTable: () => <div data-testid="mcp-table">MCP Table</div>,
-  PluginsTable: () => <div data-testid="plugins-table">Plugins Table</div>,
-  InstructionsTable: () => <div data-testid="instructions-table">Instructions Table</div>,
-  SubagentsTable: () => <div data-testid="subagents-table">Subagents Table</div>,
 }));
 
 import {
@@ -59,7 +55,7 @@ describe("CapabilitiesPage lazy section failure recovery", () => {
     expect(attempt).toBe(2);
   });
 
-  it("keeps MCP table intact when lazy MCP sections fail and recovers on online event", async () => {
+  it("keeps MCP tab chrome intact when lazy MCP chunks fail and recovers on online event", async () => {
     let failLoads = true;
     let calls = 0;
     setLazyChunkInterceptorForTest(() => {
@@ -75,8 +71,7 @@ describe("CapabilitiesPage lazy section failure recovery", () => {
     render(<CapabilitiesPage tenant="acme" tab="mcp" />);
 
     const alerts = await screen.findAllByRole("alert");
-    expect(alerts).toHaveLength(2);
-    expect(screen.getByTestId("mcp-table")).toBeVisible();
+    expect(alerts).toHaveLength(3);
 
     failLoads = false;
     act(() => {
@@ -84,7 +79,7 @@ describe("CapabilitiesPage lazy section failure recovery", () => {
     });
 
     const loaded = await screen.findAllByTestId("mcp-lazy-loaded");
-    expect(loaded).toHaveLength(2);
-    expect(calls).toBe(4);
+    expect(loaded).toHaveLength(3);
+    expect(calls).toBe(6);
   });
 });
