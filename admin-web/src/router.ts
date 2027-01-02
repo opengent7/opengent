@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
+import { type ComponentType, createElement } from "react";
 
 import { setCurrentTenant } from "~/api/client";
 import { setQueryClientActiveTenant } from "~/api/queryClient";
@@ -12,6 +13,85 @@ import { routeTree } from "~/routeTree.gen";
 export type RouterContext = { queryClient: QueryClient };
 
 export type TenantScope = { id: string; slug: string };
+
+type LazyRouteComponentLike = ComponentType<Record<string, unknown>> & {
+  preload?: () => Promise<void> | undefined;
+};
+
+const LAZY_COMPONENT_KEYS = [
+  "component",
+  "pendingComponent",
+  "errorComponent",
+  "notFoundComponent",
+] as const;
+
+const wrappedLazyComponents = new WeakSet<object>();
+
+export function wrapOfflineSafeLazyComponent<T extends LazyRouteComponentLike>(orig: T): T {
+  if (wrappedLazyComponents.has(orig) || typeof orig.preload !== "function") {
+    return orig;
+  }
+  const wrapped = function OfflineSafeLazy(props: Record<string, unknown>) {
+    if (
+      typeof orig.preload === "function" &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine === false
+    ) {
+      throw new TypeError("Network offline");
+    }
+    return createElement(orig, props);
+  } as unknown as T;
+
+  wrapped.preload = () => {
+    const origPreload = orig.preload;
+    if (typeof origPreload !== "function") {
+      wrapped.preload = undefined;
+      return undefined;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return Promise.reject(new TypeError("Network offline"));
+    }
+    return Promise.resolve(origPreload()).then(() => {
+      if (typeof orig.preload !== "function") {
+        wrapped.preload = undefined;
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new TypeError("Network offline");
+      }
+    });
+  };
+
+  wrappedLazyComponents.add(orig);
+  wrappedLazyComponents.add(wrapped);
+  return wrapped;
+}
+
+function guardOfflineLazyRouteComponents(
+  routesById: Record<string, { options: Record<string, unknown> }>,
+) {
+  for (const route of Object.values(routesById)) {
+    const options = route?.options;
+    if (!options) continue;
+    for (const key of LAZY_COMPONENT_KEYS) {
+      const candidate = options[key];
+      if (
+        typeof candidate === "function" &&
+        typeof (candidate as LazyRouteComponentLike).preload === "function"
+      ) {
+        options[key] = wrapOfflineSafeLazyComponent(candidate as LazyRouteComponentLike);
+      }
+    }
+  }
+  if (typeof navigator === "undefined" || navigator.onLine !== false) {
+    const rootError = routesById.__root__?.options.errorComponent as
+      | LazyRouteComponentLike
+      | undefined;
+    if (typeof rootError?.preload === "function") {
+      void Promise.resolve(rootError.preload()).catch(() => undefined);
+    }
+  }
+}
 
 export function evictPreviousTenantCache(
   queryClient: Pick<QueryClient, "removeQueries">,
@@ -41,6 +121,10 @@ export function createAppRouter(queryClient: QueryClient) {
     defaultRemountDeps: ({ params }) => params,
     scrollRestoration: false,
   });
+
+  guardOfflineLazyRouteComponents(
+    router.routesById as unknown as Record<string, { options: Record<string, unknown> }>,
+  );
 
   setupWindowScrollRestoration(router);
 

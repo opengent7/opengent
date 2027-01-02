@@ -6,7 +6,9 @@ import { NodesPage } from "~/features/machines/components/NodesPage";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/nodes")({
   beforeLoad: requireCan("machines.view"),
-  loader: ({ context, params }) => {
+  preloadStaleTime: 0,
+  loader: ({ context, params, preload }) => {
+    if (preload) return;
     void context.queryClient.prefetchQuery(targetsQuery(params.tenantSlug));
   },
   component: NodesRoute,

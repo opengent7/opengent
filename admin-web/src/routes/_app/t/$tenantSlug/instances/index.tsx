@@ -24,11 +24,13 @@ const LazyCreateInstanceWorkspace = lazy(() =>
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
   validateSearch: instanceSearch,
   beforeLoad: requireCan("instances.view"),
+  preloadStaleTime: 0,
   loaderDeps: ({ search: { create: _create, template: _template, target_id, ...filters } }) => ({
     ...filters,
     target: filters.target ?? target_id,
   }),
-  loader: ({ context, params, deps }) => {
+  loader: ({ context, params, deps, preload }) => {
+    if (preload) return;
     const { queryClient } = context;
     const { tenantSlug } = params;
     const filters = deps;

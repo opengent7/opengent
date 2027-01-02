@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -23,12 +23,12 @@ type InvitationPreview = components["schemas"]["InvitationPreview"];
 
 export function InvitePage() {
   const { t } = useTranslation("auth");
-  const [token] = useState(() => tokenFromHash(window.location.hash));
+  const [previewRequest, setPreviewRequest] = useState(() => ({
+    token: tokenFromHash(window.location.hash),
+  }));
+  const { token } = previewRequest;
   const [preview, setPreview] = useState<InvitationPreview>();
   const [acceptedTenant, setAcceptedTenant] = useState<string>();
-  const [previewAttempt, setPreviewAttempt] = useState(0);
-  const startedAttempt = useRef<number | undefined>(undefined);
-  const mountedRef = useRef(false);
   const [loading, setLoading] = useState(Boolean(token));
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
@@ -36,30 +36,23 @@ export function InvitePage() {
   useStripLocationHash();
 
   useEffect(() => {
-    if (!token) return;
-    mountedRef.current = true;
-    const attempt = previewAttempt;
-    if (startedAttempt.current === attempt) {
-      return () => {
-        mountedRef.current = false;
-      };
-    }
-    startedAttempt.current = attempt;
+    if (!previewRequest.token) return;
+    const ac = new AbortController();
     void api.invitations
-      .preview({ body: { token } })
+      .preview({ body: { token: previewRequest.token }, signal: ac.signal })
       .then((value) => {
-        if (mountedRef.current && startedAttempt.current === attempt) setPreview(value);
+        if (!ac.signal.aborted) setPreview(value);
       })
       .catch((err: unknown) => {
-        if (mountedRef.current && startedAttempt.current === attempt) setPreviewError(err);
+        if (!ac.signal.aborted) setPreviewError(err);
       })
       .finally(() => {
-        if (mountedRef.current && startedAttempt.current === attempt) setLoading(false);
+        if (!ac.signal.aborted) setLoading(false);
       });
     return () => {
-      mountedRef.current = false;
+      ac.abort();
     };
-  }, [token, previewAttempt]);
+  }, [previewRequest]);
 
   return (
     <AuthLayout>
@@ -89,7 +82,7 @@ export function InvitePage() {
                 onClick={() => {
                   setLoading(true);
                   setPreviewError(null);
-                  setPreviewAttempt((attempt) => attempt + 1);
+                  setPreviewRequest((prev) => ({ token: prev.token }));
                 }}
               >
                 {loading ? <Spinner data-icon="inline-start" /> : null}

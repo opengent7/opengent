@@ -644,8 +644,12 @@ export function verifyOIDCEmail(
 
 export async function getOIDCVerificationInfo(
   token: string,
+  signal?: AbortSignal,
 ): Promise<{ tenantName: string; initiatorNonce?: string }> {
-  const info = await api.auth.getOIDCVerificationInfo({ body: { token } });
+  const info = await api.auth.getOIDCVerificationInfo({
+    body: { token },
+    ...(signal ? { signal } : {}),
+  });
   return {
     tenantName: info.tenant_name,
     ...(info.initiator_nonce ? { initiatorNonce: info.initiator_nonce } : {}),

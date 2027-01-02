@@ -2,6 +2,7 @@ import { OpenGentApiError } from "@opengent/sdk";
 import {
   type EnsureQueryDataOptions,
   keepPreviousData,
+  onlineManager,
   type Query,
   QueryClient,
   type QueryKey,
@@ -194,6 +195,28 @@ function isAbortOrTimeoutError(error: unknown): boolean {
   return name === "AbortError" || name === "TimeoutError";
 }
 
+export function isConnectivityError(error: unknown): boolean {
+  if (!error) return false;
+  if (error instanceof OpenGentApiError) return false;
+  if (error instanceof TypeError) return true;
+  if (
+    error instanceof DOMException ||
+    error instanceof Error ||
+    Object.prototype.toString.call(error) === "[object DOMException]"
+  ) {
+    const name = (error as { name?: unknown }).name;
+    if (name === "TimeoutError" || name === "AbortError") return true;
+    const message = (error as { message?: unknown }).message;
+    if (
+      typeof message === "string" &&
+      /network|offline|failed to fetch|load failed|connection|econn|etimedout/i.test(message)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (isAbortOrTimeoutError(error)) {
     return false;
@@ -292,7 +315,24 @@ export function isPinnedTenantKey(queryKey: QueryKey): boolean {
   );
 }
 
+function syncOnlineManager(): void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  onlineManager.setEventListener((setOnline) => {
+    const sync = () => setOnline(typeof navigator === "undefined" || navigator.onLine !== false);
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    sync();
+    window.addEventListener("online", onOnline, false);
+    window.addEventListener("offline", onOffline, false);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  });
+}
+
 export function createQueryClient(options?: { maxInactiveQueries?: number }): QueryClient {
+  syncOnlineManager();
   const maxInactive = Math.max(0, options?.maxInactiveQueries ?? MAX_INACTIVE_QUERIES);
   const client = new QueryClient({
     defaultOptions: {
@@ -301,6 +341,10 @@ export function createQueryClient(options?: { maxInactiveQueries?: number }): Qu
         retryDelay: queryRetryDelay,
         staleTime: 15_000,
         refetchOnWindowFocus: false,
+        refetchOnReconnect: (query) =>
+          query.state.status === "error" && isConnectivityError(query.state.error)
+            ? "always"
+            : false,
       },
       mutations: { retry: false, networkMode: "always" },
     },

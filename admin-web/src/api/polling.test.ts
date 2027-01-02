@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("backoffPollInterval", () => {
-  it("returns false when base interval is disabled, paused, or offline", () => {
+  it("returns false when base interval is disabled or paused, without killing timers on offline rerenders", () => {
     expect(backoffPollInterval(false, { state: { status: "success" } })).toBe(false);
     expect(backoffPollInterval(0, { state: { status: "success" } })).toBe(false);
     expect(
@@ -29,7 +29,12 @@ describe("backoffPollInterval", () => {
     ).toBe(false);
 
     setOnline(false);
-    expect(backoffPollInterval(5_000, { state: { status: "success" } })).toBe(false);
+    expect(backoffPollInterval(5_000, { state: { status: "success", fetchStatus: "idle" } })).toBe(
+      5_000,
+    );
+    expect(
+      backoffPollInterval(5_000, { state: { status: "success", fetchStatus: "paused" } }),
+    ).toBe(false);
   });
 
   it("returns exact baseMs when healthy without jitter", () => {

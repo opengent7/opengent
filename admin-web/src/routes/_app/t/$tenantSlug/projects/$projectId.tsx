@@ -2,7 +2,6 @@ import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-ro
 
 import { can } from "~/features/access/permissions";
 import { instanceSearch } from "~/features/instances/search";
-import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { projectMembersQuery, projectQuery } from "~/features/projects/api";
 import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
 import { normalizeProjectTab } from "~/features/projects/search";
@@ -30,15 +29,12 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
   preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({ tab: search.tab }),
   loader: ({ context, params, deps, preload }) => {
-    const { queryClient, access } = context;
+    if (preload) return;
+    const { queryClient } = context;
     const { tenantSlug, projectId } = params;
     void queryClient.prefetchQuery(projectQuery(tenantSlug, projectId));
-    if (preload) return;
     if (deps.tab === "members") {
       void queryClient.prefetchQuery(projectMembersQuery(tenantSlug, projectId));
-    }
-    if (deps.tab === "overview" && can(access, "model_gateway.manage")) {
-      void queryClient.prefetchQuery(allRouteGroupsQuery(tenantSlug));
     }
   },
   component: ProjectRoute,

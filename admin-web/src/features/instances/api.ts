@@ -14,7 +14,7 @@ import { useEffect } from "react";
 import { runtimeCatalogQuery } from "~/api/runtimes";
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { LIST_QUERY_GC_TIME_MS, retryAfterMs } from "~/api/queryClient";
 import { isTransitional } from "~/features/instances/actions";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -219,6 +219,7 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: AbortController | undefined;
   let failures = 0;
+  let retryNotBefore = 0;
 
   const clearTimer = () => {
     if (timer !== undefined) {
@@ -228,14 +229,18 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
   };
 
   const isHidden = () => typeof document !== "undefined" && document.hidden === true;
+  const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+  const isPaused = () => isHidden() || isOffline();
 
   const schedule = () => {
     clearTimer();
-    if (disposed || isHidden()) return;
-    const delay = Math.min(
+    if (disposed || isPaused()) return;
+    const expDelay = Math.min(
       INFINITE_MULTI_PAGE_POLL_MS * 2 ** Math.min(failures, 4),
       INFINITE_MULTI_PAGE_POLL_MAX_MS,
     );
+    const retryWait = Math.max(0, retryNotBefore - Date.now());
+    const delay = Math.max(expDelay, retryWait);
     timer = setTimeout(() => {
       timer = undefined;
       void tick();
@@ -243,7 +248,7 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
   };
 
   const tick = async () => {
-    if (disposed || isHidden()) return;
+    if (disposed || isPaused()) return;
     const state = config.queryClient.getQueryState<InfiniteData<TPage, string | undefined>>(
       config.queryKey,
     );
@@ -264,6 +269,7 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
       const firstPage = await config.fetchFirstPage(ac.signal);
       if (disposed || ac.signal.aborted) return;
       failures = 0;
+      retryNotBefore = 0;
       const latest = config.queryClient.getQueryState<InfiniteData<TPage, string | undefined>>(
         config.queryKey,
       );
@@ -288,18 +294,22 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
           );
         }
       }
-    } catch {
+    } catch (err) {
       if (disposed || ac.signal.aborted) return;
       failures += 1;
+      const hintMs = retryAfterMs(err);
+      if (hintMs > 0) {
+        retryNotBefore = Math.max(retryNotBefore, Date.now() + hintMs);
+      }
     } finally {
       if (inFlight === ac) inFlight = undefined;
     }
     if (!disposed) schedule();
   };
 
-  const onVisibilityChange = () => {
+  const onAvailabilityChange = () => {
     if (disposed) return;
-    if (isHidden()) {
+    if (isPaused()) {
       clearTimer();
     } else if (!inFlight && timer === undefined) {
       schedule();
@@ -307,7 +317,11 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
   };
 
   if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("visibilitychange", onAvailabilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onAvailabilityChange);
+    window.addEventListener("offline", onAvailabilityChange);
   }
   schedule();
 
@@ -317,7 +331,11 @@ function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
     inFlight?.abort();
     inFlight = undefined;
     if (typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", onAvailabilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onAvailabilityChange);
+      window.removeEventListener("offline", onAvailabilityChange);
     }
   };
 }

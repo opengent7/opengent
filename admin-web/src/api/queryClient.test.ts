@@ -1,5 +1,10 @@
 import { createClient, OpenGentApiError } from "@opengent/sdk";
-import { type InvalidateQueryFilters, type QueryKey, QueryObserver } from "@tanstack/react-query";
+import {
+  type InvalidateQueryFilters,
+  onlineManager,
+  type QueryKey,
+  QueryObserver,
+} from "@tanstack/react-query";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -19,6 +24,7 @@ import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/a
 import {
   createQueryClient,
   ensureRouteQueryData,
+  isConnectivityError,
   isPinnedSingletonKey,
   isPinnedTenantKey,
   keepPreviousPage,
@@ -320,8 +326,245 @@ it("refreshes automatic and affected manual routes without invalidating immutabl
 describe("eviction bypass & timeout boundary matrix", () => {
   afterEach(() => {
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    onlineManager.setOnline(true);
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("keeps browser-mode QueryObserver polling alive across offline rerenders and long offline pauses", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+    let calls = 0;
+    const options = {
+      queryKey: ["tenant", "acme", "live-poller"] as const,
+      queryFn: async () => {
+        calls += 1;
+        return { tick: calls };
+      },
+      staleTime: 15_000,
+      refetchInterval: (q: {
+        state: {
+          status: "pending" | "error" | "success";
+          fetchStatus?: "fetching" | "paused" | "idle";
+        };
+      }) => backoffPollInterval(3_000, q),
+    };
+    const observer = new QueryObserver(qc, options);
+    const unsub = observer.subscribe(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    observer.setOptions({ ...options });
+    await vi.advanceTimersByTimeAsync(1_000);
+    observer.setOptions({ ...options });
+    expect(calls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    const callsBeforeShortReconnect = calls;
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(calls - callsBeforeShortReconnect).toBeGreaterThanOrEqual(2);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    const callsAtLongOfflineStart = calls;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toBe(callsAtLongOfflineStart);
+    expect(observer.getCurrentResult().fetchStatus).toBe("paused");
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(calls - callsAtLongOfflineStart).toBeGreaterThanOrEqual(2);
+
+    unsub();
+    qc.unmount();
+    qc.clear();
+  });
+
+  it("prevents blanket reconnect thundering herd on stale static queries while resuming paused pollers", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+    let staticCalls = 0;
+    let pollerCalls = 0;
+
+    const unsubs: Array<() => void> = [];
+    for (let i = 0; i < 20; i += 1) {
+      const obs = new QueryObserver(qc, {
+        queryKey: ["tenant", "acme", "static-dashboard", i],
+        queryFn: async () => {
+          staticCalls += 1;
+          return i;
+        },
+        staleTime: 15_000,
+      });
+      unsubs.push(obs.subscribe(() => undefined));
+    }
+
+    const pollObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "dashboard-poller"],
+      queryFn: async () => {
+        pollerCalls += 1;
+        return pollerCalls;
+      },
+      staleTime: 15_000,
+      refetchInterval: (q) => backoffPollInterval(10_000, q),
+    });
+    unsubs.push(pollObs.subscribe(() => undefined));
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(staticCalls).toBe(20);
+    expect(pollerCalls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(staticCalls).toBe(20);
+    expect(pollerCalls).toBe(1);
+    expect(pollObs.getCurrentResult().fetchStatus).toBe("paused");
+
+    staticCalls = 0;
+    pollerCalls = 0;
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(staticCalls).toBe(0);
+    expect(pollerCalls).toBe(1);
+
+    unsubs.forEach((u) => u());
+    qc.unmount();
+    qc.clear();
+  });
+
+  it("classifies connectivity errors accurately and recovers only connectivity-dropped static queries on reconnect", async () => {
+    const errorMatrix: Array<[string, unknown, boolean]> = [
+      ["Chrome TypeError", new TypeError("Failed to fetch"), true],
+      ["Safari TypeError", new TypeError("Load failed"), true],
+      ["TimeoutError", new DOMException("Request timed out", "TimeoutError"), true],
+      ["AbortError", new DOMException("Aborted", "AbortError"), true],
+      ["network message Error", new Error("network offline"), true],
+      ["403 OpenGentApiError", new OpenGentApiError(403, "PERMISSION_DENIED", "denied"), false],
+      ["404 OpenGentApiError", new OpenGentApiError(404, "NOT_FOUND", "missing"), false],
+      ["500 OpenGentApiError", new OpenGentApiError(500, "INTERNAL", "boom"), false],
+      ["503 OpenGentApiError", new OpenGentApiError(503, "UNAVAILABLE", "down"), false],
+      ["generic app Error", new Error("Unexpected payload schema"), false],
+      ["null", null, false],
+      ["undefined", undefined, false],
+    ];
+    for (const [label, err, expected] of errorMatrix) {
+      expect(isConnectivityError(err), label).toBe(expected);
+    }
+
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    qc.mount();
+
+    let healthyCalls = 0;
+    const healthyObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "healthy-static"],
+      queryFn: async () => {
+        healthyCalls += 1;
+        return "ok";
+      },
+      staleTime: 15_000,
+    });
+
+    let droppedCalls = 0;
+    let rejectDropped!: (err: unknown) => void;
+    const droppedObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "dropped-static"],
+      queryFn: () => {
+        droppedCalls += 1;
+        if (droppedCalls === 1) {
+          return new Promise<string>((_resolve, reject) => {
+            rejectDropped = reject;
+          });
+        }
+        return Promise.resolve("recovered");
+      },
+      staleTime: 60_000,
+    });
+
+    let forbiddenCalls = 0;
+    const forbiddenObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "forbidden-static"],
+      queryFn: async () => {
+        forbiddenCalls += 1;
+        throw new OpenGentApiError(403, "PERMISSION_DENIED", "denied");
+      },
+    });
+
+    let notFoundCalls = 0;
+    const notFoundObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "not-found-static"],
+      queryFn: async () => {
+        notFoundCalls += 1;
+        throw new OpenGentApiError(404, "NOT_FOUND", "missing");
+      },
+    });
+
+    let pollerCalls = 0;
+    const pollerObs = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "reconnect-poller"],
+      queryFn: async () => {
+        pollerCalls += 1;
+        return pollerCalls;
+      },
+      staleTime: 15_000,
+      refetchInterval: (q) => backoffPollInterval(10_000, q),
+    });
+
+    const unsubs = [
+      healthyObs.subscribe(() => undefined),
+      droppedObs.subscribe(() => undefined),
+      forbiddenObs.subscribe(() => undefined),
+      notFoundObs.subscribe(() => undefined),
+      pollerObs.subscribe(() => undefined),
+    ];
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(healthyCalls).toBe(1);
+    expect(droppedCalls).toBe(1);
+    expect(forbiddenCalls).toBe(1);
+    expect(notFoundCalls).toBe(1);
+    expect(pollerCalls).toBe(1);
+
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+    window.dispatchEvent(new Event("offline"));
+    rejectDropped(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(17_000);
+
+    expect(droppedObs.getCurrentResult().status).toBe("error");
+    expect(droppedObs.getCurrentResult().fetchStatus).toBe("idle");
+    expect(pollerObs.getCurrentResult().fetchStatus).toBe("paused");
+
+    healthyCalls = 0;
+    forbiddenCalls = 0;
+    notFoundCalls = 0;
+    pollerCalls = 0;
+
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(healthyCalls).toBe(0);
+    expect(forbiddenCalls).toBe(0);
+    expect(notFoundCalls).toBe(0);
+    expect(pollerCalls).toBe(1);
+    expect(droppedCalls).toBe(2);
+    expect(droppedObs.getCurrentResult().status).toBe("success");
+    expect(droppedObs.getCurrentResult().data).toBe("recovered");
+
+    unsubs.forEach((u) => u());
+    qc.unmount();
+    qc.clear();
   });
 
   it("pins exact singleton keys and evicts paginated me, deep catalog, and project child keys", async () => {

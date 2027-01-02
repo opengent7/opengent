@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -16,12 +16,24 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { exportTenantData } from "~/features/settings/api";
+import { getSessionEpoch } from "~/features/auth/session";
+import { exportTenantData, type TenantExportResult } from "~/features/settings/api";
 import { exportRangeSchema } from "~/features/settings/schema";
+import { saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantExportCardProps = { tenant: string };
 type ExportRangeMode = "default" | "custom";
+type ExportVars = {
+  tenant: string;
+  range: { from: string; to: string };
+};
+type ExportOutcome = TenantExportResult & {
+  tenant: string;
+  requestId: number;
+  signal: AbortSignal;
+  sessionEpoch: number;
+};
 
 export function TenantExportCard({ tenant }: TenantExportCardProps) {
   const { t } = useTranslation("settings");
@@ -31,10 +43,62 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
   const valid = mode === "default" || (customFilled && exportRangeSchema.safeParse(range).success);
   const showCustomError = mode === "custom" && (range.from !== "" || range.to !== "") && !valid;
 
-  const download = useApiMutation({
-    mutationFn: () => exportTenantData(tenant, mode === "custom" ? range : { from: "", to: "" }),
+  const activeTenantRef = useRef<string | null>(tenant);
+  const prevTenantRef = useRef(tenant);
+  const latestRequestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const download = useApiMutation<ExportVars, ExportOutcome>({
+    mutationFn: ({ tenant: originTenant, range: exportRange }) => {
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
+      const requestId = latestRequestIdRef.current + 1;
+      latestRequestIdRef.current = requestId;
+      const sessionEpoch = getSessionEpoch();
+      return exportTenantData(originTenant, exportRange, ac.signal)
+        .then((result) => ({
+          ...result,
+          tenant: originTenant,
+          requestId,
+          signal: ac.signal,
+          sessionEpoch,
+        }))
+        .finally(() => {
+          if (abortRef.current === ac) {
+            abortRef.current = null;
+          }
+        });
+    },
+    onSuccess: ({ blob, filename, tenant: originTenant, requestId, signal, sessionEpoch }) => {
+      if (
+        signal.aborted ||
+        activeTenantRef.current !== originTenant ||
+        latestRequestIdRef.current !== requestId ||
+        getSessionEpoch() !== sessionEpoch
+      ) {
+        return;
+      }
+      saveDownload(blob, filename);
+    },
     toastError: false,
   });
+
+  const { reset: resetDownload } = download;
+
+  useEffect(() => {
+    activeTenantRef.current = tenant;
+    if (prevTenantRef.current !== tenant) {
+      prevTenantRef.current = tenant;
+      resetDownload();
+    }
+    return () => {
+      activeTenantRef.current = null;
+      latestRequestIdRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [tenant, resetDownload]);
 
   return (
     <Card>
@@ -86,7 +150,15 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">
-        <Button disabled={!valid || download.isPending} onClick={() => download.mutate()}>
+        <Button
+          disabled={!valid || download.isPending}
+          onClick={() =>
+            download.mutate({
+              tenant,
+              range: mode === "custom" ? range : { from: "", to: "" },
+            })
+          }
+        >
           {download.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("export.download")}
         </Button>

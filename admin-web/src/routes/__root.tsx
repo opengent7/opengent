@@ -43,19 +43,28 @@ function NotFound() {
 
 type RootErrorProps = { error: unknown; reset: () => void };
 
+function isRecoverableOfflineError(error: unknown): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (error instanceof TypeError) return true;
+  if (error instanceof Error) {
+    return /dynamically imported module|importing a module script failed|preload css|network offline|failed to fetch/i.test(
+      error.message,
+    );
+  }
+  return false;
+}
+
 function RootError({ error, reset }: RootErrorProps) {
   const { t } = useTranslation();
   const router = useRouter();
   const retry = () => {
-    reset();
-    void router.invalidate();
+    void router.invalidate().finally(reset);
   };
 
   useEffect(() => {
-    if (!(error instanceof TypeError)) return;
+    if (!isRecoverableOfflineError(error)) return;
     const onOnline = () => {
-      reset();
-      void router.invalidate();
+      void router.invalidate().finally(reset);
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);

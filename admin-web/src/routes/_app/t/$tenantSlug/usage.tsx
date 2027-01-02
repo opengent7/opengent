@@ -17,8 +17,10 @@ import { resolveTimeZone } from "~/lib/timezones";
 export const Route = createFileRoute("/_app/t/$tenantSlug/usage")({
   validateSearch: usageSearch,
   beforeLoad: requireCan("usage.view"),
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => ({ search }),
-  loader: ({ context, params, deps }) => {
+  loader: ({ context, params, deps, preload }) => {
+    if (preload) return;
     const { queryClient, access, me, tenant } = context;
     const { tenantSlug } = params;
     const { search } = deps;

@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 
@@ -18,7 +18,10 @@ import {
   DashboardCapacityChart,
   selectTopCapacityTargets,
 } from "~/features/dashboard/components/DashboardCharts";
-import { DashboardPage } from "~/features/dashboard/components/DashboardPage";
+import {
+  DashboardCapacityChartPanel,
+  DashboardPage,
+} from "~/features/dashboard/components/DashboardPage";
 
 const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
 vi.mock("~/features/shell/context", async (importOriginal) => ({
@@ -659,4 +662,108 @@ it("caps DashboardCapacityChart to top 20 utilized targets while preserving orde
   );
   expect(container.querySelectorAll("svg *").length).toBeLessThan(300);
   unmount();
+});
+
+it("virtualizes 5,000 offline node alerts with fixed stride, aria positions, scrolling to #5,000, keyboard focus, and isolated days toggles", async () => {
+  const user = userEvent.setup();
+  setupMocks();
+  const fiveThousandOffline = Array.from({ length: 5000 }, (_, i) => ({
+    id: `nod_${i}`,
+    hostname: `very-long-offline-cluster-node-hostname-${i}`,
+    status: "not_ready",
+    capacity: { cpu_millis: 4000, memory_bytes: 8 * 1024 ** 3, disk_bytes: 40 * 1024 ** 3 },
+    used: { cpu_millis: 0, memory_bytes: 0, disk_bytes: 0 },
+  }));
+  vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: fiveThousandOffline } as never);
+  const utilSpy = vi.spyOn(dashboardAlertsMod, "targetUtilization");
+
+  renderDashboard();
+
+  const alertList = await screen.findByRole("list", { name: "告警" });
+  const initialItems = Array.from(alertList.querySelectorAll("li"));
+  expect(initialItems.length).toBeLessThan(30);
+  expect(alertList.querySelectorAll("*").length).toBeLessThan(300);
+  expect(screen.getByText("5,000")).toBeVisible();
+  expect(initialItems[0]).toHaveAttribute("aria-posinset", "1");
+  expect(initialItems[0]).toHaveAttribute("aria-setsize", "5000");
+  expect(initialItems[0]?.className).toContain("h-7");
+
+  const firstLink = initialItems[0]?.querySelector("a") as HTMLAnchorElement | null;
+  expect(firstLink).not.toBeNull();
+  expect(firstLink?.getAttribute("title")).toContain("very-long-offline-cluster-node-hostname-0");
+  expect(firstLink?.className).toContain("truncate");
+  firstLink?.focus();
+  expect(document.activeElement).toBe(firstLink);
+
+  const scrollBox = alertList.parentElement as HTMLDivElement;
+  Object.defineProperty(scrollBox, "clientHeight", { value: 240, configurable: true });
+  Object.defineProperty(scrollBox, "scrollHeight", { value: 5000 * 28, configurable: true });
+  scrollBox.scrollTop = 5000 * 28 - 240;
+  fireEvent.scroll(scrollBox);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const bottomItems = Array.from(alertList.querySelectorAll("li"));
+  const lastItem = bottomItems.at(-1);
+  expect(lastItem).toHaveAttribute("aria-posinset", "5000");
+  expect(lastItem).toHaveAttribute("aria-setsize", "5000");
+  expect(lastItem?.querySelector("a")?.getAttribute("title")).toContain(
+    "very-long-offline-cluster-node-hostname-4999",
+  );
+
+  utilSpy.mockClear();
+  await user.click(screen.getByRole("button", { name: "30 天" }));
+  expect(await screen.findByText("近 30 天运行时长")).toBeVisible();
+  expect(utilSpy).not.toHaveBeenCalled();
+});
+
+it("recovers DashboardCapacityChartPanel from failed chunk import via manual retry and online reconnect without reload", async () => {
+  const user = userEvent.setup();
+  const sampleData = [{ name: "main", cpu: 50, memory: 50 }];
+  const sampleConfig = {
+    cpu: { label: "CPU", color: "var(--chart-1)" },
+    memory: { label: "Memory", color: "var(--chart-2)" },
+  };
+  const MockChart = ({ ariaLabel }: { ariaLabel: string }) => (
+    <div data-testid="recovered-capacity-chart">{ariaLabel}</div>
+  );
+
+  const retryLoader = vi
+    .fn<() => Promise<{ default: typeof MockChart }>>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch dynamically imported module"))
+    .mockResolvedValueOnce({ default: MockChart });
+
+  const view1 = render(
+    <DashboardCapacityChartPanel
+      data={sampleData}
+      config={sampleConfig}
+      ariaLabel="Capacity Retry"
+      load={retryLoader as never}
+    />,
+  );
+  const retryBtn = await screen.findByRole("button", { name: "重试" });
+  await user.click(retryBtn);
+  expect(await screen.findByTestId("recovered-capacity-chart")).toHaveTextContent("Capacity Retry");
+  expect(retryLoader).toHaveBeenCalledTimes(2);
+  view1.unmount();
+
+  const onlineLoader = vi
+    .fn<() => Promise<{ default: typeof MockChart }>>()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch dynamically imported module"))
+    .mockResolvedValueOnce({ default: MockChart });
+
+  const view2 = render(
+    <DashboardCapacityChartPanel
+      data={sampleData}
+      config={sampleConfig}
+      ariaLabel="Capacity Online"
+      load={onlineLoader as never}
+    />,
+  );
+  expect(await screen.findByRole("button", { name: "重试" })).toBeVisible();
+  window.dispatchEvent(new Event("online"));
+  expect(await screen.findByTestId("recovered-capacity-chart")).toHaveTextContent(
+    "Capacity Online",
+  );
+  expect(onlineLoader).toHaveBeenCalledTimes(2);
+  view2.unmount();
 });

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -48,12 +48,13 @@ async function runSSOVerify(args: {
 export function SSOVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
-  const [token] = useState(() => tokenFromHash(window.location.hash));
+  const [infoRequest, setInfoRequest] = useState(() => ({
+    token: tokenFromHash(window.location.hash),
+  }));
+  const { token } = infoRequest;
   const [tenantName, setTenantName] = useState<string>();
   const [initiatorNonceMismatch, setInitiatorNonceMismatch] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState(Boolean(token));
-  const [infoAttempt, setInfoAttempt] = useState(0);
-  const latestAttemptRef = useRef(0);
   const [infoError, setInfoError] = useState<unknown>(null);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -64,17 +65,15 @@ export function SSOVerifyPage() {
     if (!token) return;
     setLoadingInfo(true);
     setInfoError(null);
-    setInfoAttempt((attempt) => attempt + 1);
+    setInfoRequest((prev) => ({ token: prev.token }));
   }
 
   useEffect(() => {
-    if (!token) return;
-    latestAttemptRef.current = infoAttempt;
-    let active = true;
-    const isCurrent = () => active && latestAttemptRef.current === infoAttempt;
-    void getOIDCVerificationInfo(token)
+    if (!infoRequest.token) return;
+    const ac = new AbortController();
+    void getOIDCVerificationInfo(infoRequest.token, ac.signal)
       .then((info) => {
-        if (!isCurrent()) return;
+        if (ac.signal.aborted) return;
         setTenantName(info.tenantName);
         if (info.initiatorNonce) {
           setInitiatorNonceMismatch(readSSOInitiatorNonce() !== info.initiatorNonce);
@@ -83,15 +82,15 @@ export function SSOVerifyPage() {
         }
       })
       .catch((err: unknown) => {
-        if (isCurrent()) setInfoError(err);
+        if (!ac.signal.aborted) setInfoError(err);
       })
       .finally(() => {
-        if (isCurrent()) setLoadingInfo(false);
+        if (!ac.signal.aborted) setLoadingInfo(false);
       });
     return () => {
-      active = false;
+      ac.abort();
     };
-  }, [token, infoAttempt]);
+  }, [infoRequest]);
 
   async function verify() {
     if (!token) return;
