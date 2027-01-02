@@ -95,6 +95,8 @@ export function setZodLocaleLoaderForTest(
 ): void {
   zodLocaleLoaderOverride = loader;
   zodLocaleCache.clear();
+  zodLocaleActivated = false;
+  pendingZodBootCleanup?.();
 }
 
 function applyZodConfig(cfg: Record<string, unknown>) {
@@ -113,7 +115,27 @@ function loadAndApplyZodLocale(lng: Locale) {
     .catch(() => undefined);
 }
 
+let zodLocaleActivated = false;
 let pendingZodBootCleanup: (() => void) | null = null;
+const ZOD_INTERACTION_EVENTS = ["pointerdown", "keydown", "input", "submit"] as const;
+
+export function ensureZodLocale(lng?: Locale): Promise<void> {
+  zodLocaleActivated = true;
+  pendingZodBootCleanup?.();
+  const target: Locale = lng ?? (isLocale(i18n.language) ? i18n.language : DEFAULT_LOCALE);
+  const cached = zodLocaleCache.get(target);
+  if (cached) {
+    applyZodConfig(cached);
+    return Promise.resolve();
+  }
+  return loadZodLocale(target)
+    .then((cfg) => {
+      if (!i18n.language || i18n.language === target) {
+        applyZodConfig(cfg);
+      }
+    })
+    .catch(() => undefined);
+}
 
 function scheduleZodLocaleLoad(lng: Locale) {
   const cached = zodLocaleCache.get(lng);
@@ -121,29 +143,31 @@ function scheduleZodLocaleLoad(lng: Locale) {
     applyZodConfig(cached);
     return;
   }
+  if (zodLocaleActivated) {
+    loadAndApplyZodLocale(lng);
+    return;
+  }
   if (typeof window !== "undefined" && typeof document !== "undefined") {
-    if (document.readyState !== "complete") {
-      pendingZodBootCleanup?.();
-      const events = ["pointerdown", "keydown", "focusin", "submit"] as const;
-      const onInteract = () => {
-        cleanup();
-        const active = isLocale(i18n.language) ? i18n.language : lng;
-        loadAndApplyZodLocale(active);
-      };
-      const cleanup = () => {
-        for (const ev of events) {
-          document.removeEventListener(ev, onInteract, true);
-        }
-        if (pendingZodBootCleanup === cleanup) {
-          pendingZodBootCleanup = null;
-        }
-      };
-      pendingZodBootCleanup = cleanup;
-      for (const ev of events) {
-        document.addEventListener(ev, onInteract, { capture: true, once: true, passive: true });
+    pendingZodBootCleanup?.();
+    const onInteract = () => {
+      zodLocaleActivated = true;
+      cleanup();
+      const active = isLocale(i18n.language) ? i18n.language : lng;
+      loadAndApplyZodLocale(active);
+    };
+    const cleanup = () => {
+      for (const ev of ZOD_INTERACTION_EVENTS) {
+        document.removeEventListener(ev, onInteract, true);
       }
-      return;
+      if (pendingZodBootCleanup === cleanup) {
+        pendingZodBootCleanup = null;
+      }
+    };
+    pendingZodBootCleanup = cleanup;
+    for (const ev of ZOD_INTERACTION_EVENTS) {
+      document.addEventListener(ev, onInteract, { capture: true, once: true, passive: true });
     }
+    return;
   }
   loadAndApplyZodLocale(lng);
 }

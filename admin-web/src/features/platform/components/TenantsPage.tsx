@@ -17,6 +17,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -37,12 +38,20 @@ import {
   tenantPageQuery,
   useRestoreTenant,
 } from "~/features/platform/api";
-import { CreateTenantDialog } from "~/features/platform/components/CreateTenantDialog";
-import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialog";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const loadCreateTenantDialog = () =>
+  import("~/features/platform/components/CreateTenantDialog").then((m) => ({
+    default: m.CreateTenantDialog,
+  }));
+
+const loadTenantPlanDialog = () =>
+  import("~/features/platform/components/TenantPlanDialog").then((m) => ({
+    default: m.TenantPlanDialog,
+  }));
 
 type Tenant = components["schemas"]["Tenant"];
 type TenantStatusFilter = "active" | "suspended" | "deleting";
@@ -314,8 +323,20 @@ export function TenantsPage({ search }: TenantsPageProps) {
               }
         }
       />
-      {creating ? <CreateTenantDialog onClose={() => setCreating(false)} /> : null}
-      {planOf ? <TenantPlanDialog tenant={planOf} onClose={() => setPlanOf(null)} /> : null}
+      {creating ? (
+        <LazyDialogBoundary
+          load={loadCreateTenantDialog}
+          onClose={() => setCreating(false)}
+          componentProps={{ onClose: () => setCreating(false) }}
+        />
+      ) : null}
+      {planOf ? (
+        <LazyDialogBoundary
+          load={loadTenantPlanDialog}
+          onClose={() => setPlanOf(null)}
+          componentProps={{ tenant: planOf, onClose: () => setPlanOf(null) }}
+        />
+      ) : null}
       {restoring ? (
         <ConfirmDialog
           open

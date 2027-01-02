@@ -6,19 +6,55 @@ import { cn } from "~/lib/utils";
 
 import { useIsMobile } from "~/hooks/use-mobile";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { Separator } from "~/components/ui/separator";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { PanelLeftIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
+
+type MobileSidebarSheetProps = React.ComponentProps<"div"> & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  side: "left" | "right";
+};
+
+const LazyMobileSidebarSheet = React.lazy(() =>
+  import("~/components/ui/sheet").then((m) => ({
+    default: function MobileSidebarSheet({
+      open,
+      onOpenChange,
+      side,
+      dir,
+      children,
+      ...props
+    }: MobileSidebarSheetProps) {
+      return (
+        <m.Sheet open={open} onOpenChange={onOpenChange} {...props}>
+          <m.SheetContent
+            dir={dir}
+            data-sidebar="sidebar"
+            data-slot="sidebar"
+            data-mobile="true"
+            showCloseButton={false}
+            className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
+            style={
+              {
+                "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              } as React.CSSProperties
+            }
+            side={side}
+          >
+            <m.SheetHeader className="sr-only">
+              <m.SheetTitle>Sidebar</m.SheetTitle>
+              <m.SheetDescription>Displays the mobile sidebar.</m.SheetDescription>
+            </m.SheetHeader>
+            <div className="flex h-full w-full flex-col">{children}</div>
+          </m.SheetContent>
+        </m.Sheet>
+      );
+    },
+  })),
+);
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -165,29 +201,19 @@ function Sidebar({
   }
 
   if (isMobile) {
+    if (!openMobile) return null;
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
-        <SheetContent
-          dir={dir}
-          data-sidebar="sidebar"
-          data-slot="sidebar"
-          data-mobile="true"
-          showCloseButton={false}
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
-          style={
-            {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-            } as React.CSSProperties
-          }
+      <React.Suspense fallback={null}>
+        <LazyMobileSidebarSheet
+          open={openMobile}
+          onOpenChange={setOpenMobile}
           side={side}
+          dir={dir}
+          {...props}
         >
-          <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
-          </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
-        </SheetContent>
-      </Sheet>
+          {children}
+        </LazyMobileSidebarSheet>
+      </React.Suspense>
     );
   }
 
@@ -302,12 +328,15 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
   );
 }
 
-function SidebarInput({ className, ...props }: React.ComponentProps<typeof Input>) {
+function SidebarInput({ className, ...props }: React.ComponentProps<"input">) {
   return (
-    <Input
+    <input
       data-slot="sidebar-input"
       data-sidebar="input"
-      className={cn("h-8 w-full border-input bg-muted/20 dark:bg-muted/30", className)}
+      className={cn(
+        "h-8 w-full min-w-0 rounded-md border border-input bg-muted/20 px-3 py-1 text-sm transition-colors duration-150 outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-60 dark:bg-muted/30",
+        className,
+      )}
       {...props}
     />
   );

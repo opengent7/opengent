@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   createFastICU,
   detectLocale,
+  ensureZodLocale,
   i18n,
   initI18n,
   loadLocale,
@@ -121,9 +122,31 @@ describe("single-chunk locale bundles", () => {
 });
 
 describe("zod messages follow the interface language without blocking boot or locale switch", () => {
-  it("translates rules that have no explicit message once background Zod locale loads", async () => {
+  it("defers Zod locale loading on cold boot even when document.readyState is complete until user interaction", async () => {
+    const loaderSpy = vi.fn(async () => ({}));
+    setZodLocaleLoaderForTest(loaderSpy);
+
+    try {
+      expect(document.readyState).toBe("complete");
+      await initI18n("zh-CN", ["common"]);
+      expect(loaderSpy).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(loaderSpy).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      await vi.waitFor(() => expect(loaderSpy).toHaveBeenCalledWith("zh-CN"));
+    } finally {
+      setZodLocaleLoaderForTest(null);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+
+  it("translates rules that have no explicit message once Zod locale is activated", async () => {
     const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
     await setLocale("zh-CN", false);
+    await ensureZodLocale("zh-CN");
     await vi.waitFor(() => expect(tooLong()).toMatch(/[\u4e00-\u9fff]/));
     await setLocale("en-US", false);
     await vi.waitFor(() => expect(tooLong()).toMatch(/^Too big/));
@@ -142,12 +165,16 @@ describe("zod messages follow the interface language without blocking boot or lo
     try {
       await initI18n("zh-CN", ["common"]);
       expect(i18n.language).toBe("zh-CN");
+      expect(loaderSpy).not.toHaveBeenCalled();
+
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      expect(loaderSpy).toHaveBeenCalledWith("zh-CN");
 
       window.history.replaceState(null, "", "/admin/login");
       const switched = await setLocale("en-US", false);
       expect(switched).toBe(true);
       expect(i18n.language).toBe("en-US");
-      expect(loaderSpy).toHaveBeenCalled();
+      expect(loaderSpy).toHaveBeenCalledWith("en-US");
     } finally {
       releaseZod({});
       setZodLocaleLoaderForTest(null);

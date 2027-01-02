@@ -89,7 +89,7 @@ function projectDetailNamespaces(params: URLSearchParams): Namespace[] {
       list.push("config", "customImages");
       return list;
     default:
-      list.push("modelGateway", "gatewaySwitches");
+      list.push("gatewaySwitches");
       return list;
   }
 }
@@ -114,13 +114,7 @@ function tenantSettingsNamespaces(params: URLSearchParams): Namespace[] {
     case "sso":
       return ["settings", "users"];
     case "security":
-      return [
-        "settings",
-        "gatewaySwitches",
-        "modelGateway",
-        "sandboxSwitches",
-        "visibilitySwitches",
-      ];
+      return ["settings", "sandboxSwitches", "visibilitySwitches"];
     default:
       return ["settings"];
   }
@@ -140,7 +134,7 @@ function appRouteExtras(p: string, params: URLSearchParams): readonly Namespace[
 
   if (p === "/platform") return ["platform"];
   if (p === "/platform/agents") return ["platform", "agents"];
-  if (p === "/platform/audit") return ["audit", "capabilities", "platform"];
+  if (p === "/platform/audit") return ["audit"];
   if (p === "/platform/image-build") return ["platform", "customImages", "settings"];
   if (p === "/platform/plans") return ["platform", "config"];
   if (p === "/platform/pool") return ["platform", "machines"];
@@ -160,7 +154,9 @@ function appRouteExtras(p: string, params: URLSearchParams): readonly Namespace[
     const sub = tenantMatch[1] || "";
     if (sub === "" || sub === "/") return ["dashboard"];
     if (sub === "/agents") return ["agents"];
-    if (sub === "/audit") return ["audit", "capabilities", "platform"];
+    if (sub === "/audit") {
+      return params.get("tab") === "mcp_proxy" ? ["audit", "capabilities"] : ["audit"];
+    }
     if (sub === "/capabilities") return ["capabilities", "agents", "audit"];
     if (sub === "/eval") return ["agentEval", "instances"];
     if (sub.startsWith("/eval/")) return ["agentEval"];
@@ -217,7 +213,7 @@ function appRouteExtras(p: string, params: URLSearchParams): readonly Namespace[
       return ["config", "modelGateway", "projects", "settings", "visibilitySwitches"];
     }
     if (sub === "/config/model-virtual-keys") {
-      return ["modelKeys", "gatewaySwitches", "modelGateway", "settings"];
+      return ["modelKeys"];
     }
   }
 

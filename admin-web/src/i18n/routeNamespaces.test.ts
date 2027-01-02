@@ -12,8 +12,14 @@ const ALL_SOURCES = readRawSources(import.meta.url, {
 const VALID_NAMESPACES = new Set<string>(NAMESPACES);
 
 const ALLOWED_DEFERRED_BY_ROUTE: Readonly<Record<string, readonly string[]>> = {
+  "routes/_app/platform/audit.tsx": ["capabilities"],
+  "routes/_app/t/$tenantSlug/audit.tsx": ["capabilities"],
+  "routes/_app/t/$tenantSlug/config/model-virtual-keys.tsx": [
+    "gatewaySwitches",
+    "modelGateway",
+    "settings",
+  ],
   "routes/_app/t/$tenantSlug/index.tsx": ["audit", "instances"],
-  "routes/login.tsx": ["shell"],
   "routes/_app/platform/runtimes.tsx": ["agents", "settings"],
   "routes/_app/platform/settings.tsx": [
     "agents",
@@ -33,13 +39,7 @@ const ALLOWED_DEFERRED_BY_ROUTE: Readonly<Record<string, readonly string[]>> = {
     "instances",
     "machines",
   ],
-  "routes/_app/t/$tenantSlug/settings.tsx": [
-    "gatewaySwitches",
-    "modelGateway",
-    "sandboxSwitches",
-    "users",
-    "visibilitySwitches",
-  ],
+  "routes/_app/t/$tenantSlug/settings.tsx": ["sandboxSwitches", "users", "visibilitySwitches"],
   "routes/_app/t/$tenantSlug/targets/$targetId.tsx": ["platform"],
 };
 
@@ -248,6 +248,13 @@ describe("routeNamespaces coverage guard", () => {
 
     const runtimesPage = SOURCE_BY_REL.get("features/platform/components/RuntimesPage.tsx") ?? "";
     expect(runtimesPage).toContain("POLICY_TAB_NAMESPACES");
+
+    const auditPage = SOURCE_BY_REL.get("features/audit/components/AuditPage.tsx") ?? "";
+    expect(auditPage).toContain("MCP_PROXY_TAB_NAMESPACES");
+
+    const gatewayDrawer =
+      SOURCE_BY_REL.get("features/model-gateway/components/GatewaySettingsDrawer.tsx") ?? "";
+    expect(gatewayDrawer).toContain("GATEWAY_SETTINGS_NAMESPACES");
   });
 
   it("trims default routes to initial-render namespaces without inactive-tab over-fetching", () => {
@@ -265,8 +272,30 @@ describe("routeNamespaces coverage guard", () => {
       "shell",
       "status",
       "projects",
-      "modelGateway",
       "gatewaySwitches",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/projects/prj_1")).not.toContain("modelGateway");
+
+    expect(routeNamespacesForPath("/admin/t/acme/audit")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "audit",
+    ]);
+    expect(routeNamespacesForPath("/admin/platform/audit")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "audit",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/config/model-virtual-keys")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "modelKeys",
     ]);
 
     expect(routeNamespacesForPath("/admin/platform/settings")).toEqual([
@@ -332,16 +361,11 @@ describe("routeNamespaces coverage guard", () => {
     ],
     [
       "/admin/t/acme/projects/prj_1?oauth=ok",
-      [
-        "common",
-        "nav",
-        "shell",
-        "status",
-        "projects",
-        "capabilities",
-        "modelGateway",
-        "gatewaySwitches",
-      ],
+      ["common", "nav", "shell", "status", "projects", "capabilities", "gatewaySwitches"],
+    ],
+    [
+      "/admin/t/acme/audit?tab=mcp_proxy",
+      ["common", "nav", "shell", "status", "audit", "capabilities"],
     ],
     [
       "/admin/platform/settings?tab=security",
@@ -371,17 +395,7 @@ describe("routeNamespaces coverage guard", () => {
     ["/admin/t/acme/settings?tab=sso", ["common", "nav", "shell", "status", "settings", "users"]],
     [
       "/admin/t/acme/settings?tab=security",
-      [
-        "common",
-        "nav",
-        "shell",
-        "status",
-        "settings",
-        "gatewaySwitches",
-        "modelGateway",
-        "sandboxSwitches",
-        "visibilitySwitches",
-      ],
+      ["common", "nav", "shell", "status", "settings", "sandboxSwitches", "visibilitySwitches"],
     ],
     ["/admin/platform/runtimes?tab=versions", ["common", "nav", "shell", "status", "platform"]],
     [

@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -26,12 +27,16 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { can, isTenantAdmin } from "~/features/access/permissions";
-import { CreateProjectDialog } from "~/features/projects/components/CreateProjectDialog";
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+
+const loadCreateProjectDialog = () =>
+  import("~/features/projects/components/CreateProjectDialog").then((m) => ({
+    default: m.CreateProjectDialog,
+  }));
 
 type Project = components["schemas"]["Project"];
 export type ProjectStatusFilter = "all" | "active" | "archived";
@@ -263,8 +268,12 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
               }
         }
       />
-      {admin ? (
-        <CreateProjectDialog tenant={tenant} open={createOpen} onOpenChange={setCreateOpen} />
+      {admin && createOpen ? (
+        <LazyDialogBoundary
+          load={loadCreateProjectDialog}
+          onClose={() => setCreateOpen(false)}
+          componentProps={{ tenant, open: createOpen, onOpenChange: setCreateOpen }}
+        />
       ) : null}
       {actions.dialog}
     </div>

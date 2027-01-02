@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Badge } from "~/components/ui/badge";
@@ -45,7 +46,6 @@ import {
   PLATFORM_POOL_TENANT_ID,
   platformAuditResourceLink,
 } from "~/features/audit/auditResourceLink";
-import { McpProxyAuditPanel } from "~/features/audit/components/McpProxyAuditPanel";
 import {
   auditExportFilename,
   collectAuditLogsForExport,
@@ -66,7 +66,14 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import type { Namespace } from "~/i18n";
 import { formatNumber } from "~/lib/format";
+
+const MCP_PROXY_TAB_NAMESPACES: readonly Namespace[] = ["capabilities"];
+const loadMcpProxyAuditPanel = () =>
+  import("~/features/audit/components/McpProxyAuditPanel").then((m) => ({
+    default: m.McpProxyAuditPanel,
+  }));
 
 type Entry = components["schemas"]["AuditLog"];
 export type { AuditSearch } from "~/features/audit/api";
@@ -331,7 +338,7 @@ const AuditPageContent = memo(function AuditPageContent({
   onInspect,
 }: AuditPageContentProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
+  const { t, i18n } = useTranslation(["audit", "nav", "common", "shell"]);
   const access = useCurrentAccess();
   const canViewServiceAccounts = useCan("service_accounts.view");
   const actionLabel = useAuditActionLabel();
@@ -454,8 +461,8 @@ const AuditPageContent = memo(function AuditPageContent({
     return members.name(e.actor_id);
   };
   const tenantName = (id?: string) => {
-    if (!id) return t("platform:audit.noTenant");
-    if (id === PLATFORM_POOL_TENANT_ID) return t("platform:audit.platformPool");
+    if (!id) return t("audit:platform.noTenant");
+    if (id === PLATFORM_POOL_TENANT_ID) return t("audit:platform.platformPool");
     return tenants.name(id);
   };
 
@@ -473,7 +480,7 @@ const AuditPageContent = memo(function AuditPageContent({
 
   const tenantColumn: ColumnDef<Entry> = {
     id: "tenant",
-    header: t("platform:audit.tenant"),
+    header: t("audit:platform.tenant"),
     cell: ({ row }) => {
       const id = row.original.tenant_id;
       const slug = id && id !== PLATFORM_POOL_TENANT_ID ? tenants.tenant(id)?.slug : undefined;
@@ -680,16 +687,16 @@ const AuditPageContent = memo(function AuditPageContent({
             <>
               <div className="w-44">
                 <TenantPicker
-                  label={t("platform:audit.tenant")}
-                  placeholder={t("platform:allTenants")}
-                  allLabel={t("platform:allTenants")}
+                  label={t("audit:platform.tenant")}
+                  placeholder={t("audit:platform.allTenants")}
+                  allLabel={t("audit:platform.allTenants")}
                   value={search.tenant}
                   onChange={(id) => set({ tenant: id })}
                 />
               </div>
               <InputGroup className="w-48">
                 <InputGroupInput
-                  placeholder={t("platform:audit.actorPlaceholder")}
+                  placeholder={t("audit:platform.actorPlaceholder")}
                   aria-label={t("audit:fields.actor")}
                   value={actorFilter.text}
                   onChange={(e) => actorFilter.onChange(e.target.value)}
@@ -795,7 +802,7 @@ const AuditPageContent = memo(function AuditPageContent({
   return (
     <>
       <PageHeader
-        title={platform ? t("platform:audit.title") : t("nav:items.audit")}
+        title={platform ? t("audit:platform.title") : t("nav:items.audit")}
         actions={
           activeTab === "logs" ? (
             <DropdownMenu>
@@ -852,7 +859,11 @@ const AuditPageContent = memo(function AuditPageContent({
           </TabsContent>
           <TabsContent value="mcp_proxy" className="pt-4">
             {activeTab === "mcp_proxy" ? (
-              <McpProxyAuditPanel tenant={tenant} search={search} onSearch={onSearch} />
+              <LazyPanelBoundary
+                load={loadMcpProxyAuditPanel}
+                namespaces={MCP_PROXY_TAB_NAMESPACES}
+                componentProps={{ tenant, search, onSearch }}
+              />
             ) : null}
           </TabsContent>
         </Tabs>
@@ -869,7 +880,7 @@ type AuditDetailSheetProps = {
 
 function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t, i18n } = useTranslation(["audit", "platform", "shell", "common"]);
+  const { t, i18n } = useTranslation(["audit", "shell", "common"]);
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const roleLabel = (role?: string) => {
@@ -904,7 +915,7 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
             <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-6 pb-6 text-xs">
               {platform ? (
                 <>
-                  <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>
+                  <dt className="text-muted-foreground">{t("audit:platform.tenant")}</dt>
                   <dd>
                     {inspected.tenantSlug ? (
                       <Link

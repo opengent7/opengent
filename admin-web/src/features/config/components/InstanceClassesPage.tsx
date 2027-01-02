@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -20,11 +21,15 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { configKeys, instanceClassesQuery } from "~/features/config/api";
 import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
-import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
 import { useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber } from "~/lib/format";
+
+const loadInstanceClassDialog = () =>
+  import("~/features/config/components/InstanceClassDialog").then((m) => ({
+    default: m.InstanceClassDialog,
+  }));
 
 type InstanceClass = components["schemas"]["InstanceClass"];
 type InstanceClassesPageProps = { tenant: string };
@@ -204,11 +209,15 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
         empty={{ icon: SlidersHorizontalIcon, title: t("config:classes.empty") }}
       />
       {editing ? (
-        <InstanceClassDialog
-          tenant={tenant}
-          initial={editing === "new" ? null : editing}
-          minSandboxLevel={currentTenant?.security_policy.min_sandbox_level}
+        <LazyDialogBoundary
+          load={loadInstanceClassDialog}
           onClose={() => setEditing(null)}
+          componentProps={{
+            tenant,
+            initial: editing === "new" ? null : editing,
+            minSandboxLevel: currentTenant?.security_policy.min_sandbox_level,
+            onClose: () => setEditing(null),
+          }}
         />
       ) : null}
       <ConfirmDialog

@@ -11,7 +11,7 @@ import { tenantQuery } from "~/features/tenants/api";
 type GatewayDisabledNoticeProps = { tenant: string };
 
 export function GatewayDisabledNotice({ tenant }: GatewayDisabledNoticeProps) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation("common");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const detail = useQuery(tenantQuery(tenant));
   if (detail.data?.security_policy.instance_model_gateway !== false) return null;
@@ -19,13 +19,13 @@ export function GatewayDisabledNotice({ tenant }: GatewayDisabledNoticeProps) {
     <>
       <Alert>
         <TriangleAlertIcon className="text-warning-foreground" />
-        <AlertTitle>{t("policyOffNotice.title")}</AlertTitle>
+        <AlertTitle>{t("gatewayNotice.offTitle")}</AlertTitle>
         <AlertDescription className="flex flex-col gap-2">
-          <span>{t("policyOffNotice.description")}</span>
+          <span>{t("gatewayNotice.offDescription")}</span>
           <div>
             <Button type="button" variant="outline" size="sm" onClick={() => setDrawerOpen(true)}>
               <SlidersHorizontalIcon data-icon="inline-start" />
-              {t("policyOffNotice.action")}
+              {t("gatewayNotice.offAction")}
             </Button>
           </div>
         </AlertDescription>

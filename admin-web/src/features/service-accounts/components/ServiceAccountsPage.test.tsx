@@ -117,8 +117,9 @@ it("opens the new account's keys right after creating it", async () => {
 
   expect(await screen.findByText("暂无服务账号")).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: "创建服务账号" })[0]!);
-  const dialog = await screen.findByRole("dialog");
-  await fillInput(user, within(dialog).getByLabelText("名称"), "release-bot");
+  const nameInput = await screen.findByLabelText("名称");
+  const dialog = screen.getByRole("dialog");
+  await fillInput(user, nameInput, "release-bot");
   await user.click(within(dialog).getByRole("button", { name: "创建服务账号" }));
 
   await waitFor(() =>
@@ -185,6 +186,54 @@ it("syncs status and search filters via onSearchChange when URL-controlled", asy
 
   await user.click(screen.getByRole("button", { name: "重置筛选" }));
   expect(onSearchChange).toHaveBeenCalledWith({ status: undefined });
+});
+
+it("filters service accounts by name, id, description, and localized role via cached haystacks", async () => {
+  const user = userEvent.setup();
+  setup([
+    account({
+      id: "sa_deploy",
+      name: "deploy-bot",
+      description: "Nightly release runner",
+      role: "tenant_admin",
+    }),
+    account({
+      id: "sa_audit",
+      name: "compliance-bot",
+      description: "Read-only observer",
+      role: "project_admin",
+    }),
+  ]);
+
+  expect(await screen.findByRole("button", { name: "deploy-bot" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+
+  const search = screen.getByLabelText("按名称、描述或角色搜索…");
+  await fillInput(user, search, "Nightly");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "deploy-bot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "compliance-bot" })).not.toBeInTheDocument();
+  });
+
+  await user.clear(search);
+  await fillInput(user, search, "项目管理员");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "deploy-bot" })).not.toBeInTheDocument();
+  });
+
+  await user.clear(search);
+  await fillInput(user, search, "sa_deploy");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "deploy-bot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "compliance-bot" })).not.toBeInTheDocument();
+  });
+
+  await user.click(screen.getByRole("button", { name: "重置筛选" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "deploy-bot" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+  });
 });
 
 it.each([

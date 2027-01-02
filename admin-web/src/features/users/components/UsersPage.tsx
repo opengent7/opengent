@@ -18,6 +18,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -43,12 +44,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { meKeys } from "~/features/auth/api";
 import { useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { InviteMemberDialog } from "~/features/users/components/InviteMemberDialog";
 import { invitationsQuery, membersPageQuery, userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
+
+const loadInviteMemberDialog = () =>
+  import("~/features/users/components/InviteMemberDialog").then((m) => ({
+    default: m.InviteMemberDialog,
+  }));
 
 type Member = components["schemas"]["TenantMember"];
 type Invitation = components["schemas"]["Invitation"];
@@ -113,19 +118,29 @@ export function UsersPage({ tenant, tab, q, cursor }: UsersPageProps) {
           <TabsTrigger value="invitations">{t("users:tabs.invitations")}</TabsTrigger>
         </TabsList>
         <TabsContent value="members" className="pt-4">
-          <MembersTable
-            tenant={tenant}
-            q={q}
-            cursor={cursor}
-            onSearchChange={setSearch}
-            onInvite={() => setInviteOpen(true)}
-          />
+          {tab === "members" ? (
+            <MembersTable
+              tenant={tenant}
+              q={q}
+              cursor={cursor}
+              onSearchChange={setSearch}
+              onInvite={() => setInviteOpen(true)}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="invitations" className="pt-4">
-          <InvitationsTable tenant={tenant} onInvite={() => setInviteOpen(true)} />
+          {tab === "invitations" ? (
+            <InvitationsTable tenant={tenant} onInvite={() => setInviteOpen(true)} />
+          ) : null}
         </TabsContent>
       </Tabs>
-      <InviteMemberDialog tenant={tenant} open={inviteOpen} onOpenChange={setInviteOpen} />
+      {inviteOpen ? (
+        <LazyDialogBoundary
+          load={loadInviteMemberDialog}
+          onClose={() => setInviteOpen(false)}
+          componentProps={{ tenant, open: inviteOpen, onOpenChange: setInviteOpen }}
+        />
+      ) : null}
     </div>
   );
 }

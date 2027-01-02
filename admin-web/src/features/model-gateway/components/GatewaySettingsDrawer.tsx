@@ -2,12 +2,18 @@ import { SlidersHorizontalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
-import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
+import { LazyDeferredDialog, LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Button } from "~/components/ui/button";
 import type { GatewaySettingsFormProps } from "~/features/model-gateway/components/GatewaySettingsDrawerBody";
+import type { Namespace } from "~/i18n";
 
 export type GatewaySettingsSection = "runtime" | "protection" | "d129" | "keys" | "compat";
+
+const GATEWAY_SETTINGS_NAMESPACES: readonly Namespace[] = [
+  "modelGateway",
+  "gatewaySwitches",
+  "settings",
+];
 
 type GatewaySettingsDrawerProps = {
   tenant: string;
@@ -43,7 +49,7 @@ export function GatewaySettingsButton({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation("common");
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -55,7 +61,7 @@ export function GatewaySettingsButton({
     <>
       <Button type="button" variant={variant} size={size} onClick={() => setOpen(true)}>
         <SlidersHorizontalIcon data-icon="inline-start" />
-        {label ?? t("gatewaySettings.trigger")}
+        {label ?? t("gatewayNotice.trigger")}
       </Button>
       <GatewaySettingsDrawer
         tenant={tenant}
@@ -75,8 +81,9 @@ export function GatewaySettingsDrawer({
 }: GatewaySettingsDrawerProps) {
   if (!open) return null;
   return (
-    <LazyDialogBoundary
+    <LazyDeferredDialog
       load={loadGatewaySettingsDrawerBody}
+      namespaces={GATEWAY_SETTINGS_NAMESPACES}
       componentProps={{ tenant, open, onOpenChange, focusSection }}
       onClose={() => onOpenChange(false)}
     />
@@ -84,5 +91,11 @@ export function GatewaySettingsDrawer({
 }
 
 export function GatewaySettingsForm(props: GatewaySettingsFormProps) {
-  return <LazyPanelBoundary load={loadGatewaySettingsForm} componentProps={props} />;
+  return (
+    <LazyPanelBoundary
+      load={loadGatewaySettingsForm}
+      namespaces={GATEWAY_SETTINGS_NAMESPACES}
+      componentProps={props}
+    />
+  );
 }

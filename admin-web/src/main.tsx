@@ -7,21 +7,64 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "~/App";
 import { primeBootSession, shouldPrimeBootSession } from "~/features/auth/session";
-import { ensureNamespaces, initI18n, routeNamespacesForPath } from "~/i18n";
+import { initI18n, type Namespace, routeNamespacesForPath } from "~/i18n";
+import { Route as AppRoute } from "~/routes/_app";
+import { Route as TenantRoute } from "~/routes/_app/t/$tenantSlug";
+import { Route as TenantIndexRoute } from "~/routes/_app/t/$tenantSlug/index";
+import { Route as LoginRoute } from "~/routes/login";
+
+type PreloadableComponent = { preload?: () => Promise<unknown> };
+
+function preloadLazy(component: unknown): void {
+  const preload = (component as PreloadableComponent | undefined)?.preload;
+  if (typeof preload === "function") {
+    void Promise.resolve()
+      .then(() => preload())
+      .catch(() => undefined);
+  }
+}
+
+function preloadRoute(route: {
+  options?: { component?: unknown; pendingComponent?: unknown };
+}): void {
+  preloadLazy(route.options?.component);
+  preloadLazy(route.options?.pendingComponent);
+}
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 
-if (shouldPrimeBootSession(window.location.pathname, window.location.search)) {
+const pathname = window.location.pathname;
+const bootNamespaces = Array.from(
+  new Set<Namespace>(["common", ...routeNamespacesForPath(pathname)]),
+);
+const normalizedPath = pathname.replace(/\/+$/, "");
+
+const shouldPrime = shouldPrimeBootSession(pathname, window.location.search);
+if (shouldPrime) {
   primeBootSession();
 }
 
+const i18nReady = initI18n(undefined, bootNamespaces);
+
+if (normalizedPath === "/admin/login" || normalizedPath === "/login") {
+  preloadRoute(LoginRoute);
+}
+
 // external: Vite/Rolldown pulls lazy route chunks into the initial preload graph when top-level await is used here.
-void initI18n(undefined, ["common"]).then(() => {
-  void ensureNamespaces(routeNamespacesForPath(window.location.pathname)).catch(() => undefined);
+void i18nReady.then(() => {
   createRoot(root).render(
     <StrictMode>
       <App />
     </StrictMode>,
   );
+  if (shouldPrime && bootNamespaces.includes("nav")) {
+    preloadRoute(AppRoute);
+    if (/^(?:\/admin)?\/t\/[^/]+(?:\/|$)/.test(normalizedPath)) {
+      preloadRoute(TenantRoute);
+    }
+    if (/^(?:\/admin)?\/t\/[^/]+$/.test(normalizedPath)) {
+      preloadRoute(TenantIndexRoute);
+    }
+  }
 });

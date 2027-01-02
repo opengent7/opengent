@@ -583,5 +583,11 @@
     "title": "Discard unsaved changes?",
     "description": "Your unsaved changes will be lost if you leave.",
     "discard": "Discard changes"
+  },
+  "gatewayNotice": {
+    "trigger": "Model gateway settings",
+    "offTitle": "\"Instances use the model gateway\" is turned off",
+    "offDescription": "Instances still use legacy providers. Add providers and publish route groups here, then turn this on in Model gateway settings. It takes effect after instances restart.",
+    "offAction": "Open Model gateway settings"
   }
 }
