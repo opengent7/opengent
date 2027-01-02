@@ -380,4 +380,18 @@ describe("TenantSwitcherMenu component", () => {
       params: { tenantSlug: "deleting-org" },
     });
   });
+
+  it("navigates tenant results via ArrowDown and Enter with decoupled active state", async () => {
+    const user = userEvent.setup();
+    mocks.tenants = makeMemberships(100);
+    renderMenu();
+
+    const input = screen.getByRole("combobox");
+    input.focus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/$tenantSlug",
+      params: { tenantSlug: "tenant-1" },
+    });
+  });
 });

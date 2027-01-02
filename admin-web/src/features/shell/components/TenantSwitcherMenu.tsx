@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ShieldIcon } from "~/components/icons";
-import { useState } from "react";
+import { type ReactNode, memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -209,6 +209,220 @@ function isMembershipDisabled(membership: TenantMembership, superAdmin: boolean)
   return !canRecoverDeleting && (membership.status !== "active" || clientOnly);
 }
 
+type OtherTenantItem = {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+};
+
+type ComputedTenantSwitcherGroups = {
+  myTenants: { visible: TenantMembership[]; total: number };
+  otherTenants: { visible: OtherTenantItem[]; total: number };
+  showPlatform: boolean;
+  firstValue: string;
+  selectableValueSet: ReadonlySet<string>;
+};
+
+function computeTenantSwitcherGroups(
+  memberships: readonly TenantMembership[],
+  otherItems: readonly OtherTenantItem[] | undefined,
+  search: string,
+  superAdmin: boolean,
+  activeTenantId: string | undefined,
+  platformLabel: string,
+): ComputedTenantSwitcherGroups {
+  const needle = search.trim().toLowerCase();
+  const memberIDs = getMemberIdSet(memberships);
+  const indexedMemberships = indexSearchableTenants(memberships);
+  const myTenants = selectVisibleTenants(indexedMemberships, needle, activeTenantId);
+  const rawOtherTenants =
+    superAdmin && otherItems ? otherItems.filter((x) => !memberIDs.has(x.id)) : [];
+  const otherTenants = capTenantItems(rawOtherTenants, activeTenantId);
+  const showPlatform =
+    superAdmin && (needle === "" || platformLabel.toLowerCase().includes(needle));
+
+  const selectableValueSet = new Set<string>();
+  let firstValue = "";
+  const recordSelectable = (val: string) => {
+    if (!firstValue) firstValue = val;
+    selectableValueSet.add(val);
+  };
+  if (showPlatform) recordSelectable("platform");
+  for (let i = 0; i < myTenants.visible.length; i++) {
+    const m = myTenants.visible[i]!;
+    if (!isMembershipDisabled(m, superAdmin)) {
+      recordSelectable(`mine ${m.id}`);
+    }
+  }
+  if (superAdmin) {
+    for (let i = 0; i < otherTenants.visible.length; i++) {
+      recordSelectable(`other ${otherTenants.visible[i]!.id}`);
+    }
+  }
+
+  return {
+    myTenants,
+    otherTenants,
+    showPlatform,
+    firstValue,
+    selectableValueSet,
+  };
+}
+
+type TenantSwitcherResultsProps = {
+  groups: ComputedTenantSwitcherGroups;
+  superAdmin: boolean;
+  platform: boolean;
+  activeTenantId: string | undefined;
+  platformLabel: string;
+  isFetching: boolean;
+  hasNextPage: boolean;
+  onSelectPlatform: () => void;
+  onSelectTenant: (slug: string, status?: string) => void;
+};
+
+function TenantSwitcherResultsImpl({
+  groups,
+  superAdmin,
+  platform,
+  activeTenantId,
+  platformLabel,
+  isFetching,
+  hasNextPage,
+  onSelectPlatform,
+  onSelectTenant,
+}: TenantSwitcherResultsProps) {
+  const { t } = useTranslation(["shell", "status", "common"]);
+  const { myTenants, otherTenants, showPlatform } = groups;
+
+  return (
+    <CommandList aria-label={t("tenantSwitcher.label")}>
+      <CommandEmpty>
+        {isFetching ? <Spinner className="mx-auto" /> : t("tenantSwitcher.empty")}
+      </CommandEmpty>
+      {showPlatform ? (
+        <CommandGroup>
+          <CommandItem value="platform" data-checked={platform} onSelect={onSelectPlatform}>
+            <ShieldIcon />
+            {platformLabel}
+          </CommandItem>
+        </CommandGroup>
+      ) : null}
+      {myTenants.visible.length > 0 ? (
+        <CommandGroup heading={t("tenantSwitcher.myTenants")}>
+          {myTenants.visible.map((m) => {
+            const clientOnly = !superAdmin && !membershipHasAdminAccess(m);
+            const disabled = isMembershipDisabled(m, superAdmin);
+            const roleKey =
+              m.role === "member" && m.manages_projects === true ? "project_admin" : m.role;
+            return (
+              <CommandItem
+                key={m.id}
+                value={`mine ${m.id}`}
+                data-checked={!platform && activeTenantId === m.id}
+                disabled={disabled}
+                onSelect={() => onSelectTenant(m.slug, m.status)}
+              >
+                <span className="flex-1 truncate">{m.name}</span>
+                {m.status === "deleting" ? (
+                  <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
+                ) : m.status !== "active" ? (
+                  <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
+                ) : clientOnly ? (
+                  <Badge variant="outline">{t("shell:tenantSwitcher.clientOnly")}</Badge>
+                ) : (
+                  <Badge variant="secondary">{t(`shell:roles.${roleKey}`)}</Badge>
+                )}
+              </CommandItem>
+            );
+          })}
+          {myTenants.total > myTenants.visible.length ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t("common:search.refineCount", {
+                count: myTenants.visible.length,
+                total: myTenants.total,
+              })}
+            </p>
+          ) : null}
+        </CommandGroup>
+      ) : null}
+      {superAdmin && otherTenants.visible.length > 0 ? (
+        <CommandGroup heading={t("tenantSwitcher.allTenants")}>
+          {otherTenants.visible.map((x) => (
+            <CommandItem
+              key={x.id}
+              value={`other ${x.id}`}
+              data-checked={!platform && activeTenantId === x.id}
+              onSelect={() => onSelectTenant(x.slug, x.status)}
+            >
+              <span className="flex-1 truncate">{x.name}</span>
+              {x.status === "deleting" ? (
+                <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
+              ) : x.status !== "active" ? (
+                <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
+              ) : null}
+            </CommandItem>
+          ))}
+          {otherTenants.total > otherTenants.visible.length ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t("common:search.refineCount", {
+                count: otherTenants.visible.length,
+                total: otherTenants.total,
+              })}
+            </p>
+          ) : hasNextPage ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t("tenantSwitcher.refine")}
+            </p>
+          ) : null}
+        </CommandGroup>
+      ) : null}
+    </CommandList>
+  );
+}
+
+const TenantSwitcherResults = memo(TenantSwitcherResultsImpl);
+
+function TenantSwitcherCommand({
+  label,
+  firstValue,
+  selectableValueSet,
+  search,
+  onSearchChange,
+  placeholder,
+  children,
+}: {
+  label: string;
+  firstValue: string;
+  selectableValueSet: ReadonlySet<string>;
+  search: string;
+  onSearchChange: (value: string) => void;
+  placeholder: string;
+  children: ReactNode;
+}) {
+  const [activeValue, setActiveValue] = useState("");
+  const effectiveValue =
+    activeValue && selectableValueSet.has(activeValue) ? activeValue : firstValue;
+
+  return (
+    <Command
+      shouldFilter={false}
+      label={label}
+      value={effectiveValue}
+      onValueChange={setActiveValue}
+    >
+      <CommandInput
+        value={search}
+        onValueChange={onSearchChange}
+        placeholder={placeholder}
+        aria-label={placeholder}
+      />
+      {children}
+    </Command>
+  );
+}
+
 export function TenantSwitcherMenu({
   open,
   search,
@@ -226,8 +440,6 @@ export function TenantSwitcherMenu({
   const platform = useIsPlatformArea();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const [activeValue, setActiveValue] = useState("");
-  const needle = search.trim().toLowerCase();
   const debounced = useDebouncedValue(search.trim());
   const superAdmin = me.user.is_super_admin;
   const others = useQuery({
@@ -235,33 +447,16 @@ export function TenantSwitcherMenu({
     enabled: superAdmin && open,
     placeholderData: keepPreviousData,
   });
-  const memberIDs = getMemberIdSet(me.tenants);
-  const indexedMemberships = indexSearchableTenants(me.tenants);
   const activeTenantId = !platform ? tenant?.id : undefined;
-  const myTenants = selectVisibleTenants(indexedMemberships, needle, activeTenantId);
-  const rawOtherTenants = (others.data?.items ?? []).filter((x) => !memberIDs.has(x.id));
-  const otherTenants = capTenantItems(rawOtherTenants, activeTenantId);
   const platformLabel = t("tenantSwitcher.platform");
-  const showPlatform =
-    superAdmin && (needle === "" || platformLabel.toLowerCase().includes(needle));
-
-  const selectableValues: string[] = [];
-  if (showPlatform) selectableValues.push("platform");
-  for (let i = 0; i < myTenants.visible.length; i++) {
-    const m = myTenants.visible[i]!;
-    if (!isMembershipDisabled(m, superAdmin)) {
-      selectableValues.push(`mine ${m.id}`);
-    }
-  }
-  if (superAdmin) {
-    for (let i = 0; i < otherTenants.visible.length; i++) {
-      selectableValues.push(`other ${otherTenants.visible[i]!.id}`);
-    }
-  }
-  const effectiveValue =
-    activeValue && selectableValues.includes(activeValue)
-      ? activeValue
-      : (selectableValues[0] ?? "");
+  const groups = computeTenantSwitcherGroups(
+    me.tenants,
+    others.data?.items,
+    search,
+    superAdmin,
+    activeTenantId,
+    platformLabel,
+  );
 
   const go = (slug: string, status?: string) => {
     onClose();
@@ -270,108 +465,31 @@ export function TenantSwitcherMenu({
     void navigate({ to, params: { tenantSlug: slug } });
   };
 
+  const goPlatform = () => {
+    onClose();
+    void navigate({ to: "/platform" });
+  };
+
   return (
-    <Command
-      shouldFilter={false}
+    <TenantSwitcherCommand
       label={t("tenantSwitcher.label")}
-      value={effectiveValue}
-      onValueChange={setActiveValue}
+      firstValue={groups.firstValue}
+      selectableValueSet={groups.selectableValueSet}
+      search={search}
+      onSearchChange={onSearchChange}
+      placeholder={t("tenantSwitcher.search")}
     >
-      <CommandInput
-        value={search}
-        onValueChange={onSearchChange}
-        placeholder={t("tenantSwitcher.search")}
-        aria-label={t("tenantSwitcher.search")}
+      <TenantSwitcherResults
+        groups={groups}
+        superAdmin={superAdmin}
+        platform={platform}
+        activeTenantId={activeTenantId}
+        platformLabel={platformLabel}
+        isFetching={others.isFetching}
+        hasNextPage={Boolean(others.data?.next_page_token)}
+        onSelectPlatform={goPlatform}
+        onSelectTenant={go}
       />
-      <CommandList aria-label={t("tenantSwitcher.label")}>
-        <CommandEmpty>
-          {others.isFetching ? <Spinner className="mx-auto" /> : t("tenantSwitcher.empty")}
-        </CommandEmpty>
-        {showPlatform ? (
-          <CommandGroup>
-            <CommandItem
-              value="platform"
-              data-checked={platform}
-              onSelect={() => {
-                onClose();
-                void navigate({ to: "/platform" });
-              }}
-            >
-              <ShieldIcon />
-              {platformLabel}
-            </CommandItem>
-          </CommandGroup>
-        ) : null}
-        {myTenants.visible.length > 0 ? (
-          <CommandGroup heading={t("tenantSwitcher.myTenants")}>
-            {myTenants.visible.map((m) => {
-              const clientOnly = !superAdmin && !membershipHasAdminAccess(m);
-              const disabled = isMembershipDisabled(m, superAdmin);
-              const roleKey =
-                m.role === "member" && m.manages_projects === true ? "project_admin" : m.role;
-              return (
-                <CommandItem
-                  key={m.id}
-                  value={`mine ${m.id}`}
-                  data-checked={!platform && tenant?.id === m.id}
-                  disabled={disabled}
-                  onSelect={() => go(m.slug, m.status)}
-                >
-                  <span className="flex-1 truncate">{m.name}</span>
-                  {m.status === "deleting" ? (
-                    <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
-                  ) : m.status !== "active" ? (
-                    <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
-                  ) : clientOnly ? (
-                    <Badge variant="outline">{t("shell:tenantSwitcher.clientOnly")}</Badge>
-                  ) : (
-                    <Badge variant="secondary">{t(`shell:roles.${roleKey}`)}</Badge>
-                  )}
-                </CommandItem>
-              );
-            })}
-            {myTenants.total > myTenants.visible.length ? (
-              <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                {t("common:search.refineCount", {
-                  count: myTenants.visible.length,
-                  total: myTenants.total,
-                })}
-              </p>
-            ) : null}
-          </CommandGroup>
-        ) : null}
-        {superAdmin && otherTenants.visible.length > 0 ? (
-          <CommandGroup heading={t("tenantSwitcher.allTenants")}>
-            {otherTenants.visible.map((x) => (
-              <CommandItem
-                key={x.id}
-                value={`other ${x.id}`}
-                data-checked={!platform && tenant?.id === x.id}
-                onSelect={() => go(x.slug, x.status)}
-              >
-                <span className="flex-1 truncate">{x.name}</span>
-                {x.status === "deleting" ? (
-                  <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
-                ) : x.status !== "active" ? (
-                  <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
-                ) : null}
-              </CommandItem>
-            ))}
-            {otherTenants.total > otherTenants.visible.length ? (
-              <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                {t("common:search.refineCount", {
-                  count: otherTenants.visible.length,
-                  total: otherTenants.total,
-                })}
-              </p>
-            ) : others.data?.next_page_token ? (
-              <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                {t("tenantSwitcher.refine")}
-              </p>
-            ) : null}
-          </CommandGroup>
-        ) : null}
-      </CommandList>
-    </Command>
+    </TenantSwitcherCommand>
   );
 }

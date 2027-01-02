@@ -1,3 +1,4 @@
+import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -19,7 +20,7 @@ import {
   SunIcon,
   TemplateIcon,
 } from "~/components/icons";
-import { type ComponentType, useEffect, useState } from "react";
+import { type ComponentType, type ReactNode, memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -251,6 +252,176 @@ export function rankCommandEntries<T extends { search: NormalizedCommandSearch }
   return { visible, total };
 }
 
+type TenantMembership = components["schemas"]["TenantMembership"];
+
+type IndexedTenantCommand = {
+  id: string;
+  slug: string;
+  value: string;
+  label: string;
+  search: NormalizedCommandSearch;
+};
+
+type TenantCommandCacheEntry = {
+  length: number;
+  superAdmin?: readonly IndexedTenantCommand[];
+  admin?: readonly IndexedTenantCommand[];
+};
+
+const indexedTenantCommandCache = new WeakMap<
+  readonly TenantMembership[],
+  TenantCommandCacheEntry
+>();
+
+function getIndexedTenantCommands(
+  tenants: readonly TenantMembership[],
+  isSuperAdmin: boolean,
+): readonly IndexedTenantCommand[] {
+  let entry = indexedTenantCommandCache.get(tenants);
+  if (!entry || entry.length !== tenants.length) {
+    entry = { length: tenants.length };
+    indexedTenantCommandCache.set(tenants, entry);
+  }
+  const existing = isSuperAdmin ? entry.superAdmin : entry.admin;
+  if (existing) return existing;
+
+  const built: IndexedTenantCommand[] = [];
+  for (let i = 0; i < tenants.length; i++) {
+    const m = tenants[i]!;
+    if (m.status !== "active") continue;
+    if (!isSuperAdmin && !membershipHasAdminAccess(m)) continue;
+    built.push({
+      id: m.id,
+      slug: m.slug,
+      value: `tenant:${m.id}`,
+      label: m.name,
+      search: normalizeCommandSearch(`tenant ${m.name}`, [m.slug, "tenant", "租户"]),
+    });
+  }
+  if (isSuperAdmin) {
+    entry.superAdmin = built;
+  } else {
+    entry.admin = built;
+  }
+  return built;
+}
+
+type TenantCommandVisibleItem =
+  | { kind: "entry"; entry: CommandEntry }
+  | { kind: "tenant"; tenant: IndexedTenantCommand };
+
+function rankTenantCommands(
+  platformEntry: CommandEntry | null,
+  tenantCommands: readonly IndexedTenantCommand[],
+  parsed: PreparedCommandQuery,
+  limit = MAX_COMMAND_ITEMS_PER_GROUP,
+): { visible: TenantCommandVisibleItem[]; total: number } {
+  const cap = normalizeLimit(limit, MAX_COMMAND_ITEMS_PER_GROUP);
+  const totalCount = (platformEntry ? 1 : 0) + tenantCommands.length;
+  if (!parsed.query) {
+    if (cap === 0 || totalCount === 0) return { visible: [], total: totalCount };
+    const visible: TenantCommandVisibleItem[] = [];
+    if (platformEntry && visible.length < cap) {
+      visible.push({ kind: "entry", entry: platformEntry });
+    }
+    const remaining = cap - visible.length;
+    const take = Math.min(remaining, tenantCommands.length);
+    for (let i = 0; i < take; i++) {
+      visible.push({ kind: "tenant", tenant: tenantCommands[i]! });
+    }
+    return { visible, total: totalCount };
+  }
+  const buckets: TenantCommandVisibleItem[][] = Array.from(
+    { length: SCORE_BUCKET_COUNT },
+    () => [],
+  );
+  let total = 0;
+  if (platformEntry) {
+    const score = scoreNormalizedCommand(platformEntry.search, parsed);
+    if (score > 0) {
+      total++;
+      const bucket = buckets[scoreToBucket(score)]!;
+      if (bucket.length < cap) {
+        bucket.push({ kind: "entry", entry: platformEntry });
+      }
+    }
+  }
+  for (let i = 0; i < tenantCommands.length; i++) {
+    const tenant = tenantCommands[i]!;
+    const score = scoreNormalizedCommand(tenant.search, parsed);
+    if (score <= 0) continue;
+    total++;
+    const bucket = buckets[scoreToBucket(score)]!;
+    if (bucket.length < cap) {
+      bucket.push({ kind: "tenant", tenant });
+    }
+  }
+  const visible: TenantCommandVisibleItem[] = [];
+  for (let b = 0; b < SCORE_BUCKET_COUNT && visible.length < cap; b++) {
+    const bucket = buckets[b]!;
+    for (let i = 0; i < bucket.length && visible.length < cap; i++) {
+      visible.push(bucket[i]!);
+    }
+  }
+  return { visible, total };
+}
+
+type RankedCommandGroups = {
+  matchedCreate: { visible: CommandEntry[]; total: number };
+  matchedPages: { visible: CommandEntry[]; total: number };
+  matchedTenants: { visible: TenantCommandVisibleItem[]; total: number };
+  matchedActions: { visible: CommandEntry[]; total: number };
+  matchedPreferences: { visible: CommandEntry[]; total: number };
+  matchedAccount: { visible: CommandEntry[]; total: number };
+  firstValue: string;
+  visibleValueSet: ReadonlySet<string>;
+};
+
+function rankAllCommandGroups(
+  search: string,
+  createEntries: readonly CommandEntry[],
+  pageEntries: readonly CommandEntry[],
+  platformTenantEntry: CommandEntry | null,
+  tenantCommands: readonly IndexedTenantCommand[],
+  actionEntries: readonly CommandEntry[],
+  preferenceEntries: readonly CommandEntry[],
+  accountEntries: readonly CommandEntry[],
+): RankedCommandGroups {
+  const parsedQuery = parseCommandQuery(search);
+  const matchedCreate = rankCommandEntries(createEntries, parsedQuery);
+  const matchedPages = rankCommandEntries(pageEntries, parsedQuery);
+  const matchedTenants = rankTenantCommands(platformTenantEntry, tenantCommands, parsedQuery);
+  const matchedActions = rankCommandEntries(actionEntries, parsedQuery);
+  const matchedPreferences = rankCommandEntries(preferenceEntries, parsedQuery);
+  const matchedAccount = rankCommandEntries(accountEntries, parsedQuery);
+
+  const visibleValueSet = new Set<string>();
+  let firstValue = "";
+  const recordValue = (val: string) => {
+    if (!firstValue) firstValue = val;
+    visibleValueSet.add(val);
+  };
+  for (const item of matchedCreate.visible) recordValue(item.value);
+  for (const item of matchedPages.visible) recordValue(item.value);
+  for (const item of matchedTenants.visible) {
+    recordValue(item.kind === "entry" ? item.entry.value : item.tenant.value);
+  }
+  for (const item of matchedActions.visible) recordValue(item.value);
+  for (const item of matchedPreferences.visible) recordValue(item.value);
+  for (const item of matchedAccount.visible) recordValue(item.value);
+
+  return {
+    matchedCreate,
+    matchedPages,
+    matchedTenants,
+    matchedActions,
+    matchedPreferences,
+    matchedAccount,
+    firstValue,
+    visibleValueSet,
+  };
+}
+
 export function CommandMenu({ listenShortcut = true }: { listenShortcut?: boolean } = {}) {
   const open = useShellStore((s) => s.commandOpen);
   const setOpen = useShellStore((s) => s.setCommandOpen);
@@ -346,9 +517,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
     Boolean(lastConsolePath?.startsWith("/platform"));
   const pages = platform || showPlatformFallback ? platformPages : tenantPages;
 
-  const switchableTenants = me.tenants.filter(
-    (m) => m.status === "active" && (me.user.is_super_admin || membershipHasAdminAccess(m)),
-  );
+  const indexedTenantCommands = getIndexedTenantCommands(me.tenants, me.user.is_super_admin);
   const showBackToConsole = !platform && !access && Boolean(lastConsolePath);
   const backLocation = parseStoredLocation(lastConsolePath, "/");
 
@@ -390,31 +559,19 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
     }),
   ];
 
-  const tenantEntries: CommandEntry[] = [
-    ...(me.user.is_super_admin
-      ? [
-          createCommandEntry({
-            id: "__platform__",
-            value: `tenant ${t("shell:tenantSwitcher.platform")}`,
-            label: t("shell:tenantSwitcher.platform"),
-            keywords: ["platform", "平台管理"],
-            icon: ShieldIcon,
-            onSelect: () => run(() => navigate({ to: "/platform" })),
-          }),
-        ]
-      : []),
-    ...switchableTenants.map((m) =>
-      createCommandEntry({
-        id: m.id,
-        value: `tenant ${m.name}`,
-        label: m.name,
-        keywords: [m.slug, "tenant", "租户"],
-        icon: Building2Icon,
-        onSelect: () =>
-          run(() => navigate({ to: tenantSection(pathname), params: { tenantSlug: m.slug } })),
-      }),
-    ),
-  ];
+  const platformTenantEntry: CommandEntry | null = me.user.is_super_admin
+    ? createCommandEntry({
+        id: "__platform__",
+        value: `tenant ${t("shell:tenantSwitcher.platform")}`,
+        label: t("shell:tenantSwitcher.platform"),
+        keywords: ["platform", "平台管理"],
+        icon: ShieldIcon,
+        onSelect: () => run(() => navigate({ to: "/platform" })),
+      })
+    : null;
+
+  const selectTenant = (slug: string) =>
+    run(() => navigate({ to: tenantSection(pathname), params: { tenantSlug: slug } }));
 
   const preferenceEntries: CommandEntry[] = [
     createCommandEntry({
@@ -590,7 +747,9 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
       onOpenChange={onOpenChange}
       createEntries={createEntries}
       pageEntries={pageEntries}
-      tenantEntries={tenantEntries}
+      platformTenantEntry={platformTenantEntry}
+      tenantCommands={indexedTenantCommands}
+      onSelectTenant={selectTenant}
       actionEntries={actionEntries}
       preferenceEntries={preferenceEntries}
       accountEntries={accountEntries}
@@ -598,11 +757,162 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
   );
 }
 
+type CommandMenuResultsProps = {
+  ranked: RankedCommandGroups;
+  onSelectTenant: (slug: string) => void;
+};
+
+function CommandMenuResultsImpl({ ranked, onSelectTenant }: CommandMenuResultsProps) {
+  const { t } = useTranslation(["shell", "common"]);
+  const {
+    matchedCreate,
+    matchedPages,
+    matchedTenants,
+    matchedActions,
+    matchedPreferences,
+    matchedAccount,
+  } = ranked;
+
+  return (
+    <CommandList aria-label={t("shell:command.title")}>
+      <CommandEmpty>{t("shell:command.empty")}</CommandEmpty>
+      {matchedCreate.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.create")}>
+          {matchedCreate.visible.map((item) => (
+            <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+              <item.icon />
+              {item.label}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      ) : null}
+      {matchedPages.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.pages")}>
+          {matchedPages.visible.map((item) => (
+            <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+              <item.icon />
+              {item.label}
+            </CommandItem>
+          ))}
+          {matchedPages.total > matchedPages.visible.length ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t("common:search.refineCount", {
+                count: matchedPages.visible.length,
+                total: matchedPages.total,
+              })}
+            </p>
+          ) : null}
+        </CommandGroup>
+      ) : null}
+      {matchedTenants.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.tenants")}>
+          {matchedTenants.visible.map((item) =>
+            item.kind === "entry" ? (
+              <CommandItem
+                key={item.entry.id}
+                value={item.entry.value}
+                onSelect={item.entry.onSelect}
+              >
+                <item.entry.icon />
+                {item.entry.label}
+              </CommandItem>
+            ) : (
+              <CommandItem
+                key={item.tenant.id}
+                value={item.tenant.value}
+                onSelect={() => onSelectTenant(item.tenant.slug)}
+              >
+                <Building2Icon />
+                {item.tenant.label}
+              </CommandItem>
+            ),
+          )}
+          {matchedTenants.total > matchedTenants.visible.length ? (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+              {t("common:search.refineCount", {
+                count: matchedTenants.visible.length,
+                total: matchedTenants.total,
+              })}
+            </p>
+          ) : null}
+        </CommandGroup>
+      ) : null}
+      {matchedActions.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.actions")}>
+          {matchedActions.visible.map((item) => (
+            <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+              <item.icon />
+              {item.label}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      ) : null}
+      {matchedPreferences.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.preferences")}>
+          {matchedPreferences.visible.map((item) => (
+            <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+              <item.icon />
+              {item.label}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      ) : null}
+      {matchedAccount.visible.length > 0 ? (
+        <CommandGroup heading={t("shell:command.account")}>
+          {matchedAccount.visible.map((item) => (
+            <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+              <item.icon />
+              {item.label}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      ) : null}
+    </CommandList>
+  );
+}
+
+const CommandMenuResults = memo(CommandMenuResultsImpl);
+
+function CommandMenuCommand({
+  label,
+  firstValue,
+  visibleValueSet,
+  search,
+  onSearchChange,
+  placeholder,
+  children,
+}: {
+  label: string;
+  firstValue: string;
+  visibleValueSet: ReadonlySet<string>;
+  search: string;
+  onSearchChange: (value: string) => void;
+  placeholder: string;
+  children: ReactNode;
+}) {
+  const [activeValue, setActiveValue] = useState("");
+  const effectiveValue = activeValue && visibleValueSet.has(activeValue) ? activeValue : firstValue;
+
+  return (
+    <Command
+      label={label}
+      shouldFilter={false}
+      value={effectiveValue}
+      onValueChange={setActiveValue}
+    >
+      <CommandInput value={search} onValueChange={onSearchChange} placeholder={placeholder} />
+      {children}
+    </Command>
+  );
+}
+
 function CommandMenuPalette({
   onOpenChange,
   createEntries,
   pageEntries,
-  tenantEntries,
+  platformTenantEntry,
+  tenantCommands,
+  onSelectTenant,
   actionEntries,
   preferenceEntries,
   accountEntries,
@@ -610,32 +920,26 @@ function CommandMenuPalette({
   onOpenChange: (open: boolean) => void;
   createEntries: readonly CommandEntry[];
   pageEntries: readonly CommandEntry[];
-  tenantEntries: readonly CommandEntry[];
+  platformTenantEntry: CommandEntry | null;
+  tenantCommands: readonly IndexedTenantCommand[];
+  onSelectTenant: (slug: string) => void;
   actionEntries: readonly CommandEntry[];
   preferenceEntries: readonly CommandEntry[];
   accountEntries: readonly CommandEntry[];
 }) {
   const { t } = useTranslation(["shell", "common"]);
   const [search, setSearch] = useState("");
-  const [activeValue, setActiveValue] = useState("");
 
-  const parsedQuery = parseCommandQuery(search);
-  const matchedCreate = rankCommandEntries(createEntries, parsedQuery);
-  const matchedPages = rankCommandEntries(pageEntries, parsedQuery);
-  const matchedTenants = rankCommandEntries(tenantEntries, parsedQuery);
-  const matchedActions = rankCommandEntries(actionEntries, parsedQuery);
-  const matchedPreferences = rankCommandEntries(preferenceEntries, parsedQuery);
-  const matchedAccount = rankCommandEntries(accountEntries, parsedQuery);
-  const visibleValues = [
-    ...matchedCreate.visible,
-    ...matchedPages.visible,
-    ...matchedTenants.visible,
-    ...matchedActions.visible,
-    ...matchedPreferences.visible,
-    ...matchedAccount.visible,
-  ].map((item) => item.value);
-  const effectiveValue =
-    activeValue && visibleValues.includes(activeValue) ? activeValue : (visibleValues[0] ?? "");
+  const ranked = rankAllCommandGroups(
+    search,
+    createEntries,
+    pageEntries,
+    platformTenantEntry,
+    tenantCommands,
+    actionEntries,
+    preferenceEntries,
+    accountEntries,
+  );
 
   return (
     <CommandDialog
@@ -644,97 +948,16 @@ function CommandMenuPalette({
       title={t("shell:command.title")}
       description={t("shell:command.description")}
     >
-      <Command
+      <CommandMenuCommand
         label={t("shell:command.title")}
-        shouldFilter={false}
-        value={effectiveValue}
-        onValueChange={setActiveValue}
+        firstValue={ranked.firstValue}
+        visibleValueSet={ranked.visibleValueSet}
+        search={search}
+        onSearchChange={setSearch}
+        placeholder={t("shell:command.placeholder")}
       >
-        <CommandInput
-          value={search}
-          onValueChange={setSearch}
-          placeholder={t("shell:command.placeholder")}
-        />
-        <CommandList aria-label={t("shell:command.title")}>
-          <CommandEmpty>{t("shell:command.empty")}</CommandEmpty>
-          {matchedCreate.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.create")}>
-              {matchedCreate.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
-          {matchedPages.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.pages")}>
-              {matchedPages.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-              {matchedPages.total > matchedPages.visible.length ? (
-                <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                  {t("common:search.refineCount", {
-                    count: matchedPages.visible.length,
-                    total: matchedPages.total,
-                  })}
-                </p>
-              ) : null}
-            </CommandGroup>
-          ) : null}
-          {matchedTenants.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.tenants")}>
-              {matchedTenants.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-              {matchedTenants.total > matchedTenants.visible.length ? (
-                <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                  {t("common:search.refineCount", {
-                    count: matchedTenants.visible.length,
-                    total: matchedTenants.total,
-                  })}
-                </p>
-              ) : null}
-            </CommandGroup>
-          ) : null}
-          {matchedActions.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.actions")}>
-              {matchedActions.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
-          {matchedPreferences.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.preferences")}>
-              {matchedPreferences.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
-          {matchedAccount.visible.length > 0 ? (
-            <CommandGroup heading={t("shell:command.account")}>
-              {matchedAccount.visible.map((item) => (
-                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
-                  <item.icon />
-                  {item.label}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
-        </CommandList>
-      </Command>
+        <CommandMenuResults ranked={ranked} onSelectTenant={onSelectTenant} />
+      </CommandMenuCommand>
     </CommandDialog>
   );
 }

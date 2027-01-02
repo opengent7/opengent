@@ -532,4 +532,77 @@ describe("useRowWindow", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
+
+  it("keeps ResizeObserver and scroll listeners attached across repeated count updates while enabled", () => {
+    let roConstructs = 0;
+    let roDisconnects = 0;
+    class CountingRO {
+      constructor() {
+        roConstructs += 1;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        roDisconnects += 1;
+      }
+    }
+    const origRO = globalThis.ResizeObserver;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("ResizeObserver", CountingRO);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      let latestRange: VirtualWindow | null = null;
+      const { rerender, unmount } = render(
+        <WindowProbe
+          count={200}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={({ range }) => {
+            latestRange = range;
+          }}
+        />,
+      );
+      const scroller = screen.getByTestId("row-window-scroller");
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+      const addSpy = vi.spyOn(scroller, "addEventListener");
+      const removeSpy = vi.spyOn(scroller, "removeEventListener");
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+
+      for (const nextCount of [199, 198, 250, 120, 80, 300, 150]) {
+        rerender(
+          <WindowProbe
+            count={nextCount}
+            rowHeight={64}
+            height={400}
+            threshold={50}
+            onRender={({ range }) => {
+              latestRange = range;
+            }}
+          />,
+        );
+      }
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+      expect(addSpy).not.toHaveBeenCalledWith("scroll", expect.anything(), expect.anything());
+      expect(removeSpy).not.toHaveBeenCalledWith("scroll", expect.anything());
+      expect(latestRange).toEqual(computeVirtualWindow(0, 400, 150, 64));
+
+      unmount();
+      expect(roDisconnects).toBe(1);
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
 });

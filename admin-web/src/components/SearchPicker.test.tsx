@@ -7,7 +7,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
 
-import { SearchPicker } from "~/components/SearchPicker";
+import {
+  filterSearchPickerOptions,
+  indexSearchPickerOptions,
+  SearchPicker,
+} from "~/components/SearchPicker";
 import "~/i18n";
 
 beforeAll(() => {
@@ -294,4 +298,52 @@ it.each([0, -1, NaN, Infinity, 2.9])("normalizes the visible limit %s", async (l
   await userEvent.setup().click(screen.getByRole("combobox"));
   expect(screen.getAllByRole("option")).toHaveLength(limit === 2.9 ? 2 : 60);
   expect(screen.getByRole("option", { name: "79" })).toBeVisible();
+});
+
+it("WeakMap-caches normalized options and keeps ArrowDown navigation synced with aria-activedescendant", async () => {
+  const options = Array.from({ length: 200 }, (_, i) => ({
+    value: `val_${i}`,
+    label: `Option ${i}`,
+    disabled: i === 1,
+  }));
+
+  const firstIndex = indexSearchPickerOptions(options);
+  const secondIndex = indexSearchPickerOptions(options);
+  expect(secondIndex).toBe(firstIndex);
+
+  const closedRes = filterSearchPickerOptions(false, options, "Option", undefined, true, 60, 60);
+  expect(closedRes.visibleOptions).toHaveLength(0);
+  expect(closedRes.total).toBe(0);
+
+  const openRes = filterSearchPickerOptions(true, options, "option 199", undefined, true, 60, 60);
+  expect(openRes.visibleOptions).toEqual([options[199]]);
+  expect(openRes.enabledIndices).toEqual([0]);
+
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <SearchPicker
+      label="Large"
+      placeholder="Pick"
+      value={null}
+      options={options}
+      search=""
+      onSearchChange={vi.fn()}
+      onChange={onChange}
+      emptyText="none"
+    />,
+  );
+
+  await user.click(screen.getByRole("combobox"));
+  const input = await screen.findByPlaceholderText(/搜索|Search/);
+  const renderedOptions = screen.getAllByRole("option");
+  expect(input).toHaveAttribute("aria-activedescendant", renderedOptions[0]!.id);
+
+  await user.keyboard("{ArrowDown}");
+  expect(input).toHaveAttribute("aria-activedescendant", renderedOptions[2]!.id);
+  expect(renderedOptions[2]).toHaveAttribute("aria-selected", "true");
+  expect(renderedOptions[0]).toHaveAttribute("aria-selected", "false");
+
+  await user.keyboard("{Enter}");
+  expect(onChange).toHaveBeenCalledWith(options[2]);
 });

@@ -90,6 +90,7 @@ export const myProjectInstancesQuery = (tenant: string, projectId: string, user 
       ),
     }),
     staleTime: 30_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const tenantModelKeysQuery = (

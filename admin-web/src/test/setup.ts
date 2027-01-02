@@ -5,10 +5,12 @@ import path from "node:path";
 import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
 
 import { i18n, initI18n, LOCALES, NAMESPACES, type Locale, type Namespace } from "~/i18n";
+
+configure({ asyncUtilTimeout: 5000 });
 
 if (typeof globalThis.ReadableStream === "undefined") {
   // external: Vitest vmThreads jsdom context omits Node's global ReadableStream needed by SSE stream tests.

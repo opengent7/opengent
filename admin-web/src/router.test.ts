@@ -117,6 +117,57 @@ describe("evictPreviousTenantCache", () => {
     expect(qc.getQueryData(["platform", "plans"])).toEqual({ items: ["pro"] });
     expect(qc.getQueryData(["me", "profile"])).toEqual({ user: { id: "usr_1" } });
   });
+
+  it("evicts inactive hover-preloaded foreign tenant caches on switch and leave without cancelling active observers", () => {
+    const qc = createQueryClient();
+
+    qc.setQueryData(tenantKeys.detail("acme"), { id: "tnt_acme", slug: "acme" });
+    qc.setQueryData(tenantKeys.detail("globex"), { id: "tnt_globex", slug: "globex" });
+    qc.setQueryData(tenantKeys.projects("globex"), [{ id: "prj_g" }]);
+    qc.setQueryData(["platform", "plans"], { items: ["pro"] });
+    qc.setQueryData(["me"], { user: { id: "usr_1" } });
+
+    for (let i = 0; i < 6; i += 1) {
+      qc.setQueryData(tenantKeys.detail(`hover-${i}`), { id: `tnt_h${i}`, slug: `hover-${i}` });
+      qc.setQueryData(tenantKeys.projects(`hover-${i}`), [{ id: `prj_${i}` }]);
+    }
+
+    const activeForeignKey = tenantKeys.detail("hover-0");
+    const activeObs = new QueryObserver(qc, {
+      queryKey: activeForeignKey,
+      queryFn: async () => ({ id: "tnt_h0", slug: "hover-0" }),
+    });
+    const unsub = activeObs.subscribe(() => undefined);
+
+    const evicted = evictPreviousTenantCache(
+      qc,
+      { id: "tnt_acme", slug: "acme" },
+      { id: "tnt_globex", slug: "globex" },
+    );
+    expect(evicted).toBe(true);
+
+    expect(qc.getQueriesData({ queryKey: tenantKeys.all("acme") })).toEqual([]);
+    expect(qc.getQueryData(activeForeignKey)).toEqual({ id: "tnt_h0", slug: "hover-0" });
+    expect(qc.getQueryData(tenantKeys.projects("hover-0"))).toBeUndefined();
+    for (let i = 1; i < 6; i += 1) {
+      expect(qc.getQueriesData({ queryKey: tenantKeys.all(`hover-${i}`) })).toEqual([]);
+    }
+    expect(qc.getQueryData(tenantKeys.detail("globex"))).toEqual({
+      id: "tnt_globex",
+      slug: "globex",
+    });
+    expect(qc.getQueryData(tenantKeys.projects("globex"))).toEqual([{ id: "prj_g" }]);
+    expect(qc.getQueryData(["platform", "plans"])).toEqual({ items: ["pro"] });
+    expect(qc.getQueryData(["me"])).toEqual({ user: { id: "usr_1" } });
+
+    unsub();
+    qc.setQueryData(tenantKeys.detail("hover-leave"), { id: "tnt_hl", slug: "hover-leave" });
+    expect(evictPreviousTenantCache(qc, { id: "tnt_globex", slug: "globex" }, null)).toBe(true);
+    expect(qc.getQueriesData({ queryKey: ["tenant"] })).toEqual([]);
+    expect(qc.getQueryData(["platform", "plans"])).toEqual({ items: ["pro"] });
+    expect(qc.getQueryData(["me"])).toEqual({ user: { id: "usr_1" } });
+    qc.clear();
+  });
 });
 
 describe("createAppRouter", () => {
@@ -229,6 +280,99 @@ describe("createAppRouter", () => {
     router.emit({ type: "onRendered" } as never);
 
     expect(qc.getQueryData(tenantKeys.detail("acme"))).toEqual({ id: "tnt_acme", slug: "acme" });
+    unsubscribe();
+    qc.clear();
+  });
+
+  it("evicts inactive hovered foreign tenant queries when entering a tenant from /platform", () => {
+    const qc = createQueryClient();
+    const router = createAppRouter(qc);
+    const mutableState = router.state as unknown as { matches: Array<Record<string, unknown>> };
+
+    mutableState.matches = [
+      { routeId: "/_app", context: { me: { user: { timezone: "UTC" } } } },
+      { routeId: "/_app/platform/tenants", context: {} },
+    ];
+    router.emit({ type: "onResolved" } as never);
+
+    for (let i = 0; i < 8; i += 1) {
+      qc.setQueryData(tenantKeys.detail(`hover-${i}`), { id: `tnt_h${i}`, slug: `hover-${i}` });
+      qc.setQueryData(tenantKeys.projects(`hover-${i}`), [{ id: `prj_${i}` }]);
+    }
+    qc.setQueryData(tenantKeys.detail("globex"), { id: "tnt_globex", slug: "globex" });
+    qc.setQueryData(["platform", "tenants"], { items: [] });
+
+    mutableState.matches = [
+      { routeId: "/_app", context: { me: { user: { timezone: "UTC" } } } },
+      {
+        routeId: "/_app/t/$tenantSlug",
+        context: { tenant: { id: "tnt_globex", slug: "globex", default_timezone: "UTC" } },
+      },
+    ];
+    router.emit({ type: "onResolved" } as never);
+
+    const remainingTenantQueries = qc
+      .getQueryCache()
+      .findAll({ predicate: (q) => q.queryKey[0] === "tenant" });
+    expect(remainingTenantQueries.map((q) => q.queryKey)).toEqual([tenantKeys.detail("globex")]);
+    expect(qc.getQueryData(["platform", "tenants"])).toEqual({ items: [] });
+    qc.clear();
+  });
+
+  it("never cancels or removes an actively subscribed tenant query with an in-flight fetch across onResolved and onRendered", async () => {
+    const qc = createQueryClient();
+    const router = createAppRouter(qc);
+    const mutableState = router.state as unknown as { matches: Array<Record<string, unknown>> };
+
+    mutableState.matches = [
+      { routeId: "/_app", context: { me: { user: { timezone: "UTC" } } } },
+      {
+        routeId: "/_app/t/$tenantSlug",
+        context: { tenant: { id: "tnt_acme", slug: "acme", default_timezone: "UTC" } },
+      },
+    ];
+    router.emit({ type: "onResolved" } as never);
+
+    qc.setQueryData(tenantKeys.projects("acme"), [{ id: "prj_inactive" }]);
+    qc.setQueryData(tenantKeys.detail("hover-old"), { id: "tnt_h", slug: "hover-old" });
+
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFetch!: (val: { id: string; slug: string }) => void;
+    const activeObserver = new QueryObserver(qc, {
+      queryKey: tenantKeys.detail("acme"),
+      queryFn: ({ signal }) => {
+        capturedSignal = signal;
+        return new Promise<{ id: string; slug: string }>((resolve) => {
+          resolveFetch = resolve;
+        });
+      },
+    });
+    const unsubscribe = activeObserver.subscribe(() => undefined);
+
+    await Promise.resolve();
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    mutableState.matches = [
+      { routeId: "/_app", context: { me: { user: { timezone: "UTC" } } } },
+      {
+        routeId: "/_app/t/$tenantSlug",
+        context: { tenant: { id: "tnt_globex", slug: "globex", default_timezone: "UTC" } },
+      },
+    ];
+    router.emit({ type: "onResolved" } as never);
+    router.emit({ type: "onRendered" } as never);
+
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(qc.getQueryCache().find({ queryKey: tenantKeys.detail("acme") })).toBeDefined();
+    expect(qc.getQueryData(tenantKeys.projects("acme"))).toBeUndefined();
+    expect(qc.getQueryData(tenantKeys.detail("hover-old"))).toBeUndefined();
+
+    resolveFetch({ id: "tnt_acme", slug: "acme" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(qc.getQueryData(tenantKeys.detail("acme"))).toEqual({ id: "tnt_acme", slug: "acme" });
+
     unsubscribe();
     qc.clear();
   });

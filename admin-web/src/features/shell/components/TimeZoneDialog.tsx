@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -30,6 +30,8 @@ const FOLLOW_DEFAULT = "__default__";
 const EMPTY_ZONES: readonly string[] = [];
 const INITIAL_VISIBLE_ZONES = 60;
 const INITIAL_EAGER_ZONES = 16;
+const EAGER_HYDRATION_STEP_ZONES = 16;
+const EAGER_HYDRATION_FALLBACK_MS = 16;
 
 type TimeZoneDialogProps = {
   open: boolean;
@@ -46,15 +48,36 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzOpen, setTzOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
+  const [hydratedLimit, setHydratedLimit] = useState(INITIAL_EAGER_ZONES);
   const zoneLabel = useTimeZoneLabel();
   const loadZones = open && tzOpen;
+
+  useEffect(() => {
+    if (!loadZones || visibleLimit <= INITIAL_VISIBLE_ZONES || hydratedLimit >= visibleLimit) {
+      return;
+    }
+    const step = () => {
+      setHydratedLimit((prev) => Math.min(visibleLimit, prev + EAGER_HYDRATION_STEP_ZONES));
+    };
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(step);
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = setTimeout(step, EAGER_HYDRATION_FALLBACK_MS);
+    return () => clearTimeout(id);
+  }, [loadZones, visibleLimit, hydratedLimit]);
+
   const needle = zoneSearch.trim().toLowerCase();
   const zones = loadZones
     ? getTimeZonesWithExtra(zone !== FOLLOW_DEFAULT ? zone : undefined)
     : EMPTY_ZONES;
+  const effectiveEagerLimit =
+    visibleLimit > INITIAL_VISIBLE_ZONES
+      ? Math.min(visibleLimit, hydratedLimit)
+      : INITIAL_EAGER_ZONES;
   const zoneOptions = useTimeZoneOptions(zones, {
     enabled: loadZones,
-    eagerLimit: visibleLimit > INITIAL_VISIBLE_ZONES ? visibleLimit : INITIAL_EAGER_ZONES,
+    eagerLimit: effectiveEagerLimit,
     selectedValue: zone !== FOLLOW_DEFAULT ? zone : undefined,
     search: zoneSearch,
   });
@@ -99,6 +122,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     setZoneSearch("");
     setTzOpen(false);
     setVisibleLimit(INITIAL_VISIBLE_ZONES);
+    setHydratedLimit(INITIAL_EAGER_ZONES);
     onOpenChange(false);
   };
   const guard = useDirtyGuard({
@@ -132,8 +156,19 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
               setZoneSearch("");
               setZone(o.value);
             }}
-            onOpenChange={setTzOpen}
-            onVisibleLimitChange={setVisibleLimit}
+            onOpenChange={(next) => {
+              setTzOpen(next);
+              if (!next) {
+                setVisibleLimit(INITIAL_VISIBLE_ZONES);
+                setHydratedLimit(INITIAL_EAGER_ZONES);
+              }
+            }}
+            onVisibleLimitChange={(next) => {
+              setVisibleLimit(next);
+              if (next <= INITIAL_VISIBLE_ZONES) {
+                setHydratedLimit(INITIAL_EAGER_ZONES);
+              }
+            }}
             emptyText={t("common:search.noTimeZones")}
           />
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>

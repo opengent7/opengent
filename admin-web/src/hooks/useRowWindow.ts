@@ -20,13 +20,23 @@ export function useRowWindow<T extends HTMLElement>(
   const lastMetricsRef = useRef<WindowMetrics>({ scrollTop: 0, viewportHeight: null });
   const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
   const prevCountRef = useRef(0);
+  const paramsRef = useRef({ count, rowHeight, height });
+  const triggerSyncRef = useRef<((shrunk: boolean) => void) | null>(null);
   const enabled = count > threshold;
 
   useLayoutEffect(() => {
-    const node = ref.current;
-    let pendingShrinkClamp = count < prevCountRef.current;
+    paramsRef.current = { count, rowHeight, height };
+    const shrunk = count < prevCountRef.current;
     prevCountRef.current = count;
+    if (enabled) {
+      triggerSyncRef.current?.(shrunk);
+    }
+  }, [enabled, count, rowHeight, height]);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
     if (!node || !enabled) {
+      triggerSyncRef.current = null;
       lastWindowRef.current = { startIndex: -1, endIndex: -1 };
       if (lastMetricsRef.current.scrollTop === 0) return;
       const resetFrame = requestAnimationFrame(() => {
@@ -39,6 +49,7 @@ export function useRowWindow<T extends HTMLElement>(
     }
     let frame: number | null = null;
     let scheduled = false;
+    let pendingShrinkClamp = false;
     const cancelScheduledFrame = () => {
       if (frame !== null) {
         cancelAnimationFrame(frame);
@@ -47,27 +58,31 @@ export function useRowWindow<T extends HTMLElement>(
       scheduled = false;
     };
     const sync = () => {
+      const { count: curCount, rowHeight: curRowHeight, height: curHeight } = paramsRef.current;
       const measuredHeight = node.clientHeight > 0 ? node.clientHeight : null;
-      const viewportHeight = measuredHeight ?? height;
+      const viewportHeight = measuredHeight ?? curHeight;
       if (node.scrollHeight > 0) {
         const domMaxScrollTop = Math.max(0, node.scrollHeight - viewportHeight);
         if (node.scrollTop > domMaxScrollTop) {
           node.scrollTop = domMaxScrollTop;
         }
       } else if (pendingShrinkClamp) {
-        const estimatedMaxScrollTop = Math.max(0, count * rowHeight - viewportHeight);
+        const estimatedMaxScrollTop = Math.max(0, curCount * curRowHeight - viewportHeight);
         if (node.scrollTop > estimatedMaxScrollTop) {
           node.scrollTop = estimatedMaxScrollTop;
         }
       }
       pendingShrinkClamp = false;
       const nextScrollTop = node.scrollTop;
-      const next = computeVirtualWindow(nextScrollTop, viewportHeight, count, rowHeight);
+      const next = computeVirtualWindow(nextScrollTop, viewportHeight, curCount, curRowHeight);
       const prev = lastWindowRef.current;
       if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
         lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
         const cur = lastMetricsRef.current;
-        if (cur.scrollTop !== nextScrollTop || (cur.viewportHeight ?? height) !== viewportHeight) {
+        if (
+          cur.scrollTop !== nextScrollTop ||
+          (cur.viewportHeight ?? curHeight) !== viewportHeight
+        ) {
           const updated = { scrollTop: nextScrollTop, viewportHeight: measuredHeight };
           lastMetricsRef.current = updated;
           setMetrics(updated);
@@ -90,16 +105,21 @@ export function useRowWindow<T extends HTMLElement>(
       cancelScheduledFrame();
       sync();
     };
+    triggerSyncRef.current = (shrunk: boolean) => {
+      if (shrunk) pendingShrinkClamp = true;
+      scheduleSync();
+    };
     scheduleSync();
     node.addEventListener("scroll", scheduleSync, { passive: true });
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
     observer?.observe(node);
     return () => {
+      triggerSyncRef.current = null;
       node.removeEventListener("scroll", scheduleSync);
       observer?.disconnect();
       cancelScheduledFrame();
     };
-  }, [enabled, count, rowHeight, height]);
+  }, [enabled]);
 
   const effectiveHeight = metrics.viewportHeight ?? height;
   const range = enabled

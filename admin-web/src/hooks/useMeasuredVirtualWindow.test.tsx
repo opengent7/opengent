@@ -386,4 +386,181 @@ describe("useMeasuredVirtualWindow hook", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
+
+  it("preserves measured heights in MeasuredHeightIndex.resize across grow, shrink, and zero transitions", () => {
+    const idx = new MeasuredHeightIndex(10, 40);
+    const measured = new Map<number, number>([
+      [0, 100],
+      [3, 120],
+      [7, 90],
+      [9, 150],
+    ]);
+    for (const [i, h] of measured) {
+      idx.setHeight(i, h);
+    }
+    expect(idx.totalHeight).toBe(100 + 40 + 40 + 120 + 40 + 40 + 40 + 90 + 40 + 150);
+
+    idx.resize(15);
+    expect(idx.count).toBe(15);
+    expect(idx.totalHeight).toBe(100 + 40 + 40 + 120 + 40 + 40 + 40 + 90 + 40 + 150 + 5 * 40);
+    expect(idx.computeWindow(200, 300, 40, 2)).toEqual(
+      naiveComputeMeasuredWindow(200, 300, 40, 15, 40, 2, measured),
+    );
+
+    idx.resize(5);
+    const shrunkMeasured = new Map<number, number>([
+      [0, 100],
+      [3, 120],
+    ]);
+    expect(idx.count).toBe(5);
+    expect(idx.totalHeight).toBe(100 + 40 + 40 + 120 + 40);
+    expect(idx.computeWindow(50, 200, 0, 1)).toEqual(
+      naiveComputeMeasuredWindow(50, 200, 0, 5, 40, 1, shrunkMeasured),
+    );
+
+    idx.resize(8);
+    expect(idx.totalHeight).toBe(100 + 40 + 40 + 120 + 40 + 3 * 40);
+    expect(idx.computeWindow(50, 200, 0, 1)).toEqual(
+      naiveComputeMeasuredWindow(50, 200, 0, 8, 40, 1, shrunkMeasured),
+    );
+
+    idx.resize(0);
+    expect(idx.count).toBe(0);
+    expect(idx.totalHeight).toBe(0);
+
+    const resetIdx = new MeasuredHeightIndex(6, 10);
+    resetIdx.setHeight(1, 35);
+    resetIdx.setHeight(4, 80);
+    resetIdx.setHeight(5, 95);
+    expect(resetIdx.getHeight(4)).toBe(80);
+
+    resetIdx.reset(2, 10);
+    resetIdx.resize(5);
+    expect(resetIdx.getHeight(1)).toBe(10);
+    expect(resetIdx.getHeight(4)).toBe(10);
+    expect(resetIdx.totalHeight).toBe(50);
+
+    resetIdx.setHeight(3, 70);
+    resetIdx.reset(0, 10);
+    resetIdx.resize(6);
+    for (let i = 0; i < 6; i += 1) {
+      expect(resetIdx.getHeight(i)).toBe(10);
+    }
+    expect(resetIdx.totalHeight).toBe(60);
+  });
+
+  it("keeps ResizeObserver and measured heights intact when only totalCount changes with a stable resetKey", () => {
+    const origRO = globalThis.ResizeObserver;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    let roConstructs = 0;
+    let roDisconnects = 0;
+    let roCallback: ResizeObserverCallback | null = null;
+    class StableCountRO {
+      constructor(cb: ResizeObserverCallback) {
+        roConstructs += 1;
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        roDisconnects += 1;
+      }
+    }
+
+    vi.stubGlobal("ResizeObserver", StableCountRO);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    function StableKeyProbe({ count }: { count: number }) {
+      const { scrollerRef, measureRow, virtualWindow } = useMeasuredVirtualWindow<HTMLDivElement>({
+        totalCount: count,
+        threshold: 50,
+        estimatedRowHeight: 40,
+        defaultViewportHeight: 320,
+        overscan: 2,
+        resetKey: "stable-dataset",
+      });
+      const start = virtualWindow ? virtualWindow.startIndex : 0;
+      const end = virtualWindow ? virtualWindow.endIndex : count;
+      return (
+        <div ref={scrollerRef} data-testid="stable-scroller" style={{ height: 320 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>H</th>
+              </tr>
+            </thead>
+            <tbody>
+              {virtualWindow && virtualWindow.topSpacer > 0 ? (
+                <tr data-testid="top-spacer">
+                  <td style={{ height: virtualWindow.topSpacer }} />
+                </tr>
+              ) : null}
+              {Array.from({ length: Math.max(0, end - start) }, (_, offset) => {
+                const index = start + offset;
+                return (
+                  <tr key={index} ref={measureRow} data-virtual-index={index}>
+                    <td>row-{index}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    try {
+      const { rerender, unmount } = render(<StableKeyProbe count={200} />);
+      const scroller = screen.getByTestId("stable-scroller");
+      const addSpy = vi.spyOn(scroller, "addEventListener");
+      const removeSpy = vi.spyOn(scroller, "removeEventListener");
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+
+      const row0 = scroller.querySelector<HTMLElement>('[data-virtual-index="0"]')!;
+      act(() => {
+        roCallback?.(
+          [
+            {
+              target: scroller,
+              contentBoxSize: [{ blockSize: 320, inlineSize: 600 }],
+              borderBoxSize: [{ blockSize: 320, inlineSize: 600 }],
+              contentRect: { height: 320 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+            {
+              target: row0,
+              borderBoxSize: [{ blockSize: 200, inlineSize: 600 }],
+              contentRect: { height: 200 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+
+      const renderedAfterTallRow = scroller.querySelectorAll("[data-virtual-index]").length;
+      for (const nextCount of [199, 195, 220, 180]) {
+        rerender(<StableKeyProbe count={nextCount} />);
+      }
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+      expect(addSpy).not.toHaveBeenCalledWith("scroll", expect.anything(), expect.anything());
+      expect(removeSpy).not.toHaveBeenCalledWith("scroll", expect.anything());
+      expect(scroller.querySelectorAll("[data-virtual-index]").length).toBe(renderedAfterTallRow);
+
+      unmount();
+      expect(roDisconnects).toBe(1);
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
 });
