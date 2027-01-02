@@ -694,6 +694,38 @@ func (t *opTracker) loadFromDir(dir string) error {
 	}
 
 	fs := t.getFS()
+	walPath := walLogPath(p)
+	abortPath := walAbortPath(walPath)
+	abortedTx, abortErr := readWALAbortMarker(fs, abortPath)
+	if abortErr != nil {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = abortErr
+		t.mu.Unlock()
+		return t.corruptErr
+	}
+
+	legacyRaw, legacyErr := fs.ReadFile(p)
+	if legacyErr != nil && !os.IsNotExist(legacyErr) {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("read node op state %s: %w", p, legacyErr)
+		t.mu.Unlock()
+		return t.corruptErr
+	}
+	legacyExists := legacyErr == nil
+	legacyIsSentinel := legacyExists && isV2DowngradeSentinel(legacyRaw)
+
+	walRaw, walErr := fs.ReadFile(walPath)
+	if walErr != nil && !os.IsNotExist(walErr) {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("read node op wal %s: %w", walPath, walErr)
+		t.mu.Unlock()
+		return t.corruptErr
+	}
+	walExists := walErr == nil
+
 	var (
 		st                persistedOpState
 		checkpointExists  bool
@@ -701,8 +733,74 @@ func (t *opTracker) loadFromDir(dir string) error {
 		v2SentinelPresent bool
 	)
 
-	v2Raw, v2Err := fs.ReadFile(v2Path)
-	if v2Err == nil {
+	switch {
+	case legacyExists && !legacyIsSentinel:
+		if walExists || abortedTx != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("node op wal %s cannot coexist with non-sentinel legacy state %s", walPath, p)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		decoded, derr := decodeLegacyCheckpointBytes(p, legacyRaw)
+		if derr != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = derr
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		st = decoded
+		if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
+			st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
+		}
+		if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		if _, v2StatErr := fs.ReadFile(v2Path); v2StatErr == nil {
+			if remErr := fs.Remove(v2Path); remErr != nil && !os.IsNotExist(remErr) {
+				t.mu.Lock()
+				t.corrupted = true
+				t.corruptErr = fmt.Errorf("remove interrupted bootstrap v2 checkpoint %s: %w", v2Path, remErr)
+				t.mu.Unlock()
+				return t.corruptErr
+			}
+			if serr := t.syncDir(dir); serr != nil {
+				t.mu.Lock()
+				t.corrupted = true
+				t.corruptErr = fmt.Errorf("sync dir after removing interrupted bootstrap v2 checkpoint %s: %w", dir, serr)
+				t.mu.Unlock()
+				return t.corruptErr
+			}
+		} else if !os.IsNotExist(v2StatErr) {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("read node op state %s: %w", v2Path, v2StatErr)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		checkpointExists = true
+
+	case legacyIsSentinel:
+		v2Raw, v2Err := fs.ReadFile(v2Path)
+		if os.IsNotExist(v2Err) {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("node op state sentinel %s present without v2 checkpoint %s", p, v2Path)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		if v2Err != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("read node op state %s: %w", v2Path, v2Err)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
 		decoded, derr := decodeV2CheckpointBytes(v2Path, v2Raw)
 		if derr != nil {
 			t.mu.Lock()
@@ -724,26 +822,19 @@ func (t *opTracker) loadFromDir(dir string) error {
 		}
 		checkpointExists = true
 		v2Loaded = true
-		if legacyRaw, lerr := fs.ReadFile(p); lerr == nil && isV2DowngradeSentinel(legacyRaw) {
-			v2SentinelPresent = true
-		}
-	} else if !os.IsNotExist(v2Err) {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("read node op state %s: %w", v2Path, v2Err)
-		t.mu.Unlock()
-		return t.corruptErr
-	} else {
-		raw, err := fs.ReadFile(p)
-		if err == nil {
-			if isV2DowngradeSentinel(raw) {
+		v2SentinelPresent = true
+
+	default:
+		v2Raw, v2Err := fs.ReadFile(v2Path)
+		if v2Err == nil {
+			if walExists || abortedTx != nil {
 				t.mu.Lock()
 				t.corrupted = true
-				t.corruptErr = fmt.Errorf("node op state sentinel %s present without v2 checkpoint %s", p, v2Path)
+				t.corruptErr = fmt.Errorf("node op wal %s active while downgrade sentinel %s is missing", walPath, p)
 				t.mu.Unlock()
 				return t.corruptErr
 			}
-			decoded, derr := decodeLegacyCheckpointBytes(p, raw)
+			decoded, derr := decodeV2CheckpointBytes(v2Path, v2Raw)
 			if derr != nil {
 				t.mu.Lock()
 				t.corrupted = true
@@ -758,15 +849,16 @@ func (t *opTracker) loadFromDir(dir string) error {
 			if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
 				t.mu.Lock()
 				t.corrupted = true
-				t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
+				t.corruptErr = fmt.Errorf("validate node op state %s: %w", v2Path, err)
 				t.mu.Unlock()
 				return t.corruptErr
 			}
 			checkpointExists = true
-		} else if !os.IsNotExist(err) {
+			v2Loaded = true
+		} else if !os.IsNotExist(v2Err) {
 			t.mu.Lock()
 			t.corrupted = true
-			t.corruptErr = fmt.Errorf("read node op state %s: %w", p, err)
+			t.corruptErr = fmt.Errorf("read node op state %s: %w", v2Path, v2Err)
 			t.mu.Unlock()
 			return t.corruptErr
 		}
@@ -782,17 +874,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 	orderList.rebuildFromSlice(&st.Order)
 	tombList.rebuildFromSlice(&st.TombstoneOrder)
 
-	walPath := walLogPath(p)
-	abortPath := walAbortPath(walPath)
-	abortedTx, abortErr := readWALAbortMarker(fs, abortPath)
-	if abortErr != nil {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = abortErr
-		t.mu.Unlock()
-		return t.corruptErr
-	}
-
 	var (
 		replayRes        walReplaySummary
 		walNeedsReset    bool
@@ -801,8 +882,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 		walReplayedValid bool
 		walRemoved       bool
 	)
-	walRaw, walErr := fs.ReadFile(walPath)
-	if walErr == nil {
+	if walExists {
 		if len(walRaw) > 0 {
 			var rerr error
 			replayRes, rerr = replayWALBytes(walRaw, &st, &orderList, &tombList, st.WALEpoch, st.WALSeq, t.instanceCap(), t.tombstoneCap(), abortedTx)
@@ -845,12 +925,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 				}
 			}
 		}
-	} else if !os.IsNotExist(walErr) {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("read node op wal %s: %w", walPath, walErr)
-		t.mu.Unlock()
-		return t.corruptErr
 	}
 
 	if abortedTx != nil {
@@ -1352,8 +1426,50 @@ func (t *opTracker) writeDowngradeSentinelLocked(dir string) error {
 }
 
 func (t *opTracker) bootstrapV2Locked(transactional bool) (bool, error) {
+	fs := t.getFS()
 	v2Path := walV2CheckpointPath(t.statePath)
 	dir := filepath.Dir(t.statePath)
+
+	prevLegacyRaw, legacyReadErr := fs.ReadFile(t.statePath)
+	hadLegacy := legacyReadErr == nil && !isV2DowngradeSentinel(prevLegacyRaw)
+	if legacyReadErr != nil && !os.IsNotExist(legacyReadErr) {
+		return true, fmt.Errorf("read legacy node op state before v2 bootstrap: %w", legacyReadErr)
+	}
+
+	if hadLegacy {
+		nextEpoch := t.walEpoch + 1
+		raw, prepDir, err := t.encodeAndPrepareWALWithEpoch(nextEpoch, true)
+		if err != nil {
+			return true, err
+		}
+		if err := t.writeAndRenameWAL(v2Path, raw); err != nil {
+			return true, err
+		}
+		if err := t.syncDir(prepDir); err != nil {
+			_ = fs.Remove(v2Path)
+			return true, fmt.Errorf("sync v2 checkpoint dir during legacy bootstrap: %w", err)
+		}
+		if werr := t.writeAndRenameWALTemp(t.statePath+".sentinel.tmp", t.statePath, opStateV2SentinelBytes); werr != nil {
+			_ = fs.Remove(v2Path)
+			return true, fmt.Errorf("write v2 downgrade sentinel during legacy bootstrap: %w", werr)
+		}
+		if serr := t.syncDir(prepDir); serr != nil {
+			if rerr := t.writeAndRenameWALTemp(t.statePath+".restore.tmp", t.statePath, prevLegacyRaw); rerr == nil {
+				if rserr := t.syncDir(prepDir); rserr == nil {
+					_ = fs.Remove(v2Path)
+					_ = t.syncDir(prepDir)
+					return true, fmt.Errorf("sync v2 downgrade sentinel dir (legacy state restored): %w", serr)
+				}
+			}
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: sync v2 downgrade sentinel dir: %v", errUncertainPersist, serr)
+			return false, t.corruptErr
+		}
+		t.v2SentinelWritten = true
+		t.resetWALAfterCheckpointLocked(nextEpoch, true)
+		return false, nil
+	}
+
 	if transactional {
 		pathRestored, err := t.persistTransactionalToPathLocked(v2Path, true)
 		if err != nil {
@@ -1662,6 +1778,13 @@ func (t *opTracker) compactLocked() error {
 	}
 	t.walNeedsReset = false
 	_ = t.syncDir(dir)
+	if !t.v2SentinelWritten {
+		if serr := t.writeDowngradeSentinelLocked(dir); serr != nil {
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: %v", errUncertainPersist, serr)
+			return t.corruptErr
+		}
+	}
 	return nil
 }
 

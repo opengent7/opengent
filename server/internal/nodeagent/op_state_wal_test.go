@@ -2047,3 +2047,203 @@ func TestDeltaWALDowngradeTo014bfbed6FailsClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestDeltaWALBootstrapCrashWindowRollbackThenReupgradePreservesLegacyUpdates(t *testing.T) {
+	t.Parallel()
+
+	const dir = "/bootstrap-window"
+	legacyPath := filepath.Join(dir, opStateFileName)
+	v2Path := filepath.Join(dir, opStateV2FileName)
+	walPath := filepath.Join(dir, opStateWALFileName)
+
+	opLegacy1 := ids.New(ids.Operation)
+	opLegacy2 := ids.New(ids.Operation)
+	opBootstrap := ids.New(ids.Operation)
+
+	sLegacy := persistedOpState{
+		Instances: map[string]*instanceOpRecord{
+			"ins_leg": {
+				MaxFenceSeq:      10,
+				LastEnsureOpBase: opLegacy1,
+				LastOpBase:       opLegacy1,
+				MaxAttemptByOp:   map[string]int64{opLegacy1: 1},
+				OpOrder:          []string{opLegacy1},
+			},
+		},
+		Order:             []string{"ins_leg"},
+		DeletedTombstones: map[string]deletedTombstone{},
+	}
+	sLegacyV2 := persistedOpState{
+		Instances: map[string]*instanceOpRecord{
+			"ins_leg": {
+				MaxFenceSeq:      25,
+				LastEnsureOpBase: opLegacy2,
+				LastOpBase:       opLegacy2,
+				MaxAttemptByOp:   map[string]int64{opLegacy1: 1, opLegacy2: 1},
+				OpOrder:          []string{opLegacy1, opLegacy2},
+			},
+		},
+		Order: []string{"ins_leg"},
+		DeletedTombstones: map[string]deletedTombstone{
+			"ins_tomb_downgrade": {
+				MaxFenceSeq: 99,
+				LastOpBase:  opLegacy2,
+				LastAttempt: 1,
+			},
+		},
+		TombstoneOrder: []string{"ins_tomb_downgrade"},
+	}
+
+	for _, crashKind := range []string{"PowerCut", "ProcessRestart"} {
+		t.Run(crashKind, func(t *testing.T) {
+			fs := seedCrashFS(t, dir, "existing_wal", sLegacy)
+			tr := newOpTracker()
+			tr.fs = fs
+			if err := tr.loadFromDir(dir); err != nil {
+				t.Fatalf("load legacy state: %v", err)
+			}
+
+			var captured *crashFS
+			v2Renamed := false
+			v2Synced := false
+			fs.inject = func(_ int, op, path string) error {
+				if op == "Rename" && strings.HasSuffix(path, "->"+v2Path) {
+					v2Renamed = true
+					return nil
+				}
+				if v2Renamed && !v2Synced && op == "SyncDir" {
+					v2Synced = true
+					return nil
+				}
+				if v2Synced {
+					if captured == nil {
+						captured = fs.clone()
+					}
+					return errInjectedEIO
+				}
+				return nil
+			}
+
+			if err := tr.begin("ins_leg", "stop", opBootstrap+".1", 11); err == nil {
+				t.Fatal("expected bootstrap begin to fail when sentinel write is blocked")
+			}
+			if !v2Synced || captured == nil {
+				t.Fatalf("test setup failed: v2Renamed=%v v2Synced=%v captured=%v", v2Renamed, v2Synced, captured != nil)
+			}
+
+			var crashedFS *crashFS
+			if crashKind == "PowerCut" {
+				crashedFS = captured.powerCut()
+			} else {
+				crashedFS = captured.processRestart()
+			}
+
+			if _, err := crashedFS.ReadFile(v2Path); err != nil {
+				t.Fatalf("expected v2 checkpoint present in crash window: %v", err)
+			}
+
+			legacyBytes, err := crashedFS.ReadFile(legacyPath)
+			if err != nil {
+				t.Fatalf("legacy node-op-state.json missing in crash window: %v", err)
+			}
+			if isV2DowngradeSentinel(legacyBytes) {
+				t.Fatal("sentinel should not have been written yet in crash window")
+			}
+			var decodedOld legacy014bfbed6PersistedOpState
+			if err := json.Unmarshal(legacyBytes, &decodedOld); err != nil {
+				t.Fatalf("downgraded 014bfbed6 could not decode legacy state in crash window: %v", err)
+			}
+
+			updatedLegacyRaw, err := json.Marshal(sLegacyV2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lf, err := crashedFS.OpenFile(legacyPath+".tmp", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := lf.Write(updatedLegacyRaw); err != nil {
+				t.Fatal(err)
+			}
+			if err := lf.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			_ = lf.Close()
+			if err := crashedFS.Rename(legacyPath+".tmp", legacyPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := crashedFS.SyncDir(dir); err != nil {
+				t.Fatal(err)
+			}
+
+			reupgraded := newOpTracker()
+			reupgraded.fs = crashedFS.powerCut()
+			if err := reupgraded.loadFromDir(dir); err != nil {
+				t.Fatalf("re-upgrade loadFromDir failed: %v", err)
+			}
+			if reupgraded.isCorrupted() {
+				t.Fatal("re-upgrade unexpectedly marked corrupted")
+			}
+			if !statesEqual(trackerSnapshot(reupgraded), sLegacyV2) {
+				t.Fatalf("re-upgrade discarded downgraded 014bfbed6 updates! got=%+v want=%+v", trackerSnapshot(reupgraded), sLegacyV2)
+			}
+			if _, err := reupgraded.fs.ReadFile(v2Path); !os.IsNotExist(err) {
+				t.Fatalf("stale interrupted v2 checkpoint was not removed: err=%v", err)
+			}
+		})
+	}
+
+	t.Run("non_sentinel_legacy_state_coexisting_with_wal_fails_closed", func(t *testing.T) {
+		fs := seedCrashFS(t, dir, "existing_wal", sLegacy)
+		f, err := fs.OpenFile(walPath, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := encodeWALFrame(walDeltaFrame{
+			Epoch:           1,
+			Seq:             1,
+			ClearPendingIDs: []string{"ins_leg"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteAt(frame, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		if err := fs.SyncDir(dir); err != nil {
+			t.Fatal(err)
+		}
+
+		tr := newOpTracker()
+		tr.fs = fs
+		if err := tr.loadFromDir(dir); err == nil || !tr.isCorrupted() {
+			t.Fatalf("expected fail-closed when WAL coexists with non-sentinel legacy state: err=%v corrupted=%v", err, tr.isCorrupted())
+		}
+	})
+
+	t.Run("missing_sentinel_with_v2_and_active_wal_fails_closed", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		tr := newOpTracker()
+		if err := tr.loadFromDir(tmpDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_1", "ensure", ids.New(ids.Operation)+".1", 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.begin("ins_2", "ensure", ids.New(ids.Operation)+".1", 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(tmpDir, opStateFileName)); err != nil {
+			t.Fatal(err)
+		}
+
+		reloaded := newOpTracker()
+		if err := reloaded.loadFromDir(tmpDir); err == nil || !reloaded.isCorrupted() {
+			t.Fatalf("expected fail-closed when sentinel deleted while WAL active: err=%v corrupted=%v", err, reloaded.isCorrupted())
+		}
+	})
+}
