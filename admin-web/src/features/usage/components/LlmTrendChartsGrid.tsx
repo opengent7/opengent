@@ -1,18 +1,13 @@
 import type { components } from "@opengent/sdk";
-import { memo, useState } from "react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
-  CenteredAxisTick,
+  BarChart,
+  type BarChartSeries,
   type ChartConfig,
   ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  computeAxisTickLayout,
-  EdgeAlignedAxisTick,
-  EMPTY_GRID_COORDINATES,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { formatCurrency, formatHourBucket } from "~/features/usage/format";
@@ -24,7 +19,7 @@ type LlmCost = components["schemas"]["LlmUsageCost"];
 export const MAX_CHART_BUCKETS = 90;
 
 const Y_AXIS_WIDTH = 56;
-const Y_AXIS_RESERVED_WIDTH = Y_AXIS_WIDTH + 10;
+const COST_Y_AXIS_WIDTH = 64;
 const DAILY_LABEL_WIDTH_PX = 58;
 const HOURLY_LABEL_WIDTH_PX = 84;
 const DAILY_AXIS_MAX_TICKS = 7;
@@ -86,6 +81,15 @@ export type LlmTrendPoint = {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost: number;
+};
+
+const LLM_SERIES_BY_KEY: Record<
+  "requests" | "tokens" | "cost",
+  readonly BarChartSeries<LlmTrendPoint>[]
+> = {
+  requests: [{ dataKey: "requests" }],
+  tokens: [{ dataKey: "tokens" }],
+  cost: [{ dataKey: "cost" }],
 };
 
 export function bucketTrendSeries<T extends TrendSeriesPoint>(
@@ -231,10 +235,7 @@ export function buildLlmTrendSeries(
       );
 }
 
-function formatTrendTooltipLabel(_value: unknown, payload?: readonly { payload?: unknown }[]) {
-  const point = payload?.[0]?.payload as LlmTrendPoint | undefined;
-  return String(point?.tooltipLabel ?? point?.date ?? "");
-}
+const formatTrendTooltipLabel = (datum: LlmTrendPoint) => datum.tooltipLabel || datum.date;
 
 type LlmTrendChartsBodyProps = {
   trend: LlmTrendPoint[];
@@ -254,41 +255,26 @@ const LlmTrendChartsBody = memo(function LlmTrendChartsBody({
   locale,
 }: LlmTrendChartsBodyProps) {
   const { t } = useTranslation("llmUsage");
-  const [containerWidth, setContainerWidth] = useState(0);
   const chartKeys = costVisible
     ? (["requests", "tokens", "cost"] as const)
     : (["requests", "tokens"] as const);
-  const xAxisLayout = computeAxisTickLayout({
-    count: trend.length,
-    containerWidth,
-    reservedWidth: Y_AXIS_RESERVED_WIDTH,
-    labelWidthPx: useHourlySeries ? HOURLY_LABEL_WIDTH_PX : DAILY_LABEL_WIDTH_PX,
-    maxTicksCap: useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS,
-  });
-  const handleChartResize = (width: number) => {
-    setContainerWidth((prev) => (prev === width ? prev : width));
-  };
-  const formatXAxisTick = (idx: number | string) => trend[Number(idx)]?.date ?? "";
   const formatYAxisCount = (v: number) => formatCompactNumber(v, locale);
   const formatYAxisCost = (v: number) => formatCurrency(String(v), locale);
-  const formatCostTooltipValue = (val: unknown) => (
-    <span className="font-mono font-medium tabular-nums">
-      {formatCurrency(String(val), locale)}
-    </span>
-  );
+  const formatCostTooltipValue = (val: number | string) => formatCurrency(String(val), locale);
 
   return (
     <div
       className={chartKeys.length === 3 ? "grid gap-4 lg:grid-cols-3" : "grid gap-4 lg:grid-cols-2"}
     >
-      {chartKeys.map((key, chartIndex) => {
+      {chartKeys.map((key) => {
         const titleKey = useHourlySeries
           ? (`trend.${key}Hourly` as const)
           : (`trend.${key}` as const);
+        const title = t(titleKey);
         return (
           <Card key={key}>
             <CardHeader>
-              <CardTitle>{t(titleKey)}</CardTitle>
+              <CardTitle>{title}</CardTitle>
             </CardHeader>
             <CardContent>
               {isPending ? (
@@ -297,47 +283,24 @@ const LlmTrendChartsBody = memo(function LlmTrendChartsBody({
                 <ChartContainer
                   config={chartConfig}
                   className="aspect-auto h-56 w-full"
-                  aria-label={t(titleKey)}
-                  onResize={chartIndex === 0 ? handleChartResize : undefined}
+                  role="group"
+                  aria-label={title}
                 >
-                  <BarChart data={trend} accessibilityLayer>
-                    <CartesianGrid
-                      vertical={false}
-                      verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES}
-                    />
-                    <XAxis
-                      dataKey="idx"
-                      ticks={xAxisLayout.ticks}
-                      interval={0}
-                      tickFormatter={formatXAxisTick}
-                      tick={xAxisLayout.alignEdges ? EdgeAlignedAxisTick : CenteredAxisTick}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <YAxis
-                      interval={0}
-                      tickLine={false}
-                      axisLine={false}
-                      width={Y_AXIS_WIDTH}
-                      tickFormatter={key === "cost" ? formatYAxisCost : formatYAxisCount}
-                    />
-                    <ChartTooltip
-                      isAnimationActive={false}
-                      content={
-                        <ChartTooltipContent
-                          labelFormatter={formatTrendTooltipLabel}
-                          formatter={key === "cost" ? formatCostTooltipValue : undefined}
-                        />
-                      }
-                    />
-                    <Bar
-                      dataKey={key}
-                      fill={`var(--color-${key})`}
-                      radius={0}
-                      maxBarSize={40}
-                      isAnimationActive={false}
-                    />
-                  </BarChart>
+                  <BarChart
+                    data={trend}
+                    series={LLM_SERIES_BY_KEY[key]}
+                    categoryKey="date"
+                    ariaLabel={title}
+                    maxBarSize={40}
+                    yAxisWidth={key === "cost" ? COST_Y_AXIS_WIDTH : Y_AXIS_WIDTH}
+                    xAxisLabelWidthPx={
+                      useHourlySeries ? HOURLY_LABEL_WIDTH_PX : DAILY_LABEL_WIDTH_PX
+                    }
+                    xAxisMaxTicks={useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS}
+                    valueTickFormatter={key === "cost" ? formatYAxisCost : formatYAxisCount}
+                    tooltipLabelFormatter={formatTrendTooltipLabel}
+                    tooltipValueFormatter={key === "cost" ? formatCostTooltipValue : undefined}
+                  />
                 </ChartContainer>
               )}
             </CardContent>

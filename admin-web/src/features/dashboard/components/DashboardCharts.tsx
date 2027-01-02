@@ -1,41 +1,89 @@
-import { useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-
 import {
-  CenteredAxisTick,
+  BarChart,
+  type BarChartSeries,
   type ChartConfig,
   ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  computeAxisTickLayout,
-  EdgeAlignedAxisTick,
-  EMPTY_GRID_COORDINATES,
-  sampleAxisTickIndices,
 } from "~/components/ui/chart";
 
-const ANIMATION_POINT_LIMIT = 30;
 const TREND_Y_AXIS_WIDTH = 32;
-const TREND_RESERVED_WIDTH = TREND_Y_AXIS_WIDTH + 10;
 const TREND_LABEL_WIDTH_PX = 58;
 const TREND_MAX_TICKS = 8;
 const CAPACITY_Y_AXIS_WIDTH = 96;
-const CAPACITY_RESERVED_WIDTH = CAPACITY_Y_AXIS_WIDTH + 10;
 const CAPACITY_Y_AXIS_MAX_TICKS = 6;
-const CAPACITY_WIDE_TICKS = [0, 25, 50, 75, 100];
-const CAPACITY_NARROW_TICKS = [0, 50, 100];
-const CAPACITY_COMPACT_TICKS = [0, 100];
+const CAPACITY_WIDE_TICKS = [0, 25, 50, 75, 100] as const;
+const CAPACITY_NARROW_TICKS = [0, 50, 100] as const;
+const CAPACITY_COMPACT_TICKS = [0, 100] as const;
+const CAPACITY_DOMAIN = [0, 100] as const;
 
-function selectCapacityPercentTicks(containerWidth: number): number[] {
-  const plotWidth = Math.max(0, containerWidth - CAPACITY_RESERVED_WIDTH);
+export const DASHBOARD_TREND_MAX_BUCKETS = 90;
+export const CAPACITY_MAX_TARGETS = 20;
+
+export type TrendPoint = { day: string; hours: number };
+export type BucketedTrendPoint = {
+  day: string;
+  tooltipLabel: string;
+  hours: number;
+  bucketCount: number;
+};
+export type CapacityPoint = { name: string; cpu: number; memory: number };
+
+const TREND_SERIES: readonly BarChartSeries<BucketedTrendPoint>[] = [{ dataKey: "hours" }];
+const CAPACITY_SERIES: readonly BarChartSeries<CapacityPoint>[] = [
+  { dataKey: "cpu" },
+  { dataKey: "memory" },
+];
+
+function safeFiniteNumber(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
+export function bucketDashboardTrend(
+  data: readonly TrendPoint[],
+  maxBuckets = DASHBOARD_TREND_MAX_BUCKETS,
+): BucketedTrendPoint[] {
+  const total = data.length;
+  if (total === 0) return [];
+  const limit =
+    Number.isFinite(maxBuckets) && maxBuckets >= 1
+      ? Math.floor(maxBuckets)
+      : DASHBOARD_TREND_MAX_BUCKETS;
+
+  if (total <= limit) {
+    return data.map((point) => ({
+      day: point.day,
+      tooltipLabel: point.day,
+      hours: safeFiniteNumber(point.hours),
+      bucketCount: 1,
+    }));
+  }
+
+  const out: BucketedTrendPoint[] = [];
+  for (let b = 0; b < limit; b++) {
+    const start = Math.floor((b * total) / limit);
+    const end = Math.floor(((b + 1) * total) / limit);
+    let hours = 0;
+    for (let i = start; i < end; i++) {
+      hours += safeFiniteNumber(data[i]!.hours);
+    }
+    const startLabel = data[start]!.day;
+    const endLabel = data[end - 1]!.day;
+    const count = end - start;
+    out.push({
+      day: b === limit - 1 ? endLabel : startLabel,
+      tooltipLabel:
+        count > 1 && startLabel !== endLabel ? `${startLabel} – ${endLabel}` : startLabel,
+      hours,
+      bucketCount: count,
+    });
+  }
+  return out;
+}
+
+function selectCapacityPercentTicks(plotWidth: number): readonly number[] {
   if (plotWidth >= 260) return CAPACITY_WIDE_TICKS;
   if (plotWidth >= 100) return CAPACITY_NARROW_TICKS;
   return CAPACITY_COMPACT_TICKS;
 }
-
-export type TrendPoint = { day: string; hours: number };
-export type CapacityPoint = { name: string; cpu: number; memory: number };
-
-export const CAPACITY_MAX_TARGETS = 20;
 
 export function selectTopCapacityTargets(
   data: readonly CapacityPoint[],
@@ -49,67 +97,39 @@ export function selectTopCapacityTargets(
     .map((entry) => entry.point);
 }
 
+const formatPercentTick = (value: number) => `${value}%`;
+const formatPercentTooltipValue = (value: number | string) => `${value}%`;
+const formatTrendTooltipLabel = (datum: BucketedTrendPoint) => datum.tooltipLabel;
+const formatCapacityTooltipLabel = (datum: CapacityPoint) => datum.name;
+
 export function DashboardTrendChart({
   data,
   config,
   ariaLabel,
   maxBarSize,
+  maxBuckets = DASHBOARD_TREND_MAX_BUCKETS,
 }: {
   data: TrendPoint[];
   config: ChartConfig;
   ariaLabel: string;
   maxBarSize: number;
+  maxBuckets?: number;
 }) {
-  const [containerWidth, setContainerWidth] = useState(0);
-  const indexedData = data.map((point, idx) => ({ ...point, idx }));
-  const xAxisLayout = computeAxisTickLayout({
-    count: data.length,
-    containerWidth,
-    reservedWidth: TREND_RESERVED_WIDTH,
-    labelWidthPx: TREND_LABEL_WIDTH_PX,
-    maxTicksCap: TREND_MAX_TICKS,
-  });
-  const animationActive = data.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
+  const seriesData = bucketDashboardTrend(data, maxBuckets);
 
   return (
-    <ChartContainer
-      config={config}
-      className="h-56 w-full"
-      role="img"
-      aria-label={ariaLabel}
-      onResize={(width) => {
-        setContainerWidth((prev) => (prev === width ? prev : width));
-      }}
-    >
-      <BarChart data={indexedData}>
-        <CartesianGrid vertical={false} verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
-        <XAxis
-          dataKey="idx"
-          ticks={xAxisLayout.ticks}
-          interval={0}
-          tickFormatter={(idx) => data[Number(idx)]?.day ?? ""}
-          tick={xAxisLayout.alignEdges ? EdgeAlignedAxisTick : CenteredAxisTick}
-          tickLine={false}
-          axisLine={false}
-        />
-        <YAxis interval={0} tickLine={false} axisLine={false} width={TREND_Y_AXIS_WIDTH} />
-        <ChartTooltip
-          content={
-            <ChartTooltipContent
-              labelFormatter={(_value, payload) =>
-                String((payload?.[0]?.payload as TrendPoint | undefined)?.day ?? "")
-              }
-            />
-          }
-        />
-        <Bar
-          dataKey="hours"
-          fill="var(--color-hours)"
-          radius={0}
-          maxBarSize={maxBarSize}
-          isAnimationActive={animationActive}
-        />
-      </BarChart>
+    <ChartContainer config={config} className="h-56 w-full" role="group" aria-label={ariaLabel}>
+      <BarChart
+        data={seriesData}
+        series={TREND_SERIES}
+        categoryKey="day"
+        ariaLabel={ariaLabel}
+        maxBarSize={maxBarSize}
+        yAxisWidth={TREND_Y_AXIS_WIDTH}
+        xAxisLabelWidthPx={TREND_LABEL_WIDTH_PX}
+        xAxisMaxTicks={TREND_MAX_TICKS}
+        tooltipLabelFormatter={formatTrendTooltipLabel}
+      />
     </ChartContainer>
   );
 }
@@ -123,69 +143,25 @@ export function DashboardCapacityChart({
   config: ChartConfig;
   ariaLabel: string;
 }) {
-  const [containerWidth, setContainerWidth] = useState(0);
   const visibleData = selectTopCapacityTargets(data);
-  const indexedData = visibleData.map((point, idx) => ({ ...point, idx }));
-  const xAxisTicks = selectCapacityPercentTicks(containerWidth);
-  const yAxisTicks = sampleAxisTickIndices(visibleData.length, CAPACITY_Y_AXIS_MAX_TICKS);
-  const animationActive = data.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
 
   return (
-    <ChartContainer
-      config={config}
-      className="h-48 w-full"
-      role="img"
-      aria-label={ariaLabel}
-      onResize={(width) => {
-        setContainerWidth((prev) => (prev === width ? prev : width));
-      }}
-    >
-      <BarChart data={indexedData} layout="vertical">
-        <CartesianGrid horizontal={false} horizontalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
-        <XAxis
-          type="number"
-          domain={[0, 100]}
-          ticks={xAxisTicks}
-          interval={0}
-          tickFormatter={(value) => `${value}%`}
-          tick={EdgeAlignedAxisTick}
-          tickLine={false}
-          axisLine={false}
-        />
-        <YAxis
-          type="category"
-          dataKey="idx"
-          ticks={yAxisTicks}
-          interval={0}
-          tickFormatter={(idx) => visibleData[Number(idx)]?.name ?? ""}
-          tickLine={false}
-          axisLine={false}
-          width={CAPACITY_Y_AXIS_WIDTH}
-        />
-        <ChartTooltip
-          content={
-            <ChartTooltipContent
-              labelFormatter={(_value, payload) =>
-                String((payload?.[0]?.payload as CapacityPoint | undefined)?.name ?? "")
-              }
-            />
-          }
-        />
-        <Bar
-          dataKey="cpu"
-          fill="var(--color-cpu)"
-          radius={0}
-          maxBarSize={40}
-          isAnimationActive={animationActive}
-        />
-        <Bar
-          dataKey="memory"
-          fill="var(--color-memory)"
-          radius={0}
-          maxBarSize={40}
-          isAnimationActive={animationActive}
-        />
-      </BarChart>
+    <ChartContainer config={config} className="h-48 w-full" role="group" aria-label={ariaLabel}>
+      <BarChart
+        data={visibleData}
+        series={CAPACITY_SERIES}
+        categoryKey="name"
+        layout="vertical"
+        ariaLabel={ariaLabel}
+        maxBarSize={40}
+        yAxisWidth={CAPACITY_Y_AXIS_WIDTH}
+        yAxisMaxTicks={CAPACITY_Y_AXIS_MAX_TICKS}
+        valueDomain={CAPACITY_DOMAIN}
+        valueTicks={selectCapacityPercentTicks}
+        valueTickFormatter={formatPercentTick}
+        tooltipLabelFormatter={formatCapacityTooltipLabel}
+        tooltipValueFormatter={formatPercentTooltipValue}
+      />
     </ChartContainer>
   );
 }

@@ -1,27 +1,91 @@
 import * as React from "react";
+
 import { cn } from "~/lib/utils";
-import * as RechartsPrimitive from "recharts";
-import type { TooltipValueType } from "recharts";
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
 const DEFAULT_AXIS_MAX_TICKS = 8;
 const DEFAULT_AXIS_MIN_GAP_PX = 12;
 const DEFAULT_RESIZE_DEBOUNCE_MS = 150;
-const EMPTY_GRID_COORDINATES = (): number[] => [];
-type TooltipNameType = number | string;
+const DEFAULT_Y_AXIS_WIDTH = 40;
+const DEFAULT_X_AXIS_HEIGHT = 24;
+const DEFAULT_MARGIN_TOP = 8;
+const DEFAULT_MARGIN_RIGHT = 10;
+const DEFAULT_MARGIN_BOTTOM = 4;
+const DEFAULT_TOOLTIP_WIDTH = 168;
+const DEFAULT_TOOLTIP_HEIGHT = 64;
+const DEFAULT_TOOLTIP_OFFSET = 12;
+const DEFAULT_TOOLTIP_PADDING = 4;
+const MAX_NICE_TICK_STEPS = 12;
 
-type AxisTickRenderProps = {
-  x?: number | string;
-  y?: number | string;
-  index?: number;
-  visibleTicksCount?: number;
-  payload?: { value?: string | number };
-  tickFormatter?: (value: string | number, index: number) => string;
-  className?: string;
-  fill?: string;
+type ChartSizeEntry = {
+  width: number;
+  height: number;
+  listeners: Set<() => void>;
 };
 
-type AxisTickLayout = {
+const chartSizeStore = new Map<string, ChartSizeEntry>();
+
+function formatSizeKey(width: number, height: number): string {
+  return `${width}x${height}`;
+}
+
+function parseSizeKey(key: string): { width: number; height: number } {
+  const sep = key.indexOf("x");
+  return {
+    width: Number(key.slice(0, sep)),
+    height: Number(key.slice(sep + 1)),
+  };
+}
+
+function subscribeChartSize(id: string, listener: () => void): () => void {
+  let entry = chartSizeStore.get(id);
+  if (!entry) {
+    entry = { width: 0, height: 0, listeners: new Set() };
+    chartSizeStore.set(id, entry);
+  }
+  entry.listeners.add(listener);
+  return () => {
+    const current = chartSizeStore.get(id);
+    if (!current) return;
+    current.listeners.delete(listener);
+    if (current.listeners.size === 0 && current.width === 0 && current.height === 0) {
+      chartSizeStore.delete(id);
+    }
+  };
+}
+
+function readChartSize(id: string, fallbackWidth: number, fallbackHeight: number): string {
+  const entry = chartSizeStore.get(id);
+  if (entry && entry.width > 0 && entry.height > 0) {
+    return formatSizeKey(entry.width, entry.height);
+  }
+  return formatSizeKey(fallbackWidth, fallbackHeight);
+}
+
+function updateChartSize(id: string, width: number, height: number): void {
+  if (width <= 0 || height <= 0) return;
+  let entry = chartSizeStore.get(id);
+  if (!entry) {
+    entry = { width, height, listeners: new Set() };
+    chartSizeStore.set(id, entry);
+    return;
+  }
+  if (entry.width === width && entry.height === height) return;
+  entry.width = width;
+  entry.height = height;
+  for (const listener of entry.listeners) {
+    listener();
+  }
+}
+
+function deleteChartSize(id: string): void {
+  chartSizeStore.delete(id);
+}
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+export type AxisTickLayout = {
   maxTicks: number;
   ticks: number[];
   alignEdges: boolean;
@@ -107,39 +171,157 @@ function sampleAxisTickIndices(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS)
   return indices;
 }
 
-function renderAxisTick(props: AxisTickRenderProps, alignEdges: boolean) {
-  const { x, y, index = 0, visibleTicksCount = 1, payload, tickFormatter, className, fill } = props;
-  const raw = payload?.value;
-  if (raw === undefined || x === undefined || y === undefined) return null;
-  const label = tickFormatter ? tickFormatter(raw, index) : String(raw);
-  let textAnchor: "start" | "middle" | "end" = "middle";
-  if (alignEdges) {
-    if (visibleTicksCount <= 1 || index === 0) {
-      textAnchor = "start";
-    } else if (index === visibleTicksCount - 1) {
-      textAnchor = "end";
+function cleanFloat(value: number): number {
+  if (Object.is(value, -0) || Math.abs(value) < 1e-12) return 0;
+  return Number(value.toPrecision(12));
+}
+
+function niceStep(range: number, targetIntervals: number): number {
+  const safeIntervals = Math.max(1, targetIntervals);
+  const rough = range / safeIntervals;
+  if (!Number.isFinite(rough) || rough <= 0) return 1;
+  const exponent = Math.floor(Math.log10(rough));
+  const magnitude = 10 ** exponent;
+  if (!Number.isFinite(magnitude) || magnitude <= 0) return 1;
+  const fraction = rough / magnitude;
+  let niceFraction: number;
+  if (fraction <= 1) niceFraction = 1;
+  else if (fraction <= 2) niceFraction = 2;
+  else if (fraction <= 2.5) niceFraction = 2.5;
+  else if (fraction <= 5) niceFraction = 5;
+  else niceFraction = 10;
+  return cleanFloat(niceFraction * magnitude);
+}
+
+function computeNiceTicks(
+  minVal: number,
+  maxVal: number,
+  targetCount = 5,
+): { domain: [number, number]; ticks: number[] } {
+  const safeMin = Number.isFinite(minVal) ? minVal : 0;
+  const safeMax = Number.isFinite(maxVal) ? maxVal : 0;
+  const low = Math.min(0, safeMin, safeMax);
+  const high = Math.max(0, safeMin, safeMax);
+
+  if (low === 0 && high === 0) {
+    return { domain: [0, 4], ticks: [0, 1, 2, 3, 4] };
+  }
+
+  const intervals = Math.max(2, Math.floor(Number.isFinite(targetCount) ? targetCount : 5) - 1);
+  const span = high - low;
+  let step = niceStep(span, intervals);
+  let domainMin = cleanFloat(Math.floor(low / step) * step);
+  let domainMax = cleanFloat(Math.ceil(high / step) * step);
+  if (domainMin === domainMax) {
+    domainMax = cleanFloat(domainMin + step);
+  }
+
+  let tickCount = Math.round((domainMax - domainMin) / step) + 1;
+  if (tickCount > MAX_NICE_TICK_STEPS) {
+    step = niceStep(domainMax - domainMin, intervals);
+    domainMin = cleanFloat(Math.floor(low / step) * step);
+    domainMax = cleanFloat(Math.ceil(high / step) * step);
+    tickCount = Math.min(MAX_NICE_TICK_STEPS, Math.round((domainMax - domainMin) / step) + 1);
+  }
+
+  const ticks: number[] = [];
+  for (let i = 0; i < tickCount && i < MAX_NICE_TICK_STEPS; i++) {
+    const val = i === tickCount - 1 ? domainMax : cleanFloat(domainMin + i * step);
+    if (ticks.length === 0 || ticks[ticks.length - 1] !== val) {
+      ticks.push(val);
     }
   }
-  return (
-    <text
-      x={x}
-      y={y}
-      dy="0.71em"
-      textAnchor={textAnchor}
-      fill={fill}
-      className={cn("fill-muted-foreground", className)}
-    >
-      {label}
-    </text>
+  return { domain: [domainMin, domainMax], ticks };
+}
+
+function formatDefaultAxisValue(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const abs = Math.abs(value);
+  if (abs >= 1e12) return `${cleanFloat(Number((value / 1e12).toFixed(1)))}T`;
+  if (abs >= 1e9) return `${cleanFloat(Number((value / 1e9).toFixed(1)))}B`;
+  if (abs >= 1e6) return `${cleanFloat(Number((value / 1e6).toFixed(1)))}M`;
+  if (abs >= 1e4) return `${cleanFloat(Number((value / 1e3).toFixed(1)))}k`;
+  return String(cleanFloat(value));
+}
+
+function truncateCategoryLabel(
+  label: string,
+  maxWidthPx: number,
+): {
+  text: string;
+  truncated: boolean;
+} {
+  const maxUnits = Math.max(3, Math.floor((maxWidthPx - 8) / 7.2));
+  let units = 0;
+  let cutoff = 0;
+  for (const ch of label) {
+    const code = ch.codePointAt(0) ?? 0;
+    const charUnits = code > 0x2e7f ? 1.8 : 1;
+    if (units + charUnits > maxUnits) {
+      const sliced = label.slice(0, Math.max(1, cutoff)).trimEnd();
+      return { text: `${sliced}…`, truncated: true };
+    }
+    units += charUnits;
+    cutoff += ch.length;
+  }
+  return { text: label, truncated: false };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function computeTooltipPosition({
+  anchorX,
+  anchorY,
+  containerWidth,
+  containerHeight,
+  tooltipWidth = DEFAULT_TOOLTIP_WIDTH,
+  tooltipHeight = DEFAULT_TOOLTIP_HEIGHT,
+  offset = DEFAULT_TOOLTIP_OFFSET,
+  padding = DEFAULT_TOOLTIP_PADDING,
+}: {
+  anchorX: number;
+  anchorY: number;
+  containerWidth: number;
+  containerHeight: number;
+  tooltipWidth?: number;
+  tooltipHeight?: number;
+  offset?: number;
+  padding?: number;
+}): { left: number; top: number; maxWidth: number } {
+  const safeW = Math.max(0, Number.isFinite(containerWidth) ? containerWidth : 0);
+  const safeH = Math.max(0, Number.isFinite(containerHeight) ? containerHeight : 0);
+  const maxWidth = Math.max(0, safeW - padding * 2);
+  const effectiveW = Math.min(tooltipWidth, maxWidth);
+  const effectiveH = Math.min(tooltipHeight, Math.max(0, safeH - padding * 2));
+
+  let left: number;
+  if (anchorX + offset + effectiveW <= safeW - padding) {
+    left = anchorX + offset;
+  } else if (anchorX - offset - effectiveW >= padding) {
+    left = anchorX - offset - effectiveW;
+  } else {
+    left = clamp(
+      anchorX - effectiveW / 2,
+      padding,
+      Math.max(padding, safeW - effectiveW - padding),
+    );
+  }
+  left = clamp(left, 0, Math.max(0, safeW - effectiveW));
+
+  const top = clamp(
+    anchorY - effectiveH / 2,
+    safeH > effectiveH + padding * 2 ? padding : 0,
+    Math.max(0, safeH - effectiveH - (safeH > effectiveH + padding * 2 ? padding : 0)),
   );
-}
 
-function EdgeAlignedAxisTick(props: AxisTickRenderProps) {
-  return renderAxisTick(props, true);
-}
-
-function CenteredAxisTick(props: AxisTickRenderProps) {
-  return renderAxisTick(props, false);
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    maxWidth: Math.round(maxWidth),
+  };
 }
 
 // external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
@@ -152,8 +334,26 @@ export type ChartConfig = Record<
   }
 >;
 
+export type ChartTooltipPayloadItem = {
+  dataKey?: string;
+  name?: string | number;
+  value?: number | string | null;
+  color?: string;
+  type?: string;
+  payload?: Record<string, unknown>;
+};
+
+export type ChartLegendPayloadItem = {
+  dataKey?: string;
+  value?: string;
+  color?: string;
+  type?: string;
+};
+
 type ChartContextProps = {
   config: ChartConfig;
+  width: number;
+  height: number;
 };
 
 const ChartContext = React.createContext<ChartContextProps | null>(null);
@@ -168,6 +368,14 @@ function useChart() {
   return context;
 }
 
+function chartColors(config: ChartConfig): React.CSSProperties {
+  return Object.fromEntries(
+    Object.entries(config)
+      .filter(([, item]) => item.color)
+      .map(([key, item]) => [`--color-${key}`, item.color]),
+  ) as React.CSSProperties;
+}
+
 function ChartContainer({
   id,
   className,
@@ -180,7 +388,7 @@ function ChartContainer({
   ...props
 }: React.ComponentProps<"div"> & {
   config: ChartConfig;
-  children: React.ComponentProps<typeof RechartsPrimitive.ResponsiveContainer>["children"];
+  children: React.ReactNode;
   initialDimension?: {
     width: number;
     height: number;
@@ -191,46 +399,72 @@ function ChartContainer({
   const uniqueId = React.useId();
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const measuredRef = React.useRef(false);
   const onResizeRef = React.useRef(onResize);
   const lastWidthRef = React.useRef<number | null>(null);
   const lastHeightRef = React.useRef<number | null>(null);
-  const hasOnResize = Boolean(onResize);
-  const contextValue = React.useMemo(() => ({ config }), [config]);
-  const mergedStyle = React.useMemo(() => ({ ...chartColors(config), ...style }), [config, style]);
 
-  React.useEffect(() => {
+  const sizeKey = React.useSyncExternalStore(
+    (onStoreChange) => subscribeChartSize(uniqueId, onStoreChange),
+    () => readChartSize(uniqueId, initialDimension.width, initialDimension.height),
+    () => formatSizeKey(initialDimension.width, initialDimension.height),
+  );
+  const { width, height } = parseSizeKey(sizeKey);
+
+  useIsomorphicLayoutEffect(() => {
     onResizeRef.current = onResize;
   }, [onResize]);
 
-  const notifyResize = React.useCallback((width: number, height: number) => {
-    const callback = onResizeRef.current;
-    if (!callback) return;
-    const roundedWidth = Math.round(width);
-    const roundedHeight = Math.round(height);
-    if (roundedWidth <= 0 && roundedHeight <= 0) return;
-    if (lastWidthRef.current === roundedWidth && lastHeightRef.current === roundedHeight) {
-      return;
-    }
-    lastWidthRef.current = roundedWidth;
-    lastHeightRef.current = roundedHeight;
-    callback(roundedWidth, roundedHeight);
-  }, []);
-
-  React.useEffect(() => {
-    if (!hasOnResize) {
-      measuredRef.current = false;
-      lastWidthRef.current = null;
-      lastHeightRef.current = null;
-      return;
-    }
-    if (measuredRef.current) return;
+  useIsomorphicLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    measuredRef.current = true;
-    const { width, height } = el.getBoundingClientRect();
-    notifyResize(width, height);
-  }, [hasOnResize, notifyResize]);
+
+    let timer: number | undefined;
+
+    const commit = (rawWidth: number, rawHeight: number) => {
+      const rw = Math.round(rawWidth);
+      const rh = Math.round(rawHeight);
+      if (rw <= 0 && rh <= 0) return;
+      if (lastWidthRef.current === rw && lastHeightRef.current === rh) return;
+      lastWidthRef.current = rw;
+      lastHeightRef.current = rh;
+      updateChartSize(uniqueId, rw, rh);
+      onResizeRef.current?.(rw, rh);
+    };
+
+    const rect = el.getBoundingClientRect();
+    const initialW = rect.width > 0 ? rect.width : el.clientWidth;
+    const initialH = rect.height > 0 ? rect.height : el.clientHeight;
+    commit(initialW, initialH);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const nextW = entry.contentRect.width;
+        const nextH = entry.contentRect.height;
+        if (debounce > 0) {
+          if (timer !== undefined) window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            timer = undefined;
+            commit(nextW, nextH);
+          }, debounce);
+        } else {
+          commit(nextW, nextH);
+        }
+      });
+      observer.observe(el);
+    }
+
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      observer?.disconnect();
+      deleteChartSize(uniqueId);
+    };
+  }, [uniqueId, debounce]);
+
+  const contextValue: ChartContextProps = { config, width, height };
+  const mergedStyle: React.CSSProperties = { ...chartColors(config), ...style };
 
   return (
     <ChartContext.Provider value={contextValue}>
@@ -239,227 +473,15 @@ function ChartContainer({
         data-slot="chart"
         data-chart={chartId}
         className={cn(
-          "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden",
+          "relative flex aspect-video min-w-0 justify-center text-xs select-none",
           className,
         )}
         style={mergedStyle}
         {...props}
       >
-        <RechartsPrimitive.ResponsiveContainer
-          initialDimension={initialDimension}
-          debounce={debounce}
-          onResize={hasOnResize ? notifyResize : undefined}
-        >
-          {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        {children}
       </div>
     </ChartContext.Provider>
-  );
-}
-
-function chartColors(config: ChartConfig): React.CSSProperties {
-  return Object.fromEntries(
-    Object.entries(config)
-      .filter(([, item]) => item.color)
-      .map(([key, item]) => [`--color-${key}`, item.color]),
-  ) as React.CSSProperties;
-}
-
-const ChartTooltip = RechartsPrimitive.Tooltip;
-
-function ChartTooltipContent({
-  active,
-  payload,
-  className,
-  indicator = "dot",
-  hideLabel = false,
-  hideIndicator = false,
-  label,
-  labelFormatter,
-  labelClassName,
-  formatter,
-  color,
-  nameKey,
-  labelKey,
-}: React.ComponentProps<typeof RechartsPrimitive.Tooltip> &
-  React.ComponentProps<"div"> & {
-    hideLabel?: boolean;
-    hideIndicator?: boolean;
-    indicator?: "line" | "dot" | "dashed";
-    nameKey?: string;
-    labelKey?: string;
-  } & Omit<
-    RechartsPrimitive.DefaultTooltipContentProps<TooltipValueType, TooltipNameType>,
-    "accessibilityLayer"
-  >) {
-  const { config } = useChart();
-
-  const tooltipLabel = React.useMemo(() => {
-    if (hideLabel || !payload?.length) {
-      return null;
-    }
-
-    const [item] = payload;
-    const key = `${labelKey ?? item?.dataKey ?? item?.name ?? "value"}`;
-    const itemConfig = getPayloadConfigFromPayload(config, item, key);
-    const value =
-      !labelKey && typeof label === "string" ? (config[label]?.label ?? label) : itemConfig?.label;
-
-    if (labelFormatter) {
-      return (
-        <div className={cn("font-medium", labelClassName)}>{labelFormatter(value, payload)}</div>
-      );
-    }
-
-    if (!value) {
-      return null;
-    }
-
-    return <div className={cn("font-medium", labelClassName)}>{value}</div>;
-  }, [label, labelFormatter, payload, hideLabel, labelClassName, config, labelKey]);
-
-  if (!active || !payload?.length) {
-    return null;
-  }
-
-  const nestLabel = payload.length === 1 && indicator !== "dot";
-
-  return (
-    <div
-      className={cn(
-        "grid min-w-32 items-start gap-1.5 rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-xs/relaxed text-popover-foreground shadow-md",
-        className,
-      )}
-    >
-      {!nestLabel ? tooltipLabel : null}
-      <div className="grid gap-1.5">
-        {payload
-          .filter((item) => item.type !== "none")
-          .map((item, index) => {
-            const key = `${nameKey ?? item.name ?? item.dataKey ?? "value"}`;
-            const itemConfig = getPayloadConfigFromPayload(config, item, key);
-            const indicatorColor = color ?? item.payload?.fill ?? item.color;
-
-            return (
-              <div
-                key={key}
-                className={cn(
-                  "flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground",
-                  indicator === "dot" && "items-center",
-                )}
-              >
-                {formatter && item?.value !== undefined && item.name ? (
-                  formatter(item.value, item.name, item, index, item.payload)
-                ) : (
-                  <>
-                    {itemConfig?.icon ? (
-                      <itemConfig.icon />
-                    ) : (
-                      !hideIndicator && (
-                        <div
-                          className={cn(
-                            "shrink-0 rounded-[2px] border-(--color-border) bg-(--color-bg)",
-                            {
-                              "h-2.5 w-2.5": indicator === "dot",
-                              "w-1": indicator === "line",
-                              "w-0 border-[1.5px] border-dashed bg-transparent":
-                                indicator === "dashed",
-                              "my-0.5": nestLabel && indicator === "dashed",
-                            },
-                          )}
-                          style={
-                            {
-                              "--color-bg": indicatorColor,
-                              "--color-border": indicatorColor,
-                            } as React.CSSProperties
-                          }
-                        />
-                      )
-                    )}
-                    <div
-                      className={cn(
-                        "flex flex-1 justify-between leading-none",
-                        nestLabel ? "items-end" : "items-center",
-                      )}
-                    >
-                      <div className="grid gap-1.5">
-                        {nestLabel ? tooltipLabel : null}
-                        <span className="text-muted-foreground">
-                          {itemConfig?.label ?? item.name}
-                        </span>
-                      </div>
-                      {item.value != null && (
-                        <span className="font-medium text-foreground tabular-nums">
-                          {typeof item.value === "number"
-                            ? item.value.toLocaleString()
-                            : String(item.value)}
-                        </span>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
-      </div>
-    </div>
-  );
-}
-
-const ChartLegend = RechartsPrimitive.Legend;
-
-function ChartLegendContent({
-  className,
-  hideIcon = false,
-  payload,
-  verticalAlign = "bottom",
-  nameKey,
-}: React.ComponentProps<"div"> & {
-  hideIcon?: boolean;
-  nameKey?: string;
-} & RechartsPrimitive.DefaultLegendContentProps) {
-  const { config } = useChart();
-
-  if (!payload?.length) {
-    return null;
-  }
-
-  return (
-    <div
-      className={cn(
-        "flex items-center justify-center gap-4",
-        verticalAlign === "top" ? "pb-3" : "pt-3",
-        className,
-      )}
-    >
-      {payload
-        .filter((item) => item.type !== "none")
-        .map((item) => {
-          const key = `${nameKey ?? item.dataKey ?? "value"}`;
-          const itemConfig = getPayloadConfigFromPayload(config, item, key);
-
-          return (
-            <div
-              key={key}
-              className={cn(
-                "flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground",
-              )}
-            >
-              {itemConfig?.icon && !hideIcon ? (
-                <itemConfig.icon />
-              ) : (
-                <div
-                  className="h-2 w-2 shrink-0 rounded-[2px]"
-                  style={{
-                    backgroundColor: item.color,
-                  }}
-                />
-              )}
-              {itemConfig?.label}
-            </div>
-          );
-        })}
-    </div>
   );
 }
 
@@ -488,15 +510,983 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
   return configLabelKey in config ? config[configLabelKey] : config[key];
 }
 
+function ChartTooltipContent({
+  active,
+  payload,
+  className,
+  indicator = "dot",
+  hideLabel = false,
+  hideIndicator = false,
+  label,
+  labelFormatter,
+  labelClassName,
+  formatter,
+  valueFormatter,
+  color,
+  nameKey,
+  labelKey,
+}: Omit<React.ComponentProps<"div">, "content"> & {
+  active?: boolean;
+  payload?: readonly ChartTooltipPayloadItem[];
+  hideLabel?: boolean;
+  hideIndicator?: boolean;
+  indicator?: "line" | "dot" | "dashed";
+  label?: React.ReactNode;
+  labelFormatter?: (
+    value: React.ReactNode,
+    payload: readonly ChartTooltipPayloadItem[],
+  ) => React.ReactNode;
+  labelClassName?: string;
+  formatter?: (
+    value: number | string,
+    name: string | number,
+    item: ChartTooltipPayloadItem,
+    index: number,
+    payload: Record<string, unknown> | undefined,
+  ) => React.ReactNode;
+  valueFormatter?: (value: number | string, item: ChartTooltipPayloadItem) => React.ReactNode;
+  color?: string;
+  nameKey?: string;
+  labelKey?: string;
+}) {
+  const { config } = useChart();
+
+  if (!active || !payload?.length) {
+    return null;
+  }
+
+  let tooltipLabel: React.ReactNode = null;
+  if (!hideLabel) {
+    const [item] = payload;
+    const key = `${labelKey ?? item?.dataKey ?? item?.name ?? "value"}`;
+    const itemConfig = getPayloadConfigFromPayload(config, item, key);
+    const value =
+      !labelKey && typeof label === "string" ? (config[label]?.label ?? label) : itemConfig?.label;
+
+    if (labelFormatter) {
+      tooltipLabel = (
+        <div className={cn("font-medium", labelClassName)}>{labelFormatter(value, payload)}</div>
+      );
+    } else if (value) {
+      tooltipLabel = <div className={cn("font-medium", labelClassName)}>{value}</div>;
+    }
+  }
+
+  const visibleItems = payload.filter((item) => item.type !== "none");
+  const nestLabel = visibleItems.length === 1 && indicator !== "dot";
+
+  return (
+    <div
+      className={cn(
+        "grid min-w-32 items-start gap-1.5 rounded-lg border border-border/70 bg-popover px-2.5 py-1.5 text-xs/relaxed text-popover-foreground shadow-md",
+        className,
+      )}
+    >
+      {!nestLabel ? tooltipLabel : null}
+      <div className="grid gap-1.5">
+        {visibleItems.map((item, index) => {
+          const key = `${nameKey ?? item.name ?? item.dataKey ?? "value"}`;
+          const itemConfig = getPayloadConfigFromPayload(config, item, key);
+          const indicatorColor =
+            color ??
+            (typeof item.payload?.fill === "string" ? item.payload.fill : undefined) ??
+            item.color;
+
+          return (
+            <div
+              key={key}
+              className={cn(
+                "flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground",
+                indicator === "dot" && "items-center",
+              )}
+            >
+              {formatter && item.value !== undefined && item.value !== null && item.name ? (
+                formatter(item.value, item.name, item, index, item.payload)
+              ) : (
+                <>
+                  {itemConfig?.icon ? (
+                    <itemConfig.icon />
+                  ) : (
+                    !hideIndicator && (
+                      <div
+                        className={cn(
+                          "shrink-0 rounded-[2px] border-(--color-border) bg-(--color-bg)",
+                          {
+                            "h-2.5 w-2.5": indicator === "dot",
+                            "w-1": indicator === "line",
+                            "w-0 border-[1.5px] border-dashed bg-transparent":
+                              indicator === "dashed",
+                            "my-0.5": nestLabel && indicator === "dashed",
+                          },
+                        )}
+                        style={
+                          {
+                            "--color-bg": indicatorColor,
+                            "--color-border": indicatorColor,
+                          } as React.CSSProperties
+                        }
+                      />
+                    )
+                  )}
+                  <div
+                    className={cn(
+                      "flex flex-1 justify-between gap-3 leading-none",
+                      nestLabel ? "items-end" : "items-center",
+                    )}
+                  >
+                    <div className="grid gap-1.5">
+                      {nestLabel ? tooltipLabel : null}
+                      <span className="text-muted-foreground">
+                        {itemConfig?.label ?? item.name}
+                      </span>
+                    </div>
+                    {item.value != null && (
+                      <span className="font-medium text-foreground tabular-nums">
+                        {valueFormatter
+                          ? valueFormatter(item.value, item)
+                          : typeof item.value === "number"
+                            ? item.value.toLocaleString()
+                            : String(item.value)}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ChartLegendContent({
+  className,
+  hideIcon = false,
+  payload,
+  verticalAlign = "bottom",
+  nameKey,
+}: React.ComponentProps<"div"> & {
+  hideIcon?: boolean;
+  nameKey?: string;
+  verticalAlign?: "top" | "bottom";
+  payload?: readonly ChartLegendPayloadItem[];
+}) {
+  const { config } = useChart();
+
+  if (!payload?.length) {
+    return null;
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-center gap-4",
+        verticalAlign === "top" ? "pb-3" : "pt-3",
+        className,
+      )}
+    >
+      {payload
+        .filter((item) => item.type !== "none")
+        .map((item) => {
+          const key = `${nameKey ?? item.dataKey ?? item.value ?? "value"}`;
+          const itemConfig = getPayloadConfigFromPayload(config, item, key);
+
+          return (
+            <div
+              key={key}
+              className="flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground"
+            >
+              {itemConfig?.icon && !hideIcon ? (
+                <itemConfig.icon />
+              ) : (
+                <div
+                  className="h-2 w-2 shrink-0 rounded-[2px]"
+                  style={{
+                    backgroundColor: item.color,
+                  }}
+                />
+              )}
+              {itemConfig?.label}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+export type BarChartSeries<TDatum extends Record<string, unknown>> = {
+  dataKey: Extract<keyof TDatum, string>;
+  color?: string;
+  label?: React.ReactNode;
+};
+
+export type BarChartProps<TDatum extends Record<string, unknown>> = {
+  data: readonly TDatum[];
+  series: readonly BarChartSeries<TDatum>[];
+  categoryKey: Extract<keyof TDatum, string>;
+  layout?: "horizontal" | "vertical";
+  ariaLabel?: string;
+  maxBarSize?: number;
+  yAxisWidth?: number;
+  xAxisHeight?: number;
+  xAxisLabelWidthPx?: number;
+  xAxisMaxTicks?: number;
+  xAxisMinGapPx?: number;
+  yAxisMaxTicks?: number;
+  valueDomain?: readonly [number, number];
+  valueTicks?: readonly number[] | ((plotWidth: number) => readonly number[]);
+  valueTickFormatter?: (value: number) => string;
+  categoryTickFormatter?: (value: string, index: number, datum: TDatum) => string;
+  tooltipLabelFormatter?: (datum: TDatum, index: number) => React.ReactNode;
+  tooltipValueFormatter?: (
+    value: number | string,
+    item: ChartTooltipPayloadItem,
+  ) => React.ReactNode;
+  tooltipIndicator?: "dot" | "line" | "dashed";
+  showGrid?: boolean;
+  className?: string;
+};
+
+type ComputedBarRect = {
+  key: string;
+  seriesKey: string;
+  datumIndex: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill: string;
+};
+
+type ComputedAxisTick = {
+  key: string;
+  x: number;
+  y: number;
+  anchor: "start" | "middle" | "end";
+  label: string;
+  fullLabel: string;
+  truncated: boolean;
+};
+
+type ComputedGridLine = {
+  key: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+};
+
+type ComputedChartGeometry = {
+  plotLeft: number;
+  plotTop: number;
+  plotRight: number;
+  plotBottom: number;
+  plotWidth: number;
+  plotHeight: number;
+  bandSize: number;
+  bars: ComputedBarRect[];
+  xTicks: ComputedAxisTick[];
+  yTicks: ComputedAxisTick[];
+  gridLines: ComputedGridLine[];
+  anchorPoints: { x: number; y: number }[];
+};
+
+function readNumericValue(datum: Record<string, unknown>, key: string): number {
+  const raw = datum[key];
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+}
+
+function readCategoryValue(datum: Record<string, unknown>, key: string): string {
+  const raw = datum[key];
+  return raw == null ? "" : String(raw);
+}
+
+function computeBarChartGeometry<TDatum extends Record<string, unknown>>({
+  data,
+  series,
+  categoryKey,
+  layout,
+  width,
+  height,
+  maxBarSize,
+  yAxisWidth,
+  xAxisHeight,
+  xAxisLabelWidthPx,
+  xAxisMaxTicks,
+  xAxisMinGapPx,
+  yAxisMaxTicks,
+  valueDomain,
+  valueTicks,
+  valueTickFormatter,
+  categoryTickFormatter,
+  showGrid,
+}: {
+  data: readonly TDatum[];
+  series: readonly BarChartSeries<TDatum>[];
+  categoryKey: Extract<keyof TDatum, string>;
+  layout: "horizontal" | "vertical";
+  width: number;
+  height: number;
+  maxBarSize: number;
+  yAxisWidth: number;
+  xAxisHeight: number;
+  xAxisLabelWidthPx: number;
+  xAxisMaxTicks: number;
+  xAxisMinGapPx: number;
+  yAxisMaxTicks: number;
+  valueDomain?: readonly [number, number];
+  valueTicks?: readonly number[] | ((plotWidth: number) => readonly number[]);
+  valueTickFormatter?: (value: number) => string;
+  categoryTickFormatter?: (value: string, index: number, datum: TDatum) => string;
+  showGrid: boolean;
+}): ComputedChartGeometry {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const plotLeft = Math.min(yAxisWidth, Math.max(0, safeW - DEFAULT_MARGIN_RIGHT - 1));
+  const plotRight = Math.max(plotLeft + 1, safeW - DEFAULT_MARGIN_RIGHT);
+  const plotTop = DEFAULT_MARGIN_TOP;
+  const plotBottom = Math.max(plotTop + 1, safeH - xAxisHeight - DEFAULT_MARGIN_BOTTOM);
+  const plotWidth = Math.max(1, plotRight - plotLeft);
+  const plotHeight = Math.max(1, plotBottom - plotTop);
+
+  let dataMin = 0;
+  let dataMax = 0;
+  for (let i = 0; i < data.length; i++) {
+    const row = data[i]!;
+    for (let s = 0; s < series.length; s++) {
+      const val = readNumericValue(row, series[s]!.dataKey);
+      if (val < dataMin) dataMin = val;
+      if (val > dataMax) dataMax = val;
+    }
+  }
+
+  const autoScale = computeNiceTicks(dataMin, dataMax, 5);
+  let domainMin = valueDomain ? valueDomain[0] : autoScale.domain[0];
+  let domainMax = valueDomain ? valueDomain[1] : autoScale.domain[1];
+  if (!Number.isFinite(domainMin) || !Number.isFinite(domainMax) || domainMax <= domainMin) {
+    domainMin = 0;
+    domainMax = 4;
+  }
+  const domainSpan = domainMax - domainMin;
+
+  const resolvedValueTicks: readonly number[] =
+    typeof valueTicks === "function"
+      ? valueTicks(plotWidth)
+      : valueTicks && valueTicks.length > 0
+        ? valueTicks
+        : autoScale.ticks;
+
+  const formatVal = valueTickFormatter ?? formatDefaultAxisValue;
+  const count = data.length;
+  const seriesCount = Math.max(1, series.length);
+  const bars: ComputedBarRect[] = [];
+  const xTicks: ComputedAxisTick[] = [];
+  const yTicks: ComputedAxisTick[] = [];
+  const gridLines: ComputedGridLine[] = [];
+  const anchorPoints: { x: number; y: number }[] = [];
+
+  if (layout === "horizontal") {
+    const bandWidth = count > 0 ? plotWidth / count : plotWidth;
+    const yForValue = (val: number) => plotBottom - ((val - domainMin) / domainSpan) * plotHeight;
+    const baselineY = yForValue(clamp(0, domainMin, domainMax));
+
+    for (let t = 0; t < resolvedValueTicks.length; t++) {
+      const val = resolvedValueTicks[t]!;
+      const y = clamp(yForValue(val), plotTop, plotBottom);
+      const label = formatVal(val);
+      yTicks.push({
+        key: `y-${val}`,
+        x: Math.max(0, plotLeft - 8),
+        y,
+        anchor: "end",
+        label,
+        fullLabel: label,
+        truncated: false,
+      });
+      if (showGrid) {
+        gridLines.push({
+          key: `grid-y-${val}`,
+          x1: plotLeft,
+          y1: y,
+          x2: plotRight,
+          y2: y,
+        });
+      }
+    }
+
+    if (count > 0) {
+      const xLayout = computeAxisTickLayout({
+        count,
+        containerWidth: safeW,
+        reservedWidth: yAxisWidth + DEFAULT_MARGIN_RIGHT,
+        labelWidthPx: xAxisLabelWidthPx,
+        maxTicksCap: xAxisMaxTicks,
+        minGapPx: xAxisMinGapPx,
+      });
+      for (let i = 0; i < xLayout.ticks.length; i++) {
+        const tickIdx = xLayout.ticks[i]!;
+        const datum = data[tickIdx];
+        if (!datum) continue;
+        const rawLabel = readCategoryValue(datum, categoryKey);
+        const label = categoryTickFormatter
+          ? categoryTickFormatter(rawLabel, tickIdx, datum)
+          : rawLabel;
+        let anchor: "start" | "middle" | "end" = "middle";
+        if (xLayout.alignEdges) {
+          if (xLayout.ticks.length <= 1 || i === 0) anchor = "start";
+          else if (i === xLayout.ticks.length - 1) anchor = "end";
+        }
+        xTicks.push({
+          key: `x-${tickIdx}`,
+          x: plotLeft + (tickIdx + 0.5) * bandWidth,
+          y: plotBottom + 8,
+          anchor,
+          label,
+          fullLabel: label,
+          truncated: false,
+        });
+      }
+
+      const innerPadding = count > 40 ? 0.1 : 0.2;
+      const barGap = seriesCount > 1 ? Math.min(4, bandWidth * 0.08) : 0;
+      const usableBand =
+        bandWidth < 4 ? Math.max(1, bandWidth - 0.5) : bandWidth * (1 - innerPadding);
+      const rawBarW = (usableBand - barGap * (seriesCount - 1)) / seriesCount;
+      const barW = Math.min(maxBarSize, Math.max(1, rawBarW));
+      const groupW = barW * seriesCount + barGap * (seriesCount - 1);
+
+      for (let i = 0; i < count; i++) {
+        const datum = data[i]!;
+        const bandX = plotLeft + i * bandWidth;
+        const groupStartX = bandX + (bandWidth - groupW) / 2;
+        let topAnchorY = baselineY;
+
+        for (let s = 0; s < series.length; s++) {
+          const ser = series[s]!;
+          const val = readNumericValue(datum, ser.dataKey);
+          const targetY = clamp(yForValue(val), plotTop, plotBottom);
+          let barY = Math.min(baselineY, targetY);
+          let barH = Math.abs(baselineY - targetY);
+          if (val !== 0 && barH < 1) {
+            barH = 1;
+            barY = val > 0 ? Math.max(plotTop, baselineY - 1) : Math.min(plotBottom - 1, baselineY);
+          }
+          if (barY < topAnchorY) topAnchorY = barY;
+          bars.push({
+            key: `${ser.dataKey}-${i}`,
+            seriesKey: ser.dataKey,
+            datumIndex: i,
+            x: groupStartX + s * (barW + barGap),
+            y: barY,
+            width: barW,
+            height: barH,
+            fill: ser.color ?? `var(--color-${ser.dataKey})`,
+          });
+        }
+
+        anchorPoints.push({
+          x: bandX + bandWidth / 2,
+          y: clamp(topAnchorY, plotTop, plotBottom),
+        });
+      }
+    }
+
+    return {
+      plotLeft,
+      plotTop,
+      plotRight,
+      plotBottom,
+      plotWidth,
+      plotHeight,
+      bandSize: bandWidth,
+      bars,
+      xTicks,
+      yTicks,
+      gridLines,
+      anchorPoints,
+    };
+  }
+
+  const bandHeight = count > 0 ? plotHeight / count : plotHeight;
+  const xForValue = (val: number) => plotLeft + ((val - domainMin) / domainSpan) * plotWidth;
+  const baselineX = xForValue(clamp(0, domainMin, domainMax));
+
+  for (let i = 0; i < resolvedValueTicks.length; i++) {
+    const val = resolvedValueTicks[i]!;
+    const x = clamp(xForValue(val), plotLeft, plotRight);
+    const label = formatVal(val);
+    let anchor: "start" | "middle" | "end" = "middle";
+    if (resolvedValueTicks.length <= 1 || i === 0) anchor = "start";
+    else if (i === resolvedValueTicks.length - 1) anchor = "end";
+    xTicks.push({
+      key: `x-${val}`,
+      x,
+      y: plotBottom + 8,
+      anchor,
+      label,
+      fullLabel: label,
+      truncated: false,
+    });
+    if (showGrid) {
+      gridLines.push({
+        key: `grid-x-${val}`,
+        x1: x,
+        y1: plotTop,
+        x2: x,
+        y2: plotBottom,
+      });
+    }
+  }
+
+  if (count > 0) {
+    const yTickIndices = sampleAxisTickIndices(count, yAxisMaxTicks);
+    for (let i = 0; i < yTickIndices.length; i++) {
+      const tickIdx = yTickIndices[i]!;
+      const datum = data[tickIdx];
+      if (!datum) continue;
+      const rawLabel = readCategoryValue(datum, categoryKey);
+      const fullLabel = categoryTickFormatter
+        ? categoryTickFormatter(rawLabel, tickIdx, datum)
+        : rawLabel;
+      const { text, truncated } = truncateCategoryLabel(fullLabel, plotLeft);
+      yTicks.push({
+        key: `y-${tickIdx}`,
+        x: Math.max(0, plotLeft - 8),
+        y: plotTop + (tickIdx + 0.5) * bandHeight,
+        anchor: "end",
+        label: text,
+        fullLabel,
+        truncated,
+      });
+    }
+
+    const innerPadding = count > 12 ? 0.14 : 0.24;
+    const barGap = seriesCount > 1 ? Math.min(2, bandHeight * 0.08) : 0;
+    const usableBand = Math.max(seriesCount, bandHeight * (1 - innerPadding));
+    const rawBarH = (usableBand - barGap * (seriesCount - 1)) / seriesCount;
+    const barH = Math.min(maxBarSize, Math.max(1, rawBarH));
+    const groupH = barH * seriesCount + barGap * (seriesCount - 1);
+
+    for (let i = 0; i < count; i++) {
+      const datum = data[i]!;
+      const bandY = plotTop + i * bandHeight;
+      const groupStartY = bandY + (bandHeight - groupH) / 2;
+      let rightAnchorX = baselineX;
+
+      for (let s = 0; s < series.length; s++) {
+        const ser = series[s]!;
+        const val = readNumericValue(datum, ser.dataKey);
+        const targetX = clamp(xForValue(val), plotLeft, plotRight);
+        let barX = Math.min(baselineX, targetX);
+        let barW = Math.abs(targetX - baselineX);
+        if (val !== 0 && barW < 1) {
+          barW = 1;
+          barX = val > 0 ? Math.min(plotRight - 1, baselineX) : Math.max(plotLeft, baselineX - 1);
+        }
+        if (barX + barW > rightAnchorX) rightAnchorX = barX + barW;
+        bars.push({
+          key: `${ser.dataKey}-${i}`,
+          seriesKey: ser.dataKey,
+          datumIndex: i,
+          x: barX,
+          y: groupStartY + s * (barH + barGap),
+          width: barW,
+          height: barH,
+          fill: ser.color ?? `var(--color-${ser.dataKey})`,
+        });
+      }
+
+      anchorPoints.push({
+        x: clamp(rightAnchorX, plotLeft, plotRight),
+        y: bandY + bandHeight / 2,
+      });
+    }
+  }
+
+  return {
+    plotLeft,
+    plotTop,
+    plotRight,
+    plotBottom,
+    plotWidth,
+    plotHeight,
+    bandSize: bandHeight,
+    bars,
+    xTicks,
+    yTicks,
+    gridLines,
+    anchorPoints,
+  };
+}
+
+function BarChart<TDatum extends Record<string, unknown>>({
+  data,
+  series,
+  categoryKey,
+  layout = "horizontal",
+  ariaLabel,
+  maxBarSize = 40,
+  yAxisWidth = DEFAULT_Y_AXIS_WIDTH,
+  xAxisHeight = DEFAULT_X_AXIS_HEIGHT,
+  xAxisLabelWidthPx = 58,
+  xAxisMaxTicks = DEFAULT_AXIS_MAX_TICKS,
+  xAxisMinGapPx = DEFAULT_AXIS_MIN_GAP_PX,
+  yAxisMaxTicks = 6,
+  valueDomain,
+  valueTicks,
+  valueTickFormatter,
+  categoryTickFormatter,
+  tooltipLabelFormatter,
+  tooltipValueFormatter,
+  tooltipIndicator = "dot",
+  showGrid = true,
+  className,
+}: BarChartProps<TDatum>) {
+  const { width, height } = useChart();
+  const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
+  const cachedRectRef = React.useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const geometry = computeBarChartGeometry({
+    data,
+    series,
+    categoryKey,
+    layout,
+    width,
+    height,
+    maxBarSize,
+    yAxisWidth,
+    xAxisHeight,
+    xAxisLabelWidthPx,
+    xAxisMaxTicks,
+    xAxisMinGapPx,
+    yAxisMaxTicks,
+    valueDomain,
+    valueTicks,
+    valueTickFormatter,
+    categoryTickFormatter,
+    showGrid,
+  });
+
+  const safeActiveIndex =
+    activeIndex !== null && activeIndex >= 0 && activeIndex < data.length ? activeIndex : null;
+
+  const resolveHostOrigin = (svg: SVGSVGElement) => {
+    const cached = cachedRectRef.current;
+    if (!cached || cached.width !== width || cached.height !== height) {
+      const host = svg.closest('[data-slot="chart"]') ?? svg;
+      const rect = host.getBoundingClientRect();
+      const next = { left: rect.left, top: rect.top, width, height };
+      cachedRectRef.current = next;
+      return next;
+    }
+    return cached;
+  };
+
+  const updatePointerIndex = (clientX: number, clientY: number, svg: SVGSVGElement) => {
+    if (data.length === 0) return;
+    const origin = resolveHostOrigin(svg);
+    const relX = clientX - origin.left;
+    const relY = clientY - origin.top;
+
+    if (layout === "horizontal") {
+      if (
+        relX < geometry.plotLeft ||
+        relX > geometry.plotRight ||
+        relY < 0 ||
+        relY > geometry.plotBottom
+      ) {
+        setActiveIndex((prev) => (prev === null ? null : null));
+        return;
+      }
+      const next = clamp(
+        Math.floor(((relX - geometry.plotLeft) / geometry.plotWidth) * data.length),
+        0,
+        data.length - 1,
+      );
+      setActiveIndex((prev) => (prev === next ? prev : next));
+      return;
+    }
+
+    if (
+      relY < geometry.plotTop ||
+      relY > geometry.plotBottom ||
+      relX < 0 ||
+      relX > geometry.plotRight
+    ) {
+      setActiveIndex((prev) => (prev === null ? null : null));
+      return;
+    }
+    const next = clamp(
+      Math.floor(((relY - geometry.plotTop) / geometry.plotHeight) * data.length),
+      0,
+      data.length - 1,
+    );
+    setActiveIndex((prev) => (prev === next ? prev : next));
+  };
+
+  const handlePointerEnter = (e: React.PointerEvent<SVGSVGElement>) => {
+    const host = e.currentTarget.closest('[data-slot="chart"]') ?? e.currentTarget;
+    const rect = host.getBoundingClientRect();
+    cachedRectRef.current = { left: rect.left, top: rect.top, width, height };
+    updatePointerIndex(e.clientX, e.clientY, e.currentTarget);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    updatePointerIndex(e.clientX, e.clientY, e.currentTarget);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    updatePointerIndex(e.clientX, e.clientY, e.currentTarget);
+  };
+
+  const handleLeave = () => {
+    cachedRectRef.current = null;
+    setActiveIndex(null);
+  };
+
+  const handleFocus = () => {
+    if (data.length === 0) return;
+    setActiveIndex((prev) => (prev === null ? 0 : clamp(prev, 0, data.length - 1)));
+  };
+
+  const handleBlur = () => {
+    setActiveIndex(null);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    if (data.length === 0) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev === null ? 0 : Math.min(data.length - 1, prev + 1)));
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev === null ? data.length - 1 : Math.max(0, prev - 1)));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setActiveIndex(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setActiveIndex(data.length - 1);
+    } else if (e.key === "Escape") {
+      setActiveIndex(null);
+    }
+  };
+
+  const activeDatum = safeActiveIndex !== null ? data[safeActiveIndex] : undefined;
+  const activeAnchor =
+    safeActiveIndex !== null ? geometry.anchorPoints[safeActiveIndex] : undefined;
+  const activePayload: ChartTooltipPayloadItem[] =
+    activeDatum !== undefined
+      ? series.map((ser) => ({
+          dataKey: ser.dataKey,
+          name: ser.dataKey,
+          value: readNumericValue(activeDatum, ser.dataKey),
+          color: ser.color ?? `var(--color-${ser.dataKey})`,
+          payload: activeDatum,
+        }))
+      : [];
+
+  const activeCategoryLabel =
+    activeDatum !== undefined ? readCategoryValue(activeDatum, categoryKey) : "";
+
+  const tooltipPos =
+    activeAnchor !== undefined
+      ? computeTooltipPosition({
+          anchorX: activeAnchor.x,
+          anchorY: activeAnchor.y,
+          containerWidth: width,
+          containerHeight: height,
+        })
+      : null;
+
+  const svgLayers = (
+    <>
+      {geometry.gridLines.length > 0 ? (
+        <g data-chart-grid="" aria-hidden="true" pointerEvents="none">
+          {geometry.gridLines.map((line) => (
+            <line
+              key={line.key}
+              x1={line.x1}
+              y1={line.y1}
+              x2={line.x2}
+              y2={line.y2}
+              strokeDasharray="3 3"
+              strokeWidth={1}
+              className="stroke-border/50"
+            />
+          ))}
+        </g>
+      ) : null}
+
+      {safeActiveIndex !== null ? (
+        <rect
+          data-chart-cursor=""
+          aria-hidden="true"
+          pointerEvents="none"
+          className="fill-muted/70"
+          x={
+            layout === "horizontal"
+              ? geometry.plotLeft + safeActiveIndex * geometry.bandSize
+              : geometry.plotLeft
+          }
+          y={
+            layout === "horizontal"
+              ? geometry.plotTop
+              : geometry.plotTop + safeActiveIndex * geometry.bandSize
+          }
+          width={layout === "horizontal" ? geometry.bandSize : geometry.plotWidth}
+          height={layout === "horizontal" ? geometry.plotHeight : geometry.bandSize}
+        />
+      ) : null}
+
+      <g data-chart-bars="" aria-hidden="true" pointerEvents="none">
+        {geometry.bars.map((bar) => (
+          <rect
+            key={bar.key}
+            data-chart-bar=""
+            data-series={bar.seriesKey}
+            data-index={bar.datumIndex}
+            x={bar.x}
+            y={bar.y}
+            width={bar.width}
+            height={bar.height}
+            fill={bar.fill}
+          />
+        ))}
+      </g>
+
+      <g data-chart-axis="x" aria-hidden="true" pointerEvents="none">
+        {geometry.xTicks.map((tick) => (
+          <text
+            key={tick.key}
+            data-chart-tick=""
+            x={tick.x}
+            y={tick.y}
+            dy="0.71em"
+            textAnchor={tick.anchor}
+            fontSize={12}
+            className="fill-muted-foreground"
+          >
+            {tick.label}
+          </text>
+        ))}
+      </g>
+
+      <g data-chart-axis="y" aria-hidden="true">
+        {geometry.yTicks.map((tick) =>
+          tick.truncated ? (
+            <g key={tick.key}>
+              <title>{tick.fullLabel}</title>
+              <text
+                data-chart-tick=""
+                data-full-label={tick.fullLabel}
+                x={tick.x}
+                y={tick.y}
+                dy="0.32em"
+                textAnchor={tick.anchor}
+                fontSize={12}
+                className="fill-muted-foreground"
+              >
+                {tick.label}
+              </text>
+            </g>
+          ) : (
+            <text
+              key={tick.key}
+              data-chart-tick=""
+              x={tick.x}
+              y={tick.y}
+              dy="0.32em"
+              textAnchor={tick.anchor}
+              fontSize={12}
+              className="fill-muted-foreground"
+            >
+              {tick.label}
+            </text>
+          ),
+        )}
+      </g>
+    </>
+  );
+
+  return (
+    <div className={cn("relative h-full w-full min-w-0", className)}>
+      {data.length > 0 ? (
+        <svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-full w-full overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          role="application"
+          aria-roledescription="chart"
+          aria-label={ariaLabel}
+          tabIndex={0}
+          onPointerEnter={handlePointerEnter}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handleLeave}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={handleLeave}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
+        >
+          {svgLayers}
+        </svg>
+      ) : (
+        <svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-full w-full overflow-hidden rounded-sm"
+          role="img"
+          aria-label={ariaLabel}
+        >
+          {svgLayers}
+        </svg>
+      )}
+
+      {safeActiveIndex !== null && activeDatum !== undefined && tooltipPos !== null ? (
+        <div
+          role="tooltip"
+          data-chart-tooltip=""
+          className="pointer-events-none absolute z-20"
+          style={{
+            left: `${tooltipPos.left}px`,
+            top: `${tooltipPos.top}px`,
+            maxWidth: `${tooltipPos.maxWidth}px`,
+          }}
+        >
+          <ChartTooltipContent
+            active
+            payload={activePayload}
+            label={activeCategoryLabel}
+            labelFormatter={
+              tooltipLabelFormatter
+                ? () => tooltipLabelFormatter(activeDatum, safeActiveIndex)
+                : undefined
+            }
+            valueFormatter={tooltipValueFormatter}
+            indicator={tooltipIndicator}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export {
-  CenteredAxisTick,
+  BarChart,
   ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  ChartLegend,
   ChartLegendContent,
+  ChartTooltipContent,
   computeAxisTickLayout,
-  EdgeAlignedAxisTick,
-  EMPTY_GRID_COORDINATES,
+  computeNiceTicks,
+  computeTooltipPosition,
   sampleAxisTickIndices,
 };

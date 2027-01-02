@@ -628,10 +628,7 @@ it("caps DashboardCapacityChart to top 20 utilized targets while preserving orde
 
   const origBcr = Element.prototype.getBoundingClientRect;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (
-      this.getAttribute("data-slot") === "chart" ||
-      this.classList.contains("recharts-responsive-container")
-    ) {
+    if (this.getAttribute("data-slot") === "chart") {
       return {
         width: 640,
         height: 192,
@@ -657,10 +654,8 @@ it("caps DashboardCapacityChart to top 20 utilized targets while preserving orde
       ariaLabel="Capacity"
     />,
   );
-  expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
-    CAPACITY_MAX_TARGETS * 2,
-  );
-  expect(container.querySelectorAll("svg *").length).toBeLessThan(300);
+  expect(container.querySelectorAll("[data-chart-bar]").length).toBe(CAPACITY_MAX_TARGETS * 2);
+  expect(container.querySelectorAll("svg *").length).toBeLessThan(120);
   unmount();
 });
 
