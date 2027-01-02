@@ -119,31 +119,44 @@ func reappearedEntries(upstream []modelgateway.UpstreamModel, entries []SyncDisa
 }
 
 func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*ModelSyncView, error) {
-	var out *ModelSyncView
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
-		if err != nil {
-			return err
-		}
-		rows, err := q.ListModelCatalogEntriesForSyncRead(ctx, sqlc.ListModelCatalogEntriesForSyncReadParams{TenantID: tenantID, ProviderID: id})
-		if err != nil {
-			return err
-		}
-		catalog := make([]string, 0, len(rows))
-		entries := make([]SyncDisabledEntry, 0, len(rows))
-		missing := map[string]bool{}
-		for _, r := range rows {
-			catalog = append(catalog, r.BackendModel)
-			entries = append(entries, SyncDisabledEntry{ID: r.ID, BackendModel: r.BackendModel, ModelSlug: r.ModelSlug})
-			if !r.Enabled && r.DisabledReason == domain.CatalogDisabledUpstreamMissing {
-				missing[r.ID] = true
+	var (
+		p    sqlc.ModelGatewayProvider
+		rows []sqlc.ListModelCatalogEntriesForSyncReadRow
+	)
+	err := s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+			if err != nil {
+				return err
 			}
+			p = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelCatalogEntriesForSyncRead(ctx, sqlc.ListModelCatalogEntriesForSyncReadParams{TenantID: tenantID, ProviderID: id})
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	catalog := make([]string, 0, len(rows))
+	entries := make([]SyncDisabledEntry, 0, len(rows))
+	missing := map[string]bool{}
+	for _, r := range rows {
+		catalog = append(catalog, r.BackendModel)
+		entries = append(entries, SyncDisabledEntry{ID: r.ID, BackendModel: r.BackendModel, ModelSlug: r.ModelSlug})
+		if !r.Enabled && r.DisabledReason == domain.CatalogDisabledUpstreamMissing {
+			missing[r.ID] = true
 		}
-		out = modelSyncView(p, catalog)
-		out.Reappeared = reappearedEntries(syncModels(p), entries, missing)
-		return nil
-	})
-	return out, err
+	}
+	out := modelSyncView(p, catalog)
+	out.Reappeared = reappearedEntries(syncModels(p), entries, missing)
+	return out, nil
 }
 
 func (s *ModelGatewayService) SyncModels(ctx context.Context, id string) (*ModelSyncView, error) {

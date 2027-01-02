@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
+	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -137,21 +140,24 @@ type mgReadFakeDB struct {
 	virtualKeyUsage      []sqlc.ListVirtualKeysLLMUsageBudgetWindowsRow
 	gatewayPolicies      []sqlc.ModelGatewayPolicy
 	tenantPlugins        []sqlc.ListTenantModelGatewayPluginsRow
+	tenantPluginStates   []sqlc.ListTenantModelGatewayPluginStatesRow
 	platformPlugins      []sqlc.ListPlatformModelGatewayPluginsRow
 	legacyModelProviders []sqlc.ListModelProvidersWithLast4Row
 
 	errsByQuery   map[string]error
 	secretErrByID map[string]error
+	skipHistory   bool
 
-	queryOrder           []string
-	lastSecretIDsBatch   []string
-	lastSecretLookups    []string
-	lastVKListUserFilter pgtype.Text
-	lastVKUsageKeyIDs    []string
-	lastVKUsageDayStart  pgtype.Timestamptz
-	lastVKUsageMonth     pgtype.Timestamptz
-	lastOpCursorAt       pgtype.Timestamptz
-	lastOpCursorID       string
+	queryOrder               []string
+	lastSecretIDsBatch       []string
+	lastSecretLookups        []string
+	lastPluginStatesTenantID string
+	lastVKListUserFilter     pgtype.Text
+	lastVKUsageKeyIDs        []string
+	lastVKUsageDayStart      pgtype.Timestamptz
+	lastVKUsageMonth         pgtype.Timestamptz
+	lastOpCursorAt           pgtype.Timestamptz
+	lastOpCursorID           string
 
 	queries atomic.Int64
 }
@@ -165,6 +171,9 @@ func (d *mgReadFakeDB) queryErr(name string) error {
 
 func (d *mgReadFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
+	if d.skipHistory {
+		return
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -846,6 +855,46 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		}
 		return &mgReadStructRows[sqlc.ListModelProvidersWithLast4Row]{items: out}, nil
 
+	case strings.Contains(sql, "name: ListModelCatalogEntriesForSyncRead :many"):
+		d.recordQuery("ListModelCatalogEntriesForSyncRead")
+		tenantID, _ := args[0].(string)
+		providerID, _ := args[1].(string)
+		d.mu.Lock()
+		qErr := d.queryErr("ListModelCatalogEntriesForSyncRead")
+		items := slices.Clone(d.catalogEntries)
+		d.mu.Unlock()
+		if qErr != nil {
+			return nil, qErr
+		}
+		var out []sqlc.ListModelCatalogEntriesForSyncReadRow
+		for _, it := range items {
+			if it.TenantID == tenantID && it.ProviderID == providerID {
+				out = append(out, sqlc.ListModelCatalogEntriesForSyncReadRow{
+					ID:             it.ID,
+					BackendModel:   it.BackendModel,
+					ModelSlug:      it.ModelSlug,
+					Enabled:        it.Enabled,
+					DisabledReason: it.DisabledReason,
+				})
+			}
+		}
+		return &mgReadStructRows[sqlc.ListModelCatalogEntriesForSyncReadRow]{items: out}, nil
+
+	case strings.Contains(sql, "name: ListTenantModelGatewayPluginStates :many"):
+		d.recordQuery("ListTenantModelGatewayPluginStates")
+		tenantID, _ := args[0].(string)
+		d.mu.Lock()
+		if !d.skipHistory {
+			d.lastPluginStatesTenantID = tenantID
+		}
+		qErr := d.queryErr("ListTenantModelGatewayPluginStates")
+		items := slices.Clone(d.tenantPluginStates)
+		d.mu.Unlock()
+		if qErr != nil {
+			return nil, qErr
+		}
+		return &mgReadStructRows[sqlc.ListTenantModelGatewayPluginStatesRow]{items: items}, nil
+
 	default:
 		d.recordQuery("UNKNOWN_QUERY")
 		return nil, fmt.Errorf("unexpected Query: %s", sql)
@@ -853,29 +902,50 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 }
 
 type mgReadBaseStore struct {
-	db *mgReadFakeDB
+	db          *mgReadFakeDB
+	skipHistory bool
+	rttDelay    time.Duration
 
-	mu              sync.Mutex
-	withScopeScopes []store.Scope
-	batchScopes     []store.Scope
-	batchStepCounts []int
+	mu                 sync.Mutex
+	withScopeScopes    []store.Scope
+	batchScopes        []store.Scope
+	batchStepCounts    []int
+	batchDispatchedSQL []string
 
-	withScopeCalls atomic.Int64
-	batchCalls     atomic.Int64
-	txs            atomic.Int64
-	rtts           atomic.Int64
+	withScopeCalls    atomic.Int64
+	batchCalls        atomic.Int64
+	txs               atomic.Int64
+	readOnlyTxs       atomic.Int64
+	readWriteTxs      atomic.Int64
+	rtts              atomic.Int64
+	dispatchedQueries atomic.Int64
 }
 
 func (s *mgReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
+	if s.rttDelay > 0 && n > 0 {
+		time.Sleep(time.Duration(n) * s.rttDelay)
+	}
+}
+
+func (s *mgReadBaseStore) recordTxMode(scope store.Scope) {
+	if scope.ReadOnly {
+		s.readOnlyTxs.Add(1)
+		return
+	}
+	s.readWriteTxs.Add(1)
 }
 
 func (s *mgReadBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *mgReadBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
+	s.readWriteTxs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() {
+		s.dispatchedQueries.Add(1)
+		s.addRTT(1)
+	}}))
 	s.addRTT(1)
 	return err
 }
@@ -883,13 +953,19 @@ func (s *mgReadBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) err
 func (s *mgReadBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
+	s.recordTxMode(scope)
 
-	s.mu.Lock()
-	s.withScopeScopes = append(s.withScopeScopes, scope)
-	s.mu.Unlock()
+	if !s.skipHistory {
+		s.mu.Lock()
+		s.withScopeScopes = append(s.withScopeScopes, scope)
+		s.mu.Unlock()
+	}
 
 	s.addRTT(1)
-	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() {
+		s.dispatchedQueries.Add(1)
+		s.addRTT(1)
+	}}))
 	s.addRTT(1)
 	return err
 }
@@ -909,6 +985,12 @@ func (s *mgReadBaseStore) scopesUsed() []store.Scope {
 	return out
 }
 
+func (s *mgReadBaseStore) snapshotBatchDispatchedSQL() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.batchDispatchedSQL)
+}
+
 type mgReadFallbackStore struct {
 	mgReadBaseStore
 }
@@ -924,13 +1006,24 @@ func (s *mgReadBatchStore) WithScopeReadBatch(_ context.Context, scope store.Sco
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
 
-	s.mu.Lock()
-	s.batchScopes = append(s.batchScopes, scope)
-	s.batchStepCounts = append(s.batchStepCounts, len(steps))
-	s.mu.Unlock()
+	if !s.skipHistory {
+		s.mu.Lock()
+		s.batchScopes = append(s.batchScopes, scope)
+		s.batchStepCounts = append(s.batchStepCounts, len(steps))
+		s.mu.Unlock()
+	}
 
-	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
 		s.txs.Add(1)
+		s.recordTxMode(scope)
+		s.dispatchedQueries.Add(int64(len(captured)))
+		if !s.skipHistory {
+			s.mu.Lock()
+			for _, q := range captured {
+				s.batchDispatchedSQL = append(s.batchDispatchedSQL, q.SQL)
+			}
+			s.mu.Unlock()
+		}
 		s.addRTT(1)
 		return nil
 	}, steps...)
@@ -2664,5 +2757,1158 @@ func TestModelProviderReadsBatchParity(t *testing.T) {
 	}
 	if len(getRes) == 2 && !reflect.DeepEqual(getRes["WithScopeReadBatch"], getRes["FallbackWithScope"]) {
 		t.Fatalf("ModelProvider.Get parity mismatch")
+	}
+}
+
+func assertAllScopesReadOnlyRepeatableRead(t *testing.T, base *mgReadBaseStore, wantTenantID, wantUserID string) {
+	t.Helper()
+	scopes := base.scopesUsed()
+	if len(scopes) == 0 {
+		t.Fatalf("expected at least 1 scope recorded")
+	}
+	for i, sc := range scopes {
+		if !sc.ReadOnly || !sc.RepeatableRead || sc.Platform || sc.TenantID != wantTenantID || sc.UserID != wantUserID {
+			t.Fatalf("scope[%d] = %+v, want ReadOnly=true RepeatableRead=true Platform=false TenantID=%q UserID=%q",
+				i, sc, wantTenantID, wantUserID)
+		}
+	}
+}
+
+func legacyGetModelSync(ctx context.Context, s *ModelGatewayService, id string) (*ModelSyncView, error) {
+	var out *ModelSyncView
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListModelCatalogEntriesForSyncRead(ctx, sqlc.ListModelCatalogEntriesForSyncReadParams{TenantID: tenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		cat := make([]string, 0, len(rows))
+		entries := make([]SyncDisabledEntry, 0, len(rows))
+		missing := map[string]bool{}
+		for _, r := range rows {
+			cat = append(cat, r.BackendModel)
+			entries = append(entries, SyncDisabledEntry{ID: r.ID, BackendModel: r.BackendModel, ModelSlug: r.ModelSlug})
+			if !r.Enabled && r.DisabledReason == domain.CatalogDisabledUpstreamMissing {
+				missing[r.ID] = true
+			}
+		}
+		out = modelSyncView(p, cat)
+		out.Reappeared = reappearedEntries(syncModels(p), entries, missing)
+		return nil
+	})
+	return out, err
+}
+
+func legacyProviderCapabilities(ctx context.Context, s *ModelGatewayService, id string) (*ProviderCapabilities, error) {
+	var out ProviderCapabilities
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		out, err = s.connectionCapabilities(ctx, q, tenantID, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func legacyListProviderPluginCatalog(ctx context.Context, s *ModelGatewayProviderPluginService, query string) (ProviderPluginCatalogResponse, error) {
+	var resp ProviderPluginCatalogResponse
+	var installedBySpec map[string]string
+	var platSettings domain.ModelGatewaySettings
+	var tenantSwitches domain.ModelGatewayD129Switches
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		plat, err := modelGatewaySettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		pol, err := loadSecurityPolicy(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
+		resp.D129Platform = plat.AllowProviderPlugins
+		resp.D129Tenant = pol.ModelGatewayProviderPlugins
+		resp.D129Effective = plat.AllowProviderPlugins && pol.ModelGatewayProviderPlugins
+		platSettings = plat
+		tenantSwitches = pol.ModelGatewayD129Switches
+		rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		installedBySpec = make(map[string]string, len(rows))
+		for _, r := range rows {
+			installedBySpec[r.Spec] = r.ID
+		}
+		return nil
+	})
+	if err != nil {
+		return ProviderPluginCatalogResponse{}, fmt.Errorf("provider plugin catalog: %w", err)
+	}
+	items, remote := s.catalog.List(ctx, query)
+	filtered := make([]domain.MagpiePluginCatalogEntry, 0, len(items))
+	for _, it := range items {
+		evalPlat := platSettings
+		evalPlat.AllowProviderPlugins = true
+		evalTen := tenantSwitches
+		evalTen.ModelGatewayProviderPlugins = true
+		it.Allowed = domain.EvaluateProviderPluginSpecAdmission(it.Spec, evalPlat, evalTen).Allowed
+		if id, ok := installedBySpec[it.Spec]; ok {
+			it.Installed = true
+			it.PluginID = id
+		}
+		if domain.IsUnapprovedSubscriptionPluginSpec(it.Spec) && !it.Allowed && !it.Installed {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	resp.Items = filtered
+	resp.RemoteLoaded = remote
+	return resp, nil
+}
+
+func mgModelSyncFixture() *mgReadFakeDB {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	db := mgReadBaseFixture()
+	upstreamJSON, _ := json.Marshal([]modelgateway.UpstreamModel{
+		{ID: "gpt-4o", DisplayName: "GPT-4o"},
+		{ID: "gpt-5", DisplayName: "GPT-5"},
+		{ID: "claude-reappeared", DisplayName: "Claude Reappeared"},
+		{ID: "claude-manual-disabled", DisplayName: "Claude Manual"},
+	})
+	db.gatewayProviders[0].ModelSync = "manual"
+	db.gatewayProviders[0].AutoDisableMissing = true
+	db.gatewayProviders[0].DisableOnEmptyList = false
+	db.gatewayProviders[0].NotifyEmail = true
+	db.gatewayProviders[0].LastSyncedAt = mgReadTS(now.Add(-15 * time.Minute))
+	db.gatewayProviders[0].LastSyncResult = domain.ModelSyncResultOK
+	db.gatewayProviders[0].LastSyncModelsAt = mgReadTS(now.Add(-15 * time.Minute))
+	db.gatewayProviders[0].LastSyncModels = upstreamJSON
+	db.gatewayProviders[0].LastSyncTruncated = true
+
+	db.catalogEntries = append(db.catalogEntries,
+		sqlc.ModelCatalogEntry{
+			ID:             "mce_3",
+			TenantID:       "tnt_1",
+			ProviderID:     "mgp_1",
+			BackendModel:   "claude-reappeared",
+			ModelSlug:      "claude-reappeared",
+			Enabled:        false,
+			DisabledReason: domain.CatalogDisabledUpstreamMissing,
+			CreatedAt:      mgReadTS(now.Add(-45 * time.Minute)),
+			UpdatedAt:      mgReadTS(now),
+		},
+		sqlc.ModelCatalogEntry{
+			ID:             "mce_4",
+			TenantID:       "tnt_1",
+			ProviderID:     "mgp_1",
+			BackendModel:   "claude-manual-disabled",
+			ModelSlug:      "claude-manual-disabled",
+			Enabled:        false,
+			DisabledReason: "",
+			CreatedAt:      mgReadTS(now.Add(-30 * time.Minute)),
+			UpdatedAt:      mgReadTS(now),
+		},
+		sqlc.ModelCatalogEntry{
+			ID:             "mce_5",
+			TenantID:       "tnt_1",
+			ProviderID:     "mgp_1",
+			BackendModel:   "gemini-still-missing",
+			ModelSlug:      "gemini-still-missing",
+			Enabled:        false,
+			DisabledReason: domain.CatalogDisabledUpstreamMissing,
+			CreatedAt:      mgReadTS(now.Add(-20 * time.Minute)),
+			UpdatedAt:      mgReadTS(now),
+		},
+	)
+	return db
+}
+
+func mgCapabilitiesFixture() (*mgReadFakeDB, []catalog.Entry) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	db := mgReadBaseFixture()
+	db.gatewayProviders[0].PluginVersion = "1.0.0"
+	db.gatewayProviders[0].ManagementScope = domain.GatewayManagementScopeDedicated
+	db.gatewayProviders[0].ManagementResult = domain.GatewayManagementProbeOK
+	db.gatewayProviders[0].DedicatedAttestedAt = mgReadTS(now.Add(-10 * time.Minute))
+	db.gatewayProviders[0].ManagementGrants = []string{modelgateway.GrantTokenIssue}
+	db.gatewayProviders[0].InferenceHostKey = pgtype.Text{String: domain.BackendHostKey("https://ext.example.invalid/v1"), Valid: true}
+
+	db.tenantPluginStates = []sqlc.ListTenantModelGatewayPluginStatesRow{
+		{
+			PluginKey:                "new_api",
+			PlatformStatus:           domain.GatewayPluginAllowed,
+			TenantDefaultStatus:      domain.GatewayPluginEnabled,
+			AllowDedicatedManagement: true,
+			TenantStatus:             pgtype.Text{String: domain.GatewayPluginEnabled, Valid: true},
+		},
+		{
+			PluginKey:                domain.GatewayPluginOpenGent,
+			PlatformStatus:           domain.GatewayPluginAllowed,
+			TenantDefaultStatus:      domain.GatewayPluginEnabled,
+			AllowDedicatedManagement: false,
+			TenantStatus:             pgtype.Text{String: domain.GatewayPluginEnabled, Valid: true},
+		},
+	}
+
+	entries := []catalog.Entry{
+		{
+			Manifest: modelgateway.Manifest{
+				PluginKey:    "new_api",
+				Version:      "2.1.0",
+				Kind:         modelgateway.KindExternalConnector,
+				Capabilities: []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityTokensIssue},
+				CapabilityTiers: map[string]modelgateway.ManagementTier{
+					modelgateway.CapabilityQuotaRead:   modelgateway.TierSelf,
+					modelgateway.CapabilityUsageRead:   modelgateway.TierSelf,
+					modelgateway.CapabilityTokensIssue: modelgateway.TierDedicated,
+				},
+			},
+			Compatibility: catalog.Compatibility{
+				PluginKey:            "new_api",
+				VerifiedCapabilities: []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels, modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityTokensIssue},
+			},
+			Integrity: catalog.IntegrityVerified,
+		},
+		{
+			Manifest: modelgateway.Manifest{
+				PluginKey:    domain.GatewayPluginOpenGent,
+				Version:      "1.4.0",
+				Kind:         modelgateway.KindNative,
+				Capabilities: []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels},
+			},
+			Compatibility: catalog.Compatibility{
+				PluginKey:            domain.GatewayPluginOpenGent,
+				VerifiedCapabilities: []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth, modelgateway.CapabilityModels},
+			},
+			Integrity: catalog.IntegrityVerified,
+		},
+	}
+	return db, entries
+}
+
+func TestModelGatewayGetModelSyncReadBatchParity(t *testing.T) {
+	adminCtx := mgReadTenantCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+
+	t.Run("HappyPath_ParityAndRTTs", func(t *testing.T) {
+		legacyDB := mgModelSyncFixture()
+		legacyStore := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: legacyDB}}
+		legacySvc := NewModelGatewayService(legacyStore, nil, nil)
+		legacyOut, err := legacyGetModelSync(adminCtx, legacySvc, "mgp_1")
+		if err != nil {
+			t.Fatalf("legacyGetModelSync: %v", err)
+		}
+		if legacyStore.rtts.Load() != 4 || legacyStore.readWriteTxs.Load() != 1 || legacyStore.readOnlyTxs.Load() != 0 {
+			t.Fatalf("legacy baseline expected 4 RW RTTs, got rtts=%d rw=%d ro=%d",
+				legacyStore.rtts.Load(), legacyStore.readWriteTxs.Load(), legacyStore.readOnlyTxs.Load())
+		}
+
+		results := map[string]*ModelSyncView{}
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := mgModelSyncFixture()
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetModelSync(adminCtx, "mgp_1")
+				if err != nil {
+					t.Fatalf("GetModelSync: %v", err)
+				}
+				if got.ModelSync != "manual" || !got.AutoDisableMissing || !got.NotifyEmail || !got.Truncated || got.Result != domain.ModelSyncResultOK {
+					t.Fatalf("unexpected sync metadata: %+v", got)
+				}
+				if len(got.Addable) != 1 || got.Addable[0].ID != "gpt-5" {
+					t.Fatalf("expected single addable model gpt-5, got %+v", got.Addable)
+				}
+				if len(got.Reappeared) != 1 || got.Reappeared[0].ID != "mce_3" || got.Reappeared[0].BackendModel != "claude-reappeared" {
+					t.Fatalf("expected single reappeared entry mce_3, got %+v", got.Reappeared)
+				}
+				wantOrder := []string{"GetModelGatewayProvider", "ListModelCatalogEntriesForSyncRead"}
+				if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, wantOrder) {
+					t.Fatalf("query order=%v want %v", gotOrder, wantOrder)
+				}
+				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+				if base.readOnlyTxs.Load() != 1 || base.readWriteTxs.Load() != 0 {
+					t.Fatalf("expected 1 RO tx / 0 RW tx, got ro=%d rw=%d", base.readOnlyTxs.Load(), base.readWriteTxs.Load())
+				}
+				if mode.isBatch {
+					if base.batchCalls.Load() != 1 || base.rtts.Load() != 1 || db.queries.Load() != 2 {
+						t.Fatalf("expected 1 batch / 1 RTT / 2 queries, got batch=%d rtts=%d queries=%d",
+							base.batchCalls.Load(), base.rtts.Load(), db.queries.Load())
+					}
+				} else if base.withScopeCalls.Load() != 1 || base.rtts.Load() != 4 || db.queries.Load() != 2 {
+					t.Fatalf("expected 1 WithScope / 4 RTTs / 2 queries, got calls=%d rtts=%d queries=%d",
+						base.withScopeCalls.Load(), base.rtts.Load(), db.queries.Load())
+				}
+				if !reflect.DeepEqual(got, legacyOut) {
+					t.Fatalf("DTO mismatch vs legacy:\n got=%+v\nwant=%+v", got, legacyOut)
+				}
+				results[mode.name] = got
+			})
+		}
+		if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+			t.Fatalf("dual-mode DTO parity mismatch: batch=%+v fallback=%+v",
+				results["WithScopeReadBatch"], results["FallbackWithScope"])
+		}
+	})
+
+	t.Run("EmptyCatalogAndEmptySyncModels", func(t *testing.T) {
+		results := map[string]*ModelSyncView{}
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := mgReadBaseFixture()
+				db.catalogEntries = nil
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetModelSync(adminCtx, "mgp_2")
+				if err != nil {
+					t.Fatalf("GetModelSync(empty): %v", err)
+				}
+				if got.Addable == nil || len(got.Addable) != 0 || len(got.Reappeared) != 0 {
+					t.Fatalf("unexpected empty sync view: %+v", got)
+				}
+				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+				if mode.isBatch && base.rtts.Load() != 1 {
+					t.Fatalf("expected 1 RTT, got %d", base.rtts.Load())
+				}
+				results[mode.name] = got
+			})
+		}
+		if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+			t.Fatalf("empty sync parity mismatch")
+		}
+	})
+
+	t.Run("AuthBeforeDB", func(t *testing.T) {
+		cases := []struct {
+			name string
+			ctx  context.Context
+			code errs.Code
+		}{
+			{name: "member", ctx: mgReadTenantCtx("tnt_1", "usr_member", authz.Member, false), code: errs.CodePermissionDenied},
+			{name: "outsider", ctx: mgReadTenantCtx("tnt_1", "usr_out", "", false), code: errs.CodeNotFound},
+			{name: "missing_scope", ctx: context.Background(), code: errs.CodeInternal},
+		}
+		for _, tc := range cases {
+			for _, mode := range mgReadModes() {
+				t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+					db := mgModelSyncFixture()
+					st, base := mode.make(db)
+					svc := NewModelGatewayService(st, nil, nil)
+
+					got, err := svc.GetModelSync(tc.ctx, "mgp_1")
+					if got != nil {
+						t.Fatalf("expected nil result on auth failure, got %+v", got)
+					}
+					if errs.From(err).Code != tc.code {
+						t.Fatalf("expected %s, got %v", tc.code, err)
+					}
+					if db.queries.Load() != 0 || base.rtts.Load() != 0 || base.txs.Load() != 0 {
+						t.Fatalf("expected 0 DB queries / 0 RTTs on auth failure, got queries=%d rtts=%d txs=%d",
+							db.queries.Load(), base.rtts.Load(), base.txs.Load())
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("MissingProviderNotFoundPrecedenceAndDBErrors", func(t *testing.T) {
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name+"/MissingProviderBeatsCatalogError", func(t *testing.T) {
+				db := mgModelSyncFixture()
+				db.errsByQuery = map[string]error{"ListModelCatalogEntriesForSyncRead": errors.New("sync catalog boom")}
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetModelSync(adminCtx, "mgp_missing")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if !isNotFound(err) || !strings.Contains(err.Error(), "model gateway provider") || strings.Contains(err.Error(), "sync catalog boom") {
+					t.Fatalf("expected NotFound(model gateway provider) before catalog error, got %v", err)
+				}
+				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+				if mode.isBatch {
+					if base.rtts.Load() != 1 {
+						t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 2 {
+						t.Fatalf("expected 2 dispatched SQL queries in batch mode, got %d", base.dispatchedQueries.Load())
+					}
+					if db.queries.Load() != 1 {
+						t.Fatalf("expected 1 replayed query before step-0 NotFound, got %d", db.queries.Load())
+					}
+					dispatched := base.snapshotBatchDispatchedSQL()
+					if len(dispatched) != 2 ||
+						!strings.Contains(dispatched[0], "name: GetModelGatewayProvider :one") ||
+						!strings.Contains(dispatched[1], "name: ListModelCatalogEntriesForSyncRead :many") {
+						t.Fatalf("unexpected dispatched batch SQL: %q", dispatched)
+					}
+				} else {
+					if base.rtts.Load() != 3 {
+						t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 1 || db.queries.Load() != 1 {
+						t.Fatalf("expected fallback short-circuit after 1 query, got dispatched=%d replayed=%d",
+							base.dispatchedQueries.Load(), db.queries.Load())
+					}
+					if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, []string{"GetModelGatewayProvider"}) {
+						t.Fatalf("expected fallback query order [GetModelGatewayProvider], got %v", gotOrder)
+					}
+				}
+			})
+
+			t.Run(mode.name+"/ProviderDBErrorBeatsCatalogError", func(t *testing.T) {
+				db := mgModelSyncFixture()
+				db.errsByQuery = map[string]error{
+					"GetModelGatewayProvider":            errors.New("provider db boom"),
+					"ListModelCatalogEntriesForSyncRead": errors.New("sync catalog boom"),
+				}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetModelSync(adminCtx, "mgp_1")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if err == nil || !strings.Contains(err.Error(), "provider db boom") || strings.Contains(err.Error(), "sync catalog boom") {
+					t.Fatalf("expected provider DB error precedence, got %v", err)
+				}
+			})
+
+			t.Run(mode.name+"/CatalogDBErrorPropagated", func(t *testing.T) {
+				db := mgModelSyncFixture()
+				db.errsByQuery = map[string]error{"ListModelCatalogEntriesForSyncRead": errors.New("sync catalog boom")}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetModelSync(adminCtx, "mgp_1")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if err == nil || !strings.Contains(err.Error(), "sync catalog boom") {
+					t.Fatalf("expected catalog DB error propagation, got %v", err)
+				}
+			})
+		}
+	})
+}
+
+func TestModelGatewayProviderCapabilitiesReadBatchParity(t *testing.T) {
+	adminCtx := mgReadTenantCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+
+	t.Run("HappyPath_ExternalDedicatedNativeAndBundledParity", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			providerID    string
+			failedPlugins []string
+			bundledURLs   []string
+			wantTiers     []string
+		}{
+			{
+				name:       "external_dedicated",
+				providerID: "mgp_1",
+				wantTiers:  []string{domain.GatewayTierInference, domain.GatewayTierSelf, domain.GatewayTierDedicated},
+			},
+			{
+				name:        "external_bundled_downgrades_dedicated",
+				providerID:  "mgp_1",
+				bundledURLs: []string{"https://ext.example.invalid/v1"},
+				wantTiers:   []string{domain.GatewayTierInference},
+			},
+			{
+				name:          "external_failed_plugin_integrity",
+				providerID:    "mgp_1",
+				failedPlugins: []string{"new_api"},
+				wantTiers:     []string{domain.GatewayTierInference, domain.GatewayTierSelf, domain.GatewayTierDedicated},
+			},
+			{
+				name:       "native_provider",
+				providerID: "mgp_2",
+				wantTiers:  nil,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				legacyDB, entries := mgCapabilitiesFixture()
+				legacyStore := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: legacyDB}}
+				legacySvc := NewModelGatewayService(legacyStore, nil, nil).
+					WithPluginCatalog(entries).
+					WithPluginIntegrityFailures(tc.failedPlugins).
+					WithBundledBackends(tc.bundledURLs)
+				legacyOut, err := legacyProviderCapabilities(adminCtx, legacySvc, tc.providerID)
+				if err != nil {
+					t.Fatalf("legacyProviderCapabilities: %v", err)
+				}
+				if legacyStore.rtts.Load() != 4 || legacyStore.readWriteTxs.Load() != 1 || legacyStore.readOnlyTxs.Load() != 0 {
+					t.Fatalf("legacy baseline expected 4 RW RTTs, got rtts=%d rw=%d ro=%d",
+						legacyStore.rtts.Load(), legacyStore.readWriteTxs.Load(), legacyStore.readOnlyTxs.Load())
+				}
+
+				results := map[string]*ProviderCapabilities{}
+				for _, mode := range mgReadModes() {
+					t.Run(mode.name, func(t *testing.T) {
+						db, modeEntries := mgCapabilitiesFixture()
+						st, base := mode.make(db)
+						svc := NewModelGatewayService(st, nil, nil).
+							WithPluginCatalog(modeEntries).
+							WithPluginIntegrityFailures(tc.failedPlugins).
+							WithBundledBackends(tc.bundledURLs)
+
+						got, err := svc.ProviderCapabilities(adminCtx, tc.providerID)
+						if err != nil {
+							t.Fatalf("ProviderCapabilities: %v", err)
+						}
+						if got.ProviderID != tc.providerID {
+							t.Fatalf("provider_id=%q want %q", got.ProviderID, tc.providerID)
+						}
+						if !slices.Equal(got.AvailableTiers, tc.wantTiers) {
+							t.Fatalf("available_tiers=%v want %v", got.AvailableTiers, tc.wantTiers)
+						}
+						if db.lastPluginStatesTenantID != "tnt_1" {
+							t.Fatalf("expected plugin states tenant_id=tnt_1, got %q", db.lastPluginStatesTenantID)
+						}
+						wantOrder := []string{"GetModelGatewayProvider", "ListTenantModelGatewayPluginStates"}
+						if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, wantOrder) {
+							t.Fatalf("query order=%v want %v", gotOrder, wantOrder)
+						}
+						assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+						if base.readOnlyTxs.Load() != 1 || base.readWriteTxs.Load() != 0 {
+							t.Fatalf("expected 1 RO tx / 0 RW tx, got ro=%d rw=%d", base.readOnlyTxs.Load(), base.readWriteTxs.Load())
+						}
+						if mode.isBatch {
+							if base.batchCalls.Load() != 1 || base.rtts.Load() != 1 || db.queries.Load() != 2 {
+								t.Fatalf("expected 1 batch / 1 RTT / 2 queries, got batch=%d rtts=%d queries=%d",
+									base.batchCalls.Load(), base.rtts.Load(), db.queries.Load())
+							}
+						} else if base.withScopeCalls.Load() != 1 || base.rtts.Load() != 4 || db.queries.Load() != 2 {
+							t.Fatalf("expected 1 WithScope / 4 RTTs / 2 queries, got calls=%d rtts=%d queries=%d",
+								base.withScopeCalls.Load(), base.rtts.Load(), db.queries.Load())
+						}
+						if !reflect.DeepEqual(got, legacyOut) {
+							t.Fatalf("DTO mismatch vs legacy:\n got=%+v\nwant=%+v", got, legacyOut)
+						}
+						results[mode.name] = got
+					})
+				}
+				if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+					t.Fatalf("dual-mode DTO parity mismatch: batch=%+v fallback=%+v",
+						results["WithScopeReadBatch"], results["FallbackWithScope"])
+				}
+			})
+		}
+	})
+
+	t.Run("AuthBeforeDB", func(t *testing.T) {
+		cases := []struct {
+			name string
+			ctx  context.Context
+			code errs.Code
+		}{
+			{name: "member", ctx: mgReadTenantCtx("tnt_1", "usr_member", authz.Member, false), code: errs.CodePermissionDenied},
+			{name: "outsider", ctx: mgReadTenantCtx("tnt_1", "usr_out", "", false), code: errs.CodeNotFound},
+			{name: "missing_scope", ctx: context.Background(), code: errs.CodeInternal},
+		}
+		for _, tc := range cases {
+			for _, mode := range mgReadModes() {
+				t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+					db, entries := mgCapabilitiesFixture()
+					st, base := mode.make(db)
+					svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+
+					got, err := svc.ProviderCapabilities(tc.ctx, "mgp_1")
+					if got != nil {
+						t.Fatalf("expected nil result on auth failure, got %+v", got)
+					}
+					if errs.From(err).Code != tc.code {
+						t.Fatalf("expected %s, got %v", tc.code, err)
+					}
+					if db.queries.Load() != 0 || base.rtts.Load() != 0 || base.txs.Load() != 0 {
+						t.Fatalf("expected 0 DB queries / 0 RTTs on auth failure, got queries=%d rtts=%d txs=%d",
+							db.queries.Load(), base.rtts.Load(), base.txs.Load())
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("MissingProviderNotFoundPrecedenceAndDBErrors", func(t *testing.T) {
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name+"/MissingProviderBeatsPluginStatesError", func(t *testing.T) {
+				db, entries := mgCapabilitiesFixture()
+				db.errsByQuery = map[string]error{"ListTenantModelGatewayPluginStates": errors.New("plugin states boom")}
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+
+				got, err := svc.ProviderCapabilities(adminCtx, "mgp_missing")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if !isNotFound(err) || !strings.Contains(err.Error(), "model gateway provider") || strings.Contains(err.Error(), "plugin states boom") {
+					t.Fatalf("expected NotFound(model gateway provider) before plugin states error, got %v", err)
+				}
+				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+				if mode.isBatch {
+					if base.rtts.Load() != 1 {
+						t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 2 {
+						t.Fatalf("expected 2 dispatched SQL queries in batch mode, got %d", base.dispatchedQueries.Load())
+					}
+					if db.queries.Load() != 1 {
+						t.Fatalf("expected 1 replayed query before step-0 NotFound, got %d", db.queries.Load())
+					}
+					dispatched := base.snapshotBatchDispatchedSQL()
+					if len(dispatched) != 2 ||
+						!strings.Contains(dispatched[0], "name: GetModelGatewayProvider :one") ||
+						!strings.Contains(dispatched[1], "name: ListTenantModelGatewayPluginStates :many") {
+						t.Fatalf("unexpected dispatched batch SQL: %q", dispatched)
+					}
+				} else {
+					if base.rtts.Load() != 3 {
+						t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 1 || db.queries.Load() != 1 {
+						t.Fatalf("expected fallback short-circuit after 1 query, got dispatched=%d replayed=%d",
+							base.dispatchedQueries.Load(), db.queries.Load())
+					}
+					if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, []string{"GetModelGatewayProvider"}) {
+						t.Fatalf("expected fallback query order [GetModelGatewayProvider], got %v", gotOrder)
+					}
+				}
+			})
+
+			t.Run(mode.name+"/ProviderDBErrorBeatsPluginStatesError", func(t *testing.T) {
+				db, entries := mgCapabilitiesFixture()
+				db.errsByQuery = map[string]error{
+					"GetModelGatewayProvider":            errors.New("provider db boom"),
+					"ListTenantModelGatewayPluginStates": errors.New("plugin states boom"),
+				}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+
+				got, err := svc.ProviderCapabilities(adminCtx, "mgp_1")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if err == nil || !strings.Contains(err.Error(), "provider db boom") || strings.Contains(err.Error(), "plugin states boom") {
+					t.Fatalf("expected provider DB error precedence, got %v", err)
+				}
+			})
+
+			t.Run(mode.name+"/PluginStatesDBErrorPropagated", func(t *testing.T) {
+				db, entries := mgCapabilitiesFixture()
+				db.errsByQuery = map[string]error{"ListTenantModelGatewayPluginStates": errors.New("plugin states boom")}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+
+				got, err := svc.ProviderCapabilities(adminCtx, "mgp_1")
+				if got != nil {
+					t.Fatalf("expected nil result, got %+v", got)
+				}
+				if err == nil || !strings.Contains(err.Error(), "plugin states boom") {
+					t.Fatalf("expected plugin states DB error propagation, got %v", err)
+				}
+			})
+		}
+	})
+}
+
+func TestModelGatewayProviderPluginListCatalogReadBatchParity(t *testing.T) {
+	adminCtx := mgReadTenantCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+
+	const taggedCatalogPayload = `{
+		"version": 1,
+		"generated": "2026-12-26T00:00:00Z",
+		"plugins": [
+			{"spec": "@example/plugin-b@1.0.0", "package": "@example/plugin-b", "name": "Plugin B", "provider": "plug-b", "stars": 50, "version": "1.0.0", "website": "https://example.invalid/b"},
+			{"spec": "@example/plugin-a@1.0.0", "package": "@example/plugin-a", "name": "Plugin A", "provider": "plug-a", "stars": 200, "version": "1.0.0", "website": "https://example.invalid/a"},
+			{"spec": "@magpie-community/opencode-copilot-auth@1.0.0", "package": "@magpie-community/opencode-copilot-auth", "name": "Copilot Auth", "provider": "copilot", "stars": 500, "version": "1.0.0"},
+			{"spec": "@magpie-community/opencode-cursor-auth@1.0.0", "package": "@magpie-community/opencode-cursor-auth", "name": "Cursor Auth", "provider": "cursor", "stars": 120, "version": "1.0.0"},
+			{"spec": "@other/disallowed-plugin@1.0.0", "package": "@other/disallowed-plugin", "name": "Other Disallowed", "provider": "other", "stars": 10, "version": "1.0.0"}
+		]
+	}`
+
+	newCatalogFixture := func(platformAllowed bool) *mgReadFakeDB {
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		db := mgReadBaseFixture()
+		settingsBytes, _ := json.Marshal(domain.ModelGatewaySettings{
+			AllowProviderPlugins:       platformAllowed,
+			ProviderPluginAllowedSpecs: []string{"@example/*"},
+		})
+		db.gatewaySettingsRaw = settingsBytes
+		db.providerPlugins = append(db.providerPlugins, sqlc.ModelGatewayProviderPlugin{
+			ID:              "mpp_cursor",
+			TenantID:        "tnt_1",
+			Spec:            "@magpie-community/opencode-cursor-auth@1.0.0",
+			PackageName:     "@magpie-community/opencode-cursor-auth",
+			ResolvedVersion: "1.0.0",
+			ProviderID:      "cursor",
+			DisplayName:     "Cursor Auth",
+			Status:          domain.ProviderPluginStatusReady,
+			InstalledAt:     mgReadTS(now.Add(-30 * time.Minute)),
+			UpdatedAt:       mgReadTS(now),
+		})
+		return db
+	}
+
+	t.Run("HappyPath_SortingFilteringAdmissionAndD129Flags", func(t *testing.T) {
+		var httpHits atomic.Int64
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			httpHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(taggedCatalogPayload))
+		}))
+		defer ts.Close()
+
+		for _, tc := range []struct {
+			name            string
+			platformAllowed bool
+			query           string
+			wantSpecs       []string
+			wantEffective   bool
+		}{
+			{
+				name:            "full_catalog_d129_enabled",
+				platformAllowed: true,
+				query:           "",
+				wantSpecs: []string{
+					"@example/plugin-a@1.0.0",
+					"@magpie-community/opencode-cursor-auth@1.0.0",
+					"@example/plugin-b@1.0.0",
+					"@other/disallowed-plugin@1.0.0",
+				},
+				wantEffective: true,
+			},
+			{
+				name:            "full_catalog_platform_disabled_still_evaluates_spec_admission",
+				platformAllowed: false,
+				query:           "",
+				wantSpecs: []string{
+					"@example/plugin-a@1.0.0",
+					"@magpie-community/opencode-cursor-auth@1.0.0",
+					"@example/plugin-b@1.0.0",
+					"@other/disallowed-plugin@1.0.0",
+				},
+				wantEffective: false,
+			},
+			{
+				name:            "query_filter_matches_single_plugin",
+				platformAllowed: true,
+				query:           "plugin-a",
+				wantSpecs:       []string{"@example/plugin-a@1.0.0"},
+				wantEffective:   true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				legacyDB := newCatalogFixture(tc.platformAllowed)
+				legacyStore := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: legacyDB}}
+				legacySvc := NewModelGatewayProviderPluginService(legacyStore, nil, nil, nil, nil, "off")
+				legacySvc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+				legacyOut, err := legacyListProviderPluginCatalog(adminCtx, legacySvc, tc.query)
+				if err != nil {
+					t.Fatalf("legacyListProviderPluginCatalog: %v", err)
+				}
+				if legacyStore.rtts.Load() != 5 || legacyStore.readWriteTxs.Load() != 1 || legacyStore.readOnlyTxs.Load() != 0 {
+					t.Fatalf("legacy baseline expected 5 RW RTTs, got rtts=%d rw=%d ro=%d",
+						legacyStore.rtts.Load(), legacyStore.readWriteTxs.Load(), legacyStore.readOnlyTxs.Load())
+				}
+
+				results := map[string]ProviderPluginCatalogResponse{}
+				for _, mode := range mgReadModes() {
+					t.Run(mode.name, func(t *testing.T) {
+						db := newCatalogFixture(tc.platformAllowed)
+						st, base := mode.make(db)
+						svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+						svc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+
+						got, err := svc.ListCatalog(adminCtx, tc.query)
+						if err != nil {
+							t.Fatalf("ListCatalog: %v", err)
+						}
+						if !got.RemoteLoaded {
+							t.Fatalf("expected RemoteLoaded=true")
+						}
+						if got.D129Platform != tc.platformAllowed || !got.D129Tenant || got.D129Effective != tc.wantEffective {
+							t.Fatalf("unexpected D129 flags: plat=%v ten=%v eff=%v",
+								got.D129Platform, got.D129Tenant, got.D129Effective)
+						}
+						gotSpecs := make([]string, 0, len(got.Items))
+						for _, it := range got.Items {
+							gotSpecs = append(gotSpecs, it.Spec)
+						}
+						if !slices.Equal(gotSpecs, tc.wantSpecs) {
+							t.Fatalf("catalog specs=%v want %v", gotSpecs, tc.wantSpecs)
+						}
+						if tc.query == "" {
+							if !got.Items[0].Allowed || !got.Items[0].Installed || got.Items[0].PluginID != "mpp_1" {
+								t.Fatalf("unexpected item[0] (plugin-a): %+v", got.Items[0])
+							}
+							if got.Items[1].Allowed || !got.Items[1].Installed || got.Items[1].PluginID != "mpp_cursor" {
+								t.Fatalf("unexpected item[1] (installed unapproved cursor): %+v", got.Items[1])
+							}
+							if got.Items[3].Allowed || got.Items[3].Installed || got.Items[3].PluginID != "" {
+								t.Fatalf("unexpected item[3] (disallowed): %+v", got.Items[3])
+							}
+						}
+						wantOrder := []string{
+							"GetModelGatewaySettings",
+							"GetTenantSecurityPolicy",
+							"ListTenantProviderPlugins",
+						}
+						if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, wantOrder) {
+							t.Fatalf("query order=%v want %v", gotOrder, wantOrder)
+						}
+						assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+						if base.readOnlyTxs.Load() != 1 || base.readWriteTxs.Load() != 0 {
+							t.Fatalf("expected 1 RO tx / 0 RW tx, got ro=%d rw=%d", base.readOnlyTxs.Load(), base.readWriteTxs.Load())
+						}
+						if mode.isBatch {
+							if base.batchCalls.Load() != 1 || base.rtts.Load() != 1 || db.queries.Load() != 3 {
+								t.Fatalf("expected 1 batch / 1 RTT / 3 queries, got batch=%d rtts=%d queries=%d",
+									base.batchCalls.Load(), base.rtts.Load(), db.queries.Load())
+							}
+						} else if base.withScopeCalls.Load() != 1 || base.rtts.Load() != 5 || db.queries.Load() != 3 {
+							t.Fatalf("expected 1 WithScope / 5 RTTs / 3 queries, got calls=%d rtts=%d queries=%d",
+								base.withScopeCalls.Load(), base.rtts.Load(), db.queries.Load())
+						}
+						if !reflect.DeepEqual(got, legacyOut) {
+							t.Fatalf("DTO mismatch vs legacy:\n got=%+v\nwant=%+v", got, legacyOut)
+						}
+						results[mode.name] = got
+					})
+				}
+				if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+					t.Fatalf("dual-mode DTO parity mismatch: batch=%+v fallback=%+v",
+						results["WithScopeReadBatch"], results["FallbackWithScope"])
+				}
+			})
+		}
+		if httpHits.Load() == 0 {
+			t.Fatalf("expected catalog HTTP server to be queried")
+		}
+	})
+
+	t.Run("AuthBeforeDBAndBeforeHTTP", func(t *testing.T) {
+		var httpHits atomic.Int64
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			httpHits.Add(1)
+			_, _ = w.Write([]byte(taggedCatalogPayload))
+		}))
+		defer ts.Close()
+
+		cases := []struct {
+			name string
+			ctx  context.Context
+			code errs.Code
+		}{
+			{name: "member", ctx: mgReadTenantCtx("tnt_1", "usr_member", authz.Member, false), code: errs.CodePermissionDenied},
+			{name: "outsider", ctx: mgReadTenantCtx("tnt_1", "usr_out", "", false), code: errs.CodeNotFound},
+			{name: "missing_scope", ctx: context.Background(), code: errs.CodeInternal},
+		}
+		for _, tc := range cases {
+			for _, mode := range mgReadModes() {
+				t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+					db := newCatalogFixture(true)
+					st, base := mode.make(db)
+					svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+					svc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+
+					_, err := svc.ListCatalog(tc.ctx, "")
+					if errs.From(err).Code != tc.code {
+						t.Fatalf("expected %s, got %v", tc.code, err)
+					}
+					if db.queries.Load() != 0 || base.rtts.Load() != 0 || base.txs.Load() != 0 {
+						t.Fatalf("expected 0 DB queries / 0 RTTs on auth failure, got queries=%d rtts=%d txs=%d",
+							db.queries.Load(), base.rtts.Load(), base.txs.Load())
+					}
+				})
+			}
+		}
+		if httpHits.Load() != 0 {
+			t.Fatalf("expected 0 catalog HTTP calls on auth failure, got %d", httpHits.Load())
+		}
+	})
+
+	t.Run("MalformedSettingsAndErrorPrecedence", func(t *testing.T) {
+		var httpHits atomic.Int64
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			httpHits.Add(1)
+			_, _ = w.Write([]byte(taggedCatalogPayload))
+		}))
+		defer ts.Close()
+
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name+"/MalformedSettingsTolerated", func(t *testing.T) {
+				db := newCatalogFixture(true)
+				db.gatewaySettingsRaw = []byte("{not-json")
+				st, base := mode.make(db)
+				svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+
+				got, err := svc.ListCatalog(adminCtx, "")
+				if err != nil {
+					t.Fatalf("expected malformed settings to be tolerated, got %v", err)
+				}
+				if got.D129Platform || !got.D129Tenant || got.D129Effective || got.RemoteLoaded {
+					t.Fatalf("unexpected response on malformed settings: %+v", got)
+				}
+				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
+			})
+
+			t.Run(mode.name+"/SettingsDBErrorBeatsPolicyAndPluginsErrors", func(t *testing.T) {
+				db := newCatalogFixture(true)
+				db.errsByQuery = map[string]error{
+					"GetModelGatewaySettings":   errors.New("step0 settings boom"),
+					"GetTenantSecurityPolicy":   errors.New("step1 policy boom"),
+					"ListTenantProviderPlugins": errors.New("step2 plugins boom"),
+				}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+				svc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+
+				_, err := svc.ListCatalog(adminCtx, "")
+				if err == nil || !strings.Contains(err.Error(), "step0 settings boom") || strings.Contains(err.Error(), "step1") {
+					t.Fatalf("expected step0 settings error precedence, got %v", err)
+				}
+			})
+
+			t.Run(mode.name+"/PolicyDecodeErrorBeatsPluginsError", func(t *testing.T) {
+				db := newCatalogFixture(true)
+				db.securityPolicyRaw["tnt_1"] = []byte("{broken-policy")
+				db.errsByQuery = map[string]error{"ListTenantProviderPlugins": errors.New("step2 plugins boom")}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+				svc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+
+				_, err := svc.ListCatalog(adminCtx, "")
+				if err == nil || !strings.Contains(err.Error(), "decode security policy") || strings.Contains(err.Error(), "step2 plugins boom") {
+					t.Fatalf("expected step1 decode security policy error precedence, got %v", err)
+				}
+			})
+
+			t.Run(mode.name+"/PluginsDBErrorPropagated", func(t *testing.T) {
+				db := newCatalogFixture(true)
+				db.errsByQuery = map[string]error{"ListTenantProviderPlugins": errors.New("step2 plugins boom")}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+				svc.catalog = magpieplugin.NewCatalogClient(ts.URL, ts.Client())
+
+				_, err := svc.ListCatalog(adminCtx, "")
+				if err == nil || !strings.Contains(err.Error(), "provider plugin catalog") || !strings.Contains(err.Error(), "step2 plugins boom") {
+					t.Fatalf("expected wrapped plugins DB error, got %v", err)
+				}
+			})
+		}
+		if httpHits.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls on DB errors, got %d", httpHits.Load())
+		}
+	})
+}
+
+func BenchmarkModelGatewayR3ReadsBatch(b *testing.B) {
+	adminCtx := mgReadTenantCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+
+	reportMetrics := func(b *testing.B, base *mgReadBaseStore, db *mgReadFakeDB, n int64) {
+		b.Helper()
+		if n <= 0 {
+			return
+		}
+		b.ReportMetric(float64(base.rtts.Load())/float64(n), "rtts/op")
+		b.ReportMetric(float64(base.readWriteTxs.Load())/float64(n), "rw_tx/op")
+		b.ReportMetric(float64(base.readOnlyTxs.Load())/float64(n), "ro_tx/op")
+		b.ReportMetric(float64(base.dispatchedQueries.Load())/float64(n), "queries/op")
+		b.ReportMetric(float64(db.queries.Load())/float64(n), "replayed_queries/op")
+	}
+
+	for _, rttDelay := range []time.Duration{0, time.Millisecond} {
+		suffix := "0ms"
+		if rttDelay > 0 {
+			suffix = "1ms"
+		}
+
+		b.Run("GetModelSync/before-RW-WithScope-4rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyGetModelSync(adminCtx, svc, "mgp_1"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("GetModelSync/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.GetModelSync(adminCtx, "mgp_1"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("GetModelSyncMissing/before-RW-WithScope-3rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyGetModelSync(adminCtx, svc, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("GetModelSyncMissing/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.GetModelSync(adminCtx, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ProviderCapabilities/before-RW-WithScope-4rtt-"+suffix, func(b *testing.B) {
+			db, entries := mgCapabilitiesFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyProviderCapabilities(adminCtx, svc, "mgp_1"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ProviderCapabilities/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db, entries := mgCapabilitiesFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.ProviderCapabilities(adminCtx, "mgp_1"); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ProviderCapabilitiesMissing/before-RW-WithScope-3rtt-"+suffix, func(b *testing.B) {
+			db, entries := mgCapabilitiesFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyProviderCapabilities(adminCtx, svc, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ProviderCapabilitiesMissing/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db, entries := mgCapabilitiesFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil).WithPluginCatalog(entries)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.ProviderCapabilities(adminCtx, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ListCatalog/before-RW-WithScope-5rtt-"+suffix, func(b *testing.B) {
+			db := mgReadBaseFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyListProviderPluginCatalog(adminCtx, svc, ""); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("ListCatalog/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db := mgReadBaseFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayProviderPluginService(st, nil, nil, nil, nil, "off")
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.ListCatalog(adminCtx, ""); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
 	}
 }

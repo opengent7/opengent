@@ -332,43 +332,55 @@ type ProviderPluginCatalogResponse struct {
 }
 
 func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, query string) (ProviderPluginCatalogResponse, error) {
-	var resp ProviderPluginCatalogResponse
-	var installedBySpec map[string]string
-	var platSettings domain.ModelGatewaySettings
-	var tenantSwitches domain.ModelGatewayD129Switches
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
-		plat, err := modelGatewaySettings(ctx, q)
-		if err != nil {
-			return err
-		}
-		pol, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		resp.D129Platform = plat.AllowProviderPlugins
-		resp.D129Tenant = pol.ModelGatewayProviderPlugins
-		resp.D129Effective = plat.AllowProviderPlugins && pol.ModelGatewayProviderPlugins
-		platSettings = plat
-		tenantSwitches = pol.ModelGatewayD129Switches
-		rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		installedBySpec = make(map[string]string, len(rows))
-		for _, r := range rows {
-			installedBySpec[r.Spec] = r.ID
-		}
-		return nil
-	})
+	var (
+		plat domain.ModelGatewaySettings
+		pol  domain.SecurityPolicy
+		rows []sqlc.ModelGatewayProviderPlugin
+	)
+	err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage,
+		func(q *sqlc.Queries, _, _ string) error {
+			got, err := modelGatewaySettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			plat = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadSecurityPolicy(ctx, q, tenantID)
+			if err != nil {
+				return err
+			}
+			pol = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListTenantProviderPlugins(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	)
 	if err != nil {
 		return ProviderPluginCatalogResponse{}, fmt.Errorf("provider plugin catalog: %w", err)
+	}
+	installedBySpec := make(map[string]string, len(rows))
+	for _, r := range rows {
+		installedBySpec[r.Spec] = r.ID
+	}
+	resp := ProviderPluginCatalogResponse{
+		D129Platform:  plat.AllowProviderPlugins,
+		D129Tenant:    pol.ModelGatewayProviderPlugins,
+		D129Effective: plat.AllowProviderPlugins && pol.ModelGatewayProviderPlugins,
 	}
 	items, remote := s.catalog.List(ctx, query)
 	filtered := make([]domain.MagpiePluginCatalogEntry, 0, len(items))
 	for _, it := range items {
-		evalPlat := platSettings
+		evalPlat := plat
 		evalPlat.AllowProviderPlugins = true
-		evalTen := tenantSwitches
+		evalTen := pol.ModelGatewayD129Switches
 		evalTen.ModelGatewayProviderPlugins = true
 		it.Allowed = domain.EvaluateProviderPluginSpecAdmission(it.Spec, evalPlat, evalTen).Allowed
 		if id, ok := installedBySpec[it.Spec]; ok {
