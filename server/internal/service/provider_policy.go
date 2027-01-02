@@ -259,16 +259,14 @@ func (s *ProviderPolicyService) ListTenantProvidersView(ctx context.Context) (Te
 	if err != nil {
 		return TenantProviderListView{}, err
 	}
+	singleReadScope := store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}
 	readScope := store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true, RepeatableRead: true}
 	var (
-		tpRows        []sqlc.TenantProvider
-		agents        []sqlc.AgentDefinition
-		state         tenantProviderState
-		secPolicy     domain.SecurityPolicy
-		parsedGroups  []parsedInstanceRouteGroup
-		providerIDs   []string
-		providerTypes []string
-		rawPlat       []byte
+		tpRows     []sqlc.TenantProvider
+		agents     []sqlc.AgentDefinition
+		state      tenantProviderState
+		secPolicy  domain.SecurityPolicy
+		platPolicy domain.PlatformProviderPolicy
 	)
 	err = withScopeReadBatch(ctx, s.store, readScope,
 		func(q *sqlc.Queries) error {
@@ -298,44 +296,53 @@ func (s *ProviderPolicyService) ListTenantProvidersView(ctx context.Context) (Te
 			return qerr
 		},
 		func(q *sqlc.Queries) error {
-			groups, qerr := q.ListInstanceModelRoutes(ctx, sc.TenantID)
+			rawPlat, qerr := q.GetPlatformProviderPolicy(ctx)
 			if qerr != nil {
 				return qerr
 			}
-			if !secPolicy.InstanceModelGateway {
-				return nil
-			}
-			parsedGroups, providerIDs, qerr = parseTenantRouteGroups(groups)
-			return qerr
-		},
-		func(q *sqlc.Queries) error {
-			var qerr error
-			providerTypes, qerr = q.ListTenantModelProviderTypes(ctx, sc.TenantID)
-			return qerr
-		},
-		func(q *sqlc.Queries) error {
-			var qerr error
-			rawPlat, qerr = q.GetPlatformProviderPolicy(ctx)
+			platPolicy, qerr = domain.ParsePlatformProviderPolicy(rawPlat)
 			return qerr
 		},
 	)
 	if err != nil {
 		return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
 	}
-	platPolicy, err := domain.ParsePlatformProviderPolicy(rawPlat)
-	if err != nil {
-		return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
-	}
 
 	var availableProtocols []string
 	if !secPolicy.InstanceModelGateway {
-		availableProtocols = protocolsFromProviderTypes(providerTypes)
-	} else if len(providerIDs) > 0 {
-		routeProviders, routeEntries, routeAccounts, err := loadModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, providerIDs)
+		var providerTypes []string
+		err = withScopeReadBatch(ctx, s.store, singleReadScope, func(q *sqlc.Queries) error {
+			var qerr error
+			providerTypes, qerr = q.ListTenantModelProviderTypes(ctx, sc.TenantID)
+			return qerr
+		})
 		if err != nil {
 			return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
 		}
-		availableProtocols = tenantGatewayProtocolsFromRows(parsedGroups, routeProviders, routeEntries, routeAccounts)
+		availableProtocols = protocolsFromProviderTypes(providerTypes)
+	} else {
+		var (
+			parsedGroups []parsedInstanceRouteGroup
+			providerIDs  []string
+		)
+		err = withScopeReadBatch(ctx, s.store, singleReadScope, func(q *sqlc.Queries) error {
+			groups, qerr := q.ListInstanceModelRoutes(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			parsedGroups, providerIDs, qerr = parseTenantRouteGroups(groups)
+			return qerr
+		})
+		if err != nil {
+			return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
+		}
+		if len(providerIDs) > 0 {
+			routeProviders, routeEntries, routeAccounts, err := loadModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, providerIDs)
+			if err != nil {
+				return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
+			}
+			availableProtocols = tenantGatewayProtocolsFromRows(parsedGroups, routeProviders, routeEntries, routeAccounts)
+		}
 	}
 
 	effPersonal := domain.EffectivePersonalLoginDrivers(platPolicy, secPolicy.ProviderPolicySwitches)
@@ -543,12 +550,11 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 	var (
 		allowedGroups []parsedProjectRouteGroup
 		providerIDs   []string
-		projDef       domain.ModelGatewayDefaultModels
 		tpRows        []sqlc.TenantProvider
 		agents        []sqlc.AgentDefinition
 		state         tenantProviderState
 		platPolicy    domain.PlatformProviderPolicy
-		rawSec        []byte
+		secPolicy     domain.SecurityPolicy
 	)
 	err = withScopeReadBatch(ctx, s.store, readScope,
 		func(q *sqlc.Queries) error {
@@ -558,21 +564,6 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 			}
 			allowedGroups, providerIDs, qerr = parseProjectRouteGroups(groups, projectID)
 			return qerr
-		},
-		func(q *sqlc.Queries) error {
-			rawProj, qerr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
-				TenantID: sc.TenantID, ID: projectID,
-			})
-			if qerr != nil {
-				if errors.Is(qerr, pgx.ErrNoRows) {
-					return nil
-				}
-				return qerr
-			}
-			if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProj); derr == nil {
-				projDef = parsed
-			}
-			return nil
 		},
 		func(q *sqlc.Queries) error {
 			var qerr error
@@ -601,22 +592,21 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 			return qerr
 		},
 		func(q *sqlc.Queries) error {
-			var qerr error
-			rawSec, qerr = q.GetTenantSecurityPolicy(ctx, sc.TenantID)
+			rawSec, qerr := q.GetTenantSecurityPolicy(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			secPolicy, qerr = domain.ParseSecurityPolicy(rawSec)
 			return qerr
 		},
 	)
 	if err != nil {
 		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
 	}
-	secPolicy, err := domain.ParseSecurityPolicy(rawSec)
-	if err != nil {
-		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
-	}
 
 	routes := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
 	if len(providerIDs) > 0 {
-		routeProviders, routeEntries, routeAccounts, err := loadModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, providerIDs)
+		routeProviders, routeEntries, routeAccounts, projDef, err := loadProjectModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, projectID, providerIDs)
 		if err != nil {
 			return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
 		}
@@ -821,6 +811,67 @@ func loadModelRouteDetailsBatch(
 		},
 	)
 	return providers, entries, accounts, err
+}
+
+func loadProjectModelRouteDetailsBatch(
+	ctx context.Context,
+	st Store,
+	readScope store.Scope,
+	tenantID string,
+	projectID string,
+	providerIDs []string,
+) (
+	[]sqlc.ListModelRouteProvidersRow,
+	[]sqlc.ListModelRouteCatalogEntriesRow,
+	[]sqlc.ListModelRouteAccountsRow,
+	domain.ModelGatewayDefaultModels,
+	error,
+) {
+	var (
+		providers []sqlc.ListModelRouteProvidersRow
+		entries   []sqlc.ListModelRouteCatalogEntriesRow
+		accounts  []sqlc.ListModelRouteAccountsRow
+		projDef   domain.ModelGatewayDefaultModels
+	)
+	err := withScopeReadBatch(ctx, st, readScope,
+		func(q *sqlc.Queries) error {
+			var qerr error
+			providers, qerr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			entries, qerr = q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			accounts, qerr = q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			rawProj, qerr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
+				TenantID: tenantID, ID: projectID,
+			})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				return qerr
+			}
+			if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProj); derr == nil {
+				projDef = parsed
+			}
+			return nil
+		},
+	)
+	return providers, entries, accounts, projDef, err
 }
 
 func parseTenantRouteGroups(groups []sqlc.ListInstanceModelRoutesRow) ([]parsedInstanceRouteGroup, []string, error) {

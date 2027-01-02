@@ -1074,8 +1074,11 @@ func TestProviderPolicyGetPlatformProviderPolicyReadBatch(t *testing.T) {
 						if !strings.Contains(err.Error(), tc.wantSubs) {
 							t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantSubs)
 						}
-						if mode.batch && base.totalRTTs() != 1 {
-							t.Fatalf("batch RTTs = %d, want 1", base.totalRTTs())
+						if db.queries.Load() != 1 {
+							t.Fatalf("queries = %d, want 1", db.queries.Load())
+						}
+						if mode.batch && (base.totalRTTs() != 1 || !reflect.DeepEqual(base.batchStepCounts, []int{1})) {
+							t.Fatalf("batch RTTs=%d steps=%v, want 1 [1]", base.totalRTTs(), base.batchStepCounts)
 						}
 					})
 				}
@@ -1125,7 +1128,7 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 		}
 	})
 
-	t.Run("gateway_with_routes_12_to_2_rtts_and_sec_policy_dedup", func(t *testing.T) {
+	t.Run("gateway_with_routes_12_to_3_rtts_and_sec_policy_dedup", func(t *testing.T) {
 		t.Parallel()
 		legDB := newProviderPolicyReadFixtureDB(t)
 		legSt := &providerPolicyReadBatchStore{providerPolicyReadBaseStore: providerPolicyReadBaseStore{db: legDB}}
@@ -1133,15 +1136,18 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 		if err != nil {
 			t.Fatalf("legacyListTenantProvidersView: %v", err)
 		}
-		if legSt.totalRTTs() != 12 || legSt.writeRTTs.Load() != 12 || legDB.securityPolicyQueries.Load() != 2 {
-			t.Fatalf("legacy metrics: total=%d rw=%d secPolicyQ=%d, want 12/12/2",
-				legSt.totalRTTs(), legSt.writeRTTs.Load(), legDB.securityPolicyQueries.Load())
+		if legSt.totalRTTs() != 12 || legSt.writeRTTs.Load() != 12 || legDB.queries.Load() != 10 || legDB.securityPolicyQueries.Load() != 2 {
+			t.Fatalf("legacy metrics: total=%d rw=%d queries=%d secPolicyQ=%d, want 12/12/10/2",
+				legSt.totalRTTs(), legSt.writeRTTs.Load(), legDB.queries.Load(), legDB.securityPolicyQueries.Load())
 		}
 
 		results := map[string]TenantProviderListView{}
 		for _, mode := range providerPolicyStoreModes() {
 			t.Run(mode.name, func(t *testing.T) {
 				db := newProviderPolicyReadFixtureDB(t)
+				db.errByQuery = map[string]error{
+					"ListTenantModelProviderTypes": errors.New("gateway mode must not query ListTenantModelProviderTypes"),
+				}
 				st, base := mode.make(db)
 				svc := NewProviderPolicyService(st, nil, true, "https://gw.example.com")
 
@@ -1151,6 +1157,13 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 				}
 				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("parity mismatch vs buildTenantProviderViews:\ngot  = %+v\nwant = %+v", got, want)
+				}
+				if db.queryCount("ListTenantModelProviderTypes") != 0 {
+					t.Fatalf("ListTenantModelProviderTypes = %d, want 0 in gateway mode (ops=%v)",
+						db.queryCount("ListTenantModelProviderTypes"), db.snapshotOps())
+				}
+				if db.queries.Load() != 9 {
+					t.Fatalf("total queries = %d, want 9 (ops=%v)", db.queries.Load(), db.snapshotOps())
 				}
 				if db.securityPolicyQueries.Load() != 1 {
 					t.Fatalf("GetTenantSecurityPolicy queries = %d, want 1 (eliminated duplicate)", db.securityPolicyQueries.Load())
@@ -1162,28 +1175,30 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 				if !reflect.DeepEqual(db.capturedProviderIDs, wantProviderIDs) {
 					t.Fatalf("capturedProviderIDs = %v, want %v", db.capturedProviderIDs, wantProviderIDs)
 				}
-				wantScope := store.Scope{TenantID: tenantID, UserID: adminID, ReadOnly: true, RepeatableRead: true}
+				singleScope := store.Scope{TenantID: tenantID, UserID: adminID, ReadOnly: true}
+				rrScope := store.Scope{TenantID: tenantID, UserID: adminID, ReadOnly: true, RepeatableRead: true}
+				wantScopes := []store.Scope{rrScope, singleScope, rrScope}
 				if mode.batch {
-					if base.batchCalls.Load() != 2 || base.withScopeCalls.Load() != 0 || base.totalRTTs() != 2 || base.readRTTs.Load() != 2 {
-						t.Fatalf("batch metrics: calls=%d withScope=%d total=%d ro=%d, want 2/0/2/2",
+					if base.batchCalls.Load() != 3 || base.withScopeCalls.Load() != 0 || base.totalRTTs() != 3 || base.readRTTs.Load() != 3 {
+						t.Fatalf("batch metrics: calls=%d withScope=%d total=%d ro=%d, want 3/0/3/3",
 							base.batchCalls.Load(), base.withScopeCalls.Load(), base.totalRTTs(), base.readRTTs.Load())
 					}
 					if base.repeatableReadTxs.Load() != 2 {
 						t.Fatalf("repeatableReadTxs = %d, want 2", base.repeatableReadTxs.Load())
 					}
-					if !reflect.DeepEqual(base.batchScopes, []store.Scope{wantScope, wantScope}) {
-						t.Fatalf("batchScopes = %+v, want [%+v %+v]", base.batchScopes, wantScope, wantScope)
+					if !reflect.DeepEqual(base.batchScopes, wantScopes) {
+						t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantScopes)
 					}
-					if !reflect.DeepEqual(base.batchStepCounts, []int{7, 3}) {
-						t.Fatalf("batchStepCounts = %v, want [7 3]", base.batchStepCounts)
+					if !reflect.DeepEqual(base.batchStepCounts, []int{5, 1, 3}) {
+						t.Fatalf("batchStepCounts = %v, want [5 1 3]", base.batchStepCounts)
 					}
 				} else {
-					if base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 2 || base.repeatableReadTxs.Load() != 2 {
-						t.Fatalf("fallback metrics: batch=%d withScope=%d rrTx=%d, want 0/2/2",
+					if base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 3 || base.repeatableReadTxs.Load() != 2 {
+						t.Fatalf("fallback metrics: batch=%d withScope=%d rrTx=%d, want 0/3/2",
 							base.batchCalls.Load(), base.withScopeCalls.Load(), base.repeatableReadTxs.Load())
 					}
-					if !reflect.DeepEqual(base.withScopeScopes, []store.Scope{wantScope, wantScope}) {
-						t.Fatalf("withScopeScopes = %+v, want [%+v %+v]", base.withScopeScopes, wantScope, wantScope)
+					if !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
+						t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantScopes)
 					}
 				}
 				results[mode.name] = got
@@ -1202,14 +1217,19 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 		}
 	})
 
-	t.Run("stage2_skipped_1_rtt_when_direct_mode_or_no_route_providers", func(t *testing.T) {
+	t.Run("stage3_skipped_2_rtts_when_direct_mode_or_no_route_providers", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
-			name   string
-			mutate func(db *providerPolicyReadFakeDB)
+			name        string
+			directMode  bool
+			mutate      func(db *providerPolicyReadFakeDB)
+			wantRoutes  int
+			wantTypes   int
+			wantQueries int64
 		}{
 			{
-				name: "direct_mode_skips_stage2_and_ignores_corrupt_route_snapshot",
+				name:       "direct_mode_skips_routes_and_ignores_routes_error_and_corrupt_snapshot",
+				directMode: true,
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.securityPolicy[tenantID] = ppMustJSON(t, map[string]any{
 						"instance_model_gateway": false,
@@ -1219,12 +1239,18 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 						{RouteGroupID: "mrg_corrupt", Name: "Corrupt", ModelSlug: "bad", MembersSnapshot: []byte(`{bad-json`)},
 					}
 				},
+				wantRoutes:  0,
+				wantTypes:   1,
+				wantQueries: 6,
 			},
 			{
 				name: "gateway_enabled_zero_routes",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.instanceModelRoutes[tenantID] = nil
 				},
+				wantRoutes:  1,
+				wantTypes:   0,
+				wantQueries: 6,
 			},
 			{
 				name: "gateway_enabled_routes_with_empty_members",
@@ -1233,6 +1259,9 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 						{RouteGroupID: "mrg_empty", Name: "Empty", ModelSlug: "empty", MembersSnapshot: []byte(`[]`)},
 					}
 				},
+				wantRoutes:  1,
+				wantTypes:   0,
+				wantQueries: 6,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1244,8 +1273,9 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 				if err != nil {
 					t.Fatalf("legacyListTenantProvidersView: %v", err)
 				}
-				if legSt.totalRTTs() != 9 || legDB.securityPolicyQueries.Load() != 2 {
-					t.Fatalf("legacy metrics: rtts=%d secPolicyQ=%d, want 9/2", legSt.totalRTTs(), legDB.securityPolicyQueries.Load())
+				if legSt.totalRTTs() != 9 || legDB.queries.Load() != 7 || legDB.securityPolicyQueries.Load() != 2 {
+					t.Fatalf("legacy metrics: rtts=%d queries=%d secPolicyQ=%d, want 9/7/2",
+						legSt.totalRTTs(), legDB.queries.Load(), legDB.securityPolicyQueries.Load())
 				}
 
 				for _, mode := range providerPolicyStoreModes() {
@@ -1253,9 +1283,14 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 						db := newProviderPolicyReadFixtureDB(t)
 						tc.mutate(db)
 						db.errByQuery = map[string]error{
-							"ListModelRouteProviders":      errors.New("stage 2 must not run"),
-							"ListModelRouteCatalogEntries": errors.New("stage 2 must not run"),
-							"ListModelRouteAccounts":       errors.New("stage 2 must not run"),
+							"ListModelRouteProviders":      errors.New("stage 3 must not run"),
+							"ListModelRouteCatalogEntries": errors.New("stage 3 must not run"),
+							"ListModelRouteAccounts":       errors.New("stage 3 must not run"),
+						}
+						if tc.directMode {
+							db.errByQuery["ListInstanceModelRoutes"] = errors.New("direct mode must not query ListInstanceModelRoutes")
+						} else {
+							db.errByQuery["ListTenantModelProviderTypes"] = errors.New("gateway mode must not query ListTenantModelProviderTypes")
 						}
 						st, base := mode.make(db)
 						svc := NewProviderPolicyService(st, nil, true, "https://gw.example.com")
@@ -1270,18 +1305,39 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 						if got.PlatformAllowedPersonalLoginDrivers == nil {
 							t.Fatal("PlatformAllowedPersonalLoginDrivers must be non-nil")
 						}
+						if db.queries.Load() != tc.wantQueries {
+							t.Fatalf("total queries = %d, want %d (ops=%v)", db.queries.Load(), tc.wantQueries, db.snapshotOps())
+						}
 						if db.securityPolicyQueries.Load() != 1 {
 							t.Fatalf("GetTenantSecurityPolicy = %d, want 1", db.securityPolicyQueries.Load())
+						}
+						if db.queryCount("ListInstanceModelRoutes") != tc.wantRoutes {
+							t.Fatalf("ListInstanceModelRoutes = %d, want %d (ops=%v)",
+								db.queryCount("ListInstanceModelRoutes"), tc.wantRoutes, db.snapshotOps())
+						}
+						if db.queryCount("ListTenantModelProviderTypes") != tc.wantTypes {
+							t.Fatalf("ListTenantModelProviderTypes = %d, want %d (ops=%v)",
+								db.queryCount("ListTenantModelProviderTypes"), tc.wantTypes, db.snapshotOps())
 						}
 						if db.queryCount("ListModelRouteProviders") != 0 ||
 							db.queryCount("ListModelRouteCatalogEntries") != 0 ||
 							db.queryCount("ListModelRouteAccounts") != 0 {
-							t.Fatalf("stage 2 queries must not run: ops=%v", db.snapshotOps())
+							t.Fatalf("stage 3 queries must not run: ops=%v", db.snapshotOps())
 						}
+						singleScope := store.Scope{TenantID: tenantID, UserID: adminID, ReadOnly: true}
+						rrScope := store.Scope{TenantID: tenantID, UserID: adminID, ReadOnly: true, RepeatableRead: true}
+						wantScopes := []store.Scope{rrScope, singleScope}
 						if mode.batch {
-							if base.batchCalls.Load() != 1 || base.totalRTTs() != 1 || !reflect.DeepEqual(base.batchStepCounts, []int{7}) {
-								t.Fatalf("batch metrics: calls=%d rtts=%d steps=%v, want 1/1/[7]",
-									base.batchCalls.Load(), base.totalRTTs(), base.batchStepCounts)
+							if base.batchCalls.Load() != 2 || base.totalRTTs() != 2 || base.readRTTs.Load() != 2 || base.repeatableReadTxs.Load() != 1 {
+								t.Fatalf("batch metrics: calls=%d rtts=%d ro=%d rrTx=%d, want 2/2/2/1",
+									base.batchCalls.Load(), base.totalRTTs(), base.readRTTs.Load(), base.repeatableReadTxs.Load())
+							}
+							if !reflect.DeepEqual(base.batchScopes, wantScopes) || !reflect.DeepEqual(base.batchStepCounts, []int{5, 1}) {
+								t.Fatalf("batchScopes=%+v steps=%v, want %+v [5 1]", base.batchScopes, base.batchStepCounts, wantScopes)
+							}
+						} else {
+							if base.withScopeCalls.Load() != 2 || !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
+								t.Fatalf("fallback scopes=%+v, want %+v", base.withScopeScopes, wantScopes)
 							}
 						}
 					})
@@ -1293,38 +1349,50 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 	t.Run("db_and_parse_error_precedence_matrix", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
-			name         string
-			mutate       func(db *providerPolicyReadFakeDB)
-			wantSubs     string
-			wantStage2   int
-			wantBatchRTT int64
+			name           string
+			mutate         func(db *providerPolicyReadFakeDB)
+			wantSubs       string
+			wantRoutes     int
+			wantTypes      int
+			wantStage3     int
+			wantBatchRTT   int64
+			wantBatchSteps []int
 		}{
 			{
 				name: "stage1_ListTenantProviders_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListTenantProviders": errors.New("tp boom")}
 				},
-				wantSubs:     "tp boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "tp boom",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
 				name: "stage1_ListAgentDefinitions_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListAgentDefinitions": errors.New("agents boom")}
 				},
-				wantSubs:     "agents boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "agents boom",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
 				name: "stage1_ListTenantAgents_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListTenantAgents": errors.New("ta boom")}
 				},
-				wantSubs:     "ta boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "ta boom",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
 				name: "stage1_ACPSpec_parse_err_beats_security_policy_db_err",
@@ -1332,105 +1400,177 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 					db.agentDefs[1].Acp = []byte(`{bad-acp`)
 					db.errByQuery = map[string]error{"GetTenantSecurityPolicy": errors.New("sec db boom")}
 				},
-				wantSubs:     "decode acp spec of qwen-code",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "decode acp spec of qwen-code",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
 				name: "stage1_GetTenantSecurityPolicy_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"GetTenantSecurityPolicy": errors.New("sec boom")}
 				},
-				wantSubs:     "sec boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "sec boom",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
-				name: "stage1_SecurityPolicy_parse_err_beats_routes_db_err",
+				name: "stage1_SecurityPolicy_parse_err_beats_platform_policy_and_skips_stage2",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.securityPolicy[tenantID] = []byte(`{bad-sec`)
-					db.errByQuery = map[string]error{"ListInstanceModelRoutes": errors.New("routes db boom")}
-				},
-				wantSubs:     "list tenant providers:",
-				wantStage2:   0,
-				wantBatchRTT: 1,
-			},
-			{
-				name: "stage1_ListInstanceModelRoutes_err",
-				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListInstanceModelRoutes": errors.New("routes boom")}
-				},
-				wantSubs:     "routes boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
-			},
-			{
-				name: "stage1_MembersSnapshot_parse_err_beats_provider_types_and_platform_policy_err",
-				mutate: func(db *providerPolicyReadFakeDB) {
-					db.instanceModelRoutes[tenantID][0].MembersSnapshot = []byte(`{bad-members`)
 					db.errByQuery = map[string]error{
-						"ListTenantModelProviderTypes": errors.New("types boom"),
-						"GetPlatformProviderPolicy":    errors.New("plat boom"),
+						"GetPlatformProviderPolicy":    errors.New("plat db boom"),
+						"ListInstanceModelRoutes":      errors.New("routes db boom"),
+						"ListTenantModelProviderTypes": errors.New("types db boom"),
 					}
 				},
-				wantSubs:     "decode members of route group mrg_sonnet",
-				wantStage2:   0,
-				wantBatchRTT: 1,
-			},
-			{
-				name: "stage1_ListTenantModelProviderTypes_err",
-				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListTenantModelProviderTypes": errors.New("types boom")}
-				},
-				wantSubs:     "types boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "list tenant providers:",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
 				name: "stage1_GetPlatformProviderPolicy_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"GetPlatformProviderPolicy": errors.New("plat boom")}
 				},
-				wantSubs:     "plat boom",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "plat boom",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
-				name: "stage1_PlatformProviderPolicy_parse_err_skips_stage2",
+				name: "stage1_PlatformProviderPolicy_parse_err_skips_stage2_gateway",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.platformPolicy = []byte(`{bad-plat`)
-					db.errByQuery = map[string]error{"ListModelRouteProviders": errors.New("stage2 boom")}
+					db.errByQuery = map[string]error{
+						"ListInstanceModelRoutes": errors.New("stage2 routes boom"),
+						"ListModelRouteProviders": errors.New("stage3 boom"),
+					}
 				},
-				wantSubs:     "list tenant providers:",
-				wantStage2:   0,
-				wantBatchRTT: 1,
+				wantSubs:       "list tenant providers:",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
-				name: "stage2_ListModelRouteProviders_err",
+				name: "stage1_PlatformProviderPolicy_parse_err_skips_stage2_direct",
 				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListModelRouteProviders": errors.New("route providers boom")}
+					db.securityPolicy[tenantID] = ppMustJSON(t, map[string]any{"instance_model_gateway": false})
+					db.platformPolicy = []byte(`{bad-plat`)
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("stage2 types boom"),
+					}
 				},
-				wantSubs:     "route providers boom",
-				wantStage2:   1,
-				wantBatchRTT: 2,
+				wantSubs:       "list tenant providers:",
+				wantRoutes:     0,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   1,
+				wantBatchSteps: []int{5},
 			},
 			{
-				name: "stage2_ListModelRouteCatalogEntries_err",
+				name: "stage2_direct_ListTenantModelProviderTypes_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListModelRouteCatalogEntries": errors.New("route entries boom")}
+					db.securityPolicy[tenantID] = ppMustJSON(t, map[string]any{"instance_model_gateway": false})
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("types boom"),
+						"ListInstanceModelRoutes":      errors.New("direct mode must not query routes"),
+					}
 				},
-				wantSubs:     "route entries boom",
-				wantStage2:   1,
-				wantBatchRTT: 2,
+				wantSubs:       "types boom",
+				wantRoutes:     0,
+				wantTypes:      1,
+				wantStage3:     0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{5, 1},
 			},
 			{
-				name: "stage2_ListModelRouteAccounts_err",
+				name: "stage2_gateway_ListInstanceModelRoutes_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListModelRouteAccounts": errors.New("route accounts boom")}
+					db.errByQuery = map[string]error{
+						"ListInstanceModelRoutes":      errors.New("routes boom"),
+						"ListTenantModelProviderTypes": errors.New("gateway mode must not query types"),
+					}
 				},
-				wantSubs:     "route accounts boom",
-				wantStage2:   1,
-				wantBatchRTT: 2,
+				wantSubs:       "routes boom",
+				wantRoutes:     1,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{5, 1},
+			},
+			{
+				name: "stage2_gateway_MembersSnapshot_parse_err_skips_stage3",
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.instanceModelRoutes[tenantID][0].MembersSnapshot = []byte(`{bad-members`)
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("types boom"),
+						"ListModelRouteProviders":      errors.New("stage3 boom"),
+					}
+				},
+				wantSubs:       "decode members of route group mrg_sonnet",
+				wantRoutes:     1,
+				wantTypes:      0,
+				wantStage3:     0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{5, 1},
+			},
+			{
+				name: "stage3_ListModelRouteProviders_err",
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("gateway mode must not query types"),
+						"ListModelRouteProviders":      errors.New("route providers boom"),
+					}
+				},
+				wantSubs:       "route providers boom",
+				wantRoutes:     1,
+				wantTypes:      0,
+				wantStage3:     1,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{5, 1, 3},
+			},
+			{
+				name: "stage3_ListModelRouteCatalogEntries_err",
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("gateway mode must not query types"),
+						"ListModelRouteCatalogEntries": errors.New("route entries boom"),
+					}
+				},
+				wantSubs:       "route entries boom",
+				wantRoutes:     1,
+				wantTypes:      0,
+				wantStage3:     1,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{5, 1, 3},
+			},
+			{
+				name: "stage3_ListModelRouteAccounts_err",
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.errByQuery = map[string]error{
+						"ListTenantModelProviderTypes": errors.New("gateway mode must not query types"),
+						"ListModelRouteAccounts":       errors.New("route accounts boom"),
+					}
+				},
+				wantSubs:       "route accounts boom",
+				wantRoutes:     1,
+				wantTypes:      0,
+				wantStage3:     1,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{5, 1, 3},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1450,11 +1590,24 @@ func TestProviderPolicyListTenantProvidersViewReadBatch(t *testing.T) {
 						if !strings.Contains(err.Error(), tc.wantSubs) {
 							t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantSubs)
 						}
-						if db.queryCount("ListModelRouteProviders") != tc.wantStage2 {
-							t.Fatalf("ListModelRouteProviders count = %d, want %d", db.queryCount("ListModelRouteProviders"), tc.wantStage2)
+						if db.queryCount("ListInstanceModelRoutes") != tc.wantRoutes {
+							t.Fatalf("ListInstanceModelRoutes = %d, want %d (ops=%v)",
+								db.queryCount("ListInstanceModelRoutes"), tc.wantRoutes, db.snapshotOps())
 						}
-						if mode.batch && base.totalRTTs() != tc.wantBatchRTT {
-							t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTT)
+						if db.queryCount("ListTenantModelProviderTypes") != tc.wantTypes {
+							t.Fatalf("ListTenantModelProviderTypes = %d, want %d (ops=%v)",
+								db.queryCount("ListTenantModelProviderTypes"), tc.wantTypes, db.snapshotOps())
+						}
+						if db.queryCount("ListModelRouteProviders") != tc.wantStage3 {
+							t.Fatalf("ListModelRouteProviders count = %d, want %d", db.queryCount("ListModelRouteProviders"), tc.wantStage3)
+						}
+						if mode.batch {
+							if base.totalRTTs() != tc.wantBatchRTT {
+								t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTT)
+							}
+							if !reflect.DeepEqual(base.batchStepCounts, tc.wantBatchSteps) {
+								t.Fatalf("batchStepCounts = %v, want %v", base.batchStepCounts, tc.wantBatchSteps)
+							}
 						}
 						errMsgs[mode.name] = err.Error()
 					})
@@ -1613,8 +1766,9 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 							t.Fatalf("downstream queries leaked on Stage-1 failure: ops=%v, want %v", db.snapshotOps(), wantOps)
 						}
 						if mode.batch {
-							if base.batchCalls.Load() != 1 || base.totalRTTs() != 1 {
-								t.Fatalf("batch metrics: calls=%d rtts=%d, want 1/1", base.batchCalls.Load(), base.totalRTTs())
+							if base.batchCalls.Load() != 1 || base.totalRTTs() != 1 || !reflect.DeepEqual(base.batchStepCounts, []int{1}) {
+								t.Fatalf("batch metrics: calls=%d rtts=%d steps=%v, want 1/1/[1]",
+									base.batchCalls.Load(), base.totalRTTs(), base.batchStepCounts)
 							}
 							if base.batchScopes[0].RepeatableRead || !base.batchScopes[0].ReadOnly {
 								t.Fatalf("stage 1 scope = %+v, want ReadOnly=true RepeatableRead=false", base.batchScopes[0])
@@ -1686,8 +1840,8 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 						t.Fatalf("batch metrics: calls=%d withScope=%d total=%d ro=%d, want 3/0/3/3",
 							base.batchCalls.Load(), base.withScopeCalls.Load(), base.totalRTTs(), base.readRTTs.Load())
 					}
-					if !reflect.DeepEqual(base.batchScopes, wantScopes) || !reflect.DeepEqual(base.batchStepCounts, []int{1, 7, 3}) {
-						t.Fatalf("batchScopes=%+v steps=%v, want %+v [1 7 3]", base.batchScopes, base.batchStepCounts, wantScopes)
+					if !reflect.DeepEqual(base.batchScopes, wantScopes) || !reflect.DeepEqual(base.batchStepCounts, []int{1, 6, 4}) {
+						t.Fatalf("batchScopes=%+v steps=%v, want %+v [1 6 4]", base.batchScopes, base.batchStepCounts, wantScopes)
 					}
 				} else {
 					if base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 3 || !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
@@ -1711,7 +1865,10 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 			publicURL      string
 			mutate         func(db *providerPolicyReadFakeDB)
 			wantBatchRTTs  int64
+			wantBatchSteps []int
 			wantStage3     int
+			wantDefaults   int
+			wantQueries    int64
 		}{
 			{
 				name:           "no_routes_for_project_2_rtts",
@@ -1728,8 +1885,31 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 						},
 					}
 				},
-				wantBatchRTTs: 2,
-				wantStage3:    0,
+				wantBatchRTTs:  2,
+				wantBatchSteps: []int{1, 6},
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantQueries:    7,
+			},
+			{
+				name:           "routes_with_empty_members_2_rtts",
+				gatewayEnabled: true,
+				publicURL:      publicURL,
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.instanceModelRoutes[tenantID] = []sqlc.ListInstanceModelRoutesRow{
+						{
+							RouteGroupID:    "mrg_empty",
+							Name:            "Empty",
+							ModelSlug:       "empty",
+							MembersSnapshot: []byte(`[]`),
+						},
+					}
+				},
+				wantBatchRTTs:  2,
+				wantBatchSteps: []int{1, 6},
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantQueries:    7,
 			},
 			{
 				name:           "missing_project_defaults_row_ignored",
@@ -1738,8 +1918,11 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 				mutate: func(db *providerPolicyReadFakeDB) {
 					delete(db.projectDefaults, tenantID+":"+projectID)
 				},
-				wantBatchRTTs: 3,
-				wantStage3:    1,
+				wantBatchRTTs:  3,
+				wantBatchSteps: []int{1, 6, 4},
+				wantStage3:     1,
+				wantDefaults:   1,
+				wantQueries:    11,
 			},
 			{
 				name:           "corrupt_project_defaults_json_ignored",
@@ -1748,8 +1931,11 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.projectDefaults[tenantID+":"+projectID] = []byte(`{corrupt-defaults`)
 				},
-				wantBatchRTTs: 3,
-				wantStage3:    1,
+				wantBatchRTTs:  3,
+				wantBatchSteps: []int{1, 6, 4},
+				wantStage3:     1,
+				wantDefaults:   1,
+				wantQueries:    11,
 			},
 			{
 				name:           "all_providers_disabled_and_gateway_disabled",
@@ -1768,8 +1954,11 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 					db.tenantProviders[tenantID] = rows
 					db.tenantAgents[tenantID] = nil
 				},
-				wantBatchRTTs: 2,
-				wantStage3:    0,
+				wantBatchRTTs:  2,
+				wantBatchSteps: []int{1, 6},
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantQueries:    7,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1781,6 +1970,10 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 				if err != nil {
 					t.Fatalf("legacyGetMyProviderConfigs: %v", err)
 				}
+				if tc.wantStage3 == 0 && (legSt.totalRTTs() != 9 || legDB.queries.Load() != 7 || legDB.queryCount("GetProjectModelGatewayDefaults") != 0) {
+					t.Fatalf("legacy NoRoutes metrics: rtts=%d queries=%d defaults=%d, want 9/7/0",
+						legSt.totalRTTs(), legDB.queries.Load(), legDB.queryCount("GetProjectModelGatewayDefaults"))
+				}
 
 				for _, mode := range providerPolicyStoreModes() {
 					t.Run(mode.name, func(t *testing.T) {
@@ -1788,9 +1981,10 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 						tc.mutate(db)
 						if tc.wantStage3 == 0 {
 							db.errByQuery = map[string]error{
-								"ListModelRouteProviders":      errors.New("stage 3 must not run"),
-								"ListModelRouteCatalogEntries": errors.New("stage 3 must not run"),
-								"ListModelRouteAccounts":       errors.New("stage 3 must not run"),
+								"ListModelRouteProviders":        errors.New("stage 3 must not run"),
+								"ListModelRouteCatalogEntries":   errors.New("stage 3 must not run"),
+								"ListModelRouteAccounts":         errors.New("stage 3 must not run"),
+								"GetProjectModelGatewayDefaults": errors.New("no-routes must not query project defaults"),
 							}
 						}
 						st, base := mode.make(db)
@@ -1803,11 +1997,23 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 						if !reflect.DeepEqual(got, want) {
 							t.Fatalf("parity mismatch:\ngot  = %+v\nwant = %+v", got, want)
 						}
+						if db.queries.Load() != tc.wantQueries {
+							t.Fatalf("total queries = %d, want %d (ops=%v)", db.queries.Load(), tc.wantQueries, db.snapshotOps())
+						}
 						if db.queryCount("ListModelRouteProviders") != tc.wantStage3 {
 							t.Fatalf("ListModelRouteProviders = %d, want %d", db.queryCount("ListModelRouteProviders"), tc.wantStage3)
 						}
-						if mode.batch && base.totalRTTs() != tc.wantBatchRTTs {
-							t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTTs)
+						if db.queryCount("GetProjectModelGatewayDefaults") != tc.wantDefaults {
+							t.Fatalf("GetProjectModelGatewayDefaults = %d, want %d (ops=%v)",
+								db.queryCount("GetProjectModelGatewayDefaults"), tc.wantDefaults, db.snapshotOps())
+						}
+						if mode.batch {
+							if base.totalRTTs() != tc.wantBatchRTTs {
+								t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTTs)
+							}
+							if !reflect.DeepEqual(base.batchStepCounts, tc.wantBatchSteps) {
+								t.Fatalf("batchStepCounts = %v, want %v", base.batchStepCounts, tc.wantBatchSteps)
+							}
 						}
 					})
 				}
@@ -1818,66 +2024,72 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 	t.Run("db_and_parse_error_precedence_matrix", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
-			name         string
-			mutate       func(db *providerPolicyReadFakeDB)
-			wantSubs     string
-			wantStage3   int
-			wantBatchRTT int64
+			name           string
+			mutate         func(db *providerPolicyReadFakeDB)
+			wantSubs       string
+			wantStage3     int
+			wantDefaults   int
+			wantBatchRTT   int64
+			wantBatchSteps []int
 		}{
 			{
 				name: "stage2_ListInstanceModelRoutes_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListInstanceModelRoutes": errors.New("routes boom")}
 				},
-				wantSubs:     "routes boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "routes boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
-				name: "stage2_MembersSnapshot_parse_err_beats_project_defaults_db_err",
+				name: "stage2_MembersSnapshot_parse_err_beats_tenant_providers_and_skips_stage3",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.instanceModelRoutes[tenantID][0].MembersSnapshot = []byte(`{bad-members`)
-					db.errByQuery = map[string]error{"GetProjectModelGatewayDefaults": errors.New("defaults boom")}
+					db.errByQuery = map[string]error{
+						"ListTenantProviders":            errors.New("tp boom"),
+						"GetProjectModelGatewayDefaults": errors.New("defaults boom"),
+					}
 				},
-				wantSubs:     "decode members of route group mrg_sonnet",
-				wantStage3:   0,
-				wantBatchRTT: 2,
-			},
-			{
-				name: "stage2_GetProjectModelGatewayDefaults_db_err",
-				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"GetProjectModelGatewayDefaults": errors.New("defaults db boom")}
-				},
-				wantSubs:     "defaults db boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "decode members of route group mrg_sonnet",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_ListTenantProviders_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListTenantProviders": errors.New("tp boom")}
 				},
-				wantSubs:     "tp boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "tp boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_ListAgentDefinitions_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListAgentDefinitions": errors.New("agents boom")}
 				},
-				wantSubs:     "agents boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "agents boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_ListTenantAgents_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListTenantAgents": errors.New("ta boom")}
 				},
-				wantSubs:     "ta boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "ta boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_ACPSpec_parse_err_beats_platform_policy_db_err",
@@ -1885,18 +2097,22 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 					db.agentDefs[1].Acp = []byte(`{bad-acp`)
 					db.errByQuery = map[string]error{"GetPlatformProviderPolicy": errors.New("plat boom")}
 				},
-				wantSubs:     "decode acp spec of qwen-code",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "decode acp spec of qwen-code",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_GetPlatformProviderPolicy_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"GetPlatformProviderPolicy": errors.New("plat boom")}
 				},
-				wantSubs:     "plat boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "plat boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_PlatformProviderPolicy_parse_err_beats_sec_policy_db_err",
@@ -1904,55 +2120,84 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 					db.platformPolicy = []byte(`{bad-plat`)
 					db.errByQuery = map[string]error{"GetTenantSecurityPolicy": errors.New("sec boom")}
 				},
-				wantSubs:     "my provider configs:",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "my provider configs:",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_GetTenantSecurityPolicy_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"GetTenantSecurityPolicy": errors.New("sec boom")}
 				},
-				wantSubs:     "sec boom",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "sec boom",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
 				name: "stage2_SecurityPolicy_parse_err_skips_stage3",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.securityPolicy[tenantID] = []byte(`{bad-sec`)
-					db.errByQuery = map[string]error{"ListModelRouteProviders": errors.New("stage3 boom")}
+					db.errByQuery = map[string]error{
+						"ListModelRouteProviders":        errors.New("stage3 boom"),
+						"GetProjectModelGatewayDefaults": errors.New("stage3 defaults boom"),
+					}
 				},
-				wantSubs:     "my provider configs:",
-				wantStage3:   0,
-				wantBatchRTT: 2,
+				wantSubs:       "my provider configs:",
+				wantStage3:     0,
+				wantDefaults:   0,
+				wantBatchRTT:   2,
+				wantBatchSteps: []int{1, 6},
 			},
 			{
-				name: "stage3_ListModelRouteProviders_err",
+				name: "stage3_ListModelRouteProviders_err_beats_defaults_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
-					db.errByQuery = map[string]error{"ListModelRouteProviders": errors.New("route providers boom")}
+					db.errByQuery = map[string]error{
+						"ListModelRouteProviders":        errors.New("route providers boom"),
+						"GetProjectModelGatewayDefaults": errors.New("defaults db boom"),
+					}
 				},
-				wantSubs:     "route providers boom",
-				wantStage3:   1,
-				wantBatchRTT: 3,
+				wantSubs:       "route providers boom",
+				wantStage3:     1,
+				wantDefaults:   0,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{1, 6, 4},
 			},
 			{
 				name: "stage3_ListModelRouteCatalogEntries_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListModelRouteCatalogEntries": errors.New("route entries boom")}
 				},
-				wantSubs:     "route entries boom",
-				wantStage3:   1,
-				wantBatchRTT: 3,
+				wantSubs:       "route entries boom",
+				wantStage3:     1,
+				wantDefaults:   0,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{1, 6, 4},
 			},
 			{
 				name: "stage3_ListModelRouteAccounts_err",
 				mutate: func(db *providerPolicyReadFakeDB) {
 					db.errByQuery = map[string]error{"ListModelRouteAccounts": errors.New("route accounts boom")}
 				},
-				wantSubs:     "route accounts boom",
-				wantStage3:   1,
-				wantBatchRTT: 3,
+				wantSubs:       "route accounts boom",
+				wantStage3:     1,
+				wantDefaults:   0,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{1, 6, 4},
+			},
+			{
+				name: "stage3_GetProjectModelGatewayDefaults_db_err",
+				mutate: func(db *providerPolicyReadFakeDB) {
+					db.errByQuery = map[string]error{"GetProjectModelGatewayDefaults": errors.New("defaults db boom")}
+				},
+				wantSubs:       "defaults db boom",
+				wantStage3:     1,
+				wantDefaults:   1,
+				wantBatchRTT:   3,
+				wantBatchSteps: []int{1, 6, 4},
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1975,8 +2220,17 @@ func TestProviderPolicyGetMyProviderConfigsReadBatch(t *testing.T) {
 						if db.queryCount("ListModelRouteProviders") != tc.wantStage3 {
 							t.Fatalf("ListModelRouteProviders = %d, want %d", db.queryCount("ListModelRouteProviders"), tc.wantStage3)
 						}
-						if mode.batch && base.totalRTTs() != tc.wantBatchRTT {
-							t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTT)
+						if db.queryCount("GetProjectModelGatewayDefaults") != tc.wantDefaults {
+							t.Fatalf("GetProjectModelGatewayDefaults = %d, want %d (ops=%v)",
+								db.queryCount("GetProjectModelGatewayDefaults"), tc.wantDefaults, db.snapshotOps())
+						}
+						if mode.batch {
+							if base.totalRTTs() != tc.wantBatchRTT {
+								t.Fatalf("batch RTTs = %d, want %d", base.totalRTTs(), tc.wantBatchRTT)
+							}
+							if !reflect.DeepEqual(base.batchStepCounts, tc.wantBatchSteps) {
+								t.Fatalf("batchStepCounts = %v, want %v", base.batchStepCounts, tc.wantBatchSteps)
+							}
 						}
 						errMsgs[mode.name] = err.Error()
 					})
@@ -2073,7 +2327,7 @@ func BenchmarkProviderPolicyReadsBatch(b *testing.B) {
 				reportMetrics(b, db, st)
 			})
 
-			b.Run("ListTenantProvidersView_Gateway/After_RO_ReadBatch_2RTTs", func(b *testing.B) {
+			b.Run("ListTenantProvidersView_Gateway/After_RO_ReadBatch_3RTTs", func(b *testing.B) {
 				db, st := newBenchStore(rtt.delay, nil)
 				svc := NewProviderPolicyService(st, nil, true, publicURL)
 				b.ResetTimer()
@@ -2100,7 +2354,7 @@ func BenchmarkProviderPolicyReadsBatch(b *testing.B) {
 				reportMetrics(b, db, st)
 			})
 
-			b.Run("ListTenantProvidersView_Direct/After_RO_ReadBatch_1RTT", func(b *testing.B) {
+			b.Run("ListTenantProvidersView_Direct/After_RO_ReadBatch_2RTTs", func(b *testing.B) {
 				db, st := newBenchStore(rtt.delay, func(db *providerPolicyReadFakeDB) {
 					db.securityPolicy[tenantID] = ppMustJSON(b, map[string]any{"instance_model_gateway": false})
 				})
