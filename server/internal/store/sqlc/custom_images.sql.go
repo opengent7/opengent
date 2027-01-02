@@ -1062,6 +1062,30 @@ func (q *Queries) GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCu
 	return i, err
 }
 
+const getCustomImageRevisionSummary = `-- name: GetCustomImageRevisionSummary :one
+SELECT coalesce(max(revision), 0)::integer AS latest_revision,
+       count(*) FILTER (WHERE approval_status = 'pending')::integer AS pending_revisions
+FROM custom_image_revisions
+WHERE tenant_id = $1 AND custom_image_id = $2
+`
+
+type GetCustomImageRevisionSummaryParams struct {
+	TenantID      string
+	CustomImageID string
+}
+
+type GetCustomImageRevisionSummaryRow struct {
+	LatestRevision   int32
+	PendingRevisions int32
+}
+
+func (q *Queries) GetCustomImageRevisionSummary(ctx context.Context, arg GetCustomImageRevisionSummaryParams) (GetCustomImageRevisionSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getCustomImageRevisionSummary, arg.TenantID, arg.CustomImageID)
+	var i GetCustomImageRevisionSummaryRow
+	err := row.Scan(&i.LatestRevision, &i.PendingRevisions)
+	return i, err
+}
+
 const getEnsureImageBuild = `-- name: GetEnsureImageBuild :one
 SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.base_image_ref, b.platform, b.trigger, b.status, b.error_code, b.error, b.image_ref, b.layers, b.added_bytes, b.scan_status, b.scan_summary, b.scan_db_version, b.scan_waiver, b.verification_status, b.verification_id, b.stripped_files, b.builder_target_id, b.builder_node_id, b.log_bytes, b.log_truncated, b.started_at, b.finished_at, b.created_by, b.created_at, b.updated_at, b.unreferenced_since, b.deadline_at, b.cancel_requested_at, b.last_report_at, b.build_seconds, b.image_repository, b.scan_findings, b.scanned_at, b.source_build_id, b.image_tag, b.failure_notified_at, b.verification_exempt FROM custom_image_builds b
 WHERE b.tenant_id = $1 AND b.id = $2

@@ -500,6 +500,7 @@ type Querier interface {
 	GetCustomImageForUpdate(ctx context.Context, arg GetCustomImageForUpdateParams) (CustomImage, error)
 	GetCustomImageRevision(ctx context.Context, arg GetCustomImageRevisionParams) (CustomImageRevision, error)
 	GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCustomImageRevisionForUpdateParams) (CustomImageRevision, error)
+	GetCustomImageRevisionSummary(ctx context.Context, arg GetCustomImageRevisionSummaryParams) (GetCustomImageRevisionSummaryRow, error)
 	GetDatabaseClockTimestamp(ctx context.Context) (pgtype.Timestamptz, error)
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)

@@ -62,24 +62,26 @@ type createInstanceBatchFakeDB struct {
 	defaults  map[string]sqlc.ListTenantImageDefaultsRow
 	classes   []sqlc.InstanceClass
 
-	getProjectErr        error
-	getMemberRoleErr     error
-	listRolesErr         error
-	listImagesErr        error
-	getImageErr          error
-	listDefaultsErr      error
-	revisionSummariesErr error
-	countClassesErr      error
-	listClassesErr       error
-	listProjClassesErr   error
-	seedClassErr         error
+	getProjectErr         error
+	getMemberRoleErr      error
+	listRolesErr          error
+	listImagesErr         error
+	getImageErr           error
+	listDefaultsErr       error
+	revisionSummariesErr  error
+	getRevisionSummaryErr error
+	countClassesErr       error
+	listClassesErr        error
+	listProjClassesErr    error
+	seedClassErr          error
 
 	readOnlyListProjClassesErr error
 
-	inReadOnly bool
-	queries    atomic.Int64
-	ops        []string
-	seedCalls  atomic.Int64
+	inReadOnly  bool
+	queries     atomic.Int64
+	ops         []string
+	summaryArgs []sqlc.GetCustomImageRevisionSummaryParams
+	seedCalls   atomic.Int64
 }
 
 func (d *createInstanceBatchFakeDB) recordOp(name string) {
@@ -300,6 +302,36 @@ func (d *createInstanceBatchFakeDB) QueryRow(_ context.Context, sql string, args
 			return createInstanceErrorRow{err: pgx.ErrNoRows}
 		}
 		return createInstanceStructRow[sqlc.CustomImage]{val: *found}
+
+	case strings.Contains(sql, "-- name: GetCustomImageRevisionSummary :one"):
+		d.recordOp("GetCustomImageRevisionSummary")
+		d.mu.Lock()
+		err := d.getRevisionSummaryErr
+		tenantID, imageID := args[0].(string), args[1].(string)
+		d.summaryArgs = append(d.summaryArgs, sqlc.GetCustomImageRevisionSummaryParams{
+			TenantID:      tenantID,
+			CustomImageID: imageID,
+		})
+		var row sqlc.GetCustomImageRevisionSummaryRow
+		for _, img := range d.images {
+			if img.TenantID == tenantID && img.ID == imageID {
+				for _, s := range d.summaries {
+					if s.CustomImageID == imageID {
+						row = sqlc.GetCustomImageRevisionSummaryRow{
+							LatestRevision:   s.LatestRevision,
+							PendingRevisions: s.PendingRevisions,
+						}
+						break
+					}
+				}
+				break
+			}
+		}
+		d.mu.Unlock()
+		if err != nil {
+			return createInstanceErrorRow{err: err}
+		}
+		return createInstanceStructRow[sqlc.GetCustomImageRevisionSummaryRow]{val: row}
 
 	case strings.Contains(sql, "-- name: CountInstanceClasses :one"):
 		d.recordOp("CountInstanceClasses")
@@ -858,9 +890,13 @@ func TestCreateInstanceReadsBatch_CustomImageListAndGet(t *testing.T) {
 				t.Fatalf("unexpected Get result: %+v", got)
 			}
 			wantScope := store.Scope{TenantID: "tnt_1", UserID: "usr_mem", ReadOnly: true, RepeatableRead: true}
-			wantOps := []string{"ListProjectRolesOfUser", "GetCustomImage", "CustomImageRevisionSummaries"}
+			wantOps := []string{"ListProjectRolesOfUser", "GetCustomImage", "GetCustomImageRevisionSummary"}
 			if !reflect.DeepEqual(db.ops, wantOps) {
 				t.Fatalf("Get ops = %v, want %v", db.ops, wantOps)
+			}
+			wantSummaryArgs := []sqlc.GetCustomImageRevisionSummaryParams{{TenantID: "tnt_1", CustomImageID: "img_tenant_draft"}}
+			if !reflect.DeepEqual(db.summaryArgs, wantSummaryArgs) {
+				t.Fatalf("Get summaryArgs = %+v, want %+v", db.summaryArgs, wantSummaryArgs)
 			}
 			if mode.batch {
 				if base.rtts.Load() != 1 || len(base.batchScopes) != 1 || base.batchScopes[0] != wantScope {
@@ -869,7 +905,7 @@ func TestCreateInstanceReadsBatch_CustomImageListAndGet(t *testing.T) {
 			}
 
 			dbHidden := newCreateInstanceFixtureDB()
-			dbHidden.revisionSummariesErr = errors.New("summaries db boom")
+			dbHidden.getRevisionSummaryErr = errors.New("summary db boom")
 			stHidden, _ := mode.make(dbHidden)
 			svcHidden := NewCustomImageService(stHidden, nil, true)
 			if _, err := svcHidden.Get(ctx, "img_prj_c_hidden_corrupt"); errs.From(err).Code != errs.CodeNotFound {
@@ -887,9 +923,13 @@ func TestCreateInstanceReadsBatch_CustomImageListAndGet(t *testing.T) {
 			if gotAdmin.ID != "img_tenant_active" || gotAdmin.LatestRevision != 3 {
 				t.Fatalf("unexpected admin Get: %+v", gotAdmin)
 			}
-			wantAdminOps := []string{"GetCustomImage", "CustomImageRevisionSummaries"}
+			wantAdminOps := []string{"GetCustomImage", "GetCustomImageRevisionSummary"}
 			if !reflect.DeepEqual(dbAdmin.ops, wantAdminOps) {
 				t.Fatalf("admin Get ops = %v, want %v", dbAdmin.ops, wantAdminOps)
+			}
+			wantAdminSummaryArgs := []sqlc.GetCustomImageRevisionSummaryParams{{TenantID: "tnt_1", CustomImageID: "img_tenant_active"}}
+			if !reflect.DeepEqual(dbAdmin.summaryArgs, wantAdminSummaryArgs) {
+				t.Fatalf("admin Get summaryArgs = %+v, want %+v", dbAdmin.summaryArgs, wantAdminSummaryArgs)
 			}
 			if mode.batch && baseAdmin.rtts.Load() != 1 {
 				t.Fatalf("admin Get rtts = %d, want 1", baseAdmin.rtts.Load())
