@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type {
@@ -168,7 +169,7 @@ it("requires a reason to reject", async () => {
   await user.click(within(dialog).getByRole("button", { name: "驳回" }));
   expect(await within(dialog).findByText("原因为 1–500 个字符")).toBeVisible();
   expect(reject).not.toHaveBeenCalled();
-  await user.type(within(dialog).getByLabelText("驳回原因"), "uses curl | sh");
+  await fillInput(user, within(dialog).getByLabelText("驳回原因"), "uses curl | sh");
   await user.click(within(dialog).getByRole("button", { name: "驳回" }));
   await waitFor(() =>
     expect(reject).toHaveBeenCalledWith({

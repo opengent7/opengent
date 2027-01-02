@@ -28,6 +28,7 @@ import {
 import { OPERATION_ACTOR_TYPES, OPERATION_STATUSES } from "~/features/operations/search";
 import { BUILD_STATUS_FILTERS } from "~/features/platform/imageBuild";
 import { IMAGE_BUILD_TABS, RUNTIME_TABS, SYSTEM_SETTINGS_TABS } from "~/features/platform/search";
+import { readRawSources } from "~/test/rawSources";
 import { signupStatuses } from "~/features/platform/verification";
 import { PROJECT_TABS } from "~/features/projects/search";
 import { LEGACY_SETTINGS_TABS } from "~/features/settings/search";
@@ -85,10 +86,18 @@ const INSTANCE_FIELDS: Record<string, FieldSpec> = {
   template: TRIM_STR,
 };
 
-const routeSources = import.meta.glob<string>(
-  ["../routes/**/*.tsx", "../features/*/search.ts", "!../**/*.test.{ts,tsx}"],
-  { query: "?raw", import: "default", eager: true },
-);
+const routeSources = {
+  ...readRawSources(import.meta.url, {
+    dir: "../routes",
+    extensions: [".tsx"],
+    exclude: (rel) => /\.test\.tsx?$/.test(rel),
+  }),
+  ...readRawSources(import.meta.url, {
+    dir: "../features",
+    extensions: [".ts"],
+    exclude: (rel) => !/^\.\.\/features\/[^/]+\/search\.ts$/.test(rel),
+  }),
+};
 
 const ROUTE_SEARCH_CONTRACTS: Record<string, RouteContract> = {
   "/change-password": {

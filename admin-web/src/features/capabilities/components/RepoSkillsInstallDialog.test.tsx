@@ -8,7 +8,7 @@ import {
   RepoSkillsInstallDialog,
   type SkillRepoGroup,
 } from "~/features/capabilities/components/RepoSkillsInstallDialog";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: () => false,
@@ -69,7 +69,7 @@ describe("RepoSkillsInstallDialog", () => {
     await screen.findByText("skills/beta");
     const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
-    await user.type(betaName, "alpha");
+    await fillInput(user, betaName, "alpha");
 
     expect(screen.getByText(/所选 Skill 的名称重复/)).toBeVisible();
     expect(screen.getByRole("button", { name: "导入 2 个 Skill" })).toBeDisabled();
@@ -137,7 +137,7 @@ describe("RepoSkillsInstallDialog", () => {
 
     const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
-    await user.type(betaName, "beta-fixed");
+    await fillInput(user, betaName, "beta-fixed");
     await user.click(screen.getByRole("button", { name: "导入 1 个 Skill" }));
 
     await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(2));

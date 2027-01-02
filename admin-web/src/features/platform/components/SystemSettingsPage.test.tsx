@@ -11,7 +11,7 @@ import {
 } from "~/features/platform/components/InstanceLogSettingsCard";
 import { SystemSettingsPage } from "~/features/platform/components/SystemSettingsPage";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,7 +39,7 @@ describe("SystemSettingsPage", () => {
     ).toBeVisible();
 
     const nameInput = screen.getByLabelText(i18n.t("settings:branding.displayName"));
-    await user.type(nameInput, " Cloud");
+    await fillInput(user, nameInput, " Cloud");
 
     await user.click(screen.getByRole("tab", { name: i18n.t("platform:system.tabs.security") }));
     expect(onTabChange).not.toHaveBeenCalled();

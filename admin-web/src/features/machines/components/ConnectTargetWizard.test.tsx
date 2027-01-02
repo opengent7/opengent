@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { machineKeys } from "~/features/machines/api";
@@ -109,9 +110,9 @@ it("creates an SSH target in 2 steps with collapsed advanced labels and shows it
 
   await user.click(await screen.findByRole("button", { name: /SSH 主机/ }));
   expect(screen.getByText(i18n.t("machines:trustedHost.description"))).toBeVisible();
-  await user.type(screen.getByLabelText("名称"), "trusted-ssh");
+  await fillInput(user, screen.getByLabelText("名称"), "trusted-ssh");
   await user.click(screen.getByRole("button", { name: "高级选项" }));
-  await user.type(screen.getByLabelText("标签"), "env=prod, zone=sh-a");
+  await fillInput(user, screen.getByLabelText("标签"), "env=prod, zone=sh-a");
   await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
 
   await waitFor(() =>
@@ -136,7 +137,8 @@ it("creates an SSH target in 2 steps with collapsed advanced labels and shows it
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
   expect(screen.queryByLabelText("安装命令")).toBeNull();
   expect(screen.getByLabelText(i18n.t("machines:sshInstall.host"))).toBeVisible();
-  await user.type(
+  await fillInput(
+    user,
     screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
     "temporary-private-key",
   );
@@ -181,7 +183,7 @@ it("immediately binds created target on install screen when token issuance fails
   const user = userEvent.setup();
   setup();
 
-  await user.type(screen.getByLabelText("名称"), "retry-docker");
+  await fillInput(user, screen.getByLabelText("名称"), "retry-docker");
   await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(createToken).toHaveBeenCalledTimes(1));
@@ -253,9 +255,9 @@ it("connects a sandbox target in a single screen with test-only, relay quick-swi
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
   await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
   expect(screen.getByLabelText("名称")).toHaveValue("e2b");
-  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
   expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:3002");
-  await user.type(screen.getByLabelText("API Key"), "bad-key");
+  await fillInput(user, screen.getByLabelText("API Key"), "bad-key");
 
   await user.click(screen.getByRole("button", { name: "仅测试" }));
   expect(await screen.findByText("平台 API 检查通过")).toBeVisible();
@@ -268,7 +270,7 @@ it("connects a sandbox target in a single screen with test-only, relay quick-swi
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
 
   await user.clear(screen.getByLabelText("API Key"));
-  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await fillInput(user, screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
 
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
@@ -308,7 +310,7 @@ it("discards stale sandbox pre-check responses after editing connection paramete
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
   await user.click(screen.getByRole("button", { name: "E2B Cloud" }));
-  await user.type(screen.getByLabelText("API Key"), "first-key");
+  await fillInput(user, screen.getByLabelText("API Key"), "first-key");
   await user.click(screen.getByRole("checkbox"));
   await user.click(screen.getByRole("button", { name: "仅测试" }));
 
@@ -388,10 +390,10 @@ it("connects a Kubernetes API target in a single screen with pre-create RBAC and
     "apiVersion: v1\nkind: Namespace\n# pre-create-rbac",
   );
 
-  await user.type(screen.getByLabelText("名称"), "prod-k8s");
-  await user.type(screen.getByLabelText("API Server 地址"), "https://203.0.113.10:6443");
-  await user.type(screen.getByLabelText("CA 证书（PEM）"), "-----BEGIN CERTIFICATE-----");
-  await user.type(screen.getByLabelText("ServiceAccount Token"), "sa-token-9xYz");
+  await fillInput(user, screen.getByLabelText("名称"), "prod-k8s");
+  await fillInput(user, screen.getByLabelText("API Server 地址"), "https://203.0.113.10:6443");
+  await fillInput(user, screen.getByLabelText("CA 证书（PEM）"), "-----BEGIN CERTIFICATE-----");
+  await fillInput(user, screen.getByLabelText("ServiceAccount Token"), "sa-token-9xYz");
 
   await user.click(screen.getByRole("button", { name: "仅测试" }));
   expect(await screen.findByText("缺少 1 项权限")).toBeVisible();
@@ -468,7 +470,8 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
   await user.click(await screen.findByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
   await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.host")), pending.host);
   await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.username")), pending.username);
-  await user.type(
+  await fillInput(
+    user,
     screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
     "temporary-private-key",
   );
@@ -546,7 +549,7 @@ it("connects a resource pool machine in 2 steps without SSH or visibility", asyn
   expect(screen.queryByText(i18n.t("machines:k8sApi.accessMode"))).toBeNull();
   await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
 
-  await user.type(screen.getByLabelText("名称"), "pool-gvisor-1");
+  await fillInput(user, screen.getByLabelText("名称"), "pool-gvisor-1");
   await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
 
   const headers = { "X-OpenGent-Tenant": "platform-pool" };
@@ -607,18 +610,18 @@ it("preserves CubeSandbox custom traffic URL across target type switches and sub
   setup();
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:80");
+  await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:80");
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
   const trafficInput = screen.getByLabelText("沙箱流量地址");
   await user.clear(trafficInput);
-  await user.type(trafficInput, "http://10.0.0.5:8080");
+  await fillInput(user, trafficInput, "http://10.0.0.5:8080");
 
   await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
   await user.click(screen.getByRole("button", { name: /沙箱平台/ }));
   expect(screen.queryByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeNull();
   expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:8080");
 
-  await user.type(screen.getByLabelText("API Key"), "cube-key-1234");
+  await fillInput(user, screen.getByLabelText("API Key"), "cube-key-1234");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith(
@@ -657,8 +660,8 @@ it("blocks closing and disables relay switch & visibility while sandbox save is 
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
   await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
-  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
-  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  await fillInput(user, screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "高级选项" }));
   await user.click(screen.getByRole("button", { name: "仅测试" }));
   expect(await screen.findByRole("button", { name: "切换为公网中继" })).toBeVisible();
@@ -753,8 +756,8 @@ it("does not navigate when the wizard unmounts while a sandbox save is still in 
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
   await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
-  await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
-  await user.type(screen.getByLabelText("API Key"), "good-key");
+  await fillInput(user, screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:3000");
+  await fillInput(user, screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
 
   rendered.unmount();
@@ -805,7 +808,7 @@ it("asks before discarding a typed configure step and keeps it when the user bac
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   const onOpenChange = vi.fn();
   setup({ onOpenChange });
-  await user.type(await screen.findByLabelText("名称"), "edge-01");
+  await fillInput(user, await screen.findByLabelText("名称"), "edge-01");
   await user.click(screen.getByRole("button", { name: "关闭" }));
   expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "取消" }));

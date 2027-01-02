@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
@@ -368,7 +369,7 @@ it("paginates, searches 500 secrets, and preserves hidden bound secret IDs when 
   expect(screen.getByText("secret-0099")).toBeVisible();
 
   const searchInput = screen.getByLabelText(i18n.t("instances:secretBindings.searchPlaceholder"));
-  await user.type(searchInput, "secret-0499");
+  await fillInput(user, searchInput, "secret-0499");
   expect(await screen.findByText("secret-0499")).toBeVisible();
   expect(container.querySelectorAll("li")).toHaveLength(1);
 
@@ -386,7 +387,7 @@ it("paginates, searches 500 secrets, and preserves hidden bound secret IDs when 
   );
 
   await user.clear(searchInput);
-  await user.type(searchInput, "no-such-secret");
+  await fillInput(user, searchInput, "no-such-secret");
   expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.clear") }).at(-1)!);
   expect(await screen.findByText("secret-0000")).toBeVisible();

@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -158,7 +159,7 @@ describe("InstanceDetailPage revokeSessions", () => {
     const dialog = await screen.findByRole("dialog");
     const input = within(dialog).getByLabelText("实例名称");
     await user.clear(input);
-    await user.type(input, "payments-api");
+    await fillInput(user, input, "payments-api");
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
 
     await waitFor(() =>

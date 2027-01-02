@@ -15,7 +15,7 @@ import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
 import { i18n } from "~/i18n";
-import { createTestQueryClient } from "~/test/render";
+import { createTestQueryClient, fillInput } from "~/test/render";
 
 type Tenant = components["schemas"]["Tenant"];
 
@@ -60,11 +60,11 @@ describe("TenantDangerCard", () => {
     await user.click(reasonInput);
     await user.tab();
     expect(await screen.findByText(i18n.t("settings:danger.reasonRequired"))).toBeVisible();
-    await user.type(reasonInput, "Decommissioning test tenant");
+    await fillInput(user, reasonInput, "Decommissioning test tenant");
     const confirmInput = screen.getByLabelText(
       i18n.t("common:confirm.typeToConfirm", { name: "acme" }),
     );
-    await user.type(confirmInput, "acme");
+    await fillInput(user, confirmInput, "acme");
     const submitButtons = screen.getAllByRole("button", {
       name: i18n.t("settings:danger.delete"),
     });

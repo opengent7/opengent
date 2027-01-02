@@ -1,19 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { NAMESPACES, routeNamespacesForPath } from "~/i18n";
+import { readRawSources } from "~/test/rawSources";
 
-const ALL_SOURCES = import.meta.glob<string>(
-  [
-    "../**/*.ts",
-    "../**/*.tsx",
-    "!../**/*.test.ts",
-    "!../**/*.test.tsx",
-    "!../**/*.spec.ts",
-    "!../**/*.spec.tsx",
-    "!../routeTree.gen.ts",
-  ],
-  { query: "?raw", import: "default", eager: true },
-);
+const ALL_SOURCES = readRawSources(import.meta.url, {
+  dir: "..",
+  extensions: [".ts", ".tsx"],
+  exclude: (rel) => /\.(?:test|spec)\.tsx?$/.test(rel) || rel === "../routeTree.gen.ts",
+});
 
 const VALID_NAMESPACES = new Set<string>(NAMESPACES);
 

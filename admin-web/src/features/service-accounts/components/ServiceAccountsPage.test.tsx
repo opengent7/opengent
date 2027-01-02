@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { ServiceAccountsPage } from "~/features/service-accounts/components/ServiceAccountsPage";
@@ -117,7 +118,7 @@ it("opens the new account's keys right after creating it", async () => {
   expect(await screen.findByText("暂无服务账号")).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: "创建服务账号" })[0]!);
   const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("名称"), "release-bot");
+  await fillInput(user, within(dialog).getByLabelText("名称"), "release-bot");
   await user.click(within(dialog).getByRole("button", { name: "创建服务账号" }));
 
   await waitFor(() =>

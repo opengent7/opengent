@@ -9,7 +9,7 @@ import {
   ProviderEditorSheet,
 } from "~/features/model-gateway/components/ProviderEditorSheet";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -170,7 +170,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(within(picker).getByRole("button", { name: /OpenRouter/ })).toBeInTheDocument();
 
     await user.click(within(picker).getByRole("button", { name: "全部" }));
-    await user.type(within(picker).getByPlaceholderText("搜索厂商或中转站…"), "volc");
+    await fillInput(user, within(picker).getByPlaceholderText("搜索厂商或中转站…"), "volc");
     expect(within(picker).getByRole("button", { name: /火山方舟/ })).toBeInTheDocument();
     expect(within(picker).queryByRole("button", { name: /OpenRouter/ })).not.toBeInTheDocument();
 
@@ -989,11 +989,11 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     const baseUrlInput = screen.getByLabelText("Base URL");
     const keyInput = screen.getByLabelText("API Key 1");
-    await user.type(baseUrlInput, "https://relay.example.com/api");
-    await user.type(keyInput, "sk-keep-during-version-edit");
+    await fillInput(user, baseUrlInput, "https://relay.example.com/api");
+    await fillInput(user, keyInput, "sk-keep-during-version-edit");
     expect(keyInput).toHaveValue("sk-keep-during-version-edit");
 
-    await user.type(baseUrlInput, "/v1");
+    await fillInput(user, baseUrlInput, "/v1");
     expect(baseUrlInput).toHaveValue("https://relay.example.com/api/v1");
     expect(keyInput).toHaveValue("sk-keep-during-version-edit");
 
@@ -1060,7 +1060,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
       const keyInput = screen.getByLabelText("API Key 1");
       await fillText(user, baseUrlInput, "https://relay.example.com/api");
       await fillText(user, keyInput, key);
-      await user.type(baseUrlInput, "/v");
+      await fillInput(user, baseUrlInput, "/v");
       await user.click(screen.getByRole("button", { name: buttonName }));
       expect(keyInput).toHaveValue("");
       if (action === "Detect") expect(detectSpy).not.toHaveBeenCalled();
@@ -1270,7 +1270,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const nameInput = screen.getByLabelText("名称");
     await fillText(user, baseUrlInput, "https://relay.example.com/api");
     await fillText(user, keyInput, "sk-leave-for-name");
-    await user.type(baseUrlInput, "/v");
+    await fillInput(user, baseUrlInput, "/v");
 
     await user.click(nameInput);
     expect(keyInput).toHaveValue("");
@@ -1292,7 +1292,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
-    await user.type(screen.getByPlaceholderText("添加模型 ID..."), "gemini-2.5-pro");
+    await fillInput(user, screen.getByPlaceholderText("添加模型 ID..."), "gemini-2.5-pro");
     await user.click(screen.getByRole("button", { name: "添加模型" }));
     await user.click(screen.getByRole("button", { name: "添加" }));
 
@@ -1325,7 +1325,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     const keyInput = screen.getByLabelText("API Key 1");
     await fillText(user, baseUrlInput, "https://relay.example.com/api");
     await fillText(user, keyInput, "sk-tab-enter-key");
-    await user.type(baseUrlInput, "/v");
+    await fillInput(user, baseUrlInput, "/v");
 
     await user.tab();
     expect(keyInput).toHaveValue("");

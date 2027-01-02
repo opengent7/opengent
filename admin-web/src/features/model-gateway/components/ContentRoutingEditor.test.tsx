@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { RouteContentRouting, RouteMemberInput } from "~/features/model-gateway/api";
@@ -105,9 +106,9 @@ describe("ContentRoutingEditor", () => {
     await user.click(screen.getByRole("button", { name: "+ 添加条件" }));
     await user.click(await screen.findByRole("button", { name: "关键词" }));
     const kwInput = await screen.findByPlaceholderText(/逗号分隔/);
-    await user.type(kwInput, "翻译,");
+    await fillInput(user, kwInput, "翻译,");
     expect(kwInput).toHaveValue("翻译,");
-    await user.type(kwInput, "总结");
+    await fillInput(user, kwInput, "总结");
     expect(kwInput).toHaveValue("翻译,总结");
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.keywords).toEqual(["翻译", "总结"]);
 

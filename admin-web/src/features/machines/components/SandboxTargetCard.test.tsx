@@ -5,6 +5,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import {
@@ -217,12 +218,12 @@ it("allows editing sandbox platform endpoint, sandbox URL, session cap and concu
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
   const endpointInput = screen.getByLabelText(i18n.t("machines:sandbox.endpoint"));
   await user.clear(endpointInput);
-  await user.type(endpointInput, "http://10.0.0.5:3000");
+  await fillInput(user, endpointInput, "http://10.0.0.5:3000");
   const sandboxUrlInput = screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"));
-  await user.type(sandboxUrlInput, "http://10.0.0.5:3002");
+  await fillInput(user, sandboxUrlInput, "http://10.0.0.5:3002");
   const concurrencyInput = screen.getByLabelText(i18n.t("machines:sandbox.concurrency"));
   await user.clear(concurrencyInput);
-  await user.type(concurrencyInput, "12");
+  await fillInput(user, concurrencyInput, "12");
   await user.click(screen.getByRole("button", { name: saveLabel() }));
 
   await waitFor(() =>
@@ -344,7 +345,7 @@ it("requires re-acknowledgement when editing SaaS region or data processor on an
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
   const regionInput = screen.getByLabelText(i18n.t("machines:sandbox.region"));
   await user.clear(regionInput);
-  await user.type(regionInput, "eu-central");
+  await fillInput(user, regionInput, "eu-central");
   expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
   await user.click(
     screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.self-hosted") }),

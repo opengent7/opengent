@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import {
@@ -318,7 +319,7 @@ describe("TenantSwitcherMenu component", () => {
     expect(activeOption).toHaveAttribute("data-checked", "true");
 
     const input = screen.getByRole("combobox");
-    await user.type(input, "tenant-1234");
+    await fillInput(user, input, "tenant-1234");
     const match = await screen.findByRole("option", { name: /Tenant Org 1234/ });
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.queryByText(/继续输入以缩小范围/)).toBeNull();

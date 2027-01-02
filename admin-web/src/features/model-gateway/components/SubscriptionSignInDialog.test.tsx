@@ -8,7 +8,7 @@ import type { GatewayDeviceSignin, GatewayProvider } from "~/features/model-gate
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { SubscriptionSignInDialog } from "~/features/model-gateway/components/SubscriptionSignInDialog";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,7 +93,8 @@ describe("SubscriptionSignInDialog", () => {
       ),
     );
     expect(await dialog.findByTestId("pkce-callback-waiting")).toBeVisible();
-    await user.type(
+    await fillInput(
+      user,
       dialog.getByLabelText("回调 URL"),
       "http://localhost:1455/auth/callback?code=ac_default&state=st_default",
     );
@@ -171,7 +172,8 @@ describe("SubscriptionSignInDialog", () => {
       }),
     );
 
-    await user.type(
+    await fillInput(
+      user,
       dialog.getByLabelText("回调 URL"),
       "http://localhost:1455/auth/callback?code=ac_1&state=st_1",
     );
@@ -208,12 +210,12 @@ describe("SubscriptionSignInDialog", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("checkbox"));
     const hostInput = dialog.getByLabelText("GitHub Enterprise Cloud 域名（可选）");
-    await user.type(hostInput, "https://evil.example.com");
+    await fillInput(user, hostInput, "https://evil.example.com");
     expect(dialog.getByRole("button", { name: "开始登录" })).toBeDisabled();
     expect(dialog.getByText("请输入 *.ghe.com 域名，不含 https:// 与路径。")).toBeVisible();
 
     await user.clear(hostInput);
-    await user.type(hostInput, "acme.ghe.com");
+    await fillInput(user, hostInput, "acme.ghe.com");
     expect(dialog.getByRole("button", { name: "开始登录" })).toBeEnabled();
     await user.click(dialog.getByRole("button", { name: "开始登录" }));
 

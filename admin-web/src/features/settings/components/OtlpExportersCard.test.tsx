@@ -7,7 +7,7 @@ import { api, setCurrentTenant } from "~/api/client";
 import { settingsKeys } from "~/features/settings/api";
 import { OtlpExportersCard } from "~/features/settings/components/OtlpExportersCard";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
 
@@ -101,7 +101,7 @@ describe("OtlpExportersCard", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
     const nameInput = await screen.findByLabelText(i18n.t("settings:otlp.name"));
     await user.clear(nameInput);
-    await user.type(nameInput, "Tenant B Updated");
+    await fillInput(user, nameInput, "Tenant B Updated");
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
     await waitFor(() => {
       expect(update).toHaveBeenCalledWith(
@@ -151,7 +151,7 @@ describe("OtlpExportersCard", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
     const endpoint = await screen.findByLabelText(i18n.t("settings:otlp.endpoint"));
     await user.clear(endpoint);
-    await user.type(endpoint, "https://new-collector.example.org/v1");
+    await fillInput(user, endpoint, "https://new-collector.example.org/v1");
 
     expect(await screen.findByText(i18n.t("settings:otlp.headersOriginChangeHint"))).toBeVisible();
     const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
@@ -232,8 +232,9 @@ describe("OtlpExportersCard", () => {
     renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
     await user.click(await screen.findByRole("button", { name: i18n.t("settings:otlp.create") }));
 
-    await user.type(screen.getByLabelText(i18n.t("settings:otlp.name")), "Main OTLP");
-    await user.type(
+    await fillInput(user, screen.getByLabelText(i18n.t("settings:otlp.name")), "Main OTLP");
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("settings:otlp.endpoint")),
       "https://otlp.example.com/v1",
     );

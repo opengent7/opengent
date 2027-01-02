@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -70,7 +71,7 @@ describe("GeneralCard (merged general + maintenance window)", () => {
     const nameInput = screen.getByLabelText(i18n.t("settings:general.name"));
     await user.clear(nameInput);
     expect(screen.getByText(i18n.t("settings:general.nameRequired"))).toBeVisible();
-    await user.type(nameInput, "Acme Corp");
+    await fillInput(user, nameInput, "Acme Corp");
 
     expect(
       screen.getByRole("button", {
@@ -90,7 +91,7 @@ describe("GeneralCard (merged general + maintenance window)", () => {
     );
     const startInput = screen.getByLabelText(i18n.t("settings:maintenance.start"));
     await user.clear(startInput);
-    await user.type(startInput, "23:30");
+    await fillInput(user, startInput, "23:30");
     await user.click(
       screen.getByRole("button", { name: i18n.t("settings:maintenance.durationPresets.120") }),
     );
@@ -133,7 +134,7 @@ describe("TenantSettingsPage dirty tab switch guard", () => {
     wrap(<TenantSettingsPage tenant="acme" tab="general" />);
 
     const nameInput = await screen.findByLabelText(i18n.t("settings:general.name"));
-    await user.type(nameInput, " Edited");
+    await fillInput(user, nameInput, " Edited");
 
     await user.click(screen.getByRole("tab", { name: i18n.t("settings:tabs.branding") }));
     expect(await screen.findByText(i18n.t("common:unsavedChanges.title"))).toBeVisible();
@@ -218,7 +219,7 @@ describe("BrandingFields", () => {
     expect(picker).not.toHaveValue("#000000");
 
     const colorInput = screen.getByLabelText(i18n.t("settings:branding.primaryColor"));
-    await user.type(colorInput, "not-hex");
+    await fillInput(user, colorInput, "not-hex");
     expect(screen.getByText(i18n.t("settings:branding.colorInvalid"))).toBeVisible();
   });
 });
@@ -242,8 +243,8 @@ describe("TenantExportCard", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("settings:export.modeCustom") }));
     const fromInput = screen.getByLabelText(i18n.t("settings:export.from"));
     const toInput = screen.getByLabelText(i18n.t("settings:export.to"));
-    await user.type(fromInput, "2026-10-15");
-    await user.type(toInput, "2026-10-15");
+    await fillInput(user, fromInput, "2026-10-15");
+    await fillInput(user, toInput, "2026-10-15");
 
     const downloadBtn = screen.getByRole("button", { name: i18n.t("settings:export.download") });
     expect(downloadBtn).toBeEnabled();

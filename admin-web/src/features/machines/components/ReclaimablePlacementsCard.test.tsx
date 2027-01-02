@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -120,13 +121,15 @@ describe("ReclaimablePlacementsCard", () => {
     });
     expect(confirmBtn).toBeDisabled();
 
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("machines:reclaimable.dialog.noteLabel")),
       "Backup exported and verified",
     );
     expect(confirmBtn).toBeDisabled();
 
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(
         i18n.t("common:confirm.typeToConfirm", { name: "plm_01manual" }),
       ),
@@ -169,11 +172,13 @@ describe("ReclaimablePlacementsCard", () => {
     expect(
       within(dialog).getByLabelText(i18n.t("machines:reclaimable.dialog.dispatchRevisionLabel")),
     ).toHaveValue(4);
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("machines:reclaimable.dialog.noteLabel")),
       "No container found",
     );
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(
         i18n.t("common:confirm.typeToConfirm", { name: "trp_01drift" }),
       ),

@@ -12,7 +12,7 @@ import type {
 } from "~/features/model-gateway/api";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -271,7 +271,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
   expect(screen.getByText(/后端的聚合只上报 Token 总数/)).toBeInTheDocument();
   expect(screen.getByText(/所选范围/)).toBeInTheDocument();
 
-  await user.type(within(requests).getByLabelText("按请求 ID 筛选"), "20261025NONE");
+  await fillInput(user, within(requests).getByLabelText("按请求 ID 筛选"), "20261025NONE");
   await user.click(within(requests).getByRole("button", { name: "筛选" }));
   await waitFor(() =>
     expect(usage).toHaveBeenLastCalledWith({

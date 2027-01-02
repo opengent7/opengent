@@ -7,7 +7,7 @@ import { api } from "~/api/client";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { SubagentDialog } from "~/features/capabilities/components/SubagentDialog";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: (action: string) => action === "model_gateway.manage",
@@ -71,7 +71,8 @@ describe("SubagentDialog Base UI Autocomplete", () => {
     const onClose = vi.fn();
     renderWithQueryClient(<SubagentDialog tenant="acme" initial={null} onClose={onClose} />);
 
-    await user.type(
+    await fillInput(
+      user,
       await screen.findByLabelText(i18n.t("capabilities:fields.name")),
       "security-reviewer",
     );
@@ -83,8 +84,13 @@ describe("SubagentDialog Base UI Autocomplete", () => {
     expect(modelInput).toHaveValue("claude-sonnet-4-6");
     expect(screen.queryByRole("option", { name: "draft-only" })).toBeNull();
 
-    await user.type(screen.getByLabelText(i18n.t("capabilities:subagent.tools")), "Read, Grep");
-    await user.type(
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("capabilities:subagent.tools")),
+      "Read, Grep",
+    );
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("capabilities:subagent.prompt")),
       "Audit changes for isolation bugs.",
     );
@@ -142,7 +148,7 @@ describe("SubagentDialog Base UI Autocomplete", () => {
     const options = await screen.findAllByRole("option");
     expect(options).toHaveLength(60);
 
-    await user.type(modelInput, "model-145");
+    await fillInput(user, modelInput, "model-145");
     const targetOption = await screen.findByRole("option", { name: "model-145" });
     await user.click(targetOption);
     expect(modelInput).toHaveValue("model-145");
@@ -184,7 +190,7 @@ describe("SubagentDialog Base UI Autocomplete", () => {
 
     const modelInput = screen.getByLabelText(i18n.t("capabilities:subagent.model"));
     await user.click(modelInput);
-    await user.type(modelInput, "MODEL-1");
+    await fillInput(user, modelInput, "MODEL-1");
 
     const options = await screen.findAllByRole("option");
     expect(options).toHaveLength(60);

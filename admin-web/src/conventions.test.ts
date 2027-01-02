@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { IntlMessageFormat } from "intl-messageformat";
 import ts from "typescript";
@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import pkg from "../package.json";
 import { LOCALES, LOCALE_STORAGE_KEY } from "./i18n/index";
+import { readJsonSources, readRawSources } from "./test/rawSources";
 import { COLOR_THEMES, THEME_MODES, THEME_STORAGE_KEY } from "./theme/theme";
 
 const SRC_ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -18,88 +19,15 @@ function loadSourcesAndLocales(rootDir = SRC_ROOT): {
   appSources: Record<string, string>;
   localeSources: Record<string, Record<string, unknown>>;
 } {
-  const allEntries: [string, string][] = [];
-  const localeEntries: [string, Record<string, unknown>][] = [];
-  const activeAncestors = new Set<string>();
-  try {
-    activeAncestors.add(fs.realpathSync(rootDir));
-  } catch {
-    return { allSources: {}, appSources: {}, localeSources: {} };
-  }
-
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") {
-        continue;
-      }
-      const full = path.join(dir, entry.name);
-      let isDir = entry.isDirectory();
-      let isFile = entry.isFile();
-      if (entry.isSymbolicLink()) {
-        try {
-          const st = fs.statSync(full);
-          isDir = st.isDirectory();
-          isFile = st.isFile();
-        } catch {
-          continue;
-        }
-      }
-      if (isDir) {
-        let realDir: string;
-        try {
-          realDir = fs.realpathSync(full);
-        } catch {
-          continue;
-        }
-        if (activeAncestors.has(realDir)) {
-          continue;
-        }
-        activeAncestors.add(realDir);
-        try {
-          walk(full);
-        } finally {
-          activeAncestors.delete(realDir);
-        }
-        continue;
-      }
-      if (!isFile) {
-        continue;
-      }
-      const rel = `./${path.relative(rootDir, full).split(path.sep).join("/")}`;
-      if (
-        (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
-        !entry.name.endsWith(".test.ts") &&
-        !entry.name.endsWith(".test.tsx") &&
-        rel !== "./routeTree.gen.ts"
-      ) {
-        allEntries.push([rel, fs.readFileSync(full, "utf8")]);
-      } else if (rel.startsWith("./i18n/locales/") && entry.name.endsWith(".json")) {
-        localeEntries.push([
-          rel,
-          JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>,
-        ]);
-      }
-    }
-  };
-  walk(rootDir);
-
-  allEntries.sort((a, b) => a[0].localeCompare(b[0]));
-  localeEntries.sort((a, b) => a[0].localeCompare(b[0]));
-
-  const allSources: Record<string, string> = {};
-  const appSources: Record<string, string> = {};
-  for (const [rel, content] of allEntries) {
-    allSources[rel] = content;
-    if (!rel.startsWith("./components/ui/")) {
-      appSources[rel] = content;
-    }
-  }
-
-  const localeSources: Record<string, Record<string, unknown>> = {};
-  for (const [rel, parsed] of localeEntries) {
-    localeSources[rel] = parsed;
-  }
-
+  const callerUrl = pathToFileURL(path.join(rootDir, "conventions.test.ts")).href;
+  const allSources = readRawSources(callerUrl, {
+    extensions: [".ts", ".tsx"],
+    exclude: (rel) => /\.test\.tsx?$/.test(rel) || rel === "./routeTree.gen.ts",
+  });
+  const appSources = Object.fromEntries(
+    Object.entries(allSources).filter(([rel]) => !rel.startsWith("./components/ui/")),
+  );
+  const localeSources = readJsonSources<Record<string, unknown>>(callerUrl, "./i18n/locales");
   return { allSources, appSources, localeSources };
 }
 

@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
@@ -395,7 +396,7 @@ describe("AgentsPage (tenant)", () => {
     const drawer = await screen.findByTestId("agent-versions-qwen-code");
 
     const rangeInput = within(drawer).getByLabelText(i18n.t("agents:tenant.versionRange"));
-    await user.type(rangeInput, ">=0.5.0 <1.0.0");
+    await fillInput(user, rangeInput, ">=0.5.0 <1.0.0");
     await user.click(
       within(drawer).getByRole("button", { name: i18n.t("agents:tenant.saveRange") }),
     );

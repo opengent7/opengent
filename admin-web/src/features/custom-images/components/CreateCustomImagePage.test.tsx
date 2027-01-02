@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
@@ -117,14 +118,14 @@ it("renders the Dockerfile preview while editing and creates a tenant image", as
   const preview = await screen.findByRole("region", { name: "Dockerfile" });
   expect(preview).toHaveTextContent("FROM base");
 
-  await user.type(screen.getByLabelText("名称"), "Java 21");
+  await fillInput(user, screen.getByLabelText("名称"), "Java 21");
   expect(screen.getByLabelText("Key")).toHaveValue("java-21");
-  await user.type(screen.getByLabelText("系统包（apt）"), "postgresql-client");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "postgresql-client");
   await user.click(screen.getByRole("button", { name: "添加变量" }));
-  await user.type(screen.getByLabelText("第 1 个变量的名称"), "PGCONNECT_TIMEOUT");
-  await user.type(screen.getByLabelText("第 1 个变量的值"), "10");
+  await fillInput(user, screen.getByLabelText("第 1 个变量的名称"), "PGCONNECT_TIMEOUT");
+  await fillInput(user, screen.getByLabelText("第 1 个变量的值"), "10");
   await user.click(screen.getByRole("button", { name: "添加命令" }));
-  await user.type(screen.getByLabelText("第 1 条命令"), "echo ok");
+  await fillInput(user, screen.getByLabelText("第 1 条命令"), "echo ok");
 
   await waitFor(() =>
     expect(screen.getByRole("region", { name: "Dockerfile" })).toHaveTextContent(
@@ -163,16 +164,16 @@ it("blocks invalid input on the client and lists server violations in the previe
   const user = userEvent.setup();
   const create = vi.spyOn(api.customImages, "create");
   setup();
-  await user.type(screen.getByLabelText("名称"), "Bad");
+  await fillInput(user, screen.getByLabelText("名称"), "Bad");
   await user.clear(screen.getByLabelText("Key"));
-  await user.type(screen.getByLabelText("Key"), "Bad_Key");
-  await user.type(screen.getByLabelText("npm 包", { exact: false }), "pnpm");
+  await fillInput(user, screen.getByLabelText("Key"), "Bad_Key");
+  await fillInput(user, screen.getByLabelText("npm 包", { exact: false }), "pnpm");
   await user.click(screen.getByRole("button", { name: "创建" }));
   expect(await screen.findByText(/Key 只能包含小写字母/)).toBeVisible();
   expect(screen.getByText("需要 name@version 格式：pnpm")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.type(screen.getByLabelText("系统包（apt）"), "vim-bad");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "vim-bad");
   const violations = await screen.findByRole("list", { name: "不符合要求的内容" });
   expect(within(violations).getByText("apt[0]")).toBeVisible();
   expect(within(violations).getByText("package not allowed")).toBeVisible();
@@ -188,7 +189,7 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
   );
   setup({ project: "prj_1" });
   expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute("aria-disabled", "true");
-  await user.type(screen.getByLabelText("名称"), "Web tools");
+  await fillInput(user, screen.getByLabelText("名称"), "Web tools");
   expect(screen.getByLabelText("Key")).toHaveValue("web-tools");
   await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "创建" }));
@@ -210,7 +211,7 @@ it("creates a spec v2 custom image when selecting specific Runtime providers", a
   const create = vi.spyOn(api.customImages, "create").mockResolvedValue(IMAGE);
   setup();
 
-  await user.type(screen.getByLabelText("名称"), "Runtime Codex");
+  await fillInput(user, screen.getByLabelText("名称"), "Runtime Codex");
   expect(screen.getByLabelText("Key")).toHaveValue("runtime-codex");
   await user.click(screen.getByRole("button", { name: "自定义选择" }));
   await user.click(screen.getByRole("button", { name: "清空选择" }));
@@ -244,7 +245,7 @@ it("pre-fills recipe fields when a starter preset is selected, clears auto metad
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("");
 
   await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
-  await user.type(screen.getByLabelText("系统包（apt）"), "\ncurl");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "\ncurl");
   await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("python3-venv\ncurl");
 
@@ -329,8 +330,8 @@ it("fails closed while platform write access is pending or fails for viaPlatform
   );
 
   await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeEnabled());
-  await user.type(screen.getByLabelText("名称"), "Draft Preserved");
-  await user.type(screen.getByLabelText("系统包（apt）"), "curl");
+  await fillInput(user, screen.getByLabelText("名称"), "Draft Preserved");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "curl");
 
   getSettings.mockRejectedValueOnce(new Error("boom"));
   await client.refetchQueries();
@@ -427,7 +428,7 @@ it("clones an existing template via ?from=, selects the cloned preset card, and 
     "true",
   );
 
-  await user.type(screen.getByLabelText("系统包（apt）"), "\njq");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "\njq");
   await user.click(screen.getByRole("radio", { name: /空白配方/ }));
   const dlg = await screen.findByRole("alertdialog");
   expect(within(dlg).getByText("替换当前配方？")).toBeVisible();
@@ -641,7 +642,7 @@ it("preserves cloned drafts and initial r2 baseline across background refetch fa
     "true",
   );
 
-  await user.type(screen.getByLabelText("系统包（apt）"), "\ncurl");
+  await fillInput(user, screen.getByLabelText("系统包（apt）"), "\ncurl");
 
   getImg.mockRejectedValueOnce(new Error("network offline"));
   listRevs.mockRejectedValueOnce(new Error("network offline"));
@@ -767,7 +768,7 @@ it("prompts before overwriting a partially filled env row when switching presets
   setup();
 
   await user.click(screen.getByRole("button", { name: "添加变量" }));
-  await user.type(screen.getByLabelText("第 1 个变量的值"), "manual-draft");
+  await fillInput(user, screen.getByLabelText("第 1 个变量的值"), "manual-draft");
   await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
 
   const confirmDialog = await screen.findByRole("alertdialog");

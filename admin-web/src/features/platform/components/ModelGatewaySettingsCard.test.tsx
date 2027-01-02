@@ -6,7 +6,7 @@ import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 import { tenantKeys } from "~/features/tenants/api";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -113,13 +113,13 @@ it("edits body capture limit in KiB and enables retention days whenever PII or e
   await user.click(screen.getByRole("switch", { name: "允许租户保存 PII 脱敏记录" }));
   expect(retentionInput).toBeEnabled();
   await user.clear(retentionInput);
-  await user.type(retentionInput, "14");
+  await fillInput(user, retentionInput, "14");
 
   await user.click(screen.getByRole("switch", { name: "允许租户采集请求与回复内容" }));
   const maxKibInput = screen.getByLabelText("请求与回复内容的保存上限（KiB）");
   expect(maxKibInput).toHaveValue(16);
   await user.clear(maxKibInput);
-  await user.type(maxKibInput, "32");
+  await fillInput(user, maxKibInput, "32");
 
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>

@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -76,7 +77,7 @@ describe("CreateCustomImagePage unsaved draft guard", () => {
   it("asks before leaving with edits, stays on back-out and leaves on confirm", async () => {
     const user = userEvent.setup();
     const router = renderPage();
-    await user.type(await screen.findByLabelText("名称"), "Java 21");
+    await fillInput(user, await screen.findByLabelText("名称"), "Java 21");
     await user.click(screen.getByRole("link", { name: "取消" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
 

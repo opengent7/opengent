@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -142,7 +143,7 @@ describe("NoAccessPage", () => {
     expect(screen.queryByRole("link", { name: "Organization 199" })).toBeNull();
 
     const search = screen.getByRole("textbox", { name: "输入关键词搜索…" });
-    await user.type(search, "org-199");
+    await fillInput(user, search, "org-199");
     expect(screen.getByRole("link", { name: "Organization 199" })).toHaveAttribute(
       "href",
       "/t/org-199",
@@ -150,7 +151,7 @@ describe("NoAccessPage", () => {
     expect(container.querySelectorAll('a[href^="/t/"]')).toHaveLength(1);
 
     await user.clear(search);
-    await user.type(search, "does-not-exist");
+    await fillInput(user, search, "does-not-exist");
     expect(screen.getByText("没有匹配的结果")).toBeVisible();
     expect(container.querySelectorAll('a[href^="/t/"]')).toHaveLength(0);
 

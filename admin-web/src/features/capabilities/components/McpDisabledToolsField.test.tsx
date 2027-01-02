@@ -1,4 +1,5 @@
 import "~/i18n";
+import { fillInput } from "~/test/render";
 
 import type { components } from "@opengent/sdk";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -158,12 +159,12 @@ describe("McpDisabledToolsField", () => {
     await screen.findByText("tool_0400");
 
     const filterInput = screen.getByPlaceholderText(i18n.t("common:search.placeholderGeneric"));
-    await user.type(filterInput, "tool_0999");
+    await fillInput(user, filterInput, "tool_0999");
     expect(await screen.findByRole("checkbox", { name: /tool_0999/ })).toBeChecked();
     expect(screen.queryByText("tool_0400")).toBeNull();
 
     await user.clear(filterInput);
-    await user.type(filterInput, "nonexistent_tool_xyz");
+    await fillInput(user, filterInput, "nonexistent_tool_xyz");
     expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
 
     await user.clear(filterInput);

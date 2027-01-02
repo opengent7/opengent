@@ -10,7 +10,7 @@ import {
   type McpDraftSnapshot,
 } from "~/features/capabilities/components/McpDialogBody";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 const renderCounts = vi.hoisted(() => ({ stdioFields: 0 }));
 
@@ -76,7 +76,7 @@ describe("McpDialog unsaved draft guard", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
     const onClose = vi.fn();
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.type(await screen.findByLabelText("名称"), "linear");
+    await fillInput(user, await screen.findByLabelText("名称"), "linear");
     await user.keyboard("{Escape}");
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "取消" }).at(-1)!);
@@ -98,9 +98,9 @@ describe("McpDialog unsaved draft guard", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.type(await screen.findByLabelText("名称"), "qa-mcp");
+    await fillInput(user, await screen.findByLabelText("名称"), "qa-mcp");
     await user.click(screen.getByRole("button", { name: "远程" }));
-    await user.type(screen.getByLabelText("地址"), "https://example.com/mcp");
+    await fillInput(user, screen.getByLabelText("地址"), "https://example.com/mcp");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     expect(await screen.findByText(/req_409/)).toBeVisible();
@@ -137,8 +137,8 @@ describe("McpDialog Magpie parity features", () => {
     });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(await screen.findByLabelText("名称"), "fs");
-    await user.type(screen.getByLabelText("命令"), "npx -y @acme/fs@1.2.3");
+    await fillInput(user, await screen.findByLabelText("名称"), "fs");
+    await fillInput(user, screen.getByLabelText("命令"), "npx -y @acme/fs@1.2.3");
 
     const chip = await screen.findByRole("button", { name: /命令中包含固定版本的包/ });
     await user.click(chip);
@@ -261,8 +261,8 @@ describe("McpDialog Magpie parity features", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(await screen.findByLabelText("名称"), "demo");
-    await user.type(screen.getByLabelText("命令"), "uvx mcp-demo");
+    await fillInput(user, await screen.findByLabelText("名称"), "demo");
+    await fillInput(user, screen.getByLabelText("命令"), "uvx mcp-demo");
 
     await user.click(screen.getByRole("button", { name: "JSON" }));
     const editor = await screen.findByLabelText("MCP 配置 JSON");
@@ -315,7 +315,7 @@ describe("McpDialog Magpie parity features", () => {
 
     const urlInput = screen.getByLabelText("地址");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://other.example.net/v1");
+    await fillInput(user, urlInput, "https://other.example.net/v1");
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   });
 
@@ -324,8 +324,8 @@ describe("McpDialog Magpie parity features", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(await screen.findByLabelText("名称"), "shell-edge");
-    await user.type(screen.getByLabelText("命令"), "npx foo | cat");
+    await fillInput(user, await screen.findByLabelText("名称"), "shell-edge");
+    await fillInput(user, screen.getByLabelText("命令"), "npx foo | cat");
 
     expect(screen.getByText(/不支持管道、重定向/)).toBeVisible();
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -333,7 +333,7 @@ describe("McpDialog Magpie parity features", () => {
     await user.click(screen.getByRole("button", { name: "逐行编辑参数" }));
     const cmdInput = screen.getByLabelText("命令");
     await user.clear(cmdInput);
-    await user.type(cmdInput, "npx");
+    await fillInput(user, cmdInput, "npx");
     expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
   });
 
@@ -427,12 +427,12 @@ describe("McpDialog Magpie parity features", () => {
     const { unmount } = renderWithQueryClient(
       <McpDialog tenant="acme" initial={null} onClose={vi.fn()} />,
     );
-    await user.type(await screen.findByLabelText("名称"), "creds-stdio");
-    await user.type(screen.getByLabelText("命令"), "npx -y @acme/tool@1.0.0");
+    await fillInput(user, await screen.findByLabelText("名称"), "creds-stdio");
+    await fillInput(user, screen.getByLabelText("命令"), "npx -y @acme/tool@1.0.0");
     const envGroup = screen.getByRole("group", { name: "环境变量" });
     await user.click(envGroup.querySelector("button")!);
-    await user.type(screen.getByLabelText("环境变量第 1 行的名称"), "GITHUB_TOKEN");
-    await user.type(screen.getByLabelText("环境变量第 1 行的值"), "ghp_1234567890abcdef");
+    await fillInput(user, screen.getByLabelText("环境变量第 1 行的名称"), "GITHUB_TOKEN");
+    await fillInput(user, screen.getByLabelText("环境变量第 1 行的值"), "ghp_1234567890abcdef");
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     expect(createSpy).not.toHaveBeenCalled();
     unmount();
@@ -484,7 +484,7 @@ describe("McpDialog Magpie parity features", () => {
     );
 
     const descInput = await screen.findByLabelText("说明");
-    await user.type(descInput, "updated description");
+    await fillInput(user, descInput, "updated description");
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
   });
@@ -521,7 +521,7 @@ describe("McpDialog Magpie parity features", () => {
     );
 
     await user.clear(urlInput);
-    await user.type(urlInput, "https://mcp.linear.app/v2/mcp");
+    await fillInput(user, urlInput, "https://mcp.linear.app/v2/mcp");
 
     await user.click(screen.getByRole("button", { name: "JSON" }));
     const editorAgain = (await screen.findByLabelText("MCP 配置 JSON")) as HTMLTextAreaElement;
@@ -789,8 +789,8 @@ describe("McpDialog thin-shell lazy split, structural dirty parity, and render i
     expect(listSecrets).not.toHaveBeenCalled();
 
     rerender(<McpDialog open tenant="acme" initial={null} onClose={onClose} />);
-    await user.type(await screen.findByLabelText("名称"), "lazy-mcp");
-    await user.type(screen.getByLabelText("命令"), "npx");
+    await fillInput(user, await screen.findByLabelText("名称"), "lazy-mcp");
+    await fillInput(user, screen.getByLabelText("命令"), "npx");
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));

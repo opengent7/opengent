@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import {
   GATEWAY_TEST_TENANT,
@@ -86,11 +87,11 @@ it("saves who may issue and the per-member limit with immediate non-empty and bl
   await user.clear(limit);
   expect(screen.queryByText("请输入 1 到 1000 之间的整数。")).toBeNull();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
-  await user.type(limit, "0");
+  await fillInput(user, limit, "0");
   expect(screen.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.clear(limit);
-  await user.type(limit, "5");
+  await fillInput(user, limit, "5");
   await user.click(screen.getByRole("combobox", { name: "谁能签发" }));
   await user.click(await screen.findByRole("option", { name: "只限项目管理员" }));
   expect(screen.getByRole("switch", { name: "允许项目管理员放宽本项目" })).toBeVisible();
@@ -180,7 +181,7 @@ it("shows invalid non-empty member limit immediately while waiting for blur on e
   expect(limit).toHaveFocus();
   expect(screen.queryByText("请输入 1 到 1000 之间的整数。")).toBeNull();
 
-  await user.type(limit, "0");
+  await fillInput(user, limit, "0");
   expect(limit).toHaveFocus();
   expect(screen.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
 
@@ -191,6 +192,6 @@ it("shows invalid non-empty member limit immediately while waiting for blur on e
   await user.tab();
   expect(screen.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
 
-  await user.type(limit, "10");
+  await fillInput(user, limit, "10");
   expect(screen.queryByText("请输入 1 到 1000 之间的整数。")).toBeNull();
 });

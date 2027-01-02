@@ -9,7 +9,7 @@ import {
   CREATED_PROVIDER,
   setupProviderEditorSheet as setup,
 } from "~/features/model-gateway/components/providerEditorSheetTestHelpers";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -18,13 +18,13 @@ describe("ProviderEditorSheet", () => {
     const user = userEvent.setup();
     const { detect, fetchUpstream, create, onSaved } = setup();
 
-    await user.type(screen.getByLabelText("名称"), "基元律动");
+    await fillInput(user, screen.getByLabelText("名称"), "基元律动");
     const urlInput = screen.getByLabelText("Base URL");
-    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1");
 
     const keyInput = screen.getByLabelText("API Key 1");
     expect(keyInput).toHaveAttribute("type", "password");
-    await user.type(keyInput, "sk-tr-secret-09DI");
+    await fillInput(user, keyInput, "sk-tr-secret-09DI");
 
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
@@ -68,7 +68,7 @@ describe("ProviderEditorSheet", () => {
     setup();
 
     const urlInput = screen.getByLabelText("Base URL");
-    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1");
     await user.click(screen.getByRole("button", { name: "Anthropic 兼容" }));
     expect(urlInput).toHaveValue("https://tokenrhythm.studio");
   });
@@ -94,7 +94,7 @@ describe("ProviderEditorSheet", () => {
     await waitFor(() => expect(api.modelGateway.listAccounts).toHaveBeenCalled());
     await user.click(nameInput);
     await user.clear(nameInput);
-    await user.type(nameInput, "Legacy Relay Renamed");
+    await fillInput(user, nameInput, "Legacy Relay Renamed");
     expect(nameInput).toHaveValue("Legacy Relay Renamed");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
@@ -151,14 +151,14 @@ describe("ProviderEditorSheet", () => {
     const { detect } = setup();
 
     const urlInput = screen.getByLabelText("Base URL");
-    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1");
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
 
     const applyBtn = await screen.findByRole("button", { name: "使用检测结果" });
     expect(applyBtn).toBeEnabled();
 
-    await user.type(urlInput, "/extra");
+    await fillInput(user, urlInput, "/extra");
     expect(applyBtn).toBeDisabled();
     expect(screen.getByText(/请重新检测后再应用/)).toBeVisible();
   });
@@ -194,7 +194,7 @@ describe("ProviderEditorSheet", () => {
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
     const keyInput = screen.getByPlaceholderText(/输入 API Key/);
-    await user.type(keyInput, "sk-first-key-1111,sk-second-key-2222,sk-third-key-3333");
+    await fillInput(user, keyInput, "sk-first-key-1111,sk-second-key-2222,sk-third-key-3333");
     await user.click(screen.getByRole("button", { name: "添加" }));
 
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(3));
@@ -255,7 +255,7 @@ describe("ProviderEditorSheet", () => {
     const invSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const manualInput = await screen.findByPlaceholderText("添加模型 ID...");
-    await user.type(manualInput, "gpt-5");
+    await fillInput(user, manualInput, "gpt-5");
     await user.keyboard("{Enter}");
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -336,7 +336,7 @@ describe("ProviderEditorSheet", () => {
     );
 
     const manualInput = await screen.findByPlaceholderText("添加模型 ID...");
-    await user.type(manualInput, "claude-sonnet-4-5");
+    await fillInput(user, manualInput, "claude-sonnet-4-5");
     await user.keyboard("{Enter}");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
@@ -394,7 +394,7 @@ describe("ProviderEditorSheet", () => {
     expect(await screen.findByText("Key 2")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
     const keyInput = screen.getByPlaceholderText(/输入 API Key/);
-    await user.type(keyInput, "sk-new-key-1111,sk-new-key-2222");
+    await fillInput(user, keyInput, "sk-new-key-1111,sk-new-key-2222");
     await user.click(screen.getByRole("button", { name: "添加" }));
 
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
@@ -407,7 +407,7 @@ describe("ProviderEditorSheet", () => {
     renderWithQueryClient(<ProviderEditorSheet tenant="acme" initial={null} onClose={vi.fn()} />);
 
     const key1 = screen.getByLabelText("API Key 1") as HTMLInputElement;
-    await user.type(key1, "sk-existing-key-1111");
+    await fillInput(user, key1, "sk-existing-key-1111");
     key1.setSelectionRange(key1.value.length, key1.value.length);
     await user.paste("\nsk-pasted-key-2222\nsk-pasted-key-3333");
 
@@ -478,7 +478,7 @@ describe("ProviderEditorSheet", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
-    await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-idempotent-1111");
+    await fillInput(user, screen.getByPlaceholderText(/输入 API Key/), "sk-idempotent-1111");
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(1));
 
@@ -553,8 +553,12 @@ describe("ProviderEditorSheet", () => {
 
     expect(await screen.findByText("Team")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
-    await user.type(screen.getByPlaceholderText("账户名称（如 Key 1）"), "Team");
-    await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-team-a-1111,sk-team-b-2222");
+    await fillInput(user, screen.getByPlaceholderText("账户名称（如 Key 1）"), "Team");
+    await fillInput(
+      user,
+      screen.getByPlaceholderText(/输入 API Key/),
+      "sk-team-a-1111,sk-team-b-2222",
+    );
     await user.click(screen.getByRole("button", { name: "添加" }));
 
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
@@ -595,7 +599,8 @@ describe("ProviderEditorSheet", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
-    await user.type(
+    await fillInput(
+      user,
       screen.getByPlaceholderText(/输入 API Key/),
       "sk-first-key-1111,sk-second-key-2222",
     );
@@ -640,7 +645,8 @@ describe("ProviderEditorSheet", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
-    await user.type(
+    await fillInput(
+      user,
       screen.getByPlaceholderText(/输入 API Key/),
       "sk-first-key-1111,sk-second-key-2222",
     );
@@ -685,7 +691,8 @@ describe("ProviderEditorSheet", () => {
     );
 
     await user.click(await screen.findByRole("button", { name: "添加另一个密钥" }));
-    await user.type(
+    await fillInput(
+      user,
       screen.getByPlaceholderText(/输入 API Key/),
       "sk-first-key-1111,sk-second-key-2222",
     );

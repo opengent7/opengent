@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { ApiError } from "~/api/client";
 import { CredentialDialog } from "~/features/api-tokens/components/CredentialDialog";
@@ -24,7 +25,7 @@ it("shows and copies a created token once, then discards it on dismissal without
 
   expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
   expect(screen.getByLabelText("有效期（天）")).toHaveValue(90);
-  await user.type(screen.getByLabelText("名称"), "deploy");
+  await fillInput(user, screen.getByLabelText("名称"), "deploy");
   await user.click(screen.getByRole("checkbox", { name: "写" }));
   await user.click(screen.getByRole("button", { name: "创建" }));
 
@@ -67,10 +68,10 @@ it("validates name, scope and expiry before creating a token and renders API err
 
   await user.click(screen.getByRole("button", { name: "创建" }));
   expect(await screen.findByText("请输入 1 至 100 个字符的名称。")).toBeVisible();
-  await user.type(screen.getByLabelText("名称"), "deploy");
+  await fillInput(user, screen.getByLabelText("名称"), "deploy");
   await user.click(screen.getByRole("checkbox", { name: "读" }));
   await user.clear(screen.getByLabelText("有效期（天）"));
-  await user.type(screen.getByLabelText("有效期（天）"), "366");
+  await fillInput(user, screen.getByLabelText("有效期（天）"), "366");
   await user.click(screen.getByRole("button", { name: "创建" }));
   expect(await screen.findByText("请至少选择一项权限范围。")).toBeVisible();
   expect(screen.getByText("请输入 1 至 365 之间的整数天数。")).toBeVisible();
@@ -78,7 +79,7 @@ it("validates name, scope and expiry before creating a token and renders API err
 
   await user.click(screen.getByRole("checkbox", { name: "读" }));
   await user.clear(screen.getByLabelText("有效期（天）"));
-  await user.type(screen.getByLabelText("有效期（天）"), "1");
+  await fillInput(user, screen.getByLabelText("有效期（天）"), "1");
   await user.click(screen.getByRole("button", { name: "创建" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("没有权限执行该操作。");
   expect(screen.getByRole("alert")).toHaveTextContent("req_token_test");
@@ -92,14 +93,14 @@ it("defaults rotation overlap to 24 hours and rejects a value beyond seven days"
   render(<CredentialDialog title="轮换 Key" rotate onCreate={create} onClose={vi.fn()} />);
   expect(screen.getByLabelText("重叠期（小时）")).toHaveValue(24);
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-  await user.type(screen.getByLabelText("名称"), "rotation");
+  await fillInput(user, screen.getByLabelText("名称"), "rotation");
   await user.clear(screen.getByLabelText("重叠期（小时）"));
-  await user.type(screen.getByLabelText("重叠期（小时）"), "169");
+  await fillInput(user, screen.getByLabelText("重叠期（小时）"), "169");
   await user.click(screen.getByRole("button", { name: "轮换" }));
   expect(await screen.findByText("请输入 0 至 168 之间的整数小时数。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
   await user.clear(screen.getByLabelText("重叠期（小时）"));
-  await user.type(screen.getByLabelText("重叠期（小时）"), "0");
+  await fillInput(user, screen.getByLabelText("重叠期（小时）"), "0");
   await user.click(screen.getByRole("button", { name: "轮换" }));
   expect(await screen.findByDisplayValue("ogt_rotated-key")).toBeVisible();
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ overlap_hours: 0 }));

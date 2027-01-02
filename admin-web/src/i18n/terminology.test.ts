@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-const modules = import.meta.glob("./locales/*/*.json", { eager: true }) as Record<
-  string,
-  { default: unknown }
->;
+import { readJsonSources } from "~/test/rawSources";
+
+const modules = Object.fromEntries(
+  Object.entries(
+    readJsonSources<unknown>(import.meta.url, "./locales", {
+      exclude: (rel) => !/^\.\/locales\/[^/]+\/[^/]+\.json$/.test(rel),
+    }),
+  ).map(([k, v]) => [k, { default: v }]),
+);
 
 function flatten(obj: unknown, prefix = ""): Array<[string, string]> {
   const out: Array<[string, string]> = [];

@@ -11,7 +11,7 @@ import {
   type AgentKind,
 } from "~/features/capabilities/components/AgentPicker";
 import { SkillDialog } from "~/features/capabilities/components/SkillDialog";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 
@@ -240,7 +240,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
-    await user.type(screen.getByLabelText("名称"), "ego-browser");
+    await fillInput(user, screen.getByLabelText("名称"), "ego-browser");
     await user.click(screen.getByRole("checkbox", { name: "Pi" }));
     await user.click(screen.getByRole("checkbox", { name: "Antigravity" }));
     await user.click(screen.getByRole("checkbox", { name: "Qwen Code" }));

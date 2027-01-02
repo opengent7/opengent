@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { i18n } from "~/i18n";
 import { getTimeZones } from "~/lib/timezones";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/shell/context", () => ({
   useMe: () => ({
@@ -74,7 +74,7 @@ describe("TimeZoneDialog", () => {
         i18n.t("common:search.placeholderTimeZone"),
       );
       dtfSpy.mockClear();
-      await user.type(searchInput, "a");
+      await fillInput(user, searchInput, "a");
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
     } finally {
       window.requestIdleCallback = origRic;

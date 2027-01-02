@@ -7,7 +7,7 @@ import {
   SandboxInstanceSettingsCard,
   warningMinutesValid,
 } from "~/features/platform/components/SandboxInstanceSettingsCard";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -37,7 +37,7 @@ it("saves forced-restart preset or custom minutes and the startup re-apply switc
   await user.click(screen.getByRole("button", { name: "自定义" }));
   const minutes = screen.getByRole("textbox", { name: "自定义提前提醒时长（分钟）" });
   await user.clear(minutes);
-  await user.type(minutes, "999");
+  await fillInput(user, minutes, "999");
   expect(screen.getByText("请输入 0–240 之间的整数。")).toBeVisible();
   expect(saveButton).toBeDisabled();
 

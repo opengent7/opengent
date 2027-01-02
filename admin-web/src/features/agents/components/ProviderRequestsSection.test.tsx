@@ -8,7 +8,7 @@ import { tenantAgentKeys, tenantProviderKeys } from "~/features/agents/api";
 import { ProviderRequestsSection } from "~/features/agents/components/ProviderRequestsSection";
 import { tenantKeys } from "~/features/tenants/api";
 import { i18n } from "~/i18n";
-import { createTestQueryClient, renderWithQueryClient } from "~/test/render";
+import { createTestQueryClient, fillInput, renderWithQueryClient } from "~/test/render";
 
 type ProviderEnableRequest = components["schemas"]["ProviderEnableRequest"];
 
@@ -295,7 +295,8 @@ describe("ProviderRequestsSection", () => {
       }),
     );
 
-    await user.type(
+    await fillInput(
+      user,
       within(dialog).getByLabelText(i18n.t("agents:providerRequests.approveDialog.decisionReason")),
       "Scoped to project",
     );
@@ -453,14 +454,14 @@ describe("ProviderRequestsSection", () => {
     const reasonInput = within(dialog).getByLabelText(
       new RegExp(i18n.t("agents:providerRequests.rejectDialog.reasonLabel")),
     );
-    await user.type(reasonInput, "   ");
+    await fillInput(user, reasonInput, "   ");
     expect(
       within(dialog).getByText(i18n.t("agents:providerRequests.rejectDialog.reasonRequired")),
     ).toBeVisible();
     expect(submitBtn).toBeDisabled();
 
     await user.clear(reasonInput);
-    await user.type(reasonInput, "Only gateway providers are allowed");
+    await fillInput(user, reasonInput, "Only gateway providers are allowed");
     expect(submitBtn).toBeEnabled();
 
     await user.click(submitBtn);

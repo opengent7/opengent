@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -127,7 +128,7 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     expect(nameInput).toHaveValue("Core");
 
     await user.clear(nameInput);
-    await user.type(nameInput, "Core Renamed");
+    await fillInput(user, nameInput, "Core Renamed");
 
     await user.click(screen.getByRole("tab", { name: "成员" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
@@ -151,7 +152,7 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     const router = renderPage();
     const nameInput = await screen.findByLabelText("名称");
     await user.clear(nameInput);
-    await user.type(nameInput, "Core Saved");
+    await fillInput(user, nameInput, "Core Saved");
 
     getSpy.mockResolvedValue(updated);
     const overviewForm = nameInput.closest("form")!;
@@ -183,7 +184,7 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     expect(within(form).getByTestId("project-model-keys")).toBeVisible();
 
     await user.clear(nameInput);
-    await user.type(nameInput, "Core Unified");
+    await fillInput(user, nameInput, "Core Unified");
 
     const claudeSelect = within(form).getByRole("combobox", { name: "Claude Code（Anthropic）" });
     await user.click(claudeSelect);

@@ -10,7 +10,7 @@ import {
   type PolicyDraftSnapshot,
 } from "~/features/model-gateway/components/PolicyDialogBody";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 const renderCounts = vi.hoisted(() => ({ optionSelect: 0 }));
 
@@ -80,7 +80,7 @@ describe("PolicyDialog unsaved draft guard", () => {
   it("asks before discarding edits and saves without prompting", async () => {
     const user = userEvent.setup();
     const { update, onClose } = setup();
-    await user.type(await screen.findByLabelText("策略名称"), " v2");
+    await fillInput(user, await screen.findByLabelText("策略名称"), " v2");
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "取消" }).at(-1)!);
@@ -198,7 +198,7 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
         onClose={onClose}
       />,
     );
-    await user.type(await screen.findByLabelText("策略名称"), "Block risky prompts");
+    await fillInput(user, await screen.findByLabelText("策略名称"), "Block risky prompts");
     await user.click(
       screen.getByRole("button", { name: i18n.t("modelGateway:policies.dialog.actionDeny") }),
     );
@@ -269,7 +269,7 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
     expect(screen.getAllByText("请输入有效的策略名称（1–80 个可打印字符）。")).toHaveLength(1);
     expect(screen.getByText("请至少选择一项拒绝或护栏/路由动作。")).toBeVisible();
 
-    await user.type(nameInput, "Order and KiB Policy");
+    await fillInput(user, nameInput, "Order and KiB Policy");
     expect(await screen.findByTestId("policy-sys-prompt-locked")).toBeVisible();
     expect(screen.queryByLabelText("系统提示词正文")).toBeNull();
 
@@ -278,9 +278,9 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
     expect(screen.getByTestId("policy-regex-locked")).toBeVisible();
     expect(screen.queryByLabelText(/提示词正则条件/)).toBeNull();
 
-    await user.type(screen.getByLabelText("请求体大于（KiB，可选）"), "64");
-    await user.type(screen.getByLabelText("开始小时（UTC）"), "22");
-    await user.type(screen.getByLabelText("结束小时（UTC）"), "6");
+    await fillInput(user, screen.getByLabelText("请求体大于（KiB，可选）"), "64");
+    await fillInput(user, screen.getByLabelText("开始小时（UTC）"), "22");
+    await fillInput(user, screen.getByLabelText("结束小时（UTC）"), "6");
     expect(screen.getByTestId("policy-local-window-preview")).toBeVisible();
 
     await user.click(screen.getByRole("combobox", { name: "添加优先连接" }));
@@ -353,7 +353,7 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
       );
 
       const nameInput = await screen.findByLabelText("策略名称");
-      await user.type(nameInput, " v2");
+      await fillInput(user, nameInput, " v2");
       await user.click(screen.getByRole("button", { name: "保存" }));
 
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
@@ -406,9 +406,9 @@ describe("PolicyDialog thin-shell lazy split, structural dirty parity, and rende
     expect(await screen.findByText(/1500/)).toBeVisible();
     const kibInput = screen.getByLabelText("请求体大于（KiB，可选）");
     await user.clear(kibInput);
-    await user.type(kibInput, "2");
+    await fillInput(user, kibInput, "2");
     await user.clear(kibInput);
-    await user.type(kibInput, "1");
+    await fillInput(user, kibInput, "1");
 
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));

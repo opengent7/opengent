@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -114,7 +115,7 @@ it("tucks runtime switches inside advanced section, guards gallery URL error unt
   await user.tab();
   expect(screen.getByText("请输入不带查询参数与片段的 https 地址。")).toBeVisible();
 
-  await user.type(url, "https://vsx.example.com");
+  await fillInput(user, url, "https://vsx.example.com");
 
   await user.click(screen.getByRole("combobox", { name: "失败的沙箱重建前做不出快照时" }));
   await user.click(await screen.findByRole("option", { name: "需要成员确认" }));

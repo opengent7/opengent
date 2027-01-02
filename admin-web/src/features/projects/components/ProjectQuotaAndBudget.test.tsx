@@ -8,7 +8,7 @@ import { api } from "~/api/client";
 import { ProjectLlmBudgetCard } from "~/features/projects/components/ProjectLlmBudgetCard";
 import { ProjectQuotaTab } from "~/features/projects/components/ProjectQuotaTab";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: () => true,
@@ -63,13 +63,13 @@ describe("ProjectQuotaTab inline editing", () => {
     expect(save).toBeDisabled();
 
     const customImages = screen.getByLabelText(i18n.t("config:quotas.keys.custom_images"));
-    await user.type(customImages, "-1");
+    await fillInput(user, customImages, "-1");
     expect(customImages).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText(i18n.t("config:quotas.invalid"))).toBeVisible();
     expect(save).toBeDisabled();
 
     await user.clear(customImages);
-    await user.type(customImages, "0");
+    await fillInput(user, customImages, "0");
     expect(customImages).not.toHaveAttribute("aria-invalid");
     expect(save).toBeEnabled();
 
@@ -120,27 +120,27 @@ describe("ProjectLlmBudgetCard", () => {
     expect(monthly).toHaveAttribute("step", "any");
     expect(save).toBeDisabled();
 
-    await user.type(daily, "0");
-    await user.type(monthly, "0");
-    await user.type(tokens, "0");
+    await fillInput(user, daily, "0");
+    await fillInput(user, monthly, "0");
+    await fillInput(user, tokens, "0");
     expect(save).toBeDisabled();
     expect(onDirty).not.toHaveBeenCalledWith(true);
 
     await user.clear(daily);
-    await user.type(daily, "50");
+    await fillInput(user, daily, "50");
     await user.clear(monthly);
-    await user.type(monthly, "10");
+    await fillInput(user, monthly, "10");
     expect(daily).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText(i18n.t("projects:llmBudget.dailyExceedsMonthly"))).toBeVisible();
     expect(save).toBeDisabled();
 
     await user.clear(daily);
-    await user.type(daily, "0.00001");
+    await fillInput(user, daily, "0.00001");
     expect(screen.getByText(i18n.t("projects:llmBudget.invalidDailyUsd"))).toBeVisible();
     expect(save).toBeDisabled();
 
     await user.clear(daily);
-    await user.type(daily, "0.0001");
+    await fillInput(user, daily, "0.0001");
     expect(daily).not.toHaveAttribute("aria-invalid");
     expect(save).toBeEnabled();
 

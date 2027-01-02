@@ -7,7 +7,7 @@ import { api, setCurrentTenant } from "~/api/client";
 import { settingsKeys } from "~/features/settings/api";
 import { AlertChannelsCard } from "~/features/settings/components/AlertChannelsCard";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type AlertChannel = components["schemas"]["AlertChannel"];
 
@@ -66,7 +66,7 @@ describe("AlertChannelsCard", () => {
     const search = screen.getByRole("textbox", {
       name: i18n.t("settings:alerts.searchPlaceholder"),
     });
-    await user.type(search, "nonexistent");
+    await fillInput(user, search, "nonexistent");
     expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
 
     const resets = screen.getAllByRole("button", { name: i18n.t("common:actions.resetFilters") });
@@ -140,8 +140,9 @@ describe("AlertChannelsCard", () => {
     });
 
     await user.click(screen.getByRole("button", { name: i18n.t("settings:alerts.create") }));
-    await user.type(screen.getByLabelText(i18n.t("settings:alerts.name")), "New Hook");
-    await user.type(
+    await fillInput(user, screen.getByLabelText(i18n.t("settings:alerts.name")), "New Hook");
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("settings:alerts.url")),
       "https://hooks.example.com/alert",
     );
@@ -213,7 +214,7 @@ describe("AlertChannelsCard", () => {
       ),
     ).toBeVisible();
     const urlInput = screen.getByLabelText(i18n.t("settings:alerts.url"));
-    await user.type(urlInput, "https://other.example.net/hook");
+    await fillInput(user, urlInput, "https://other.example.net/hook");
     expect(await screen.findByText(i18n.t("settings:alerts.secretOriginChangeHint"))).toBeVisible();
     expect(screen.getByText(i18n.t("settings:otlp.headersOriginChangeHint"))).toBeVisible();
 
@@ -256,7 +257,7 @@ describe("AlertChannelsCard", () => {
     const search = screen.getByRole("textbox", {
       name: i18n.t("settings:alerts.searchPlaceholder"),
     });
-    await user.type(search, "Channel 115");
+    await fillInput(user, search, "Channel 115");
     expect(await screen.findByText("Channel 115")).toBeVisible();
     expect(screen.queryByText("Channel 000")).toBeNull();
   });
@@ -299,13 +300,13 @@ describe("AlertChannelsCard", () => {
 
     renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
     await user.click(await screen.findByRole("button", { name: i18n.t("settings:alerts.create") }));
-    await user.type(screen.getByLabelText(i18n.t("settings:alerts.name")), "Finance Alert");
+    await fillInput(user, screen.getByLabelText(i18n.t("settings:alerts.name")), "Finance Alert");
     await user.click(screen.getByRole("combobox", { name: i18n.t("settings:alerts.type") }));
     await user.click(
       await screen.findByRole("option", { name: i18n.t("settings:alerts.types.email") }),
     );
     const recipients = screen.getByLabelText(i18n.t("settings:alerts.recipients"));
-    await user.type(recipients, "valid@example.com, bad-email, oops@");
+    await fillInput(user, recipients, "valid@example.com, bad-email, oops@");
     expect(
       screen.getByText(
         i18n.t("settings:alerts.recipientsInvalidList", { emails: "bad-email, oops@" }),
@@ -313,7 +314,7 @@ describe("AlertChannelsCard", () => {
     ).toBeVisible();
 
     await user.clear(recipients);
-    await user.type(recipients, "valid@example.com");
+    await fillInput(user, recipients, "valid@example.com");
 
     await user.click(
       screen.getByRole("button", { name: i18n.t("settings:alerts.eventModeCustom") }),

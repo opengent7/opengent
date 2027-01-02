@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
@@ -60,10 +61,10 @@ it("validates the account form and never shows the API key after saving", async 
   expect(dialog.getByText("请输入 API Key。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
-  await user.type(dialog.getByLabelText("名称"), "主账号");
+  await fillInput(user, dialog.getByLabelText("名称"), "主账号");
   const key = dialog.getByLabelText("API Key");
   expect(key).toHaveAttribute("type", "password");
-  await user.type(key, "sk-ant-secret-1234");
+  await fillInput(user, key, "sk-ant-secret-1234");
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
@@ -93,7 +94,7 @@ it("rotates a key with a write-only input that starts empty", async () => {
   const key = dialog.getByLabelText("API Key");
   expect(key).toHaveValue("");
   expect(key).toHaveAttribute("placeholder", "当前末 4 位 1234，输入新的 Key 替换");
-  await user.type(key, "sk-new-9999");
+  await fillInput(user, key, "sk-new-9999");
   await user.click(dialog.getByRole("button", { name: "轮换 Key" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
@@ -126,19 +127,19 @@ it("sets account limits, validates them and shows them in the list", async () =>
   await screen.findByText("还没有账户");
   await user.click(screen.getAllByRole("button", { name: "添加账户" })[0]!);
   const dialog = within(await screen.findByRole("dialog"));
-  await user.type(dialog.getByLabelText("名称"), "主账号");
-  await user.type(dialog.getByLabelText("API Key"), "sk-ant-secret-1234");
-  await user.type(dialog.getByLabelText("同时请求数上限"), "1001");
-  await user.type(dialog.getByLabelText("每分钟请求数上限"), "-1");
+  await fillInput(user, dialog.getByLabelText("名称"), "主账号");
+  await fillInput(user, dialog.getByLabelText("API Key"), "sk-ant-secret-1234");
+  await fillInput(user, dialog.getByLabelText("同时请求数上限"), "1001");
+  await fillInput(user, dialog.getByLabelText("每分钟请求数上限"), "-1");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   expect(await dialog.findByText("请输入 0–1000 的整数，或留空使用平台默认值。")).toBeVisible();
   expect(dialog.getByText("请输入 0–10000 的整数，或留空使用平台默认值。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
 
   await user.clear(dialog.getByLabelText("同时请求数上限"));
-  await user.type(dialog.getByLabelText("同时请求数上限"), "4");
+  await fillInput(user, dialog.getByLabelText("同时请求数上限"), "4");
   await user.clear(dialog.getByLabelText("每分钟请求数上限"));
-  await user.type(dialog.getByLabelText("每分钟请求数上限"), "0");
+  await fillInput(user, dialog.getByLabelText("每分钟请求数上限"), "0");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({

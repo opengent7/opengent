@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { toast } from "~/components/ui/toast";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
@@ -321,7 +322,7 @@ describe("AutoGroupsAndDefaultsCard", () => {
     expect(screen.getByRole("listbox")).toBeVisible();
     expect(document.activeElement).toBe(searchInput);
 
-    await user.type(searchInput, "model-64");
+    await fillInput(user, searchInput, "model-64");
     const targetOption = await screen.findByRole("option", { name: "model-64" });
     await user.click(targetOption);
 

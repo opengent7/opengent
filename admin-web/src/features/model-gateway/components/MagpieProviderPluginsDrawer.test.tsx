@@ -8,7 +8,7 @@ import * as access from "~/features/access/useCan";
 import type { ProviderPlugin } from "~/features/model-gateway/api";
 import { MagpieProviderPluginsDrawerButton } from "~/features/model-gateway/components/MagpieProviderPluginsDrawer";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: vi.fn(() => true),
@@ -193,7 +193,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
     expect(await screen.findByRole("button", { name: "撤销 Eval 审批" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "撤销 Eval 审批" }));
-    await user.type(screen.getByLabelText("撤销原因（可选）"), "policy change");
+    await fillInput(user, screen.getByLabelText("撤销原因（可选）"), "policy change");
     await user.click(screen.getByRole("button", { name: "确认撤销" }));
 
     await waitFor(() =>

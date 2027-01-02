@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { readRawSources } from "~/test/rawSources";
 import {
   instancesQuery,
   instanceKeys,
@@ -732,10 +733,11 @@ describe("eviction bypass & timeout boundary matrix", () => {
       expect(isPinnedTenantKey(key), `${label} must not be tenant-pinned`).toBe(false);
     }
 
-    const sources = import.meta.glob<string>(
-      ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../routeTree.gen.ts"],
-      { query: "?raw", import: "default", eager: true },
-    );
+    const sources = readRawSources(import.meta.url, {
+      dir: "..",
+      extensions: [".ts", ".tsx"],
+      exclude: (rel) => /\.test\.tsx?$/.test(rel) || rel === "../routeTree.gen.ts",
+    });
     expect(auditPinnedQueryKeysInSources(sources)).toEqual([]);
   });
 

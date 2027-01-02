@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { RouteGroup } from "~/features/model-gateway/api";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 const renderCounts = vi.hoisted(() => ({
   searchPicker: 0,
@@ -135,7 +135,7 @@ describe("PolicySimulatorSheet capped quick-picks and render isolation", () => {
     const searchInput = await screen.findByPlaceholderText(
       i18n.t("common:search.placeholderGeneric"),
     );
-    await user.type(searchInput, "Project 299");
+    await fillInput(user, searchInput, "Project 299");
     await user.click(await screen.findByText("Project 299"));
 
     expect(screen.getByLabelText(i18n.t("modelGateway:policies.simulator.projectId"))).toHaveValue(
@@ -180,7 +180,7 @@ describe("PolicySimulatorSheet capped quick-picks and render isolation", () => {
     const searchInput = await screen.findByPlaceholderText(
       i18n.t("common:search.placeholderGeneric"),
     );
-    await user.type(searchInput, "Route Group 79");
+    await fillInput(user, searchInput, "Route Group 79");
     await user.click(await screen.findByText("Route Group 79"));
 
     expect(screen.getByLabelText(i18n.t("modelGateway:policies.simulator.modelSlug"))).toHaveValue(

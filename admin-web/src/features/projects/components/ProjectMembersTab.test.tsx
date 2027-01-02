@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { ProjectMembersTab } from "~/features/projects/components/ProjectMembersTab";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/projects/components/AddProjectMemberDialog", () => ({
   AddProjectMemberDialog: () => null,
@@ -58,7 +58,7 @@ describe("ProjectMembersTab", () => {
     const search = screen.getByRole("textbox", {
       name: i18n.t("projects:members.searchPlaceholder"),
     });
-    await user.type(search, "nobody");
+    await fillInput(user, search, "nobody");
     await waitFor(() =>
       expect(listMembers).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },

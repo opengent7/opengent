@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -279,7 +280,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     const serverFilter = await screen.findByLabelText(/MCP Server/);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
-      await user.type(serverFilter, "abc");
+      await fillInput(user, serverFilter, "abc");
       await act(async () => {
         await vi.advanceTimersByTimeAsync(300);
       });

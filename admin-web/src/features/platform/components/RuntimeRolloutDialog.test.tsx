@@ -7,7 +7,7 @@ import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
 import { i18n } from "~/i18n";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Rollout = components["schemas"]["RuntimeRollout"];
@@ -97,7 +97,7 @@ describe("RuntimeRolloutDialog", () => {
 
     const canaryInput = within(dialog).getByLabelText(i18n.t("platform:rollouts.canary"));
     await user.clear(canaryInput);
-    await user.type(canaryInput, "150");
+    await fillInput(user, canaryInput, "150");
     expect(
       within(dialog).getByText(i18n.t("platform:rollouts.canaryInvalid", { min: 1 })),
     ).toBeVisible();

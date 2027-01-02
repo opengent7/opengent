@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
@@ -63,8 +64,8 @@ it("shows the release list and saves or clears each channel independently", asyn
   expect(stableList?.querySelectorAll("option")).toHaveLength(1);
   expect(stableList?.querySelector("option")?.getAttribute("value")).toBe("1.2.0");
   expect(beta.getByLabelText("推荐版本")).not.toHaveAttribute("list");
-  await user.type(stable.getByLabelText("推荐版本"), "1.2.0");
-  await user.type(stable.getByLabelText("最低版本"), "1.0.0");
+  await fillInput(user, stable.getByLabelText("推荐版本"), "1.2.0");
+  await fillInput(user, stable.getByLabelText("最低版本"), "1.0.0");
   await user.click(stable.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
@@ -87,7 +88,7 @@ it("shows the release list and saves or clears each channel independently", asyn
     expect(policies.find((p) => p.channel === "stable")?.minimum_version).toBe(""),
   );
   expect(beta.getByLabelText("推荐版本")).toHaveValue("");
-  await user.type(beta.getByLabelText("推荐版本"), "1.3.0-beta.1");
+  await fillInput(user, beta.getByLabelText("推荐版本"), "1.3.0-beta.1");
   await user.click(beta.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(policies.find((p) => p.channel === "beta")?.recommended_version).toBe("1.3.0-beta.1"),
@@ -106,12 +107,12 @@ it("shows an empty state and registers a new desktop release", async () => {
 
   await user.click(screen.getByRole("button", { name: "登记版本" }));
   const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("版本"), "1.4.0");
+  await fillInput(user, within(dialog).getByLabelText("版本"), "1.4.0");
   await user.clear(within(dialog).getByLabelText("架构"));
-  await user.type(within(dialog).getByLabelText("架构"), "aarch64");
+  await fillInput(user, within(dialog).getByLabelText("架构"), "aarch64");
   await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
-  await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
-  await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
+  await fillInput(user, within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
+  await fillInput(user, within(dialog).getByLabelText("文件大小（字节）"), "204800");
   const validSha512 = `${"A".repeat(86)}==`;
   await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), validSha512);
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
@@ -148,14 +149,14 @@ it("blocks invalid policy SemVer and minimum > recommended with inline errors", 
   setup();
 
   const stable = within(await screen.findByRole("form", { name: "稳定通道更新策略" }));
-  await user.type(stable.getByLabelText("推荐版本"), "v1.0.0");
+  await fillInput(user, stable.getByLabelText("推荐版本"), "v1.0.0");
   await user.click(stable.getByRole("button", { name: "保存" }));
   expect(await stable.findByText(/不含 v 前缀/)).toBeVisible();
   expect(update).not.toHaveBeenCalled();
 
   await user.clear(stable.getByLabelText("推荐版本"));
-  await user.type(stable.getByLabelText("推荐版本"), "1.0.0");
-  await user.type(stable.getByLabelText("最低版本"), "1.1.0");
+  await fillInput(user, stable.getByLabelText("推荐版本"), "1.0.0");
+  await fillInput(user, stable.getByLabelText("最低版本"), "1.1.0");
   await user.click(stable.getByRole("button", { name: "保存" }));
   expect(await stable.findByText("最低版本不能高于推荐版本。")).toBeVisible();
   expect(update).not.toHaveBeenCalled();
@@ -170,11 +171,11 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
 
   await user.click(await screen.findByRole("button", { name: "登记版本" }));
   const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("版本"), "1.5.0");
+  await fillInput(user, within(dialog).getByLabelText("版本"), "1.5.0");
   await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
-  await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.5.0.dmg");
-  await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
-  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
+  await fillInput(user, within(dialog).getByLabelText("文件名"), "OpenGent-1.5.0.dmg");
+  await fillInput(user, within(dialog).getByLabelText("文件大小（字节）"), "204800");
+  await fillInput(user, within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
 
   expect(createSpy).not.toHaveBeenCalled();
@@ -188,8 +189,8 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
   const nameInputs = within(dialog).getAllByLabelText("文件名");
   const sizeInputs = within(dialog).getAllByLabelText("文件大小（字节）");
   const shaInputs = within(dialog).getAllByLabelText("SHA-512（Base64）");
-  await user.type(nameInputs[1]!, "OpenGent-1.5.0.dmg");
-  await user.type(sizeInputs[1]!, "1024");
+  await fillInput(user, nameInputs[1]!, "OpenGent-1.5.0.dmg");
+  await fillInput(user, sizeInputs[1]!, "1024");
   await user.type(shaInputs[1]!, validSha512);
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
 

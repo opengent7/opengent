@@ -1,3 +1,4 @@
+import { fillInput } from "~/test/render";
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -166,7 +167,7 @@ describe("config/ProvidersPage legacy notices", () => {
 
     const urlInput = dialog.getByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://relay.example.com/anthropic");
+    await fillInput(user, urlInput, "https://relay.example.com/anthropic");
 
     const saveBtn = dialog.getByRole("button", { name: "保存" });
     expect(saveBtn).toBeDisabled();
@@ -174,11 +175,11 @@ describe("config/ProvidersPage legacy notices", () => {
 
     const keyInput = dialog.getByLabelText("API Key");
     expect(keyInput).toHaveAttribute("placeholder", "输入新 API Key（原 ****1234）");
-    await user.type(keyInput, "   ");
+    await fillInput(user, keyInput, "   ");
     expect(saveBtn).toBeDisabled();
 
     await user.clear(keyInput);
-    await user.type(keyInput, "  sk-new-relay-key-9999  ");
+    await fillInput(user, keyInput, "  sk-new-relay-key-9999  ");
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

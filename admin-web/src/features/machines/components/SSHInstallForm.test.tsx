@@ -8,7 +8,7 @@ import { Toaster } from "~/components/ui/toast";
 import { machineKeys } from "~/features/machines/api";
 import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import { i18n } from "~/i18n";
-import { createTestQueryClient, renderWithQueryClient } from "~/test/render";
+import { createTestQueryClient, fillInput, renderWithQueryClient } from "~/test/render";
 
 type SSHInstall = components["schemas"]["SSHInstall"];
 
@@ -62,8 +62,8 @@ function setup() {
 }
 
 async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.host")), "10.0.0.21");
-  await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.username")), "ubuntu");
+  await fillInput(user, screen.getByLabelText(i18n.t("machines:sshInstall.host")), "10.0.0.21");
+  await fillInput(user, screen.getByLabelText(i18n.t("machines:sshInstall.username")), "ubuntu");
 }
 
 afterEach(() => {
@@ -86,13 +86,18 @@ describe("SSHInstallForm", () => {
     expect(create).not.toHaveBeenCalled();
     expect(screen.getByText(i18n.t("machines:sshInstall.validation.credential"))).toBeVisible();
 
-    await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")), "private-key");
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
+      "private-key",
+    );
 
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.password") }));
     expect(screen.queryByLabelText(i18n.t("machines:sshInstall.privateKey"))).toBeNull();
     expect(screen.getByLabelText(i18n.t("machines:sshInstall.password"))).toBeVisible();
 
-    await user.type(
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("machines:sshInstall.password")),
       "temporary-password",
     );
@@ -102,11 +107,13 @@ describe("SSHInstallForm", () => {
     expect(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey"))).toHaveValue("");
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.password") }));
     expect(screen.getByLabelText(i18n.t("machines:sshInstall.password"))).toHaveValue("");
-    await user.type(
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("machines:sshInstall.password")),
       "temporary-password",
     );
-    await user.type(
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("machines:sshInstall.fingerprint")),
       "MD5:aa:bb:cc",
     );
@@ -128,8 +135,9 @@ describe("SSHInstallForm", () => {
 
     await fillRequiredFields(user);
     const privateKey = screen.getByLabelText(i18n.t("machines:sshInstall.privateKey"));
-    await user.type(privateKey, "private-key");
-    await user.type(
+    await fillInput(user, privateKey, "private-key");
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("machines:sshInstall.fingerprint")),
       "SHA256:recorded-host-key",
     );
@@ -165,7 +173,7 @@ describe("SSHInstallForm", () => {
     await fillRequiredFields(user);
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.password") }));
     const password = screen.getByLabelText(i18n.t("machines:sshInstall.password"));
-    await user.type(password, "temporary-password");
+    await fillInput(user, password, "temporary-password");
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
 
     await waitFor(() =>
@@ -215,7 +223,8 @@ describe("SSHInstallForm", () => {
 
     await fillRequiredFields(user);
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.password") }));
-    await user.type(
+    await fillInput(
+      user,
       screen.getByLabelText(i18n.t("machines:sshInstall.password")),
       "temporary-password",
     );
@@ -238,7 +247,8 @@ describe("SSHInstallForm", () => {
       setup();
 
       await fillRequiredFields(user);
-      await user.type(
+      await fillInput(
+        user,
         screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
         "private-key",
       );
@@ -265,7 +275,11 @@ describe("SSHInstallForm", () => {
     setup();
 
     await fillRequiredFields(user);
-    await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")), "private-key");
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
+      "private-key",
+    );
     await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
 
     expect(

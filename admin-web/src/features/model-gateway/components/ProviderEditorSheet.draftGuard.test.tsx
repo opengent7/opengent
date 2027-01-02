@@ -9,7 +9,7 @@ import {
   CREATED_PROVIDER,
   setupProviderEditorSheet as setup,
 } from "~/features/model-gateway/components/providerEditorSheetTestHelpers";
-import { renderWithQueryClient } from "~/test/render";
+import { fillInput, renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,7 +49,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const user = userEvent.setup();
     const { onClose } = setup(CREATED_PROVIDER);
     const nameInput = await screen.findByDisplayValue("基元律动");
-    await user.type(nameInput, " 2");
+    await fillInput(user, nameInput, " 2");
     await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "取消" }));
@@ -66,7 +66,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const user = userEvent.setup();
     vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({ items: [] });
     setup(null);
-    await user.type(await screen.findByLabelText("名称"), "My relay");
+    await fillInput(user, await screen.findByLabelText("名称"), "My relay");
     await user.click(screen.getByRole("button", { name: "外部连接" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "放弃修改" }));
@@ -83,7 +83,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = await screen.findByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1beta");
 
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
@@ -96,7 +96,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     );
 
     await user.clear(urlInput);
-    await user.type(urlInput, "https://new-relay.example.com/v2");
+    await fillInput(user, urlInput, "https://new-relay.example.com/v2");
 
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
@@ -159,7 +159,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = await screen.findByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://proxy.example.com/ai/v1");
+    await fillInput(user, urlInput, "https://proxy.example.com/ai/v1");
 
     expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://proxy.example.com/ai/v1");
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://proxy.example.com/ai");
@@ -195,7 +195,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = await screen.findByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://relay-a.example.com/v1");
+    await fillInput(user, urlInput, "https://relay-a.example.com/v1");
 
     expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://relay-a.example.com/v1");
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://relay-a.example.com");
@@ -204,11 +204,11 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const anthInput = screen.getByLabelText("Anthropic 地址");
     await user.clear(anthInput);
-    await user.type(anthInput, "https://relay-a.example.com/anthropic");
+    await fillInput(user, anthInput, "https://relay-a.example.com/anthropic");
     expect(urlInput).toHaveValue("https://relay-a.example.com/v1");
 
     await user.clear(urlInput);
-    await user.type(urlInput, "https://relay-b.example.com/v1");
+    await fillInput(user, urlInput, "https://relay-b.example.com/v1");
     expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://relay-b.example.com/v1");
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue(
       "https://relay-b.example.com/anthropic",
@@ -252,11 +252,11 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1beta");
     expect(screen.queryByPlaceholderText(/输入新 API Key.*09DI/)).toBeNull();
 
     await user.clear(urlInput);
-    await user.type(urlInput, "https://new-relay.example.com/v1");
+    await fillInput(user, urlInput, "https://new-relay.example.com/v1");
     const inlineKeyInput = await screen.findByPlaceholderText(/输入新 API Key.*09DI/);
     expect(inlineKeyInput).toBeVisible();
 
@@ -265,7 +265,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(detect.mock.calls[0]![0].body.provider_id).toBeUndefined();
     expect(detect.mock.calls[0]![0].body.api_key).toBeUndefined();
 
-    await user.type(inlineKeyInput, "sk-rebound-new-9999");
+    await fillInput(user, inlineKeyInput, "sk-rebound-new-9999");
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
     expect(detect.mock.calls[1]![0].body.provider_id).toBeUndefined();
@@ -310,18 +310,18 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://other-relay.example.com/v1");
+    await fillInput(user, urlInput, "https://other-relay.example.com/v1");
     const inlineKeyInput = await screen.findByPlaceholderText(/输入新 API Key.*09DI/);
 
-    await user.type(inlineKeyInput, "sk-stale-rebind-1234");
+    await fillInput(user, inlineKeyInput, "sk-stale-rebind-1234");
 
     await user.clear(urlInput);
-    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await fillInput(user, urlInput, "https://tokenrhythm.studio/v1");
     await waitFor(() => expect(screen.queryByPlaceholderText(/输入新 API Key.*09DI/)).toBeNull());
 
     const nameInput = screen.getByLabelText("名称");
     await user.clear(nameInput);
-    await user.type(nameInput, "TokenRhythm Renamed");
+    await fillInput(user, nameInput, "TokenRhythm Renamed");
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].body.account_keys).toBeUndefined();
@@ -359,7 +359,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://oauth-new.example.com/v1");
+    await fillInput(user, urlInput, "https://oauth-new.example.com/v1");
     expect(await screen.findByText("保存时清除旧凭据并停用")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "保存" }));
@@ -410,11 +410,11 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "http://163.61.30.153:18000");
+    await fillInput(user, urlInput, "http://163.61.30.153:18000");
     expect(await screen.findByPlaceholderText(/输入新 API Key.*09DI/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
-    await user.type(screen.getByLabelText("API Key 1"), "sk-extra-key-8888");
+    await fillInput(user, screen.getByLabelText("API Key 1"), "sk-extra-key-8888");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -518,9 +518,9 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       />,
     );
 
-    await user.type(screen.getByLabelText("名称"), "adaptionlabs");
-    await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
-    await user.type(screen.getByLabelText("API Key 1"), "sk-test-key-1234");
+    await fillInput(user, screen.getByLabelText("名称"), "adaptionlabs");
+    await fillInput(user, screen.getByLabelText("Base URL"), "https://api.example.com/v1");
+    await fillInput(user, screen.getByLabelText("API Key 1"), "sk-test-key-1234");
     const modelInput = screen.getByPlaceholderText("添加模型 ID...");
     await user.type(modelInput, "qwen4-35b-a3b{Enter}");
     await user.type(modelInput, "glm-5.3-flash{Enter}");
@@ -756,16 +756,20 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       />,
     );
 
-    await user.type(screen.getByLabelText("名称"), "adaptionlabs");
-    await user.type(screen.getByLabelText("Base URL"), "https://api.example.com/v1");
-    await user.type(screen.getByLabelText("API Key 1"), "sk-test-key-1234");
+    await fillInput(user, screen.getByLabelText("名称"), "adaptionlabs");
+    await fillInput(user, screen.getByLabelText("Base URL"), "https://api.example.com/v1");
+    await fillInput(user, screen.getByLabelText("API Key 1"), "sk-test-key-1234");
     await user.type(
       screen.getByPlaceholderText("添加模型 ID..."),
       "deepseek-v4-1-flash-1017{Enter}",
     );
 
     await user.click(screen.getByRole("button", { name: "添加模型别名" }));
-    await user.type(screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"), "deepseek-flash");
+    await fillInput(
+      user,
+      screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"),
+      "deepseek-flash",
+    );
 
     await user.click(screen.getByRole("button", { name: "添加" }));
 
@@ -882,7 +886,11 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     expect(await screen.findByRole("button", { name: /deepseek-v4-1-flash-1017/ })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加模型别名" }));
-    await user.type(screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"), "deepseek-flash");
+    await fillInput(
+      user,
+      screen.getByLabelText("deepseek-v4-1-flash-1017 的模型别名"),
+      "deepseek-flash",
+    );
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(updateCatalog).toHaveBeenCalledTimes(1));
@@ -923,10 +931,10 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const priceInput = screen.getByLabelText("价格倍率");
     await user.clear(priceInput);
-    await user.type(priceInput, "200");
+    await fillInput(user, priceInput, "200");
     expect(screen.getByText("价格倍率须在 0 到 100 之间")).toBeVisible();
     await user.clear(priceInput);
-    await user.type(priceInput, "1.5");
+    await fillInput(user, priceInput, "1.5");
     expect(screen.queryByText("价格倍率须在 0 到 100 之间")).toBeNull();
 
     await user.click(screen.getByRole("switch", { name: "上游下线的模型自动停用" }));
