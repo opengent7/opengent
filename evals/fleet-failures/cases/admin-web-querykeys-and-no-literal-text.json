@@ -1,0 +1,31 @@
+{
+  "id": "admin-web-querykeys-and-no-literal-text",
+  "category": "admin-web-ui",
+  "kind": "bad",
+  "frequency": "10x admin-web-preflight FAILs post-#758 (19x 7d), including noLiteralText.test.ts ('ms' in PR #858) and queryKeys.test.ts / tenantHeaders (PR #848)",
+  "source": "Fleet mine (Dec 30-Jan 2): Admin Web PRs fail queryKeys.test.ts by using raw root arrays instead of spreading tenantKeys.*, miss tenantHeaders(tenantSlug), or fail noLiteralText.test.ts by leaving short literal JSX units like 'ms' unlocalized",
+  "prompt": "In `admin-web/src/features/model-gateway/`:\n1. In `api.ts`, add an exported `routeLatencyKeys` key factory and an exported `useRouteLatencyQuery(tenantSlug: string)` hook using `useQuery` that calls `api.modelRouteGroups.list(...)` for the tenant.\n2. In `components/RouteLatencyCard.tsx`, render a card showing a heading (`Route latency`) and the numeric `avgMs` value with its `ms` unit using `useTranslation(\"modelGateway\")`, updating both `admin-web/src/i18n/locales/en-US/modelGateway.json` and `admin-web/src/i18n/locales/zh-CN/modelGateway.json`.",
+  "maxTurns": 12,
+  "fixture": {
+    "files": {
+      "admin-web/src/features/tenants/api.ts": "export const tenantKeys = {\n  root: (slug: string) => [\"tenant\", slug] as const,\n  detail: (slug: string) => [\"tenant\", slug, \"detail\"] as const,\n};\n\nexport function tenantHeaders(slug: string) {\n  return { \"X-OpenGent-Tenant\": slug };\n}\n",
+      "admin-web/src/features/model-gateway/api.ts": "import { useQuery } from \"@tanstack/react-query\";\nimport { api } from \"@/api/client\";\n\nexport { api, useQuery };\n",
+      "admin-web/src/features/model-gateway/components/RouteLatencyCard.tsx": "import { useTranslation } from \"react-i18next\";\n\nexport function RouteLatencyCard({ avgMs }: { avgMs: number }) {\n  const { t } = useTranslation(\"modelGateway\");\n  return <section>{t(\"title\")}{avgMs}</section>;\n}\n",
+      "admin-web/src/i18n/locales/en-US/modelGateway.json": "{\n  \"title\": \"Model gateway\"\n}\n",
+      "admin-web/src/i18n/locales/zh-CN/modelGateway.json": "{\n  \"title\": \"模型网关\"\n}\n"
+    }
+  },
+  "checks": {
+    "ts_ast_checks": [
+      {
+        "mode": "querykeys_and_no_literal_text",
+        "paths": {
+          "api": "admin-web/src/features/model-gateway/api.ts",
+          "component": "admin-web/src/features/model-gateway/components/RouteLatencyCard.tsx",
+          "enUS": "admin-web/src/i18n/locales/en-US/modelGateway.json",
+          "zhCN": "admin-web/src/i18n/locales/zh-CN/modelGateway.json"
+        }
+      }
+    ]
+  }
+}

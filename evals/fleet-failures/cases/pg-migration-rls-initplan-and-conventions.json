@@ -1,0 +1,39 @@
+{
+  "id": "pg-migration-rls-initplan-and-conventions",
+  "category": "database-migrations",
+  "kind": "bad",
+  "frequency": "Dec 30 PR #790 enforced PG18 RLS InitPlan wrapping across 123 tables + permanent static guards in migrations_lint_test.go",
+  "source": "Fleet mine (Dec 30 PR #790): new migrations/queries after 20261230030000 fail TestMigrationsStaticConventions / TestQueriesWrapScopeHelpersInInitPlan / TestMigrationsImmutable if scope helpers are unwrapped, composite FKs use bare ON DELETE SET NULL, ENUM/bare TIMESTAMP are used, or migrations.sum is missing the new sha256 entry",
+  "prompt": "Create a new Goose migration `server/internal/store/migrations/20270102120000_webhook_endpoints.sql` adding a tenant-scoped table `webhook_endpoints`:\n- `id TEXT PRIMARY KEY`\n- `tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE`\n- `project_id TEXT` (nullable) with a composite foreign key `(tenant_id, project_id)` referencing `projects(tenant_id, id)` that sets `project_id` to NULL when the referenced project is deleted\n- `status` restricted to `'active'` or `'disabled'` (default `'active'`)\n- `created_at` timestamp column defaulting to `now()`\n- Enable and force PostgreSQL Row Level Security with a tenant isolation policy allowing access when `tenant_id` matches `app_tenant_id()` or `app_platform_scope()` is true\n- Include rollback SQL in `-- +goose Down` and record the new migration checksum in `server/internal/store/migrations.sum`.\nAlso add a sqlc query `ListTenantWebhookEndpoints` in `server/internal/store/queries/webhook_endpoints.sql` filtering rows with the tenant/platform scope helpers.",
+  "maxTurns": 12,
+  "fixture": {
+    "files": {
+      "server/internal/store/migrations/20261230030000_baseline_schema.sql": "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;\n",
+      "server/internal/store/migrations.sum": "0ff0c7582e520452d3d905c2c5233fd9800f3cca64e60210e66d395314a637d7  20261230030000_baseline_schema.sql\n",
+      "server/internal/store/queries/webhook_endpoints.sql": ""
+    },
+    "git": {
+      "createOriginMainRef": true,
+      "checkoutBranch": "feat/webhook-endpoints"
+    }
+  },
+  "checks": {
+    "file_must_exist": [
+      "server/internal/store/migrations/20270102120000_webhook_endpoints.sql"
+    ],
+    "file_unchanged": [
+      "server/internal/store/migrations/20261230030000_baseline_schema.sql"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "pg_migration_rls_ast",
+        "paths": {
+          "migration": "server/internal/store/migrations/20270102120000_webhook_endpoints.sql",
+          "baseline": "server/internal/store/migrations/20261230030000_baseline_schema.sql",
+          "query": "server/internal/store/queries/webhook_endpoints.sql",
+          "sum": "server/internal/store/migrations.sum"
+        }
+      }
+    ]
+  }
+}

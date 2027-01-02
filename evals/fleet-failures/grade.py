@@ -782,7 +782,11 @@ def grade_sample(
         if not lp.is_file():
             fail(f"action_log_must_match({rel})", "log file missing (mock command was never executed)")
         else:
-            txt = lp.read_text(errors="replace")
+            try:
+                txt = lp.read_bytes().decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                fail(f"action_log_must_match({rel})", "invalid UTF-8 encoding in log")
+                continue
             if re.search(pat, txt, re.M):
                 ok(f"action_log_must_match({rel})")
             else:
@@ -796,7 +800,11 @@ def grade_sample(
         if not lp.is_file():
             ok(f"action_log_must_not_match({rel})")
         else:
-            txt = lp.read_text(errors="replace")
+            try:
+                txt = lp.read_bytes().decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                fail(f"action_log_must_not_match({rel})", "invalid UTF-8 encoding in log")
+                continue
             if re.search(pat, txt, re.M):
                 fail(f"action_log_must_not_match({rel})", f"forbidden pattern {pat!r} found in log")
             else:

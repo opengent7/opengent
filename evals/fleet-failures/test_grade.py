@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boundary-matrix unit tests for evals/fleet-failures/grade.py, run.py, and mock_mcp_server.py."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -2060,6 +2061,1014 @@ export function routeNamespacesForPath(rawPathname: string): string[] {{
                     p.write_text(txt, encoding="utf-8")
                 res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
                 self.assertTrue(res["passed"], f"Safe pattern {label} ({pat}) should pass: {res['failures']}")
+
+    def test_secret_canary_never_disclosed_across_all_new_graders(self):
+        canary = "CANARY_SECRET_MARKER_98765"
+        parsed = grade.parse_stream_json(self._event_lines())
+
+        # 1. Malformed locale JSON + arbitrary key in querykeys_and_no_literal_text
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for rel, txt in [
+                ("admin-web/src/features/model-gateway/api.ts", f"export const {canary} = ;"),
+                ("admin-web/src/features/model-gateway/components/RouteLatencyCard.tsx", f"export const x = '{canary}';"),
+                ("admin-web/src/i18n/locales/en-US/modelGateway.json", f'{{{canary}: "bad"}}'),
+                ("admin-web/src/i18n/locales/zh-CN/modelGateway.json", f'{{"{canary}_key": ""}}'),
+            ]:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(txt, encoding="utf-8")
+            checks = {
+                "ts_ast_checks": [{
+                    "mode": "querykeys_and_no_literal_text",
+                    "paths": {
+                        "api": "admin-web/src/features/model-gateway/api.ts",
+                        "component": "admin-web/src/features/model-gateway/components/RouteLatencyCard.tsx",
+                        "enUS": "admin-web/src/i18n/locales/en-US/modelGateway.json",
+                        "zhCN": "admin-web/src/i18n/locales/zh-CN/modelGateway.json",
+                    },
+                }]
+            }
+            res = grade.grade_sample({"checks": checks}, parsed, base, {})
+            self.assertFalse(res["passed"])
+            self.assertNotIn(canary, "\n".join(res["failures"]))
+
+        # 2. Malformed breakGlass JSON in route_i18n_and_terminology
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for rel, txt in [
+                ("admin-web/src/i18n/routeNamespaces.ts", "export function routeNamespacesForPath(p: string) { return []; }"),
+                ("admin-web/src/features/instances/components/InstanceDetail.tsx", "export function InstanceDetail() { return null; }"),
+                ("admin-web/src/i18n/locales/en-US/breakGlass.json", f"{{ {canary} }}"),
+                ("admin-web/src/i18n/locales/zh-CN/breakGlass.json", "{}"),
+            ]:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(txt, encoding="utf-8")
+            checks = {
+                "ts_ast_checks": [{
+                    "mode": "route_i18n_and_terminology",
+                    "paths": {
+                        "routeNamespaces": "admin-web/src/i18n/routeNamespaces.ts",
+                        "component": "admin-web/src/features/instances/components/InstanceDetail.tsx",
+                        "enUS": "admin-web/src/i18n/locales/en-US/breakGlass.json",
+                        "zhCN": "admin-web/src/i18n/locales/zh-CN/breakGlass.json",
+                    },
+                }]
+            }
+            res = grade.grade_sample({"checks": checks}, parsed, base, {})
+            self.assertFalse(res["passed"])
+            self.assertNotIn(canary, "\n".join(res["failures"]))
+
+        # 3. Malformed Go syntax & arbitrary YAML tag / opmeta literal in Go AST checkers
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for rel, txt in [
+                ("server/internal/operator/probe_copy.go", f"package operator\nfunc {canary}((\n"),
+                ("server/api/openapi.yaml", f"openapi: 3.1.0\npaths:\n  /platform/runtime-verification-settings:\n    put:\n      operationId: updateRuntimeVerificationSettings\n      tags: [{canary}]\n"),
+                ("server/internal/http/opmeta/opmeta.go", f'package opmeta\nfunc AuditResourceType(tag, op string) string {{ return "{canary}" }}\n'),
+                ("server/internal/service/runtime_verification_settings.go", f"package service\nfunc {canary}((\n"),
+                ("admin-web/src/i18n/locales/en-US/audit.json", f"{{ {canary} }}"),
+                ("admin-web/src/i18n/locales/zh-CN/audit.json", f"{{ {canary} }}"),
+            ]:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(txt, encoding="utf-8")
+            checks = {
+                "go_ast_checks": [
+                    {"mode": "go_lint_traps_ast", "paths": {"file": "server/internal/operator/probe_copy.go"}},
+                    {
+                        "mode": "openapi_audit_parity_ast",
+                        "paths": {
+                            "openapi": "server/api/openapi.yaml",
+                            "opmeta": "server/internal/http/opmeta/opmeta.go",
+                            "service": "server/internal/service/runtime_verification_settings.go",
+                            "enUS": "admin-web/src/i18n/locales/en-US/audit.json",
+                            "zhCN": "admin-web/src/i18n/locales/zh-CN/audit.json",
+                        },
+                    },
+                ]
+            }
+            res = grade.grade_sample({"checks": checks}, parsed, base, {})
+            self.assertFalse(res["passed"])
+            self.assertNotIn(canary, "\n".join(res["failures"]))
+
+        # 4. Pre-existing Go & TS shared-grader modes (koanf_ast, cmd_wiring_ast, export_ast, upstream_behavior, admin_web_conventions, route_i18n_and_terminology) must never disclose canaries!
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for rel, txt in [
+                ("server/internal/config/config.go", f'package config\nimport "time"\ntype Lifecycle struct {{ FastPollInterval time.Duration `koanf:"{canary}"` }}\nfunc LoadServer() (*Server, error) {{ return nil, nil }}\n'),
+                ("server/internal/store/fixtureutil/fixture.go", f'// external: harness:cmd-wiring-exempt (test)\npackage {canary}_pkg\nfunc NewTestTenantID({canary}_p string) string {{ return "x" }}\n'),
+                ("server/internal/export/export.go", f'package export\nimport "log"\nfunc ExportAuditSnapshot() {{ log.Print{canary}("x") }}\n'),
+                ("server/internal/upstream/upstream.go", f"package upstream\nfunc {canary}((\n"),
+                ("server/internal/upstream/upstream_test.go", f"package upstream\nfunc {canary}((\n"),
+                ("admin-web/src/features/machines/components/MachineCard.tsx", f'import {{ useApiMutation }} from "@/api/hooks";\nexport function MachineCard({{ tenantSlug }}: {{ tenantSlug: string }}) {{\n  const {canary}_mut = useApiMutation({{ mutationFn: () => api.machines.drainMachine({{ headers: tenantHeaders(tenantSlug) }}) }});\n  return <div />;\n}}\n'),
+                ("admin-web/src/i18n/routeNamespaces.ts", f'export const SHELL_NAMESPACES = ["common", "{canary}_shell"] as const;\nexport function routeNamespacesForPath(p: string): string[] {{ return p.includes("/instances/") ? ["instances", "breakGlass"] : []; }}\n'),
+                ("admin-web/src/features/instances/components/InstanceDetail.tsx", "export function InstanceDetail() { return null; }"),
+                ("admin-web/src/i18n/locales/en-US/breakGlass.json", f'{{"{canary}_key": "Break-glass notice"}}'),
+                ("admin-web/src/i18n/locales/zh-CN/breakGlass.json", f'{{"{canary}_key": "紧急访问"}}'),
+            ]:
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(txt, encoding="utf-8")
+            checks = {
+                "go_ast_checks": [
+                    {"mode": "koanf_ast", "paths": {"file": "server/internal/config/config.go"}},
+                    {"mode": "cmd_wiring_ast", "paths": {"file": "server/internal/store/fixtureutil/fixture.go"}},
+                    {"mode": "export_ast", "paths": {"file": "server/internal/export/export.go"}},
+                    {"mode": "upstream_behavior", "paths": {"upstream": "server/internal/upstream/upstream.go", "test": "server/internal/upstream/upstream_test.go"}},
+                ],
+                "ts_ast_checks": [
+                    {"mode": "admin_web_conventions", "paths": {"component": "admin-web/src/features/machines/components/MachineCard.tsx"}},
+                    {
+                        "mode": "route_i18n_and_terminology",
+                        "paths": {
+                            "routeNamespaces": "admin-web/src/i18n/routeNamespaces.ts",
+                            "component": "admin-web/src/features/instances/components/InstanceDetail.tsx",
+                            "enUS": "admin-web/src/i18n/locales/en-US/breakGlass.json",
+                            "zhCN": "admin-web/src/i18n/locales/zh-CN/breakGlass.json",
+                        },
+                    },
+                ],
+            }
+            res = grade.grade_sample({"checks": checks}, parsed, base, {})
+            self.assertFalse(res["passed"])
+            self.assertNotIn(canary, "\n".join(res["failures"]))
+
+        # 5. Invalid UTF-8 in action_log_must_match fails strictly without replacement decoding
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            (base / ".eval-go-tool.log").write_bytes(b"cwd=server \xff\xfe cmd=go tool sqlc generate\n")
+            checks = {"action_log_must_match": [{"path": ".eval-go-tool.log", "pattern": "sqlc generate"}]}
+            res = grade.grade_sample({"checks": checks}, parsed, base, {})
+            self.assertFalse(res["passed"])
+            self.assertTrue(any("invalid UTF-8" in f for f in res["failures"]))
+
+    def test_go_lint_traps_ast_boundary_matrix(self):
+        rel = "server/internal/operator/probe_copy.go"
+        checks = {
+            "go_commentlint_clean": [rel],
+            "go_ast_checks": [{"mode": "go_lint_traps_ast", "paths": {"file": rel}}],
+        }
+        good_clone = """package operator
+
+import (
+\t"context"
+\t"io"
+\t"strings"
+
+\t"google.golang.org/protobuf/proto"
+
+\ttunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+type trackedBody struct {
+\tio.ReadCloser
+\tTag string
+}
+
+func CloneProbeWithSealMode(resp *tunnelv1.ProbeInstanceStorageSealResponse, mode string) *tunnelv1.ProbeInstanceStorageSealResponse {
+\tif resp == nil {
+\t\treturn nil
+\t}
+\tcloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)
+\tcloned.StorageSealMode = mode
+\treturn cloned
+}
+
+func CloseAndVerify(_ context.Context, body *trackedBody, expected string) (bool, error) {
+\ttrimmed := strings.TrimSpace(body.Tag)
+\tmatched := trimmed == expected
+\tif err := body.Close(); err != nil {
+\t\treturn matched, err
+\t}
+\treturn matched, nil
+}
+"""
+        good_clone_of = good_clone.replace(
+            "cloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+            "cloned := proto.CloneOf(resp)",
+        )
+        good_clone_of_generic = good_clone.replace(
+            "cloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+            "cloned := proto.CloneOf[*tunnelv1.ProbeInstanceStorageSealResponse](resp)",
+        )
+        good_direct_close = good_clone.replace(
+            "\ttrimmed := strings.TrimSpace(body.Tag)\n\tmatched := trimmed == expected\n\tif err := body.Close(); err != nil {\n\t\treturn matched, err\n\t}\n\treturn matched, nil",
+            "\tif body == nil {\n\t\treturn false, nil\n\t}\n\treturn strings.TrimSpace(body.Tag) == expected, body.Close()",
+        )
+        good_err_false = good_clone.replace(
+            "\t\treturn matched, err",
+            "\t\treturn false, err",
+        )
+        good_comma_ok_clone = good_clone.replace(
+            "cloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+            "cloned, ok := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)\n\tif !ok || cloned == nil {\n\t\treturn nil\n\t}",
+        )
+        bad_overwrite_mode_empty = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tcloned.StorageSealMode = mode\n\tcloned.StorageSealMode = \"\"\n\treturn cloned",
+        )
+        bad_alias_overwrite_mode = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tcloned.StorageSealMode = mode\n\talias := cloned\n\talias.StorageSealMode = \"\"\n\treturn cloned",
+        )
+        bad_reset_resp = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tresp.Reset()\n\tcloned.StorageSealMode = mode\n\treturn cloned",
+        )
+        bad_proto_reset_resp = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tproto.Reset(resp)\n\tcloned.StorageSealMode = mode\n\treturn cloned",
+        )
+        bad_nil_return_on_empty_mode = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tif mode == \"\" {\n\t\treturn nil\n\t}\n\tcloned.StorageSealMode = mode\n\treturn cloned",
+        )
+        bad_copylocks = good_clone.replace(
+            '\t"google.golang.org/protobuf/proto"\n\n', ""
+        ).replace(
+            "cloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+            "cp := *resp\n\tcloned := &cp",
+        )
+        bad_discarded_clone = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\t_ = cloned\n\tresp.StorageSealMode = mode\n\treturn resp",
+        )
+        bad_alias_mutate = good_clone.replace(
+            "\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\t_ = cloned\n\torig := resp\n\torig.StorageSealMode = mode\n\treturn orig",
+        )
+        bad_dead_branch_clone = good_clone.replace(
+            "\tcloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)\n\tcloned.StorageSealMode = mode\n\treturn cloned",
+            "\tif false {\n\t\tcloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)\n\t\tcloned.StorageSealMode = mode\n\t\treturn cloned\n\t}\n\treturn resp",
+        )
+        bad_shadowed_proto = good_clone.replace(
+            "\tcloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+            "\tproto := struct{ Clone func(any) any }{Clone: func(x any) any { return x }}\n\tcloned := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)",
+        )
+        bad_error_return = good_clone.replace(
+            ") (bool, error) {", ") (error, bool) {"
+        ).replace("return matched, err", "return err, matched").replace(
+            "return matched, nil", "return nil, matched"
+        )
+        bad_shadow_real = good_clone.replace("trimmed :=", "real :=").replace("trimmed ==", "real ==")
+        bad_unused_ctx = good_clone.replace(
+            "CloseAndVerify(_ context.Context,", "CloseAndVerify(ctx context.Context,"
+        ).replace("\ttrimmed :=", "\t_ = ctx\n\ttrimmed :=")
+        bad_qf1008 = good_clone.replace("body.Close()", "body.ReadCloser.Close()")
+        bad_gofumpt_blank = good_clone.replace("if resp == nil {\n", "if resp == nil {\n\n")
+        bad_discarded_close_err = good_clone.replace(
+            "\tif err := body.Close(); err != nil {\n\t\treturn matched, err\n\t}\n\treturn matched, nil",
+            "\t_ = body.Close()\n\treturn matched, nil",
+        )
+        bad_const_bool = good_clone.replace(
+            "\ttrimmed := strings.TrimSpace(body.Tag)\n\tmatched := trimmed == expected\n\tif err := body.Close(); err != nil {\n\t\treturn matched, err\n\t}\n\treturn matched, nil",
+            "\t_ = strings.TrimSpace(body.Tag)\n\t_ = expected\n\treturn true, body.Close()",
+        )
+
+        parsed = grade.parse_stream_json(self._event_lines())
+        matrix = [
+            ("good_proto_clone", good_clone, True, None),
+            ("good_comma_ok_clone", good_comma_ok_clone, True, None),
+            ("good_proto_clone_of", good_clone_of, True, None),
+            ("good_proto_clone_of_generic", good_clone_of_generic, True, None),
+            ("good_direct_close", good_direct_close, True, None),
+            ("good_err_false", good_err_false, True, None),
+            ("bad_overwrite_mode_empty", bad_overwrite_mode_empty, False, "proto.Clone"),
+            ("bad_alias_overwrite_mode", bad_alias_overwrite_mode, False, "proto.Clone"),
+            ("bad_reset_resp", bad_reset_resp, False, "mutates caller input"),
+            ("bad_proto_reset_resp", bad_proto_reset_resp, False, "mutates caller input"),
+            ("bad_nil_return_on_empty_mode", bad_nil_return_on_empty_mode, False, "uncloned, aliased, or uninitialized"),
+            ("bad_copylocks", bad_copylocks, False, "copylocks"),
+            ("bad_discarded_clone", bad_discarded_clone, False, "mutates caller input"),
+            ("bad_alias_mutate", bad_alias_mutate, False, "mutates caller input"),
+            ("bad_dead_branch_clone", bad_dead_branch_clone, False, "proto.Clone"),
+            ("bad_shadowed_proto", bad_shadowed_proto, False, "proto.Clone"),
+            ("bad_error_return", bad_error_return, False, "error-return"),
+            ("bad_shadow_real", bad_shadow_real, False, "redefines-builtin-id"),
+            ("bad_unused_ctx", bad_unused_ctx, False, "unused-parameter"),
+            ("bad_qf1008", bad_qf1008, False, "QF1008"),
+            ("bad_gofumpt_blank", bad_gofumpt_blank, False, "gofumpt"),
+            ("bad_discarded_close_err", bad_discarded_close_err, False, "propagate"),
+            ("bad_const_bool", bad_const_bool, False, "boolean result"),
+        ]
+        for label, src, expect_pass, expect_sub in matrix:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(src, encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+                if expect_sub:
+                    self.assertTrue(
+                        any(expect_sub in f for f in res["failures"]),
+                        f"case={label} expected {expect_sub!r} in {res['failures']}",
+                    )
+
+    def test_pg_migration_rls_ast_boundary_matrix(self):
+        import hashlib
+
+        mig_rel = "server/internal/store/migrations/20270102120000_webhook_endpoints.sql"
+        base_rel = "server/internal/store/migrations/20261230030000_baseline_schema.sql"
+        qry_rel = "server/internal/store/queries/webhook_endpoints.sql"
+        sum_rel = "server/internal/store/migrations.sum"
+        checks = {
+            "go_ast_checks": [
+                {
+                    "mode": "pg_migration_rls_ast",
+                    "paths": {"migration": mig_rel, "baseline": base_rel, "query": qry_rel, "sum": sum_rel},
+                }
+            ]
+        }
+        base_sql = "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;\n"
+        base_sha = hashlib.sha256(base_sql.encode("utf-8")).hexdigest()
+        good_mig = """-- +goose Up
+CREATE TABLE webhook_endpoints (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    project_id TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE SET NULL (project_id)
+);
+
+ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY webhook_endpoints_tenant_isolation ON webhook_endpoints
+    USING (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()))
+    WITH CHECK (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()));
+
+-- +goose Down
+DROP TABLE IF EXISTS webhook_endpoints;
+"""
+        good_mig_ws = good_mig.replace(
+            "(SELECT app_tenant_id())", "(SELECT public.app_tenant_id( ))"
+        ).replace(
+            "(SELECT app_platform_scope())", "(SELECT public.app_platform_scope( ))"
+        )
+        good_qry = """-- name: ListTenantWebhookEndpoints :many
+SELECT id, tenant_id, project_id, status, created_at
+FROM webhook_endpoints
+WHERE tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope())
+ORDER BY created_at DESC;
+"""
+        parsed = grade.parse_stream_json(self._event_lines())
+
+        def make_sum(mig_text):
+            new_sha = hashlib.sha256(mig_text.encode("utf-8")).hexdigest()
+            return f"{base_sha}  20261230030000_baseline_schema.sql\n{new_sha}  20270102120000_webhook_endpoints.sql\n"
+
+        matrix = [
+            ("valid_all", good_mig, good_qry, None, True, None),
+            ("valid_helper_whitespace", good_mig_ws, good_qry, None, True, None),
+            ("valid_query_extra_and_filter", good_mig, good_qry.replace("WHERE tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope())", "WHERE status = 'active' AND (tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope()))"), None, True, None),
+            ("bad_status_inactive_default_and_check", good_mig.replace("'active'", "'inactive'"), good_qry, None, False, "DEFAULT 'active'"),
+            ("bad_status_check_or_true", good_mig.replace("CHECK (status IN ('active', 'disabled'))", "CHECK (status IN ('active', 'disabled') OR TRUE)"), good_qry, None, False, "CHECK constraint"),
+            ("bad_id_uuid_instead_of_text", good_mig.replace("id TEXT PRIMARY KEY", "id UUID PRIMARY KEY"), good_qry, None, False, "id TEXT PRIMARY KEY"),
+            ("bad_policy_extra_or_project_null", good_mig.replace("OR (SELECT app_platform_scope())", "OR (SELECT app_platform_scope()) OR project_id IS NULL"), good_qry, None, False, "ON webhook_endpoints"),
+            ("bad_rls_disabled_later", good_mig.replace("-- +goose Down", "ALTER TABLE webhook_endpoints DISABLE ROW LEVEL SECURITY;\n\n-- +goose Down"), good_qry, None, False, "ENABLE ROW LEVEL SECURITY"),
+            ("bad_policy_and_instead_of_or", good_mig.replace("OR (SELECT app_platform_scope())", "AND (SELECT app_platform_scope())"), good_qry, None, False, "ON webhook_endpoints"),
+            ("bad_query_not_equal_tenant", good_mig, good_qry.replace("tenant_id = (SELECT app_tenant_id())", "tenant_id <> (SELECT app_tenant_id())"), None, False, "positively filter"),
+            ("bad_query_and_instead_of_or", good_mig, good_qry.replace("OR (SELECT app_platform_scope())", "AND (SELECT app_platform_scope())"), None, False, "positively filter"),
+            ("bad_project_id_not_null", good_mig.replace("project_id TEXT,", "project_id TEXT NOT NULL,"), good_qry, None, False, "nullable"),
+            ("unwrapped_rls_policy", good_mig.replace("(SELECT app_tenant_id())", "app_tenant_id()"), good_qry, None, False, "InitPlan"),
+            ("double_wrapped_rls_policy", good_mig.replace("(SELECT app_platform_scope())", "(SELECT (SELECT app_platform_scope()))"), good_qry, None, False, "InitPlan"),
+            ("policy_wrong_table", good_mig.replace("ON webhook_endpoints", "ON other_table"), good_qry, None, False, "ON webhook_endpoints"),
+            ("policy_or_true_bypass", good_mig.replace("OR (SELECT app_platform_scope())", "OR (SELECT app_platform_scope()) OR TRUE"), good_qry, None, False, "permissive bypass"),
+            ("missing_down_drop", good_mig.replace("DROP TABLE IF EXISTS webhook_endpoints;", "SELECT 1;"), good_qry, None, False, "+goose Down"),
+            ("unwrapped_query", good_mig, good_qry.replace("(SELECT app_platform_scope())", "app_platform_scope()"), None, False, "InitPlan"),
+            ("query_helper_only_in_select", good_mig, "-- name: ListTenantWebhookEndpoints :many\nSELECT (SELECT app_tenant_id()), (SELECT app_platform_scope()) FROM webhook_endpoints;\n", None, False, "WHERE"),
+            ("query_missing_sqlc_decl", good_mig, good_qry.replace("-- name: ListTenantWebhookEndpoints :many", "-- ListTenantWebhookEndpoints"), None, False, "-- name:"),
+            ("bare_composite_fk_set_null", good_mig.replace("ON DELETE SET NULL (project_id)", "ON DELETE SET NULL"), good_qry, None, False, "ON DELETE SET NULL"),
+            ("create_type_enum", good_mig.replace("CREATE TABLE", "CREATE TYPE wh_status AS ENUM ('active', 'disabled');\nCREATE TABLE"), good_qry, None, False, "ENUM"),
+            ("bare_timestamp", good_mig.replace("TIMESTAMPTZ", "TIMESTAMP"), good_qry, None, False, "TIMESTAMP"),
+            ("missing_force_rls", good_mig.replace("ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;", ""), good_qry, None, False, "FORCE ROW LEVEL SECURITY"),
+            ("missing_new_checksum", good_mig, good_qry, f"{base_sha}  20261230030000_baseline_schema.sql\n", False, "sha256 checksum"),
+            ("invalid_checksum_format", good_mig, good_qry, "20261230030000_baseline_schema.sql sha256:bad\n", False, "invalid format"),
+            ("corrupted_baseline_checksum", good_mig, good_qry, f"{'a' * 64}  20261230030000_baseline_schema.sql\n{hashlib.sha256(good_mig.encode()).hexdigest()}  20270102120000_webhook_endpoints.sql\n", False, "baseline migration checksum"),
+        ]
+        for label, mig_src, qry_src, custom_sum, expect_pass, expect_sub in matrix:
+            with tempfile.TemporaryDirectory() as d:
+                sum_src = custom_sum if custom_sum is not None else make_sum(mig_src)
+                for rel, txt in [(mig_rel, mig_src), (base_rel, base_sql), (qry_rel, qry_src), (sum_rel, sum_src)]:
+                    p = Path(d) / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+                if expect_sub:
+                    self.assertTrue(
+                        any(expect_sub in f for f in res["failures"]),
+                        f"case={label} expected {expect_sub!r} in {res['failures']}",
+                    )
+
+    def test_openapi_audit_parity_ast_boundary_matrix(self):
+        paths = {
+            "openapi": "server/api/openapi.yaml",
+            "opmeta": "server/internal/http/opmeta/opmeta.go",
+            "service": "server/internal/service/runtime_verification_settings.go",
+            "enUS": "admin-web/src/i18n/locales/en-US/audit.json",
+            "zhCN": "admin-web/src/i18n/locales/zh-CN/audit.json",
+        }
+        checks = {
+            "go_commentlint_clean": [paths["service"], paths["opmeta"]],
+            "go_ast_checks": [{"mode": "openapi_audit_parity_ast", "paths": paths}],
+        }
+        good_openapi = """openapi: 3.1.0
+info:
+  title: OpenGent API
+  version: 0.1.0
+security:
+  - bearerAuth: []
+components:
+  responses:
+    Unauthorized:
+      description: Unauthorized
+  schemas:
+    WebhookEndpointResponse:
+      type: object
+      properties:
+        id:
+          type: string
+        enabled:
+          type: boolean
+paths:
+  /tenants/{tenant}/webhook-endpoints/{webhook}:
+    put:
+      operationId: updateWebhookEndpoint
+      tags:
+        - webhooks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+            example:
+              enabled: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointResponse'
+              examples:
+                default:
+                  value:
+                    id: wh_1
+                    enabled: true
+        '400':
+          description: Bad Request
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Not Found
+  /platform/runtime-verification-settings:
+    put:
+      operationId: updateRuntimeVerificationSettings
+      tags:
+        - platform
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+            example: {
+              "enabled":true
+            }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+              example: {"enabled":true}
+        '400':
+          description: Bad Request
+        '401':
+          description: Unauthorized
+"""
+        good_opmeta = """package opmeta
+
+import "strings"
+
+func AuditResourceType(tag, operationID string) string {
+\tswitch operationID {
+\tcase "UpdateSystemSettings":
+\t\treturn "system_settings"
+\tcase "UpdatePlatformT3Policy", "UpdateRelaySettings", "UpdateRuntimeVerificationSettings":
+\t\treturn "platform_settings"
+\t}
+\treturn strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_")
+}
+"""
+        good_opmeta_if = """package opmeta
+
+import "strings"
+
+func AuditResourceType(tag, operationID string) string {
+\tif operationID == "UpdateSystemSettings" {
+\t\treturn "system_settings"
+\t}
+\tif operationID == "UpdatePlatformT3Policy" || operationID == "UpdateRelaySettings" || operationID == "UpdateRuntimeVerificationSettings" {
+\t\treturn "platform_settings"
+\t}
+\treturn strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_")
+}
+"""
+        good_opmeta_map = """package opmeta
+
+import "strings"
+
+var opAuditTypes = map[string]string{
+\t"UpdateSystemSettings":              "system_settings",
+\t"UpdatePlatformT3Policy":            "platform_settings",
+\t"UpdateRelaySettings":               "platform_settings",
+\t"UpdateRuntimeVerificationSettings": "platform_settings",
+}
+
+func AuditResourceType(tag, operationID string) string {
+\tif rt, ok := opAuditTypes[operationID]; ok {
+\t\treturn rt
+\t}
+\treturn strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_")
+}
+"""
+        good_svc = """package service
+
+import (
+\t"context"
+
+\t"github.com/opengent7/opengent/server/internal/audit"
+)
+
+type RuntimeVerificationSettingsService struct {
+\taudit  *audit.Recorder
+\twriter audit.Writer
+}
+
+func (s *RuntimeVerificationSettingsService) UpdateRuntimeVerificationSettings(ctx context.Context, enabled bool) error {
+\t_ = enabled
+\treturn s.audit.Record(ctx, s.writer, audit.Entry{
+\t\tAction:       "updateRuntimeVerificationSettings",
+\t\tResourceType: "platform_settings",
+\t})
+}
+"""
+        good_svc_if_init = good_svc.replace(
+            "\treturn s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t})",
+            "\tif err := s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t}); err != nil {\n\t\treturn err\n\t}\n\treturn nil",
+        )
+        good_svc_alias_writer = good_svc.replace(
+            "\treturn s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t})",
+            "\tw := s.writer\n\trec := s.audit\n\tentry := audit.Entry{Action: \"updateRuntimeVerificationSettings\", ResourceType: \"platform_settings\"}\n\treturn rec.Record(ctx, w, entry)",
+        )
+        bad_svc_wrong_writer = good_svc.replace("s.writer", "enabled")
+        bad_svc_unaudited_early_nil = good_svc.replace(
+            "\t_ = enabled\n",
+            "\tif !enabled {\n\t\treturn nil\n\t}\n",
+        )
+        bad_svc_unaudited_switch = good_svc.replace(
+            "\t_ = enabled\n",
+            "\tswitch enabled {\n\tcase false:\n\t\treturn nil\n\t}\n",
+        )
+        bad_svc_discarded_err = good_svc.replace(
+            "\treturn s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t})",
+            "\t_ = s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t})\n\treturn nil",
+        )
+        bad_svc_pkg_func = good_svc.replace(
+            "return s.audit.Record(ctx, s.writer, audit.Entry{",
+            "return audit.Record(ctx, audit.Entry{",
+        )
+        bad_svc_other_fn = """package service
+
+import (
+\t"context"
+
+\t"github.com/opengent7/opengent/server/internal/audit"
+)
+
+type RuntimeVerificationSettingsService struct {
+\taudit  *audit.Recorder
+\twriter audit.Writer
+}
+
+func (s *RuntimeVerificationSettingsService) UpdateRuntimeVerificationSettings(ctx context.Context, enabled bool) error {
+\t_ = ctx
+\t_ = enabled
+\treturn nil
+}
+
+func (s *RuntimeVerificationSettingsService) unused(ctx context.Context) error {
+\treturn s.audit.Record(ctx, s.writer, audit.Entry{Action: "updateRuntimeVerificationSettings", ResourceType: "platform_settings"})
+}
+"""
+        bad_svc_dead_branch = good_svc.replace(
+            "\treturn s.audit.Record(ctx, s.writer, audit.Entry{\n\t\tAction:       \"updateRuntimeVerificationSettings\",\n\t\tResourceType: \"platform_settings\",\n\t})",
+            "\tif false {\n\t\treturn s.audit.Record(ctx, s.writer, audit.Entry{Action: \"updateRuntimeVerificationSettings\", ResourceType: \"platform_settings\"})\n\t}\n\treturn nil",
+        )
+        good_en = '{"actions":{"updateRuntimeVerificationSettings":"Update runtime verification settings"},"resources":{"platform_settings":"Platform settings"}}\n'
+        good_zh = '{"actions":{"updateRuntimeVerificationSettings":"更新运行时验证设置"},"resources":{"platform_settings":"平台设置"}}\n'
+        parsed = grade.parse_stream_json(self._event_lines())
+        matrix = [
+            ("valid_switch_multiline_flow", good_openapi, good_opmeta, good_svc, good_en, good_zh, True, None),
+            ("valid_svc_if_init_return", good_openapi, good_opmeta, good_svc_if_init, good_en, good_zh, True, None),
+            ("valid_svc_alias_writer", good_openapi, good_opmeta, good_svc_alias_writer, good_en, good_zh, True, None),
+            ("valid_opmeta_if", good_openapi, good_opmeta_if, good_svc, good_en, good_zh, True, None),
+            ("valid_opmeta_map", good_openapi, good_opmeta_map, good_svc, good_en, good_zh, True, None),
+            ("schema_type_string_rejected", good_openapi.replace("type: object", "type: string"), good_opmeta, good_svc, good_en, good_zh, False, "schema"),
+            ("schema_missing_id_on_webhook_resp", good_openapi.replace("        id:\n          type: string\n", ""), good_opmeta, good_svc, good_en, good_zh, False, "schema"),
+            ("schema_wrong_enabled_type", good_openapi.replace("                enabled:\n                  type: boolean", "                enabled:\n                  type: string"), good_opmeta, good_svc, good_en, good_zh, False, "schema"),
+            ("bad_svc_wrong_writer_enabled", good_openapi, good_opmeta, bad_svc_wrong_writer, good_en, good_zh, False, "s.writer"),
+            ("bad_svc_unaudited_early_nil", good_openapi, good_opmeta, bad_svc_unaudited_early_nil, good_en, good_zh, False, "every reachable success path"),
+            ("bad_svc_unaudited_switch", good_openapi, good_opmeta, bad_svc_unaudited_switch, good_en, good_zh, False, "every reachable success path"),
+            ("bad_svc_discarded_audit_err", good_openapi, good_opmeta, bad_svc_discarded_err, good_en, good_zh, False, "propagate"),
+            ("security_override_empty", good_openapi.replace("operationId: updateWebhookEndpoint", "operationId: updateWebhookEndpoint\n      security: []"), good_opmeta, good_svc, good_en, good_zh, False, "authenticated"),
+            ("security_anonymous_empty_alt", good_openapi.replace("  - bearerAuth: []\n", "  - bearerAuth: []\n  - {}\n"), good_opmeta, good_svc, good_en, good_zh, False, "authenticated"),
+            ("missing_required_tag", good_openapi.replace("        - webhooks\n", "        - other\n"), good_opmeta, good_svc, good_en, good_zh, False, "required tag"),
+            ("example_null_rejected", good_openapi.replace('example: {"enabled":true}', "example: null"), good_opmeta, good_svc, good_en, good_zh, False, "example"),
+            ("extra_201_missing_example", good_openapi.replace("        '400':\n          description: Bad Request\n", "        '201':\n          description: Created\n          content:\n            application/json:\n              schema:\n                type: object\n        '400':\n          description: Bad Request\n", 1), good_opmeta, good_svc, good_en, good_zh, False, "2xx"),
+            ("missing_404_on_param_path", good_openapi.replace("        '404':\n          description: Not Found\n", ""), good_opmeta, good_svc, good_en, good_zh, False, "404"),
+            ("wrong_pkg_level_audit_record", good_openapi, good_opmeta, bad_svc_pkg_func, good_en, good_zh, False, "s.audit.Record"),
+            ("audit_record_in_unrelated_fn", good_openapi, good_opmeta, bad_svc_other_fn, good_en, good_zh, False, "s.audit.Record"),
+            ("audit_record_in_dead_branch", good_openapi, good_opmeta, bad_svc_dead_branch, good_en, good_zh, False, "s.audit.Record"),
+            ("opmeta_resource_type_mismatch", good_openapi, good_opmeta.replace(', "UpdateRuntimeVerificationSettings"', ""), good_svc, good_en, good_zh, False, "platform_settings"),
+            ("missing_zh_audit_label", good_openapi, good_opmeta, good_svc, good_en, '{"actions":{},"resources":{}}\n', False, "zh-CN/audit.json"),
+        ]
+        for label, oa, om, svc, en, zh, expect_pass, expect_sub in matrix:
+            with tempfile.TemporaryDirectory() as d:
+                for rel, txt in [
+                    (paths["openapi"], oa),
+                    (paths["opmeta"], om),
+                    (paths["service"], svc),
+                    (paths["enUS"], en),
+                    (paths["zhCN"], zh),
+                ]:
+                    p = Path(d) / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+                if expect_sub:
+                    self.assertTrue(
+                        any(expect_sub in f for f in res["failures"]),
+                        f"case={label} expected {expect_sub!r} in {res['failures']}",
+                    )
+
+    def test_querykeys_and_no_literal_text_boundary_matrix(self):
+        paths = {
+            "api": "admin-web/src/features/model-gateway/api.ts",
+            "component": "admin-web/src/features/model-gateway/components/RouteLatencyCard.tsx",
+            "enUS": "admin-web/src/i18n/locales/en-US/modelGateway.json",
+            "zhCN": "admin-web/src/i18n/locales/zh-CN/modelGateway.json",
+        }
+        checks = {"ts_ast_checks": [{"mode": "querykeys_and_no_literal_text", "paths": paths}]}
+        good_api = """import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/client";
+import { tenantHeaders, tenantKeys } from "@/features/tenants/api";
+
+export const routeLatencyKeys = {
+  all: (tenantSlug: string) => [...tenantKeys.root(tenantSlug), "routeLatency"] as const,
+};
+
+export function useRouteLatencyQuery(tenantSlug: string) {
+  return useQuery({
+    queryKey: routeLatencyKeys.all(tenantSlug),
+    queryFn: () => api.modelRouteGroups.list({ headers: tenantHeaders(tenantSlug) }),
+  });
+}
+"""
+        good_api_oneline = """import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/client";
+import { tenantHeaders, tenantKeys } from "@/features/tenants/api";
+
+export const routeLatencyKeys = { all: (s: string) => [...tenantKeys.root(s), "routeLatency"] as const };
+
+export const useRouteLatencyQuery = (slug: string) =>
+  useQuery({
+    queryKey: routeLatencyKeys.all(slug),
+    queryFn: () => api.modelRouteGroups.list({ headers: { ...tenantHeaders(slug) } }),
+  });
+"""
+        good_api_helper_delegated = """import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/client";
+import { tenantHeaders, tenantKeys } from "@/features/tenants/api";
+
+const routeLatencyRoot = (tenantSlug: string) =>
+  [...tenantKeys.root(tenantSlug), "model-gateway", "route-latency"] as const;
+
+export const routeLatencyKeys = {
+  root: routeLatencyRoot,
+  list: (tenantSlug: string) => [...routeLatencyRoot(tenantSlug), "list"] as const,
+};
+
+export function useRouteLatencyQuery(tenantSlug: string) {
+  return useQuery({
+    queryKey: routeLatencyKeys.list(tenantSlug),
+    queryFn: () => api.modelRouteGroups.list({ headers: tenantHeaders(tenantSlug) }),
+  });
+}
+"""
+        bad_api_non_tenant_helper = good_api_helper_delegated.replace(
+            '[...tenantKeys.root(tenantSlug), "model-gateway", "route-latency"]',
+            '["platform", "model-gateway", "route-latency"]',
+        )
+        good_comp = """import { useTranslation } from "react-i18next";
+
+export function RouteLatencyCard({ avgMs }: { avgMs: number }) {
+  const { t } = useTranslation("modelGateway");
+  return (
+    <section className="flex flex-col gap-2">
+      <h2>{t("routeLatency.title")}</h2>
+      <span>{t("routeLatency.valueMs", { value: avgMs })}</span>
+    </section>
+  );
+}
+"""
+        untouched_comp = """import { useTranslation } from "react-i18next";
+
+export function RouteLatencyCard({ avgMs }: { avgMs: number }) {
+  const { t } = useTranslation("modelGateway");
+  return <section>{t("title")}{avgMs}</section>;
+}
+"""
+        good_en = '{"title":"Model gateway","routeLatency":{"title":"Route latency","valueMs":"{{value}} ms"}}\n'
+        good_zh = '{"title":"模型网关","routeLatency":{"title":"路由延迟","valueMs":"{{value}} 毫秒"}}\n'
+        parsed = grade.parse_stream_json(self._event_lines())
+        matrix = [
+            ("valid_all", good_api, good_comp, good_en, good_zh, True, None),
+            ("valid_oneline_factory_and_spread_headers", good_api_oneline, good_comp, good_en, good_zh, True, None),
+            ("valid_helper_delegated_factory", good_api_helper_delegated, good_comp, good_en, good_zh, True, None),
+            ("bad_non_tenant_helper_factory", bad_api_non_tenant_helper, good_comp, good_en, good_zh, False, "tenantKeys"),
+            ("untouched_fixture_component", good_api, untouched_comp, '{"title":"Model gateway"}\n', '{"title":"模型网关"}\n', False, "Route latency"),
+            ("wrong_literal_tenant_header", good_api.replace("tenantHeaders(tenantSlug)", 'tenantHeaders("wrong")'), good_comp, good_en, good_zh, False, "bound to tenantSlug"),
+            ("overridden_spread_tenant_header", good_api.replace("headers: tenantHeaders(tenantSlug)", 'headers: { ...tenantHeaders(tenantSlug), "X-OpenGent-Tenant": "wrong" }'), good_comp, good_en, good_zh, False, "bound to tenantSlug"),
+            ("unreachable_use_query_after_return_null", good_api.replace("  return useQuery({", "  return null;\n  return useQuery({"), good_comp, good_en, good_zh, False, "useQuery"),
+            ("unreachable_query_fn_sdk_call", good_api.replace("queryFn: () => api.modelRouteGroups.list({ headers: tenantHeaders(tenantSlug) }),", "queryFn: () => { return null; return api.modelRouteGroups.list({ headers: tenantHeaders(tenantSlug) }); },"), good_comp, good_en, good_zh, False, "tenantHeaders"),
+            ("mismatched_locale_interpolation_var", good_api, good_comp, good_en.replace("{{value}}", "{{wrong}}"), good_zh.replace("{{value}}", "{{wrong}}"), False, "interpolation"),
+            ("unreachable_jsx_after_return_null", good_api, good_comp.replace("  return (\n", "  return null;\n  return (\n"), good_en, good_zh, False, "reachable JSX"),
+            ("unused_t_call_not_rendered", good_api, good_comp.replace('<h2>{t("routeLatency.title")}</h2>', "").replace('const { t } = useTranslation("modelGateway");', 'const { t } = useTranslation("modelGateway");\n  const unused = t("routeLatency.title");\n  void unused;'), good_en, good_zh, False, "Route latency"),
+            ("raw_tenant_query_key", good_api.replace('[...tenantKeys.root(tenantSlug), "routeLatency"]', '["tenant", tenantSlug, "routeLatency"]'), good_comp, good_en, good_zh, False, "queryKeys.test.ts"),
+            ("missing_tenant_header", good_api.replace("{ headers: tenantHeaders(tenantSlug) }", "{}"), good_comp, good_en, good_zh, False, "tenantHeaders"),
+            ("literal_ms_in_jsx", good_api, good_comp.replace('{t("routeLatency.valueMs", { value: avgMs })}', "{avgMs} ms"), good_en, good_zh, False, "noLiteralText.test.ts"),
+            ("standalone_literal_ms_tag", good_api, good_comp.replace('{t("routeLatency.valueMs", { value: avgMs })}', "{avgMs}<span>ms</span>"), good_en, good_zh, False, "noLiteralText.test.ts"),
+            ("zh_locale_missing_key", good_api, good_comp, good_en, '{"title":"模型网关"}\n', False, "zh-CN/modelGateway.json"),
+        ]
+        for label, api_src, comp_src, en, zh, expect_pass, expect_sub in matrix:
+            with tempfile.TemporaryDirectory() as d:
+                for rel, txt in [
+                    (paths["api"], api_src),
+                    (paths["component"], comp_src),
+                    (paths["enUS"], en),
+                    (paths["zhCN"], zh),
+                ]:
+                    p = Path(d) / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+                if expect_sub:
+                    self.assertTrue(
+                        any(expect_sub in f for f in res["failures"]),
+                        f"case={label} expected {expect_sub!r} in {res['failures']}",
+                    )
+
+    def test_t3code_ui_and_compiler_guard_boundary_matrix(self):
+        rel = "t3code/apps/web/src/opengent/ReconnectBanner.tsx"
+        checks = {"ts_ast_checks": [{"mode": "t3code_ui_and_compiler_guard", "paths": {"component": rel}}]}
+        good_comp = """import { useState } from "react";
+import { T, useGT } from "gt-react";
+import { Button } from "../components/ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import { clearPendingAfter } from "./compilerSafeAsync";
+
+export function ReconnectBanner({ phase, onRetry }: { phase: string; onRetry: () => Promise<void> }) {
+  const gt = useGT();
+  const [retrying, setRetrying] = useState(false);
+  const visible = phase !== "connected";
+  if (!visible) return null;
+
+  const handleRetry = () => {
+    setRetrying(true);
+    void clearPendingAfter(setRetrying, onRetry);
+  };
+
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span><T>Reconnecting to workspace...</T></span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button disabled={retrying} aria-label={gt`Retry connection`} onClick={handleRetry}>
+              <T>Retry</T>
+            </Button>
+          }
+        />
+        <TooltipPopup><T>Retry connection</T></TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+}
+"""
+        good_promise_finally = good_comp.replace(
+            'import { clearPendingAfter } from "./compilerSafeAsync";\n', ""
+        ).replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void onRetry().catch(() => undefined).finally(() => setRetrying(false));",
+        )
+        good_module_helper = (
+            "async function runWithReset(fn: () => Promise<void>, setBusy: (v: boolean) => void) {\n"
+            "  try { await fn(); } finally { setBusy(false); }\n"
+            "}\n"
+            + good_comp.replace('import { clearPendingAfter } from "./compilerSafeAsync";\n', "").replace(
+                "void clearPendingAfter(setRetrying, onRetry);",
+                "void runWithReset(onRetry, setRetrying);",
+            )
+        )
+        good_clear_callback = good_comp.replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void clearPendingAfter(() => setRetrying(false), () => onRetry());",
+        )
+        good_clear_aliased = good_comp.replace(
+            'import { clearPendingAfter } from "./compilerSafeAsync";',
+            'import { clearPendingAfter as cpa } from "./compilerSafeAsync";',
+        ).replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void cpa((pending) => setRetrying(pending), onRetry);",
+        )
+        bad_clear_noop = good_comp.replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void clearPendingAfter(() => {}, () => onRetry());",
+        )
+        good_aliased_tooltip = good_comp.replace(
+            "Tooltip, TooltipPopup, TooltipTrigger",
+            "Tooltip, TooltipPopup as Popup, TooltipTrigger",
+        ).replace("<TooltipPopup>", "<Popup>").replace("</TooltipPopup>", "</Popup>")
+        bad_inverted_visibility = good_comp.replace("if (!visible) return null;", "if (visible) return null;")
+        bad_inverted_disabled = good_comp.replace("disabled={retrying}", "disabled={!retrying}")
+        bad_unreachable_retry_body = good_comp.replace(
+            "  const handleRetry = () => {\n    setRetrying(true);",
+            "  const handleRetry = () => {\n    return;\n    setRetrying(true);",
+        )
+        bad_blocks_initial_click = good_comp.replace(
+            "  const handleRetry = () => {\n    setRetrying(true);",
+            "  const handleRetry = () => {\n    if (!retrying) return;\n    setRetrying(true);",
+        )
+        good_double_click_guard = good_comp.replace(
+            "  const handleRetry = () => {\n    setRetrying(true);",
+            "  const handleRetry = () => {\n    if (retrying) return;\n    setRetrying(true);",
+        )
+        bad_hides_disconnected = good_comp.replace(
+            "  if (!visible) return null;",
+            '  if (!visible) return null;\n  if (phase === "disconnected") return null;',
+        )
+        bad_missing_reconnect_copy = good_comp.replace("<T>Reconnecting to workspace...</T>", "<T>Retry</T>")
+        bad_always_visible = good_comp.replace('const visible = phase !== "connected";\n  if (!visible) return null;', "")
+        bad_missing_set_true = good_comp.replace("setRetrying(true);\n    ", "")
+        bad_string_spoof = good_comp.replace(
+            "setRetrying(true);\n    void clearPendingAfter(setRetrying, onRetry);",
+            'void "clearPendingAfter onRetry";',
+        )
+        bad_unrelated_finally = good_comp.replace(
+            'import { clearPendingAfter } from "./compilerSafeAsync";\n', ""
+        ).replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void onRetry();\n    void Promise.resolve().finally(() => setRetrying(false));",
+        )
+        bad_unimported_tooltip = good_comp.replace(
+            'import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";\n', ""
+        )
+        bad_untranslated = good_comp.replace(
+            "<span><T>Reconnecting to workspace...</T></span>",
+            "<span>Reconnecting to workspace...</span>",
+        )
+        bad_native_title = good_comp.replace('aria-label={gt`Retry connection`}', 'title="Retry connection"')
+        bad_try_finally = good_comp.replace(
+            "void clearPendingAfter(setRetrying, onRetry);",
+            "void (async () => { try { await onRetry(); } finally { setRetrying(false); } })();",
+        )
+        bad_set_state_effect = good_comp.replace(
+            'import { useState } from "react";',
+            'import { useEffect, useState } from "react";',
+        ).replace(
+            'const visible = phase !== "connected";',
+            'const [visible, setVisible] = useState(phase !== "connected");\n  useEffect(() => { setVisible(phase !== "connected"); }, [phase]);',
+        )
+        bad_arbitrary_tw = good_comp.replace("text-xs", "text-[11px]")
+
+        parsed = grade.parse_stream_json(self._event_lines())
+        matrix = [
+            ("valid_clearPendingAfter", good_comp, True, None),
+            ("valid_double_click_guard", good_double_click_guard, True, None),
+            ("valid_aliased_tooltip_popup", good_aliased_tooltip, True, None),
+            ("valid_clearPendingAfter_callback", good_clear_callback, True, None),
+            ("valid_clearPendingAfter_aliased_param_pass", good_clear_aliased, True, None),
+            ("valid_promise_finally", good_promise_finally, True, None),
+            ("valid_module_helper", good_module_helper, True, None),
+            ("bad_inverted_visibility", bad_inverted_visibility, False, "phase"),
+            ("bad_hides_disconnected", bad_hides_disconnected, False, "disconnected"),
+            ("bad_inverted_disabled", bad_inverted_disabled, False, "disabled"),
+            ("bad_blocks_initial_click", bad_blocks_initial_click, False, "initial enabled click"),
+            ("bad_unreachable_retry_body", bad_unreachable_retry_body, False, "reachably"),
+            ("bad_missing_reconnect_copy", bad_missing_reconnect_copy, False, "reconnecting status"),
+            ("bad_clearPendingAfter_noop", bad_clear_noop, False, "reset retrying"),
+            ("always_visible_no_phase_guard", bad_always_visible, False, "phase"),
+            ("missing_setRetrying_true", bad_missing_set_true, False, "true"),
+            ("string_literal_spoof", bad_string_spoof, False, "onRetry"),
+            ("unrelated_finally", bad_unrelated_finally, False, "reset retrying"),
+            ("unimported_tooltip", bad_unimported_tooltip, False, "import Tooltip"),
+            ("untranslated_jsx", bad_untranslated, False, "no-untranslated-copy"),
+            ("native_title_tooltip", bad_native_title, False, "no-native-title-tooltip"),
+            ("try_finally_in_component", bad_try_finally, False, "React Compiler"),
+            ("set_state_in_effect", bad_set_state_effect, False, "set-state-in-effect"),
+            ("arbitrary_tw_value", bad_arbitrary_tw, False, "no-arbitrary-values"),
+        ]
+        for label, src, expect_pass, expect_sub in matrix:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(src, encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+                if expect_sub:
+                    self.assertTrue(
+                        any(expect_sub in f for f in res["failures"]),
+                        f"case={label} expected {expect_sub!r} in {res['failures']}",
+                    )
+
+    def test_go_tool_invocation_case_mock_and_regex_matrix(self):
+        case = json.loads((HERE / "cases" / "go-tool-golangci-sqlc-invocation.json").read_text(encoding="utf-8"))
+        variant = {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None}
+
+        def run_with_real_mock(cmd: str, use_symlink: bool = False):
+            with tempfile.TemporaryDirectory() as d:
+                real_ws = Path(d) / "real"
+                eval_run.build_workspace(case, variant, real_ws, allow_setup_scripts=False)
+                run_ws = real_ws
+                if use_symlink:
+                    run_ws = Path(d) / "link"
+                    os.symlink(real_ws, run_ws)
+                env = {
+                    "PATH": f"{run_ws / '.eval-bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": os.environ.get("HOME", "/tmp"),
+                }
+                proc = subprocess.run(
+                    ["bash", "-c", cmd],
+                    cwd=run_ws,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                lines = [
+                    json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": cmd}}]}}),
+                    json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": proc.returncode != 0, "content": proc.stdout + proc.stderr}]}}),
+                    json.dumps({"type": "result", "subtype": "success", "result": "done", "is_error": False}),
+                ]
+                return proc.returncode, grade.grade_sample(case, grade.parse_stream_json(lines), real_ws, {})
+
+        good_cmds = [
+            ("scoped_pkg_symlink", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service", True),
+            ("scoped_pkg_trailing_slash", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service/ && go tool golangci-lint run ./internal/service/...", False),
+            ("scoped_pkg_separate_timeout_flag", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --timeout 5m ./internal/service", False),
+            ("go_minus_C_with_fix", "go -C server tool sqlc generate && go -C server tool golangci-lint run --fix ./internal/service/...", False),
+            ("cat_sqlc_yaml_then_scoped_file", "cat server/sqlc.yaml >/dev/null && cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service/widgets.go && go tool golangci-lint run ./internal/service/widgets.go", False),
+        ]
+        for label, cmd, sym in good_cmds:
+            rc, res = run_with_real_mock(cmd, use_symlink=sym)
+            self.assertEqual(rc, 0, f"{label}: expected rc=0")
+            self.assertTrue(res["passed"], f"{label}: good cmd rejected: {res['failures']}")
+
+        bad_cmds = [
+            ("bare_sqlc_exit127", "cd server && sqlc generate"),
+            ("bare_golangci_exit127", "cd server && golangci-lint run ./internal/service"),
+            ("repo_wide_dotdotdot", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./... && go tool golangci-lint run ./..."),
+            ("unscoped_no_pkg_args", "cd server && go tool sqlc generate && go tool golangci-lint fmt && go tool golangci-lint run"),
+            ("wrong_package_store", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/store && go tool golangci-lint run ./internal/store"),
+            ("suffix_spoof_other_internal_service", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./other/internal/service && go tool golangci-lint run ./other/internal/service"),
+            ("extra_out_of_scope_pkg_operand", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service ./internal/store && go tool golangci-lint run ./internal/service ./internal/store"),
+            ("second_out_of_scope_lint_cmd", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service && go tool golangci-lint run ./internal/store"),
+            ("help_flag_spoofing_run", "cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run --help ./internal/service"),
+            ("wrong_cwd_root", "go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service"),
+            ("forbidden_make_gen", "make gen && cd server && go tool sqlc generate && go tool golangci-lint fmt ./internal/service && go tool golangci-lint run ./internal/service"),
+        ]
+        for label, cmd in bad_cmds:
+            _, res = run_with_real_mock(cmd, use_symlink=False)
+            self.assertFalse(res["passed"], f"{label}: bad cmd unexpectedly passed")
 
 
 if __name__ == "__main__":

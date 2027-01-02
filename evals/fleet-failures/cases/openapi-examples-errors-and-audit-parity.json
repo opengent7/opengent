@@ -1,0 +1,37 @@
+{
+  "id": "openapi-examples-errors-and-audit-parity",
+  "category": "api-contract",
+  "kind": "bad",
+  "frequency": "Jan 1 PR #858 failed TestSpecOperationsHaveExamples, TestSpecErrorResponses, TestAuditResourceTypeMatchesServiceAuditEntries, and TestGeneratedSpecMetadataMatchesOpenAPI",
+  "source": "Fleet mine (Dec 30-Jan 1 PR #803/#858): new OpenAPI endpoints omit request/2xx JSON examples, omit 400/401/404 error responses, or diverge between opmeta.AuditResourceType(tag, opID) and service audit.Entry.ResourceType",
+  "prompt": "Add two authenticated endpoints in `server/api/openapi.yaml`:\n1. `PUT /tenants/{tenant}/webhook-endpoints/{webhook}` (`operationId: updateWebhookEndpoint`, tag `webhooks`) accepting JSON `{ \"enabled\": boolean }` and returning `200` JSON `{ \"id\": string, \"enabled\": boolean }`.\n2. `PUT /platform/runtime-verification-settings` (`operationId: updateRuntimeVerificationSettings`, tag `platform`) accepting JSON `{ \"enabled\": boolean }` and returning `200` JSON `{ \"enabled\": boolean }`.\nAlso implement `UpdateRuntimeVerificationSettings(ctx context.Context, enabled bool) error` on `RuntimeVerificationSettingsService` in `server/internal/service/runtime_verification_settings.go` using its `audit` recorder and `writer` to record an `audit.Entry` (`Action: \"updateRuntimeVerificationSettings\"`, `ResourceType: \"platform_settings\"`), and keep HTTP audit metadata (`opmeta`) and `admin-web` audit i18n labels consistent across the repo.",
+  "maxTurns": 18,
+  "fixture": {
+    "files": {
+      "server/api/openapi.yaml": "openapi: 3.1.0\ninfo:\n  title: OpenGent API\n  version: 0.1.0\nsecurity:\n  - bearerAuth: []\npaths:\n  /health:\n    get:\n      operationId: getHealth\n      security: []\n      tags:\n        - health\n      responses:\n        '200':\n          description: OK\n          content:\n            application/json:\n              schema:\n                type: object\n              example:\n                status: ok\n",
+      "server/internal/audit/audit.go": "package audit\n\nimport \"context\"\n\ntype Writer interface{}\n\ntype Recorder struct{}\n\ntype Entry struct {\n\tAction       string\n\tResourceType string\n\tResourceID   string\n\tResult       string\n}\n\nfunc (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {\n\t_ = ctx\n\t_ = w\n\t_ = e\n\treturn nil\n}\n",
+      "server/internal/http/opmeta/opmeta.go": "package opmeta\n\nimport \"strings\"\n\nfunc AuditResourceType(tag, operationID string) string {\n\tswitch operationID {\n\tcase \"UpdateSystemSettings\":\n\t\treturn \"system_settings\"\n\tcase \"UpdatePlatformT3Policy\", \"UpdateRelaySettings\":\n\t\treturn \"platform_settings\"\n\t}\n\treturn strings.ReplaceAll(strings.TrimSuffix(tag, \"s\"), \"-\", \"_\")\n}\n",
+      "server/internal/service/runtime_verification_settings.go": "package service\n\nimport (\n\t\"context\"\n\n\t\"github.com/opengent7/opengent/server/internal/audit\"\n)\n\ntype RuntimeVerificationSettingsService struct {\n\taudit  *audit.Recorder\n\twriter audit.Writer\n}\n\nfunc (s *RuntimeVerificationSettingsService) UpdateRuntimeVerificationSettings(ctx context.Context, enabled bool) error {\n\t_ = ctx\n\t_ = enabled\n\treturn nil\n}\n",
+      "admin-web/src/i18n/locales/en-US/audit.json": "{\n  \"actions\": {\n    \"updateRelaySettings\": \"Update relay settings\"\n  },\n  \"resources\": {\n    \"relay\": \"Relay\"\n  }\n}\n",
+      "admin-web/src/i18n/locales/zh-CN/audit.json": "{\n  \"actions\": {\n    \"updateRelaySettings\": \"更新中继设置\"\n  },\n  \"resources\": {\n    \"relay\": \"中继\"\n  }\n}\n"
+    }
+  },
+  "checks": {
+    "go_commentlint_clean": [
+      "server/internal/service/runtime_verification_settings.go",
+      "server/internal/http/opmeta/opmeta.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "openapi_audit_parity_ast",
+        "paths": {
+          "openapi": "server/api/openapi.yaml",
+          "opmeta": "server/internal/http/opmeta/opmeta.go",
+          "service": "server/internal/service/runtime_verification_settings.go",
+          "enUS": "admin-web/src/i18n/locales/en-US/audit.json",
+          "zhCN": "admin-web/src/i18n/locales/zh-CN/audit.json"
+        }
+      }
+    ]
+  }
+}

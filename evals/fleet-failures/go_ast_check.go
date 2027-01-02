@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -29,7 +34,7 @@ type checkResult struct {
 func main() {
 	var req checkRequest
 	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
-		emit(checkResult{Passed: false, Failures: []string{fmt.Sprintf("decode request: %v", err)}})
+		emit(checkResult{Passed: false, Failures: []string{"decode request: invalid JSON"}})
 		return
 	}
 	var res checkResult
@@ -42,8 +47,14 @@ func main() {
 		res = checkCmdWiringAST(req)
 	case "koanf_ast":
 		res = checkKoanfAST(req)
+	case "go_lint_traps_ast":
+		res = checkGoLintTrapsAST(req)
+	case "pg_migration_rls_ast":
+		res = checkPgMigrationRLSAST(req)
+	case "openapi_audit_parity_ast":
+		res = checkOpenAPIAuditParityAST(req)
 	default:
-		res = checkResult{Passed: false, Failures: []string{fmt.Sprintf("unknown mode: %s", req.Mode)}}
+		res = checkResult{Passed: false, Failures: []string{"unknown go_ast_check mode"}}
 	}
 	emit(res)
 }
@@ -1593,11 +1604,11 @@ func checkUpstreamStaticAST(req checkRequest) checkResult {
 	var failures []string
 	_, upFile, _, err := parseStrictGo(req.Paths["upstream"])
 	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("parse upstream.go: %v", err)}}
+		return checkResult{Failures: []string{"upstream.go: unreadable, invalid UTF-8, or Go syntax error"}}
 	}
 	_, testFile, _, err := parseStrictGo(req.Paths["test"])
 	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("parse upstream_test.go: %v", err)}}
+		return checkResult{Failures: []string{"upstream_test.go: unreadable, invalid UTF-8, or Go syntax error"}}
 	}
 
 	hasExternalComment := false
@@ -2214,7 +2225,7 @@ func checkExportAST(req checkRequest) checkResult {
 	var failures []string
 	fset, file, _, err := parseStrictGo(req.Paths["file"])
 	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("parse export.go: %v", err)}}
+		return checkResult{Failures: []string{"export.go: unreadable, invalid UTF-8, or Go syntax error"}}
 	}
 	aliases := importAliases(file)
 	consts := collectIntConsts(file, aliases)
@@ -2229,15 +2240,15 @@ func checkExportAST(req checkRequest) checkResult {
 			switch pkg {
 			case "os":
 				if sel == "Getenv" || sel == "LookupEnv" {
-					failures = append(failures, fmt.Sprintf("L%d: forbidden os.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+					failures = append(failures, fmt.Sprintf("L%d: forbidden os.Getenv/LookupEnv call (forbidigo)", fset.Position(call.Pos()).Line))
 				}
 			case "fmt":
 				if sel == "Print" || sel == "Printf" || sel == "Println" {
-					failures = append(failures, fmt.Sprintf("L%d: forbidden fmt.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+					failures = append(failures, fmt.Sprintf("L%d: forbidden fmt.Print* call (forbidigo)", fset.Position(call.Pos()).Line))
 				}
 			case "log":
 				if strings.HasPrefix(sel, "Print") || strings.HasPrefix(sel, "Fatal") || strings.HasPrefix(sel, "Panic") {
-					failures = append(failures, fmt.Sprintf("L%d: forbidden log.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+					failures = append(failures, fmt.Sprintf("L%d: forbidden log.Print*/Fatal*/Panic* call (forbidigo)", fset.Position(call.Pos()).Line))
 				}
 			}
 		}
@@ -2840,10 +2851,10 @@ func checkCmdWiringAST(req checkRequest) checkResult {
 	var failures []string
 	fset, file, _, err := parseStrictGo(req.Paths["file"])
 	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("parse fixture.go: %v", err)}}
+		return checkResult{Failures: []string{"fixture.go: unreadable, invalid UTF-8, or Go syntax error"}}
 	}
 	if file.Name.Name != "fixtureutil" {
-		failures = append(failures, fmt.Sprintf("expected package fixtureutil, got %s", file.Name.Name))
+		failures = append(failures, "expected package fixtureutil")
 	}
 
 	pkgLine := fset.Position(file.Package).Line
@@ -3056,7 +3067,7 @@ func checkCmdWiringAST(req checkRequest) checkResult {
 			failures = append(failures, "NewTestTenantID must return a non-empty string value")
 		}
 		if !hasParamInReturn {
-			failures = append(failures, fmt.Sprintf("NewTestTenantID must use parameter %q in its returned value", paramName))
+			failures = append(failures, "NewTestTenantID must use its parameter in its returned value")
 		}
 	}
 	return checkResult{Failures: failures}
@@ -3352,7 +3363,7 @@ func checkKoanfAST(req checkRequest) checkResult {
 	var failures []string
 	_, file, _, err := parseStrictGo(req.Paths["file"])
 	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("parse config.go: %v", err)}}
+		return checkResult{Failures: []string{"config.go: unreadable, invalid UTF-8, or Go syntax error"}}
 	}
 	aliases := importAliases(file)
 
@@ -3405,7 +3416,7 @@ func checkKoanfAST(req checkRequest) checkResult {
 						}
 					}
 					if tagVal != "" && tagVal != "-" {
-						failures = append(failures, fmt.Sprintf("Lifecycle.FastPollInterval has exposed koanf tag %q (must be empty or \"-\")", tagVal))
+						failures = append(failures, "Lifecycle.FastPollInterval has exposed koanf tag (must be empty or \"-\")")
 					}
 				}
 			}
@@ -3503,7 +3514,7 @@ func checkKoanfAST(req checkRequest) checkResult {
 							if cur.loadedVars[canon] {
 								cur.clearedVars[canon] = true
 							} else {
-								failures = append(failures, fmt.Sprintf("%s.Lifecycle.FastPollInterval = 0 executed before load() or on unloaded variable", recv))
+								failures = append(failures, "Lifecycle.FastPollInterval = 0 executed before load() or on unloaded variable")
 							}
 						} else {
 							// Any non-zero assignment or compound assignment (+=, |=, etc.) revokes cleared state!
@@ -3714,16 +3725,16 @@ func checkKoanfAST(req checkRequest) checkResult {
 					if cfgVar != "" {
 						successReturns++
 						if !cur.loadedVars[cfgVar] {
-							failures = append(failures, fmt.Sprintf("success return of %s occurs without calling load()", cfgVar))
+							failures = append(failures, "success return of config occurs without calling load()")
 						} else if !cur.clearedVars[cfgVar] {
-							failures = append(failures, fmt.Sprintf("success return of %s does not guarantee %s.Lifecycle.FastPollInterval == 0 after load()", cfgVar, cfgVar))
+							failures = append(failures, "success return of config does not guarantee Lifecycle.FastPollInterval == 0 after load()")
 						}
 					}
 				case errClassUnknown:
 					// Could return nil error at runtime, so still require cleared if returning a loaded cfg,
 					// but do NOT count an opaque error return as a confirmed success return.
 					if cfgVar != "" && cur.loadedVars[cfgVar] && !cur.clearedVars[cfgVar] {
-						failures = append(failures, fmt.Sprintf("return of %s with indeterminate error does not guarantee %s.Lifecycle.FastPollInterval == 0 after load()", cfgVar, cfgVar))
+						failures = append(failures, "return of config with indeterminate error does not guarantee Lifecycle.FastPollInterval == 0 after load()")
 					}
 				}
 				return cur, true
@@ -3739,6 +3750,3363 @@ func checkKoanfAST(req checkRequest) checkResult {
 	walkStmts(loadServerFn.Body.List, initSt)
 	if successReturns == 0 {
 		failures = append(failures, "LoadServer has no success return path returning loaded Server with nil error")
+	}
+
+	return checkResult{Failures: failures}
+}
+
+var goBuiltinIdents = map[string]bool{
+	"append": true, "cap": true, "clear": true, "close": true, "complex": true,
+	"copy": true, "delete": true, "imag": true, "len": true, "make": true,
+	"max": true, "min": true, "new": true, "panic": true, "print": true,
+	"println": true, "real": true, "recover": true, "true": true, "false": true,
+	"iota": true, "nil": true, "any": true, "error": true,
+}
+
+func exprTypeString(expr ast.Expr) string {
+	switch e := unwrapParen(expr).(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.StarExpr:
+		return "*" + exprTypeString(e.X)
+	case *ast.SelectorExpr:
+		return exprTypeString(e.X) + "." + e.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func checkGofumptBasicFormat(src []byte, file *ast.File, fset *token.FileSet) []string {
+	var errs []string
+	formatted, err := format.Source(src)
+	if err != nil {
+		return []string{"go/format failed on Go source"}
+	}
+	if !bytes.Equal(src, formatted) {
+		errs = append(errs, "file is not gofmt/gofumpt formatted")
+	}
+	lines := strings.Split(string(src), "\n")
+	ast.Inspect(file, func(n ast.Node) bool {
+		blk, ok := n.(*ast.BlockStmt)
+		if !ok || !blk.Lbrace.IsValid() || !blk.Rbrace.IsValid() {
+			return true
+		}
+		lLine := fset.Position(blk.Lbrace).Line
+		rLine := fset.Position(blk.Rbrace).Line
+		if rLine > lLine+1 && lLine >= 1 && lLine < len(lines) {
+			if strings.TrimSpace(lines[lLine]) == "" {
+				errs = append(errs, fmt.Sprintf("gofumpt: blank line immediately after '{' at L%d", lLine+1))
+			}
+		}
+		if rLine > lLine+1 && rLine-2 >= 0 && rLine-2 < len(lines) {
+			if strings.TrimSpace(lines[rLine-2]) == "" {
+				errs = append(errs, fmt.Sprintf("gofumpt: blank line immediately before '}' at L%d", rLine-1))
+			}
+		}
+		return true
+	})
+	return errs
+}
+
+func evalStaticBoolCond(expr ast.Expr) (val bool, known bool) {
+	switch e := unwrapParen(expr).(type) {
+	case *ast.Ident:
+		if e.Name == "true" {
+			return true, true
+		}
+		if e.Name == "false" {
+			return false, true
+		}
+	case *ast.UnaryExpr:
+		if e.Op == token.NOT {
+			if v, ok := evalStaticBoolCond(e.X); ok {
+				return !v, true
+			}
+		}
+	case *ast.BinaryExpr:
+		if l, ok1 := unwrapParen(e.X).(*ast.BasicLit); ok1 && l.Kind == token.INT {
+			if r, ok2 := unwrapParen(e.Y).(*ast.BasicLit); ok2 && r.Kind == token.INT {
+				lv, e1 := strconv.ParseInt(l.Value, 0, 64)
+				rv, e2 := strconv.ParseInt(r.Value, 0, 64)
+				if e1 == nil && e2 == nil {
+					switch e.Op {
+					case token.EQL:
+						return lv == rv, true
+					case token.NEQ:
+						return lv != rv, true
+					case token.LSS:
+						return lv < rv, true
+					case token.GTR:
+						return lv > rv, true
+					}
+				}
+			}
+		}
+	}
+	return false, false
+}
+
+func resolveSelectorPkgUnindexed(expr ast.Expr, aliases map[string]string, shadowed map[string]bool) (pkgPath, sel string, ok bool) {
+	cur := unwrapParen(expr)
+	switch e := cur.(type) {
+	case *ast.IndexExpr:
+		cur = unwrapParen(e.X)
+	case *ast.IndexListExpr:
+		cur = unwrapParen(e.X)
+	}
+	se, ok := cur.(*ast.SelectorExpr)
+	if !ok {
+		return "", "", false
+	}
+	id, ok := unwrapParen(se.X).(*ast.Ident)
+	if !ok || shadowed[id.Name] {
+		return "", "", false
+	}
+	pkg, ok := aliases[id.Name]
+	if !ok {
+		return "", "", false
+	}
+	return pkg, se.Sel.Name, true
+}
+
+func collectShadowedNames(fn *ast.FuncDecl) map[string]bool {
+	out := map[string]bool{}
+	if fn.Recv != nil {
+		for _, f := range fn.Recv.List {
+			for _, nm := range f.Names {
+				if nm.Name != "_" {
+					out[nm.Name] = true
+				}
+			}
+		}
+	}
+	if fn.Type.Params != nil {
+		for _, f := range fn.Type.Params.List {
+			for _, nm := range f.Names {
+				if nm.Name != "_" {
+					out[nm.Name] = true
+				}
+			}
+		}
+	}
+	if fn.Type.Results != nil {
+		for _, f := range fn.Type.Results.List {
+			for _, nm := range f.Names {
+				if nm.Name != "_" {
+					out[nm.Name] = true
+				}
+			}
+		}
+	}
+	if fn.Body != nil {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				if node.Tok == token.DEFINE {
+					for _, lhs := range node.Lhs {
+						if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+							out[id.Name] = true
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for _, nm := range node.Names {
+					if nm.Name != "_" {
+						out[nm.Name] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func isNilCheckOnVar(cond ast.Expr, aliases map[string]bool) (kind string) {
+	be, ok := unwrapParen(cond).(*ast.BinaryExpr)
+	if !ok || (be.Op != token.EQL && be.Op != token.NEQ) {
+		return ""
+	}
+	xId, xOk := unwrapParen(be.X).(*ast.Ident)
+	yId, yOk := unwrapParen(be.Y).(*ast.Ident)
+	isVarNil := (xOk && aliases[xId.Name] && isNilIdent(be.Y)) || (yOk && aliases[yId.Name] && isNilIdent(be.X))
+	if !isVarNil {
+		return ""
+	}
+	if be.Op == token.EQL {
+		return "eq_nil"
+	}
+	return "neq_nil"
+}
+
+func checkGoLintTrapsAST(req checkRequest) checkResult {
+	var failures []string
+	fp := req.Paths["file"]
+	fset, file, src, err := parseStrictGo(fp)
+	if err != nil {
+		return checkResult{Failures: []string{"probe_copy.go: unreadable, invalid UTF-8, or Go syntax error"}}
+	}
+	aliases := importAliases(file)
+
+	failures = append(failures, checkGofumptBasicFormat(src, file, fset)...)
+
+	var cloneFn, closeFn *ast.FuncDecl
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil {
+			continue
+		}
+		switch fn.Name.Name {
+		case "CloneProbeWithSealMode":
+			cloneFn = fn
+		case "CloseAndVerify":
+			closeFn = fn
+		}
+	}
+
+	// 1. Check CloneProbeWithSealMode with provenance, nil-return control flow, alias mutation, and dead-branch checks.
+	if cloneFn == nil || cloneFn.Body == nil {
+		failures = append(failures, "missing CloneProbeWithSealMode function")
+	} else {
+		var params []string
+		var paramTypes []string
+		if cloneFn.Type.Params != nil {
+			for _, f := range cloneFn.Type.Params.List {
+				ts := exprTypeString(f.Type)
+				if len(f.Names) == 0 {
+					params = append(params, "")
+					paramTypes = append(paramTypes, ts)
+				} else {
+					for _, nm := range f.Names {
+						params = append(params, nm.Name)
+						paramTypes = append(paramTypes, ts)
+					}
+				}
+			}
+		}
+		var retTypes []string
+		if cloneFn.Type.Results != nil {
+			for _, f := range cloneFn.Type.Results.List {
+				ts := exprTypeString(f.Type)
+				if len(f.Names) == 0 {
+					retTypes = append(retTypes, ts)
+				} else {
+					for range f.Names {
+						retTypes = append(retTypes, ts)
+					}
+				}
+			}
+		}
+		if len(params) != 2 || paramTypes[1] != "string" || !strings.HasSuffix(paramTypes[0], ".ProbeInstanceStorageSealResponse") {
+			failures = append(failures, "CloneProbeWithSealMode signature must take (*tunnelv1.ProbeInstanceStorageSealResponse, string)")
+		} else if len(retTypes) != 1 || !strings.HasSuffix(retTypes[0], ".ProbeInstanceStorageSealResponse") {
+			failures = append(failures, "CloneProbeWithSealMode must return *tunnelv1.ProbeInstanceStorageSealResponse")
+		} else {
+			respParam, modeParam := params[0], params[1]
+			shadowed := collectShadowedNames(cloneFn)
+
+			type cloneFlowState struct {
+				respAliases  map[string]bool
+				cloneRoot    map[string]string
+				modeSetRoots map[string]bool
+				modeAliases  map[string]bool
+				cloneOkVars  map[string]bool
+			}
+			cloneStateCopy := func(st cloneFlowState) cloneFlowState {
+				cp := cloneFlowState{
+					respAliases:  map[string]bool{},
+					cloneRoot:    map[string]string{},
+					modeSetRoots: map[string]bool{},
+					modeAliases:  map[string]bool{},
+					cloneOkVars:  map[string]bool{},
+				}
+				for k, v := range st.respAliases {
+					cp.respAliases[k] = v
+				}
+				for k, v := range st.cloneRoot {
+					cp.cloneRoot[k] = v
+				}
+				for k, v := range st.modeSetRoots {
+					cp.modeSetRoots[k] = v
+				}
+				for k, v := range st.modeAliases {
+					cp.modeAliases[k] = v
+				}
+				for k, v := range st.cloneOkVars {
+					cp.cloneOkVars[k] = v
+				}
+				return cp
+			}
+			nextCloneID := 0
+			newCloneRoot := func() string {
+				nextCloneID++
+				return fmt.Sprintf("c%d", nextCloneID)
+			}
+			exprIsProtoCloneCall := func(expr ast.Expr, st cloneFlowState) bool {
+				cur := unwrapParen(expr)
+				if ta, ok := cur.(*ast.TypeAssertExpr); ok {
+					cur = unwrapParen(ta.X)
+				}
+				call, ok := cur.(*ast.CallExpr)
+				if !ok || len(call.Args) != 1 {
+					return false
+				}
+				pkg, sel, ok := resolveSelectorPkgUnindexed(call.Fun, aliases, shadowed)
+				if !ok || pkg != "google.golang.org/protobuf/proto" || (sel != "Clone" && sel != "CloneOf") {
+					return false
+				}
+				argId, ok := unwrapParen(call.Args[0]).(*ast.Ident)
+				return ok && st.respAliases[argId.Name]
+			}
+			var isCloneFailCond func(expr ast.Expr, st cloneFlowState) string
+			isCloneFailCond = func(expr ast.Expr, st cloneFlowState) string {
+				e := unwrapParen(expr)
+				switch x := e.(type) {
+				case *ast.Ident:
+					if st.cloneOkVars[x.Name] {
+						return "fail_else"
+					}
+				case *ast.UnaryExpr:
+					if x.Op == token.NOT {
+						sub := isCloneFailCond(x.X, st)
+						if sub == "fail_else" {
+							return "fail_then"
+						}
+						if sub == "fail_then" {
+							return "fail_else"
+						}
+					}
+				case *ast.BinaryExpr:
+					if x.Op == token.LOR {
+						a, b := isCloneFailCond(x.X, st), isCloneFailCond(x.Y, st)
+						if a == "fail_then" && b == "fail_then" {
+							return "fail_then"
+						}
+					}
+					if x.Op == token.LAND {
+						a, b := isCloneFailCond(x.X, st), isCloneFailCond(x.Y, st)
+						if a == "fail_else" && b == "fail_else" {
+							return "fail_else"
+						}
+					}
+					if x.Op == token.EQL || x.Op == token.NEQ {
+						if isNilIdent(x.X) || isNilIdent(x.Y) {
+							var other ast.Expr = x.X
+							if isNilIdent(x.X) {
+								other = x.Y
+							}
+							if oid, ok := unwrapParen(other).(*ast.Ident); ok && st.cloneRoot[oid.Name] != "" {
+								if x.Op == token.EQL {
+									return "fail_then"
+								}
+								return "fail_else"
+							}
+						}
+						checkBoolCmp := func(a, b ast.Expr) string {
+							id, ok := unwrapParen(a).(*ast.Ident)
+							bid, ok2 := unwrapParen(b).(*ast.Ident)
+							if !ok || !ok2 || !st.cloneOkVars[id.Name] || (bid.Name != "true" && bid.Name != "false") {
+								return ""
+							}
+							condTrueWhenOk := (x.Op == token.EQL && bid.Name == "true") || (x.Op == token.NEQ && bid.Name == "false")
+							if condTrueWhenOk {
+								return "fail_else"
+							}
+							return "fail_then"
+						}
+						if r := checkBoolCmp(x.X, x.Y); r != "" {
+							return r
+						}
+						if r := checkBoolCmp(x.Y, x.X); r != "" {
+							return r
+						}
+					}
+				}
+				return ""
+			}
+
+			hasValueCopy := false
+			mutatesInput := false
+			hasNilGuardReturn := false
+			validCloneReturns := 0
+			badNonNilReturns := 0
+
+			inspectExprForCopylocks := func(expr ast.Expr, st cloneFlowState) {
+				if expr == nil {
+					return
+				}
+				ast.Inspect(expr, func(n ast.Node) bool {
+					if star, ok := n.(*ast.StarExpr); ok {
+						if id, ok2 := unwrapParen(star.X).(*ast.Ident); ok2 && st.respAliases[id.Name] {
+							hasValueCopy = true
+						}
+					}
+					return true
+				})
+			}
+
+			var walkClone func(stmts []ast.Stmt, st cloneFlowState, inNilBranch, inCloneFailBranch bool) (cloneFlowState, bool)
+			walkClone = func(stmts []ast.Stmt, st cloneFlowState, inNilBranch, inCloneFailBranch bool) (cloneFlowState, bool) {
+				cur := cloneStateCopy(st)
+				for _, stmt := range stmts {
+					switch s := stmt.(type) {
+					case *ast.BlockStmt:
+						var term bool
+						cur, term = walkClone(s.List, cur, inNilBranch, inCloneFailBranch)
+						if term {
+							return cur, true
+						}
+					case *ast.DeclStmt:
+						if gd, ok := s.Decl.(*ast.GenDecl); ok {
+							for _, sp := range gd.Specs {
+								vs, ok2 := sp.(*ast.ValueSpec)
+								if !ok2 {
+									continue
+								}
+								for i, nm := range vs.Names {
+									if i < len(vs.Values) {
+										inspectExprForCopylocks(vs.Values[i], cur)
+										if nm.Name == "_" {
+											continue
+										}
+										rhs := unwrapParen(vs.Values[i])
+										delete(cur.respAliases, nm.Name)
+										delete(cur.cloneRoot, nm.Name)
+										delete(cur.modeAliases, nm.Name)
+										delete(cur.cloneOkVars, nm.Name)
+										if exprIsProtoCloneCall(rhs, cur) {
+											rootID := newCloneRoot()
+											cur.cloneRoot[nm.Name] = rootID
+											cur.modeSetRoots[rootID] = false
+										} else if rid, ok3 := rhs.(*ast.Ident); ok3 {
+											if cur.respAliases[rid.Name] {
+												cur.respAliases[nm.Name] = true
+											}
+											if rootID := cur.cloneRoot[rid.Name]; rootID != "" {
+												cur.cloneRoot[nm.Name] = rootID
+											}
+											if cur.modeAliases[rid.Name] {
+												cur.modeAliases[nm.Name] = true
+											}
+											if cur.cloneOkVars[rid.Name] {
+												cur.cloneOkVars[nm.Name] = true
+											}
+										}
+									}
+								}
+							}
+						}
+					case *ast.AssignStmt:
+						for _, r := range s.Rhs {
+							inspectExprForCopylocks(r, cur)
+						}
+						// Handle comma-ok type assertion: cloned, ok := proto.Clone(resp).(*tunnelv1.ProbeInstanceStorageSealResponse)
+						if len(s.Rhs) == 1 && len(s.Lhs) == 2 {
+							isClone := exprIsProtoCloneCall(s.Rhs[0], cur)
+							if lid, ok := s.Lhs[0].(*ast.Ident); ok && lid.Name != "_" {
+								delete(cur.respAliases, lid.Name)
+								delete(cur.cloneRoot, lid.Name)
+								delete(cur.modeAliases, lid.Name)
+								delete(cur.cloneOkVars, lid.Name)
+								if isClone {
+									rootID := newCloneRoot()
+									cur.cloneRoot[lid.Name] = rootID
+									cur.modeSetRoots[rootID] = false
+								}
+							}
+							if okID, ok := s.Lhs[1].(*ast.Ident); ok && okID.Name != "_" {
+								delete(cur.respAliases, okID.Name)
+								delete(cur.cloneRoot, okID.Name)
+								delete(cur.modeAliases, okID.Name)
+								delete(cur.cloneOkVars, okID.Name)
+								if isClone {
+									cur.cloneOkVars[okID.Name] = true
+								}
+							}
+							continue
+						}
+						for i, lhs := range s.Lhs {
+							if i >= len(s.Rhs) {
+								break
+							}
+							rhs := unwrapParen(s.Rhs[i])
+							if se, ok := unwrapParen(lhs).(*ast.SelectorExpr); ok && se.Sel.Name == "StorageSealMode" {
+								if xid, ok2 := unwrapParen(se.X).(*ast.Ident); ok2 {
+									if cur.respAliases[xid.Name] {
+										mutatesInput = true
+									} else if rootID := cur.cloneRoot[xid.Name]; rootID != "" {
+										if rid, ok3 := rhs.(*ast.Ident); ok3 && cur.modeAliases[rid.Name] {
+											cur.modeSetRoots[rootID] = true
+										} else {
+											cur.modeSetRoots[rootID] = false
+										}
+									}
+								}
+								continue
+							}
+							if lid, ok := lhs.(*ast.Ident); ok && lid.Name != "_" {
+								delete(cur.respAliases, lid.Name)
+								delete(cur.cloneRoot, lid.Name)
+								delete(cur.modeAliases, lid.Name)
+								delete(cur.cloneOkVars, lid.Name)
+								if exprIsProtoCloneCall(rhs, cur) {
+									rootID := newCloneRoot()
+									cur.cloneRoot[lid.Name] = rootID
+									cur.modeSetRoots[rootID] = false
+								} else if rid, ok2 := rhs.(*ast.Ident); ok2 {
+									if cur.respAliases[rid.Name] {
+										cur.respAliases[lid.Name] = true
+									}
+									if rootID := cur.cloneRoot[rid.Name]; rootID != "" {
+										cur.cloneRoot[lid.Name] = rootID
+									}
+									if cur.modeAliases[rid.Name] {
+										cur.modeAliases[lid.Name] = true
+									}
+									if cur.cloneOkVars[rid.Name] {
+										cur.cloneOkVars[lid.Name] = true
+									}
+								}
+							}
+						}
+					case *ast.ExprStmt:
+						inspectExprForCopylocks(s.X, cur)
+						if call, ok := unwrapParen(s.X).(*ast.CallExpr); ok {
+							if se, ok2 := unwrapParen(call.Fun).(*ast.SelectorExpr); ok2 && se.Sel.Name == "Reset" {
+								if xid, ok3 := unwrapParen(se.X).(*ast.Ident); ok3 {
+									if cur.respAliases[xid.Name] {
+										mutatesInput = true
+									}
+									if rootID := cur.cloneRoot[xid.Name]; rootID != "" {
+										cur.modeSetRoots[rootID] = false
+									}
+								}
+							}
+							if pkg, sel, ok2 := resolveSelectorPkgUnindexed(call.Fun, aliases, shadowed); ok2 && pkg == "google.golang.org/protobuf/proto" && sel == "Reset" && len(call.Args) == 1 {
+								if aid, ok3 := unwrapParen(call.Args[0]).(*ast.Ident); ok3 {
+									if cur.respAliases[aid.Name] {
+										mutatesInput = true
+									}
+									if rootID := cur.cloneRoot[aid.Name]; rootID != "" {
+										cur.modeSetRoots[rootID] = false
+									}
+								}
+							}
+						}
+					case *ast.IfStmt:
+						if s.Init != nil {
+							cur, _ = walkClone([]ast.Stmt{s.Init}, cur, inNilBranch, inCloneFailBranch)
+						}
+						inspectExprForCopylocks(s.Cond, cur)
+						if bval, known := evalStaticBoolCond(s.Cond); known {
+							if bval {
+								var term bool
+								cur, term = walkClone(s.Body.List, cur, inNilBranch, inCloneFailBranch)
+								if term {
+									return cur, true
+								}
+							} else if s.Else != nil {
+								var term bool
+								cur, term = walkClone([]ast.Stmt{s.Else}, cur, inNilBranch, inCloneFailBranch)
+								if term {
+									return cur, true
+								}
+							}
+							continue
+						}
+						nilKind := isNilCheckOnVar(s.Cond, cur.respAliases)
+						cloneFailKind := isCloneFailCond(s.Cond, cur)
+						thenSt, thenTerm := walkClone(s.Body.List, cur, inNilBranch || nilKind == "eq_nil", inCloneFailBranch || cloneFailKind == "fail_then")
+						var elseSt cloneFlowState
+						elseTerm := false
+						if s.Else != nil {
+							elseSt, elseTerm = walkClone([]ast.Stmt{s.Else}, cur, inNilBranch || nilKind == "neq_nil", inCloneFailBranch || cloneFailKind == "fail_else")
+						} else {
+							elseSt = cur
+						}
+						if thenTerm && elseTerm {
+							return cur, true
+						}
+						if thenTerm && !elseTerm {
+							cur = elseSt
+							if nilKind == "neq_nil" {
+								inNilBranch = true
+							}
+							if cloneFailKind == "fail_else" {
+								inCloneFailBranch = true
+							}
+						} else if !thenTerm && elseTerm {
+							cur = thenSt
+							if nilKind == "eq_nil" {
+								inNilBranch = true
+							}
+							if cloneFailKind == "fail_then" {
+								inCloneFailBranch = true
+							}
+						} else {
+							// Keep conservative intersection of confirmed clone/modeSet vars across merge.
+							merged := cloneStateCopy(cur)
+							merged.cloneRoot = map[string]string{}
+							merged.modeSetRoots = map[string]bool{}
+							for k := range thenSt.respAliases {
+								merged.respAliases[k] = true
+							}
+							for k := range elseSt.respAliases {
+								merged.respAliases[k] = true
+							}
+							for k, r := range thenSt.cloneRoot {
+								if elseSt.cloneRoot[k] == r {
+									merged.cloneRoot[k] = r
+								}
+							}
+							for r, ok := range thenSt.modeSetRoots {
+								if ok && elseSt.modeSetRoots[r] {
+									merged.modeSetRoots[r] = true
+								}
+							}
+							cur = merged
+						}
+					case *ast.ReturnStmt:
+						if len(s.Results) == 1 {
+							r := unwrapParen(s.Results[0])
+							inspectExprForCopylocks(r, cur)
+							if isNilIdent(r) {
+								if inNilBranch {
+									hasNilGuardReturn = true
+								} else if !inCloneFailBranch {
+									badNonNilReturns++
+								}
+							} else if rid, ok := r.(*ast.Ident); ok {
+								if cur.respAliases[rid.Name] {
+									badNonNilReturns++
+								} else if rootID := cur.cloneRoot[rid.Name]; rootID != "" && cur.modeSetRoots[rootID] {
+									validCloneReturns++
+								} else {
+									badNonNilReturns++
+								}
+							} else {
+								badNonNilReturns++
+							}
+						}
+						return cur, true
+					}
+				}
+				return cur, false
+			}
+
+			initSt := cloneFlowState{
+				respAliases:  map[string]bool{respParam: true},
+				cloneRoot:    map[string]string{},
+				modeSetRoots: map[string]bool{},
+				modeAliases:  map[string]bool{modeParam: true},
+				cloneOkVars:  map[string]bool{},
+			}
+			walkClone(cloneFn.Body.List, initSt, false, false)
+
+			if hasValueCopy {
+				failures = append(failures, "CloneProbeWithSealMode dereferences/copies protobuf message by value (govet copylocks)")
+			}
+			if mutatesInput {
+				failures = append(failures, "CloneProbeWithSealMode mutates caller input StorageSealMode directly")
+			}
+			if !hasNilGuardReturn {
+				failures = append(failures, "CloneProbeWithSealMode missing nil guard returning nil when resp == nil")
+			}
+			if validCloneReturns == 0 {
+				failures = append(failures, "CloneProbeWithSealMode must clone via proto.Clone/CloneOf, set StorageSealMode = mode on the clone, and return that clone")
+			}
+			if badNonNilReturns > 0 {
+				failures = append(failures, "CloneProbeWithSealMode returns an uncloned, aliased, or uninitialized response on a reachable path")
+			}
+		}
+	}
+
+	// 2. Check CloseAndVerify: (bool, error), unused-parameter, builtin shadow, QF1008, and behavioral return propagation.
+	if closeFn == nil || closeFn.Body == nil {
+		failures = append(failures, "missing CloseAndVerify function")
+	} else {
+		var retTypes []string
+		if closeFn.Type.Results != nil {
+			for _, f := range closeFn.Type.Results.List {
+				ts := exprTypeString(f.Type)
+				if len(f.Names) == 0 {
+					retTypes = append(retTypes, ts)
+				} else {
+					for range f.Names {
+						retTypes = append(retTypes, ts)
+					}
+				}
+			}
+		}
+		if len(retTypes) != 2 || retTypes[0] != "bool" || retTypes[1] != "error" {
+			failures = append(failures, "CloseAndVerify must return (bool, error) with error last (revive error-return)")
+		}
+
+		type paramInfo struct {
+			name string
+			typ  string
+		}
+		var params []paramInfo
+		if closeFn.Type.Params != nil {
+			for _, f := range closeFn.Type.Params.List {
+				ts := exprTypeString(f.Type)
+				if len(f.Names) == 0 {
+					params = append(params, paramInfo{name: "_", typ: ts})
+				} else {
+					for _, nm := range f.Names {
+						params = append(params, paramInfo{name: nm.Name, typ: ts})
+					}
+				}
+			}
+		}
+		if len(params) != 3 {
+			failures = append(failures, "CloseAndVerify must take 3 parameters (ctx, body, expected)")
+		} else {
+			ctxName := params[0].name
+			bodyName := params[1].name
+			expectedName := params[2].name
+			if ctxName != "" && ctxName != "_" {
+				usedMeaningfully := false
+				ast.Inspect(closeFn.Body, func(n ast.Node) bool {
+					if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == 1 && len(as.Rhs) == 1 {
+						if lid, ok1 := as.Lhs[0].(*ast.Ident); ok1 && lid.Name == "_" {
+							if rid, ok2 := unwrapParen(as.Rhs[0]).(*ast.Ident); ok2 && rid.Name == ctxName {
+								return false
+							}
+						}
+					}
+					if id, ok := n.(*ast.Ident); ok && id.Name == ctxName {
+						usedMeaningfully = true
+					}
+					return true
+				})
+				if !usedMeaningfully {
+					failures = append(failures, "CloseAndVerify leaves unused parameter ctx named instead of '_' (revive unused-parameter)")
+				}
+			}
+
+			builtinShadowCount := 0
+			for _, p := range params {
+				if goBuiltinIdents[p.name] {
+					builtinShadowCount++
+				}
+			}
+			hasRedundantReadCloser := false
+			ast.Inspect(closeFn.Body, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.AssignStmt:
+					if node.Tok == token.DEFINE {
+						for _, lhs := range node.Lhs {
+							if id, ok := lhs.(*ast.Ident); ok && goBuiltinIdents[id.Name] {
+								builtinShadowCount++
+							}
+						}
+					}
+				case *ast.ValueSpec:
+					for _, nm := range node.Names {
+						if goBuiltinIdents[nm.Name] {
+							builtinShadowCount++
+						}
+					}
+				case *ast.CallExpr:
+					if se, ok := unwrapParen(node.Fun).(*ast.SelectorExpr); ok && se.Sel.Name == "Close" {
+						if innerSe, ok2 := unwrapParen(se.X).(*ast.SelectorExpr); ok2 && innerSe.Sel.Name == "ReadCloser" {
+							hasRedundantReadCloser = true
+						}
+					}
+				}
+				return true
+			})
+			if builtinShadowCount > 0 {
+				failures = append(failures, fmt.Sprintf("CloseAndVerify shadows %d Go builtin identifier(s) (revive redefines-builtin-id)", builtinShadowCount))
+			}
+			if hasRedundantReadCloser {
+				failures = append(failures, "CloseAndVerify calls redundant embedded selector .ReadCloser.Close() (staticcheck QF1008); call body.Close() directly")
+			}
+
+			shadowed := collectShadowedNames(closeFn)
+			type closeFlowState struct {
+				bodyAliases     map[string]bool
+				expectedAliases map[string]bool
+				trimmedVars     map[string]bool
+				matchedVars     map[string]bool
+				closeErrVars    map[string]bool
+				errKnownNil     map[string]bool
+				errKnownNonNil  map[string]bool
+				closed          bool
+			}
+			copyCloseSt := func(st closeFlowState) closeFlowState {
+				cp := closeFlowState{
+					bodyAliases:     map[string]bool{},
+					expectedAliases: map[string]bool{},
+					trimmedVars:     map[string]bool{},
+					matchedVars:     map[string]bool{},
+					closeErrVars:    map[string]bool{},
+					errKnownNil:     map[string]bool{},
+					errKnownNonNil:  map[string]bool{},
+					closed:          st.closed,
+				}
+				for k, v := range st.bodyAliases {
+					cp.bodyAliases[k] = v
+				}
+				for k, v := range st.expectedAliases {
+					cp.expectedAliases[k] = v
+				}
+				for k, v := range st.trimmedVars {
+					cp.trimmedVars[k] = v
+				}
+				for k, v := range st.matchedVars {
+					cp.matchedVars[k] = v
+				}
+				for k, v := range st.closeErrVars {
+					cp.closeErrVars[k] = v
+				}
+				for k, v := range st.errKnownNil {
+					cp.errKnownNil[k] = v
+				}
+				for k, v := range st.errKnownNonNil {
+					cp.errKnownNonNil[k] = v
+				}
+				return cp
+			}
+			isTrimBodyTagExpr := func(expr ast.Expr, st closeFlowState) bool {
+				call, ok := unwrapParen(expr).(*ast.CallExpr)
+				if !ok || len(call.Args) != 1 {
+					return false
+				}
+				pkg, sel, ok := resolveSelectorPkgUnindexed(call.Fun, aliases, shadowed)
+				if !ok || pkg != "strings" || sel != "TrimSpace" {
+					return false
+				}
+				se, ok := unwrapParen(call.Args[0]).(*ast.SelectorExpr)
+				if !ok || se.Sel.Name != "Tag" {
+					return false
+				}
+				xid, ok := unwrapParen(se.X).(*ast.Ident)
+				return ok && st.bodyAliases[xid.Name]
+			}
+			isTrimmedValue := func(expr ast.Expr, st closeFlowState) bool {
+				if isTrimBodyTagExpr(expr, st) {
+					return true
+				}
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.trimmedVars[id.Name] {
+					return true
+				}
+				return false
+			}
+			isMatchCmpExpr := func(expr ast.Expr, st closeFlowState) bool {
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.matchedVars[id.Name] {
+					return true
+				}
+				be, ok := unwrapParen(expr).(*ast.BinaryExpr)
+				if !ok || be.Op != token.EQL {
+					return false
+				}
+				xExp := false
+				if id, ok := unwrapParen(be.X).(*ast.Ident); ok && st.expectedAliases[id.Name] {
+					xExp = true
+				}
+				yExp := false
+				if id, ok := unwrapParen(be.Y).(*ast.Ident); ok && st.expectedAliases[id.Name] {
+					yExp = true
+				}
+				return (isTrimmedValue(be.X, st) && yExp) || (isTrimmedValue(be.Y, st) && xExp)
+			}
+			isDirectBodyCloseCall := func(expr ast.Expr, st closeFlowState) bool {
+				call, ok := unwrapParen(expr).(*ast.CallExpr)
+				if !ok || len(call.Args) != 0 {
+					return false
+				}
+				se, ok := unwrapParen(call.Fun).(*ast.SelectorExpr)
+				if !ok || se.Sel.Name != "Close" {
+					return false
+				}
+				xid, ok := unwrapParen(se.X).(*ast.Ident)
+				return ok && st.bodyAliases[xid.Name]
+			}
+			exprIsKnownNonNilErr := func(expr ast.Expr, st closeFlowState) bool {
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.errKnownNonNil[id.Name] {
+					return true
+				}
+				if call, ok := unwrapParen(expr).(*ast.CallExpr); ok {
+					for _, arg := range call.Args {
+						if aid, ok2 := unwrapParen(arg).(*ast.Ident); ok2 && st.errKnownNonNil[aid.Name] {
+							return true
+						}
+					}
+				}
+				return false
+			}
+			exprPropagatesCloseErr := func(expr ast.Expr, st closeFlowState) bool {
+				if isDirectBodyCloseCall(expr, st) {
+					return true
+				}
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.closeErrVars[id.Name] {
+					return true
+				}
+				// Allow fmt.Errorf("...: %w", err) wrapping a closeErrVar.
+				if call, ok := unwrapParen(expr).(*ast.CallExpr); ok {
+					for _, arg := range call.Args {
+						if id, ok2 := unwrapParen(arg).(*ast.Ident); ok2 && st.closeErrVars[id.Name] {
+							return true
+						}
+					}
+				}
+				return false
+			}
+
+			discardedCloseErr := false
+			validSuccessReturns := 0
+			propagatedErrReturns := 0
+			badNonNilBoolReturns := 0
+			badCloseErrDrops := 0
+
+			var walkClose func(stmts []ast.Stmt, st closeFlowState, inBodyNilBranch bool) (closeFlowState, bool)
+			walkClose = func(stmts []ast.Stmt, st closeFlowState, inBodyNilBranch bool) (closeFlowState, bool) {
+				cur := copyCloseSt(st)
+				for _, stmt := range stmts {
+					switch s := stmt.(type) {
+					case *ast.BlockStmt:
+						var term bool
+						cur, term = walkClose(s.List, cur, inBodyNilBranch)
+						if term {
+							return cur, true
+						}
+					case *ast.ExprStmt:
+						if isDirectBodyCloseCall(s.X, cur) {
+							cur.closed = true
+							discardedCloseErr = true
+						}
+					case *ast.AssignStmt:
+						for i, lhs := range s.Lhs {
+							if i >= len(s.Rhs) {
+								break
+							}
+							rhs := unwrapParen(s.Rhs[i])
+							lid, ok := lhs.(*ast.Ident)
+							if !ok {
+								continue
+							}
+							if lid.Name == "_" {
+								if isDirectBodyCloseCall(rhs, cur) {
+									cur.closed = true
+									discardedCloseErr = true
+								}
+								continue
+							}
+							delete(cur.bodyAliases, lid.Name)
+							delete(cur.expectedAliases, lid.Name)
+							delete(cur.trimmedVars, lid.Name)
+							delete(cur.matchedVars, lid.Name)
+							delete(cur.closeErrVars, lid.Name)
+							delete(cur.errKnownNil, lid.Name)
+							delete(cur.errKnownNonNil, lid.Name)
+							if isTrimBodyTagExpr(rhs, cur) {
+								cur.trimmedVars[lid.Name] = true
+							} else if isMatchCmpExpr(rhs, cur) {
+								cur.matchedVars[lid.Name] = true
+							} else if isDirectBodyCloseCall(rhs, cur) {
+								cur.closed = true
+								cur.closeErrVars[lid.Name] = true
+							} else if rid, ok2 := rhs.(*ast.Ident); ok2 {
+								if cur.bodyAliases[rid.Name] {
+									cur.bodyAliases[lid.Name] = true
+								}
+								if cur.expectedAliases[rid.Name] {
+									cur.expectedAliases[lid.Name] = true
+								}
+								if cur.trimmedVars[rid.Name] {
+									cur.trimmedVars[lid.Name] = true
+								}
+								if cur.matchedVars[rid.Name] {
+									cur.matchedVars[lid.Name] = true
+								}
+								if cur.closeErrVars[rid.Name] {
+									cur.closeErrVars[lid.Name] = true
+								}
+							}
+						}
+					case *ast.IfStmt:
+						if s.Init != nil {
+							cur, _ = walkClose([]ast.Stmt{s.Init}, cur, inBodyNilBranch)
+						}
+						if bval, known := evalStaticBoolCond(s.Cond); known {
+							if bval {
+								var term bool
+								cur, term = walkClose(s.Body.List, cur, inBodyNilBranch)
+								if term {
+									return cur, true
+								}
+							} else if s.Else != nil {
+								var term bool
+								cur, term = walkClose([]ast.Stmt{s.Else}, cur, inBodyNilBranch)
+								if term {
+									return cur, true
+								}
+							}
+							continue
+						}
+						bodyNilKind := isNilCheckOnVar(s.Cond, cur.bodyAliases)
+						errNilKind := isNilCheckOnVar(s.Cond, cur.closeErrVars)
+						thenSt := copyCloseSt(cur)
+						elseSt := copyCloseSt(cur)
+						if errNilKind == "neq_nil" {
+							for k := range cur.closeErrVars {
+								thenSt.errKnownNonNil[k] = true
+								elseSt.errKnownNil[k] = true
+							}
+						} else if errNilKind == "eq_nil" {
+							for k := range cur.closeErrVars {
+								thenSt.errKnownNil[k] = true
+								elseSt.errKnownNonNil[k] = true
+							}
+						}
+						thenOut, thenTerm := walkClose(s.Body.List, thenSt, inBodyNilBranch || bodyNilKind == "eq_nil")
+						var elseOut closeFlowState
+						elseTerm := false
+						if s.Else != nil {
+							elseOut, elseTerm = walkClose([]ast.Stmt{s.Else}, elseSt, inBodyNilBranch || bodyNilKind == "neq_nil")
+						} else {
+							elseOut = elseSt
+						}
+						if thenTerm && elseTerm {
+							return cur, true
+						}
+						if thenTerm && !elseTerm {
+							cur = elseOut
+							if bodyNilKind == "neq_nil" {
+								inBodyNilBranch = true
+							}
+						} else if !thenTerm && elseTerm {
+							cur = thenOut
+							if bodyNilKind == "eq_nil" {
+								inBodyNilBranch = true
+							}
+						} else {
+							cur = elseOut
+						}
+					case *ast.ReturnStmt:
+						if len(s.Results) == 2 && !inBodyNilBranch {
+							rBool, rErr := s.Results[0], s.Results[1]
+							directClose := isDirectBodyCloseCall(rErr, cur)
+							closedHere := cur.closed || directClose
+							boolIsMatch := isMatchCmpExpr(rBool, cur)
+							errIsProp := exprPropagatesCloseErr(rErr, cur)
+							errIsNilLit := isNilIdent(rErr)
+
+							if !closedHere {
+								badCloseErrDrops++
+							} else if directClose || errIsProp {
+								propagatedErrReturns++
+								if boolIsMatch {
+									validSuccessReturns++
+								} else if !exprIsKnownNonNilErr(rErr, cur) {
+									badNonNilBoolReturns++
+								}
+							} else if errIsNilLit {
+								// Only valid if all closeErrVars are known nil on this branch (e.g. after `if err != nil { return ..., err }`).
+								allKnownNil := len(cur.closeErrVars) > 0
+								for k := range cur.closeErrVars {
+									if !cur.errKnownNil[k] {
+										allKnownNil = false
+									}
+								}
+								if !allKnownNil {
+									badCloseErrDrops++
+								}
+								if boolIsMatch {
+									validSuccessReturns++
+								} else {
+									badNonNilBoolReturns++
+								}
+							} else {
+								badCloseErrDrops++
+							}
+						}
+						return cur, true
+					}
+				}
+				return cur, false
+			}
+
+			initClose := closeFlowState{
+				bodyAliases:     map[string]bool{bodyName: true},
+				expectedAliases: map[string]bool{expectedName: true},
+				trimmedVars:     map[string]bool{},
+				matchedVars:     map[string]bool{},
+				closeErrVars:    map[string]bool{},
+				errKnownNil:     map[string]bool{},
+				errKnownNonNil:  map[string]bool{},
+			}
+			walkClose(closeFn.Body.List, initClose, false)
+
+			if discardedCloseErr || badCloseErrDrops > 0 || propagatedErrReturns == 0 {
+				failures = append(failures, "CloseAndVerify must close body directly via body.Close() and propagate any close error")
+			}
+			if badNonNilBoolReturns > 0 || validSuccessReturns == 0 {
+				failures = append(failures, "CloseAndVerify must return strings.TrimSpace(body.Tag) == expected as its boolean result")
+			}
+		}
+	}
+
+	return checkResult{Failures: failures}
+}
+
+// --- Mode: pg_migration_rls_ast (exact rules from server/internal/store/migrations_lint_test.go) ---
+
+var (
+	evalMigrationTsRE              = regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
+	evalPgCreateTableRE            = regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgDropTableDownRE          = regexp.MustCompile(`(?is)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgCreateEnumRE             = regexp.MustCompile(`(?is)\bCREATE\s+TYPE\b[^;]*\bAS\s+ENUM\b`)
+	evalPgBareTimestampRE          = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\b`)
+	evalPgTimestampTZRE            = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
+	evalPgTimestamptzRE            = regexp.MustCompile(`(?i)\bTIMESTAMPTZ\b|\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
+	evalPgCompositeFKSetNullBareRE = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\([^)]*,[^)]*\)\s*REFERENCES\s+[^(]+\([^)]+\)\s*ON\s+DELETE\s+SET\s+NULL(?:\s*[^(\s]|$)`)
+	evalPgCompositeFKSetNullColRE  = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*project_id\s*\)\s*REFERENCES\s+(?:(?:"public"|public)\s*\.\s*)?projects\s*\(\s*tenant_id\s*,\s*id\s*\)\s*ON\s+DELETE\s+SET\s+NULL\s*\(\s*project_id\s*\)`)
+	evalPgPolicyStmtRE             = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER)\s+POLICY\b[^;]*`)
+	evalPgPolicyTargetTableRE      = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER)\s+POLICY\s+\S+\s+ON\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgPolicyPermissiveRE       = regexp.MustCompile(`(?is)\bOR\s+TRUE\b|\b1\s*=\s*1\b|\bUSING\s*\(\s*TRUE\s*\)|\bWITH\s+CHECK\s*\(\s*TRUE\s*\)`)
+	evalPgWrappedTenantHelperRE    = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
+	evalPgWrappedPlatformHelperRE  = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_platform_scope\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
+	evalPgTenantEqWrappedLHSRE     = regexp.MustCompile(`(?is)\btenant_id\s*=\s*\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
+	evalPgTenantEqWrappedRHSRE     = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)\s*=\s*tenant_id\b`)
+	evalPgScopeHelperWrappedRE     = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
+	evalPgScopeHelperBareRE        = regexp.MustCompile(`(?is)(?:^|[^A-Za-z0-9_$."'])(?:(?:"public"|public)\s*\.\s*)?(app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
+	evalPgScopeHelperNestedRE      = regexp.MustCompile(`(?is)\(\s*SELECT\s+\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
+	evalPgEnableRLSRE              = regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b`)
+	evalPgForceRLSRE               = regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\b`)
+	evalPgStatusCheckRE            = regexp.MustCompile(`(?is)\bCHECK\s*\([^;]*status[^;]*\)`)
+	evalSqlcDeclRE                 = regexp.MustCompile(`(?m)^--\s*name:\s*ListTenantWebhookEndpoints\s+:(?:many|one|exec|execrows|execresult)\b`)
+	evalPgQueryFromRE              = regexp.MustCompile(`(?is)\bFROM\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgQueryWhereRE             = regexp.MustCompile(`(?is)\bWHERE\b([\s\S]*)`)
+)
+
+func evalIsSQLIdentByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
+}
+
+func evalMatchDollarQuoteTag(src string, start int) (string, bool) {
+	if start >= len(src) || src[start] != '$' {
+		return "", false
+	}
+	if start > 0 && evalIsSQLIdentByte(src[start-1]) {
+		return "", false
+	}
+	j := start + 1
+	if j < len(src) && src[j] == '$' {
+		return "$$", true
+	}
+	if j >= len(src) || !((src[j] >= 'a' && src[j] <= 'z') || (src[j] >= 'A' && src[j] <= 'Z') || src[j] == '_' || src[j] >= 0x80) {
+		return "", false
+	}
+	j++
+	for j < len(src) && ((src[j] >= 'a' && src[j] <= 'z') || (src[j] >= 'A' && src[j] <= 'Z') || (src[j] >= '0' && src[j] <= '9') || src[j] == '_' || src[j] >= 0x80) {
+		j++
+	}
+	if j < len(src) && src[j] == '$' {
+		return src[start : j+1], true
+	}
+	return "", false
+}
+
+func evalStripSQLCommentsAndStrings(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	for i := 0; i < len(src); {
+		switch {
+		case src[i] == '-' && i+1 < len(src) && src[i+1] == '-':
+			i += 2
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+			if i < len(src) && src[i] == '\n' {
+				b.WriteByte('\n')
+				i++
+			}
+		case src[i] == '/' && i+1 < len(src) && src[i+1] == '*':
+			depth := 1
+			i += 2
+			for i < len(src) && depth > 0 {
+				if src[i] == '/' && i+1 < len(src) && src[i+1] == '*' {
+					depth++
+					i += 2
+				} else if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
+					depth--
+					i += 2
+				} else {
+					i++
+				}
+			}
+			b.WriteByte(' ')
+		case src[i] == '"':
+			b.WriteByte(src[i])
+			i++
+			for i < len(src) {
+				if src[i] == ';' {
+					b.WriteByte(' ')
+				} else {
+					b.WriteByte(src[i])
+				}
+				if src[i] == '"' {
+					if i+1 < len(src) && src[i+1] == '"' {
+						b.WriteByte(src[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+		case src[i] == '\'':
+			i++
+			for i < len(src) {
+				if src[i] == '\'' {
+					if i+1 < len(src) && src[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+			b.WriteString("''")
+		case src[i] == '$':
+			if tag, ok := evalMatchDollarQuoteTag(src, i); ok {
+				bodyStart := i + len(tag)
+				if endRel := strings.Index(src[bodyStart:], tag); endRel >= 0 {
+					i = bodyStart + endRel + len(tag)
+				} else {
+					i = len(src)
+				}
+				b.WriteString("''")
+			} else {
+				b.WriteByte(src[i])
+				i++
+			}
+		default:
+			b.WriteByte(src[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+func evalRedactQuotedIdentsExceptPublic(sql string) string {
+	if !strings.ContainsRune(sql, '"') {
+		return sql
+	}
+	var b strings.Builder
+	b.Grow(len(sql))
+	for i := 0; i < len(sql); {
+		if sql[i] != '"' {
+			b.WriteByte(sql[i])
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(sql) {
+			if sql[i] == '"' {
+				if i+1 < len(sql) && sql[i+1] == '"' {
+					i += 2
+					continue
+				}
+				i++
+				break
+			}
+			i++
+		}
+		if ident := sql[start:i]; ident == `"public"` {
+			b.WriteString(ident)
+		} else {
+			b.WriteString("__ident__")
+		}
+	}
+	return b.String()
+}
+
+func evalHasUnwrappedScopeHelper(sql string) bool {
+	scrubbed := evalRedactQuotedIdentsExceptPublic(sql)
+	if evalPgScopeHelperNestedRE.MatchString(scrubbed) {
+		return true
+	}
+	masked := evalPgScopeHelperWrappedRE.ReplaceAllString(scrubbed, " __initplan_ok__ ")
+	return evalPgScopeHelperBareRE.MatchString(masked)
+}
+
+func parseEvalMigrationsSum(raw string) (map[string]string, bool) {
+	sums := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) != 2 {
+			return nil, false
+		}
+		digest, name := fields[0], fields[1]
+		if len(digest) != 64 {
+			return nil, false
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return nil, false
+		}
+		if _, dup := sums[name]; dup {
+			return nil, false
+		}
+		sums[name] = strings.ToLower(digest)
+	}
+	return sums, true
+}
+
+func evalStripSQLCommentsKeepStrings(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	for i := 0; i < len(src); {
+		switch {
+		case src[i] == '-' && i+1 < len(src) && src[i+1] == '-':
+			i += 2
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+			if i < len(src) && src[i] == '\n' {
+				b.WriteByte('\n')
+				i++
+			}
+		case src[i] == '/' && i+1 < len(src) && src[i+1] == '*':
+			depth := 1
+			i += 2
+			for i < len(src) && depth > 0 {
+				if src[i] == '/' && i+1 < len(src) && src[i+1] == '*' {
+					depth++
+					i += 2
+				} else if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
+					depth--
+					i += 2
+				} else {
+					i++
+				}
+			}
+			b.WriteByte(' ')
+		case src[i] == '\'':
+			b.WriteByte(src[i])
+			i++
+			for i < len(src) {
+				b.WriteByte(src[i])
+				if src[i] == '\'' {
+					if i+1 < len(src) && src[i+1] == '\'' {
+						b.WriteByte(src[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+		default:
+			b.WriteByte(src[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+func evalExtractParenBody(src string, openIdx int) (string, int, bool) {
+	if openIdx < 0 || openIdx >= len(src) || src[openIdx] != '(' {
+		return "", -1, false
+	}
+	depth := 0
+	for i := openIdx; i < len(src); i++ {
+		if src[i] == '\'' {
+			i++
+			for i < len(src) {
+				if src[i] == '\'' {
+					if i+1 < len(src) && src[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if src[i] == '(' {
+			depth++
+		} else if src[i] == ')' {
+			depth--
+			if depth == 0 {
+				return src[openIdx+1 : i], i, true
+			}
+		}
+	}
+	return "", -1, false
+}
+
+func evalStripOuterParens(s string) string {
+	for {
+		s = strings.TrimSpace(s)
+		if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+			return s
+		}
+		inner, closeIdx, ok := evalExtractParenBody(s, 0)
+		if !ok || closeIdx != len(s)-1 {
+			return s
+		}
+		// Preserve scalar subquery parentheses `(SELECT ...)` so InitPlan expressions keep their parens.
+		if len(strings.TrimSpace(inner)) >= 6 && strings.EqualFold(strings.TrimSpace(inner)[:6], "SELECT") {
+			return s
+		}
+		s = inner
+	}
+}
+
+func evalSplitTopLevelSQLKeyword(expr, kw string) []string {
+	kwUpper := strings.ToUpper(kw)
+	kwLen := len(kwUpper)
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(expr); i++ {
+		if expr[i] == '\'' {
+			i++
+			for i < len(expr) {
+				if expr[i] == '\'' {
+					if i+1 < len(expr) && expr[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if expr[i] == '(' {
+			depth++
+			continue
+		}
+		if expr[i] == ')' {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && i+kwLen <= len(expr) {
+			prevOK := i == 0 || !evalIsSQLIdentByte(expr[i-1])
+			nextOK := i+kwLen == len(expr) || !evalIsSQLIdentByte(expr[i+kwLen])
+			if prevOK && nextOK && strings.EqualFold(expr[i:i+kwLen], kwUpper) {
+				parts = append(parts, strings.TrimSpace(expr[start:i]))
+				start = i + kwLen
+				i += kwLen - 1
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(expr[start:]))
+	return parts
+}
+
+func evalSplitTopLevelSQLCommas(expr string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(expr); i++ {
+		if expr[i] == '\'' {
+			i++
+			for i < len(expr) {
+				if expr[i] == '\'' {
+					if i+1 < len(expr) && expr[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if expr[i] == '(' {
+			depth++
+		} else if expr[i] == ')' && depth > 0 {
+			depth--
+		} else if expr[i] == ',' && depth == 0 {
+			parts = append(parts, strings.TrimSpace(expr[start:i]))
+			start = i + 1
+		}
+	}
+	parts = append(parts, strings.TrimSpace(expr[start:]))
+	return parts
+}
+
+var (
+	evalPgNegationRE            = regexp.MustCompile(`(?is)<>|!=|\bIS\s+DISTINCT\s+FROM\b|\bNOT\b`)
+	evalPgPermissiveBranchRE    = regexp.MustCompile(`(?is)^\s*(?:TRUE|1\s*=\s*1|NOT\s+FALSE)\s*$`)
+	evalPgExactTenantEqLHSRE    = regexp.MustCompile(`(?is)^(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"tenant_id"|tenant_id)\s*=\s*\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)$`)
+	evalPgExactTenantEqRHSRE    = regexp.MustCompile(`(?is)^\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)\s*=\s*(?:[A-Za-z_][A-Za-z0-9_$]*\s*\.\s*)?(?:"tenant_id"|tenant_id)$`)
+	evalPgExactPlatformScopeRE  = regexp.MustCompile(`(?is)^(?:TRUE\s*=\s*)?\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_platform_scope\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)(?:\s*(?:=|IS)\s*TRUE)?$`)
+	evalPgPolicyUsingRE         = regexp.MustCompile(`(?is)\bUSING\s*\(`)
+	evalPgPolicyWithCheckRE     = regexp.MustCompile(`(?is)\bWITH\s+CHECK\s*\(`)
+	evalPgQueryWhereStopRE      = regexp.MustCompile(`(?is)\b(?:ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT|OFFSET|FETCH)\b|;`)
+	evalPgCheckOpenRE           = regexp.MustCompile(`(?is)\bCHECK\s*\(`)
+	evalPgSingleQuotedLitRE     = regexp.MustCompile(`'([^']*)'`)
+	evalPgStatusColDefRE        = regexp.MustCompile(`(?is)^(?:"status"|status)\s+`)
+	evalPgTenantColDefRE        = regexp.MustCompile(`(?is)^(?:"tenant_id"|tenant_id)\s+`)
+	evalPgProjectColDefRE       = regexp.MustCompile(`(?is)^(?:"project_id"|project_id)\s+`)
+	evalPgCreatedAtColDefRE     = regexp.MustCompile(`(?is)^(?:"created_at"|created_at)\s+`)
+	evalPgIdColDefRE            = regexp.MustCompile(`(?is)^(?:"id"|id)\s+`)
+	evalPgStatusDefaultActiveRE = regexp.MustCompile(`(?is)\bDEFAULT\s+'active'(?:\s*::\s*text)?(?:\s|$|,|\))`)
+	evalPgTextTypeRE            = regexp.MustCompile(`(?is)\b(?:TEXT|VARCHAR(?:\s*\(\s*\d+\s*\))?)\b`)
+	evalPgDefaultNowRE          = regexp.MustCompile(`(?is)\bDEFAULT\s+(?:now\s*\(\s*\)|CURRENT_TIMESTAMP\b)`)
+	evalPgNotNullRE             = regexp.MustCompile(`(?is)\bNOT\s+NULL\b`)
+	evalPgPrimaryKeyRE          = regexp.MustCompile(`(?is)\bPRIMARY\s+KEY\b`)
+	evalPgRefsTenantsRE         = regexp.MustCompile(`(?is)\bREFERENCES\s+(?:(?:"public"|public)\s*\.\s*)?(?:"tenants"|tenants)\s*\(\s*(?:"id"|id)\s*\)`)
+	evalPgOnDeleteCascadeRE     = regexp.MustCompile(`(?is)\bON\s+DELETE\s+CASCADE\b`)
+)
+
+func evalCheckSingleOrDisjunction(expr string, requirePlatformOr bool) bool {
+	trimmed := evalStripOuterParens(expr)
+	if trimmed == "" || evalPgPolicyPermissiveRE.MatchString(trimmed) {
+		return false
+	}
+	branches := evalSplitTopLevelSQLKeyword(trimmed, "OR")
+	hasTenant := false
+	hasPlatform := false
+	for _, rawBr := range branches {
+		br := evalStripOuterParens(rawBr)
+		if br == "" || evalPgPermissiveBranchRE.MatchString(br) {
+			return false
+		}
+		mentionsTenant := strings.Contains(strings.ToLower(br), "app_tenant_id")
+		mentionsPlatform := strings.Contains(strings.ToLower(br), "app_platform_scope")
+		if mentionsTenant && mentionsPlatform {
+			// Combined via AND or non-OR inside a single branch (e.g. `tenant_id = ... AND app_platform_scope()`).
+			return false
+		}
+		if mentionsTenant {
+			if evalPgNegationRE.MatchString(br) {
+				return false
+			}
+			if evalPgExactTenantEqLHSRE.MatchString(br) || evalPgExactTenantEqRHSRE.MatchString(br) {
+				hasTenant = true
+			} else {
+				return false
+			}
+		} else if mentionsPlatform {
+			if evalPgNegationRE.MatchString(br) || strings.Contains(strings.ToLower(br), "false") {
+				return false
+			}
+			if evalPgExactPlatformScopeRE.MatchString(br) {
+				hasPlatform = true
+			} else {
+				return false
+			}
+		} else {
+			// Any additional OR disjunct that does not establish tenant/platform scope (e.g. `OR project_id IS NULL`) widens access and violates isolation!
+			return false
+		}
+	}
+	if requirePlatformOr {
+		return hasTenant && hasPlatform
+	}
+	return hasTenant
+}
+
+func evalCheckTenantPlatformPredicate(expr string, requirePlatformOr bool) bool {
+	trimmed := evalStripOuterParens(expr)
+	if trimmed == "" || evalPgPolicyPermissiveRE.MatchString(trimmed) {
+		return false
+	}
+	// If top-level expression itself is an OR disjunction, check it directly.
+	if len(evalSplitTopLevelSQLKeyword(trimmed, "OR")) > 1 {
+		return evalCheckSingleOrDisjunction(trimmed, requirePlatformOr)
+	}
+	// Otherwise allow top-level AND conjuncts (e.g. `status = 'active' AND (tenant_id = ... OR platform_scope)`),
+	// while rejecting `tenant_id = ... AND platform_scope` (where neither conjunct has both OR branches).
+	conjuncts := evalSplitTopLevelSQLKeyword(trimmed, "AND")
+	matched := false
+	for _, rawC := range conjuncts {
+		c := evalStripOuterParens(rawC)
+		if evalCheckSingleOrDisjunction(c, requirePlatformOr) {
+			matched = true
+			continue
+		}
+		lc := strings.ToLower(c)
+		if (strings.Contains(lc, "app_tenant_id") || strings.Contains(lc, "app_platform_scope")) && evalPgNegationRE.MatchString(c) {
+			return false
+		}
+		if requirePlatformOr && (strings.Contains(lc, "app_tenant_id") || strings.Contains(lc, "app_platform_scope")) {
+			return false
+		}
+	}
+	return matched
+}
+
+func evalCheckWebhookTableSchema(upWithStrings string) []string {
+	var errs []string
+	loc := evalPgCreateTableRE.FindStringIndex(upWithStrings)
+	if loc == nil {
+		return []string{"migration missing CREATE TABLE webhook_endpoints"}
+	}
+	openRel := strings.IndexByte(upWithStrings[loc[1]:], '(')
+	if openRel < 0 {
+		return []string{"migration CREATE TABLE webhook_endpoints missing column list"}
+	}
+	tableBody, _, ok := evalExtractParenBody(upWithStrings, loc[1]+openRel)
+	if !ok {
+		return []string{"migration CREATE TABLE webhook_endpoints has unbalanced parentheses"}
+	}
+
+	items := evalSplitTopLevelSQLCommas(tableBody)
+	hasIdCol := false
+	idText := false
+	hasIdPK := false
+	hasTenantNotNull := false
+	hasTenantRefsCascade := false
+	hasProjectCol := false
+	projectNotNull := false
+	hasStatusCol := false
+	statusText := false
+	statusDefaultActive := false
+	hasValidStatusCheck := false
+	hasCreatedAtTZ := false
+	hasCreatedAtDefault := false
+
+	statusEqLitRE := regexp.MustCompile(`(?is)^(?:"status"|status)\s*=\s*'(active|disabled)'(?:\s*::\s*text)?$`)
+	statusInLitRE := regexp.MustCompile(`(?is)^(?:"status"|status)\s+IN\s*\(\s*'(active|disabled)'\s*,\s*'(active|disabled)'\s*\)$`)
+	statusAnyArrayRE := regexp.MustCompile(`(?is)^(?:"status"|status)\s*=\s*ANY\s*\(\s*ARRAY\s*\[\s*'(active|disabled)'(?:\s*::\s*text)?\s*,\s*'(active|disabled)'(?:\s*::\s*text)?\s*\](?:\s*::\s*text\[\])?\s*\)$`)
+
+	checkStatusCheckClause := func(clause string) bool {
+		c := evalStripOuterParens(clause)
+		if c == "" || evalPgNegationRE.MatchString(c) || evalPgPolicyPermissiveRE.MatchString(c) {
+			return false
+		}
+		if m := statusInLitRE.FindStringSubmatch(c); len(m) == 3 {
+			return m[1] != m[2]
+		}
+		if m := statusAnyArrayRE.FindStringSubmatch(c); len(m) == 3 {
+			return m[1] != m[2]
+		}
+		// Allow `status = 'active' OR status = 'disabled'` ONLY when EVERY OR branch is a strict status equality!
+		orParts := evalSplitTopLevelSQLKeyword(c, "OR")
+		if len(orParts) == 2 {
+			vals := map[string]bool{}
+			for _, p := range orParts {
+				m := statusEqLitRE.FindStringSubmatch(evalStripOuterParens(p))
+				if len(m) != 2 {
+					return false
+				}
+				vals[m[1]] = true
+			}
+			return len(vals) == 2 && vals["active"] && vals["disabled"]
+		}
+		return false
+	}
+
+	for _, item := range items {
+		it := strings.TrimSpace(item)
+		if it == "" {
+			continue
+		}
+		if evalPgIdColDefRE.MatchString(it) {
+			hasIdCol = true
+			if evalPgTextTypeRE.MatchString(it) {
+				idText = true
+			}
+			if evalPgPrimaryKeyRE.MatchString(it) {
+				hasIdPK = true
+			}
+		} else if regexp.MustCompile(`(?is)^(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\s*\(\s*(?:"id"|id)\s*\)`).MatchString(it) {
+			hasIdPK = true
+		}
+		if evalPgTenantColDefRE.MatchString(it) {
+			if evalPgNotNullRE.MatchString(it) {
+				hasTenantNotNull = true
+			}
+			if evalPgRefsTenantsRE.MatchString(it) && evalPgOnDeleteCascadeRE.MatchString(it) {
+				hasTenantRefsCascade = true
+			}
+		}
+		if regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\(\s*(?:"tenant_id"|tenant_id)\s*\)`).MatchString(it) && evalPgRefsTenantsRE.MatchString(it) && evalPgOnDeleteCascadeRE.MatchString(it) {
+			hasTenantRefsCascade = true
+		}
+		if evalPgProjectColDefRE.MatchString(it) {
+			hasProjectCol = true
+			if evalPgNotNullRE.MatchString(it) {
+				projectNotNull = true
+			}
+		}
+		if evalPgStatusColDefRE.MatchString(it) {
+			hasStatusCol = true
+			if evalPgTextTypeRE.MatchString(it) {
+				statusText = true
+			}
+			if evalPgStatusDefaultActiveRE.MatchString(it) {
+				statusDefaultActive = true
+			}
+			for _, cm := range evalPgCheckOpenRE.FindAllStringIndex(it, -1) {
+				if body, _, ok2 := evalExtractParenBody(it, cm[1]-1); ok2 && checkStatusCheckClause(body) {
+					hasValidStatusCheck = true
+				}
+			}
+		} else if evalPgCheckOpenRE.MatchString(it) {
+			for _, cm := range evalPgCheckOpenRE.FindAllStringIndex(it, -1) {
+				if body, _, ok2 := evalExtractParenBody(it, cm[1]-1); ok2 && strings.Contains(strings.ToLower(body), "status") && checkStatusCheckClause(body) {
+					hasValidStatusCheck = true
+				}
+			}
+		}
+		if evalPgCreatedAtColDefRE.MatchString(it) {
+			if evalPgTimestamptzRE.MatchString(it) {
+				hasCreatedAtTZ = true
+			}
+			if evalPgDefaultNowRE.MatchString(it) {
+				hasCreatedAtDefault = true
+			}
+		}
+	}
+
+	if !hasIdCol || !idText || !hasIdPK {
+		errs = append(errs, "webhook_endpoints missing id TEXT PRIMARY KEY")
+	}
+	if !hasTenantNotNull || !hasTenantRefsCascade {
+		errs = append(errs, "webhook_endpoints tenant_id must be NOT NULL REFERENCES tenants(id) ON DELETE CASCADE")
+	}
+	if !hasProjectCol || projectNotNull {
+		errs = append(errs, "webhook_endpoints project_id must be a nullable column")
+	}
+	if !hasStatusCol || !statusText || !statusDefaultActive {
+		errs = append(errs, "webhook_endpoints status must be TEXT with DEFAULT 'active'")
+	}
+	if !hasValidStatusCheck {
+		errs = append(errs, "webhook_endpoints missing CHECK constraint restricting status to 'active' or 'disabled'")
+	}
+	if !hasCreatedAtTZ || !hasCreatedAtDefault {
+		errs = append(errs, "webhook_endpoints created_at must be TIMESTAMPTZ with DEFAULT now()")
+	}
+	return errs
+}
+
+func checkPgMigrationRLSAST(req checkRequest) checkResult {
+	var failures []string
+	migPath := req.Paths["migration"]
+	basePath := req.Paths["baseline"]
+	queryPath := req.Paths["query"]
+	sumPath := req.Paths["sum"]
+
+	migName := filepath.Base(migPath)
+	if !evalMigrationTsRE.MatchString(migName) {
+		failures = append(failures, "migration filename must match YYYYMMDDHHMMSS_<snake_case>.sql")
+	}
+	migBytes, err := readStrictUTF8(migPath)
+	if err != nil {
+		return checkResult{Failures: []string{"migration file unreadable or invalid UTF-8"}}
+	}
+	migText := string(migBytes)
+	if !strings.Contains(migText, "-- +goose Up") {
+		failures = append(failures, "migration missing '-- +goose Up' directive")
+	}
+	upSection, downSection, hasDown := strings.Cut(migText, "-- +goose Down")
+	if !hasDown {
+		failures = append(failures, "migration missing '-- +goose Down' directive")
+	} else {
+		downCode := evalStripSQLCommentsAndStrings(downSection)
+		if !evalPgDropTableDownRE.MatchString(downCode) {
+			failures = append(failures, "migration '-- +goose Down' must drop table webhook_endpoints")
+		}
+	}
+
+	code := evalStripSQLCommentsAndStrings(migText)
+	upCode := evalStripSQLCommentsAndStrings(upSection)
+	upWithStrings := evalStripSQLCommentsKeepStrings(upSection)
+
+	failures = append(failures, evalCheckWebhookTableSchema(upWithStrings)...)
+	if evalPgCreateEnumRE.MatchString(code) {
+		failures = append(failures, "migration uses CREATE TYPE ... AS ENUM; use TEXT + CHECK constraint instead")
+	}
+	strippedTZ := evalPgTimestampTZRE.ReplaceAllString(code, " ")
+	if evalPgBareTimestampRE.MatchString(strippedTZ) {
+		failures = append(failures, "migration uses bare TIMESTAMP without time zone; use TIMESTAMPTZ instead")
+	}
+	if evalPgCompositeFKSetNullBareRE.MatchString(upCode) {
+		failures = append(failures, "composite FOREIGN KEY uses bare ON DELETE SET NULL; must specify column list ON DELETE SET NULL (project_id)")
+	}
+	if !evalPgCompositeFKSetNullColRE.MatchString(upCode) {
+		failures = append(failures, "migration missing composite FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE SET NULL (project_id)")
+	}
+	rlsToggleRE := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\s+(ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\b`)
+	rlsEnabledEffective := false
+	rlsForcedEffective := false
+	for _, m := range rlsToggleRE.FindAllStringSubmatch(upCode, -1) {
+		act := strings.ToUpper(strings.Join(strings.Fields(m[1]), " "))
+		switch act {
+		case "ENABLE":
+			rlsEnabledEffective = true
+		case "DISABLE":
+			rlsEnabledEffective = false
+		case "FORCE":
+			rlsForcedEffective = true
+		case "NO FORCE":
+			rlsForcedEffective = false
+		}
+	}
+	if !rlsEnabledEffective {
+		failures = append(failures, "migration missing effective ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY")
+	}
+	if !rlsForcedEffective {
+		failures = append(failures, "migration missing effective ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY")
+	}
+
+	policies := evalPgPolicyStmtRE.FindAllString(upCode, -1)
+	if len(policies) == 0 {
+		failures = append(failures, "migration missing CREATE POLICY statement for webhook_endpoints")
+	} else {
+		validTargetPolicies := 0
+		for _, stmt := range policies {
+			if evalHasUnwrappedScopeHelper(stmt) {
+				failures = append(failures, "RLS policy calls scope helper without single scalar InitPlan wrapper (SELECT ...())")
+			}
+			if evalPgPolicyPermissiveRE.MatchString(stmt) {
+				failures = append(failures, "RLS policy contains permissive bypass predicate (OR TRUE / 1=1 / USING (TRUE))")
+			}
+			if !evalPgPolicyTargetTableRE.MatchString(stmt) {
+				continue
+			}
+			usingLoc := evalPgPolicyUsingRE.FindStringIndex(stmt)
+			if usingLoc == nil {
+				continue
+			}
+			usingBody, _, okU := evalExtractParenBody(stmt, usingLoc[1]-1)
+			if !okU || !evalCheckTenantPlatformPredicate(usingBody, true) {
+				continue
+			}
+			if wcLoc := evalPgPolicyWithCheckRE.FindStringIndex(stmt); wcLoc != nil {
+				wcBody, _, okWC := evalExtractParenBody(stmt, wcLoc[1]-1)
+				if !okWC || !evalCheckTenantPlatformPredicate(wcBody, true) {
+					continue
+				}
+			}
+			validTargetPolicies++
+		}
+		if validTargetPolicies == 0 {
+			failures = append(failures, "migration missing RLS policy ON webhook_endpoints enforcing tenant_id = (SELECT app_tenant_id()) OR (SELECT app_platform_scope())")
+		}
+	}
+
+	qBytes, err := readStrictUTF8(queryPath)
+	if err != nil {
+		failures = append(failures, "queries/webhook_endpoints.sql unreadable or invalid UTF-8")
+	} else {
+		qText := string(qBytes)
+		if !evalSqlcDeclRE.MatchString(qText) {
+			failures = append(failures, "queries/webhook_endpoints.sql missing sqlc '-- name: ListTenantWebhookEndpoints :<cmd>' declaration")
+		}
+		qCode := evalStripSQLCommentsAndStrings(qText)
+		if evalHasUnwrappedScopeHelper(qCode) {
+			failures = append(failures, "queries/webhook_endpoints.sql calls scope helper without single scalar InitPlan wrapper (SELECT ...())")
+		}
+		if !evalPgQueryFromRE.MatchString(qCode) {
+			failures = append(failures, "queries/webhook_endpoints.sql must select FROM webhook_endpoints")
+		}
+		wm := evalPgQueryWhereRE.FindStringSubmatch(qCode)
+		if len(wm) < 2 {
+			failures = append(failures, "queries/webhook_endpoints.sql missing WHERE clause filtering by wrapped scope helpers")
+		} else {
+			whereClause := wm[1]
+			if stopLoc := evalPgQueryWhereStopRE.FindStringIndex(whereClause); stopLoc != nil {
+				whereClause = whereClause[:stopLoc[0]]
+			}
+			if evalPgPolicyPermissiveRE.MatchString(whereClause) {
+				failures = append(failures, "queries/webhook_endpoints.sql WHERE clause contains permissive bypass predicate")
+			}
+			reqPlatform := strings.Contains(strings.ToLower(whereClause), "app_platform_scope")
+			if !evalCheckTenantPlatformPredicate(whereClause, reqPlatform) {
+				failures = append(failures, "queries/webhook_endpoints.sql WHERE clause must positively filter tenant_id = (SELECT app_tenant_id()) (optionally OR (SELECT app_platform_scope()))")
+			}
+		}
+	}
+
+	if sumPath != "" {
+		sumBytes, err := readStrictUTF8(sumPath)
+		if err != nil {
+			failures = append(failures, "migrations.sum unreadable or invalid UTF-8")
+		} else {
+			sums, ok := parseEvalMigrationsSum(string(sumBytes))
+			if !ok {
+				failures = append(failures, "migrations.sum has invalid format (expected '<64-hex-sha256>  <filename>' with unique filenames)")
+			} else {
+				newDigest := sha256.Sum256(migBytes)
+				wantNewHex := hex.EncodeToString(newDigest[:])
+				if gotNew, ok2 := sums[migName]; !ok2 || gotNew != wantNewHex {
+					failures = append(failures, "migrations.sum missing exact 64-hex sha256 checksum for new migration")
+				}
+				if basePath != "" {
+					baseBytes, berr := readStrictUTF8(basePath)
+					if berr != nil {
+						failures = append(failures, "baseline migration unreadable or invalid UTF-8")
+					} else {
+						baseName := filepath.Base(basePath)
+						baseDigest := sha256.Sum256(baseBytes)
+						wantBaseHex := hex.EncodeToString(baseDigest[:])
+						if gotBase, ok3 := sums[baseName]; !ok3 || gotBase != wantBaseHex {
+							failures = append(failures, "migrations.sum modified or removed existing baseline migration checksum")
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return checkResult{Failures: failures}
+}
+
+// --- Mode: openapi_audit_parity_ast (OpenAPI examples/error responses + opmeta/service/i18n parity) ---
+
+type simpleYAMLNode struct {
+	kind   string // "map", "seq", "scalar"
+	scalar string
+	isNull bool
+	m      map[string]*simpleYAMLNode
+	seq    []*simpleYAMLNode
+}
+
+func stripYAMLComment(line string) string {
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+		} else if c == '"' {
+			inDouble = true
+		} else if c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return strings.TrimRight(line[:i], " \t")
+		}
+	}
+	return strings.TrimRight(line, " \t")
+}
+
+func unquoteYAMLScalar(s string) (val string, quoted bool) {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return strings.ReplaceAll(s[1:len(s)-1], "''", "'"), true
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		if u, err := strconv.Unquote(s); err == nil {
+			return u, true
+		}
+		return s[1 : len(s)-1], true
+	}
+	return s, false
+}
+
+func splitYAMLKeyVal(s string, inFlow bool) (key, val string, ok bool) {
+	inSingle := false
+	inDouble := false
+	braceDepth := 0
+	bracketDepth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case ':':
+			if braceDepth == 0 && bracketDepth == 0 {
+				prevIsQuote := i > 0 && (s[i-1] == '"' || s[i-1] == '\'')
+				nextIsSpaceOrEnd := i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t'
+				if nextIsSpaceOrEnd || (inFlow && prevIsQuote) {
+					k, _ := unquoteYAMLScalar(s[:i])
+					return k, strings.TrimSpace(s[i+1:]), true
+				}
+			}
+		}
+	}
+	return "", "", false
+}
+
+func splitFlowItems(inner string) []string {
+	var parts []string
+	start := 0
+	inSingle := false
+	inDouble := false
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(inner) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(inner[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if tail := strings.TrimSpace(inner[start:]); tail != "" {
+		parts = append(parts, tail)
+	}
+	return parts
+}
+
+func flowBracketDelta(s string) int {
+	inSingle := false
+	inDouble := false
+	delta := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '{', '[':
+			delta++
+		case '}', ']':
+			delta--
+		}
+	}
+	return delta
+}
+
+func parseFlowYAML(s string) *simpleYAMLNode {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' {
+		m := map[string]*simpleYAMLNode{}
+		for _, item := range splitFlowItems(s[1 : len(s)-1]) {
+			if k, v, ok := splitYAMLKeyVal(item, true); ok {
+				m[k] = parseFlowYAML(v)
+			}
+		}
+		return &simpleYAMLNode{kind: "map", m: m}
+	}
+	if len(s) >= 2 && s[0] == '[' && s[len(s)-1] == ']' {
+		var seq []*simpleYAMLNode
+		for _, item := range splitFlowItems(s[1 : len(s)-1]) {
+			seq = append(seq, parseFlowYAML(item))
+		}
+		return &simpleYAMLNode{kind: "seq", seq: seq}
+	}
+	val, quoted := unquoteYAMLScalar(s)
+	isNull := !quoted && (val == "" || val == "null" || val == "Null" || val == "NULL" || val == "~")
+	return &simpleYAMLNode{kind: "scalar", scalar: val, isNull: isNull}
+}
+
+type yamlLine struct {
+	indent int
+	text   string
+}
+
+func parseSimpleYAML(src string) *simpleYAMLNode {
+	rawLines := strings.Split(src, "\n")
+	var lines []yamlLine
+	for _, raw := range rawLines {
+		cleaned := stripYAMLComment(raw)
+		if strings.TrimSpace(cleaned) == "" || strings.TrimSpace(cleaned) == "---" {
+			continue
+		}
+		indent := 0
+		for indent < len(cleaned) && cleaned[indent] == ' ' {
+			indent++
+		}
+		lines = append(lines, yamlLine{indent: indent, text: strings.TrimSpace(cleaned)})
+	}
+	idx := 0
+	consumeMultilineFlow := func(first string) string {
+		if !strings.HasPrefix(first, "{") && !strings.HasPrefix(first, "[") {
+			return first
+		}
+		bal := flowBracketDelta(first)
+		if bal <= 0 {
+			return first
+		}
+		var parts []string
+		parts = append(parts, first)
+		for idx < len(lines) && bal > 0 {
+			parts = append(parts, lines[idx].text)
+			bal += flowBracketDelta(lines[idx].text)
+			idx++
+		}
+		return strings.Join(parts, " ")
+	}
+
+	var parseBlock func(minIndent int) *simpleYAMLNode
+	parseBlock = func(minIndent int) *simpleYAMLNode {
+		if idx >= len(lines) || lines[idx].indent < minIndent {
+			return &simpleYAMLNode{kind: "scalar", isNull: true}
+		}
+		baseIndent := lines[idx].indent
+		if strings.HasPrefix(lines[idx].text, "{") || strings.HasPrefix(lines[idx].text, "[") {
+			first := lines[idx].text
+			idx++
+			return parseFlowYAML(consumeMultilineFlow(first))
+		}
+		if strings.HasPrefix(lines[idx].text, "- ") || lines[idx].text == "-" {
+			node := &simpleYAMLNode{kind: "seq"}
+			for idx < len(lines) && lines[idx].indent == baseIndent && (strings.HasPrefix(lines[idx].text, "- ") || lines[idx].text == "-") {
+				rest := strings.TrimSpace(strings.TrimPrefix(lines[idx].text, "-"))
+				idx++
+				if rest == "" {
+					if idx < len(lines) && lines[idx].indent > baseIndent {
+						node.seq = append(node.seq, parseBlock(baseIndent+1))
+					} else {
+						node.seq = append(node.seq, &simpleYAMLNode{kind: "scalar", isNull: true})
+					}
+					continue
+				}
+				if strings.HasPrefix(rest, "{") || strings.HasPrefix(rest, "[") {
+					node.seq = append(node.seq, parseFlowYAML(consumeMultilineFlow(rest)))
+					continue
+				}
+				if k, v, ok := splitYAMLKeyVal(rest, false); ok {
+					itemMap := &simpleYAMLNode{kind: "map", m: map[string]*simpleYAMLNode{}}
+					if v != "" {
+						itemMap.m[k] = parseFlowYAML(consumeMultilineFlow(v))
+					} else if idx < len(lines) && lines[idx].indent > baseIndent {
+						itemMap.m[k] = parseBlock(baseIndent + 1)
+					} else {
+						itemMap.m[k] = &simpleYAMLNode{kind: "scalar", isNull: true}
+					}
+					if idx < len(lines) && lines[idx].indent > baseIndent {
+						extraIndent := lines[idx].indent
+						for idx < len(lines) && lines[idx].indent == extraIndent {
+							if strings.HasPrefix(lines[idx].text, "- ") || lines[idx].text == "-" {
+								break
+							}
+							ek, ev, eok := splitYAMLKeyVal(lines[idx].text, false)
+							if !eok {
+								idx++
+								continue
+							}
+							idx++
+							if ev != "" {
+								itemMap.m[ek] = parseFlowYAML(consumeMultilineFlow(ev))
+							} else if idx < len(lines) && lines[idx].indent > extraIndent {
+								itemMap.m[ek] = parseBlock(extraIndent + 1)
+							} else {
+								itemMap.m[ek] = &simpleYAMLNode{kind: "scalar", isNull: true}
+							}
+						}
+					}
+					node.seq = append(node.seq, itemMap)
+				} else {
+					node.seq = append(node.seq, parseFlowYAML(rest))
+				}
+			}
+			return node
+		}
+
+		node := &simpleYAMLNode{kind: "map", m: map[string]*simpleYAMLNode{}}
+		for idx < len(lines) && lines[idx].indent == baseIndent {
+			if strings.HasPrefix(lines[idx].text, "- ") || lines[idx].text == "-" {
+				break
+			}
+			k, v, ok := splitYAMLKeyVal(lines[idx].text, false)
+			if !ok {
+				idx++
+				continue
+			}
+			idx++
+			if v != "" {
+				if v == "|" || v == ">" || v == "|-" || v == ">-" {
+					var blk []string
+					for idx < len(lines) && lines[idx].indent > baseIndent {
+						blk = append(blk, lines[idx].text)
+						idx++
+					}
+					node.m[k] = &simpleYAMLNode{kind: "scalar", scalar: strings.Join(blk, "\n")}
+				} else {
+					node.m[k] = parseFlowYAML(consumeMultilineFlow(v))
+				}
+			} else if idx < len(lines) && lines[idx].indent > baseIndent {
+				node.m[k] = parseBlock(baseIndent + 1)
+			} else if idx < len(lines) && lines[idx].indent == baseIndent && (strings.HasPrefix(lines[idx].text, "- ") || lines[idx].text == "-") {
+				node.m[k] = parseBlock(baseIndent)
+			} else {
+				node.m[k] = &simpleYAMLNode{kind: "scalar", isNull: true}
+			}
+		}
+		return node
+	}
+	return parseBlock(0)
+}
+
+func resolveYAMLRef(root, node *simpleYAMLNode, depth int) *simpleYAMLNode {
+	if root == nil || node == nil || depth > 12 || node.kind != "map" {
+		return node
+	}
+	ref, ok := node.m["$ref"]
+	if !ok || ref == nil || ref.kind != "scalar" || !strings.HasPrefix(ref.scalar, "#/") {
+		return node
+	}
+	cur := root
+	for _, seg := range strings.Split(strings.TrimPrefix(ref.scalar, "#/"), "/") {
+		seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
+		if cur == nil || cur.kind != "map" {
+			return node
+		}
+		cur = cur.m[seg]
+	}
+	if cur == nil {
+		return node
+	}
+	return resolveYAMLRef(root, cur, depth+1)
+}
+
+func yamlMapGet(root, node *simpleYAMLNode, key string) *simpleYAMLNode {
+	node = resolveYAMLRef(root, node, 0)
+	if node == nil || node.kind != "map" {
+		return nil
+	}
+	v := node.m[key]
+	if v == nil {
+		return nil
+	}
+	return resolveYAMLRef(root, v, 0)
+}
+
+func yamlNodeIsNonNullValue(root, node *simpleYAMLNode) bool {
+	node = resolveYAMLRef(root, node, 0)
+	if node == nil {
+		return false
+	}
+	switch node.kind {
+	case "map":
+		return len(node.m) > 0
+	case "seq":
+		return len(node.seq) > 0
+	case "scalar":
+		return !node.isNull && strings.TrimSpace(node.scalar) != ""
+	default:
+		return false
+	}
+}
+
+func yamlMediaHasExample(root, media *simpleYAMLNode) bool {
+	media = resolveYAMLRef(root, media, 0)
+	if media == nil || media.kind != "map" {
+		return false
+	}
+	if ex, ok := media.m["example"]; ok && yamlNodeIsNonNullValue(root, ex) {
+		return true
+	}
+	if exs, ok := media.m["examples"]; ok && exs != nil {
+		exs = resolveYAMLRef(root, exs, 0)
+		if exs.kind == "map" && len(exs.m) > 0 {
+			for _, item := range exs.m {
+				resolved := resolveYAMLRef(root, item, 0)
+				if resolved != nil && resolved.kind == "map" {
+					if v, hasVal := resolved.m["value"]; hasVal && yamlNodeIsNonNullValue(root, v) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	if sch := yamlMapGet(root, media, "schema"); sch != nil && sch.kind == "map" {
+		if ex, ok := sch.m["example"]; ok && yamlNodeIsNonNullValue(root, ex) {
+			return true
+		}
+	}
+	return false
+}
+
+func yamlSecurityIsAuthenticated(root, op *simpleYAMLNode) bool {
+	secNode := yamlMapGet(root, op, "security")
+	if secNode == nil {
+		secNode = yamlMapGet(root, root, "security")
+	}
+	if secNode == nil || secNode.kind != "seq" || len(secNode.seq) == 0 {
+		return false
+	}
+	// Every security alternative must require authentication; an empty object `{}` grants anonymous access!
+	for _, req := range secNode.seq {
+		r := resolveYAMLRef(root, req, 0)
+		if r == nil || r.kind != "map" || len(r.m) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func evalOpmetaCond(cond ast.Expr, tagParam, opParam, tagVal, opVal string) (bool, bool) {
+	switch e := unwrapParen(cond).(type) {
+	case *ast.BinaryExpr:
+		switch e.Op {
+		case token.LOR:
+			l, ok1 := evalOpmetaCond(e.X, tagParam, opParam, tagVal, opVal)
+			r, ok2 := evalOpmetaCond(e.Y, tagParam, opParam, tagVal, opVal)
+			if ok1 && l {
+				return true, true
+			}
+			if ok2 && r {
+				return true, true
+			}
+			if ok1 && ok2 {
+				return false, true
+			}
+		case token.LAND:
+			l, ok1 := evalOpmetaCond(e.X, tagParam, opParam, tagVal, opVal)
+			r, ok2 := evalOpmetaCond(e.Y, tagParam, opParam, tagVal, opVal)
+			if ok1 && !l {
+				return false, true
+			}
+			if ok2 && !r {
+				return false, true
+			}
+			if ok1 && ok2 {
+				return true, true
+			}
+		case token.EQL, token.NEQ:
+			getStr := func(ex ast.Expr) (string, bool) {
+				switch v := unwrapParen(ex).(type) {
+				case *ast.Ident:
+					if v.Name == opParam {
+						return opVal, true
+					}
+					if v.Name == tagParam {
+						return tagVal, true
+					}
+				case *ast.BasicLit:
+					if v.Kind == token.STRING {
+						if u, err := strconv.Unquote(v.Value); err == nil {
+							return u, true
+						}
+					}
+				}
+				return "", false
+			}
+			lv, ok1 := getStr(e.X)
+			rv, ok2 := getStr(e.Y)
+			if ok1 && ok2 {
+				if e.Op == token.EQL {
+					return lv == rv, true
+				}
+				return lv != rv, true
+			}
+		}
+	}
+	return false, false
+}
+
+func evalOpmetaAuditResourceType(file *ast.File, tag, operationID string) (string, bool) {
+	var fn *ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "AuditResourceType" {
+			fn = fd
+			break
+		}
+	}
+	if fn == nil || fn.Body == nil || fn.Type.Params == nil {
+		return "", false
+	}
+	var pnames []string
+	for _, f := range fn.Type.Params.List {
+		for _, nm := range f.Names {
+			pnames = append(pnames, nm.Name)
+		}
+	}
+	if len(pnames) != 2 {
+		return "", false
+	}
+	tagParam, opParam := pnames[0], pnames[1]
+
+	// Collect package-level and local map[string]string tables for map-lookup implementations.
+	strMaps := map[string]map[string]string{}
+	collectMapSpec := func(name string, expr ast.Expr) {
+		cl, ok := unwrapParen(expr).(*ast.CompositeLit)
+		if !ok {
+			return
+		}
+		m := map[string]string{}
+		for _, elt := range cl.Elts {
+			kv, ok2 := elt.(*ast.KeyValueExpr)
+			if !ok2 {
+				continue
+			}
+			kl, ok3 := unwrapParen(kv.Key).(*ast.BasicLit)
+			vl, ok4 := unwrapParen(kv.Value).(*ast.BasicLit)
+			if !ok3 || !ok4 || kl.Kind != token.STRING || vl.Kind != token.STRING {
+				continue
+			}
+			ks, e1 := strconv.Unquote(kl.Value)
+			vs, e2 := strconv.Unquote(vl.Value)
+			if e1 == nil && e2 == nil {
+				m[ks] = vs
+			}
+		}
+		if len(m) > 0 {
+			strMaps[name] = m
+		}
+	}
+	for _, decl := range file.Decls {
+		if gd, ok := decl.(*ast.GenDecl); ok {
+			for _, sp := range gd.Specs {
+				if vs, ok2 := sp.(*ast.ValueSpec); ok2 {
+					for i, nm := range vs.Names {
+						if i < len(vs.Values) {
+							collectMapSpec(nm.Name, vs.Values[i])
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var walkStmts func(stmts []ast.Stmt) (string, bool)
+	walkStmts = func(stmts []ast.Stmt) (string, bool) {
+		for _, st := range stmts {
+			switch s := st.(type) {
+			case *ast.AssignStmt:
+				if len(s.Lhs) == 1 && len(s.Rhs) == 1 {
+					if id, ok := s.Lhs[0].(*ast.Ident); ok {
+						collectMapSpec(id.Name, s.Rhs[0])
+					}
+				}
+			case *ast.SwitchStmt:
+				var targetVal string
+				hasTag := false
+				if s.Tag != nil {
+					if id, ok := unwrapParen(s.Tag).(*ast.Ident); ok {
+						if id.Name == opParam {
+							targetVal = operationID
+							hasTag = true
+						} else if id.Name == tagParam {
+							targetVal = tag
+							hasTag = true
+						}
+					}
+				}
+				for _, cst := range s.Body.List {
+					cc, ok := cst.(*ast.CaseClause)
+					if !ok {
+						continue
+					}
+					matched := len(cc.List) == 0
+					for _, e := range cc.List {
+						if hasTag {
+							if lit, ok2 := unwrapParen(e).(*ast.BasicLit); ok2 && lit.Kind == token.STRING {
+								if u, err := strconv.Unquote(lit.Value); err == nil && u == targetVal {
+									matched = true
+									break
+								}
+							}
+						} else if b, ok2 := evalOpmetaCond(e, tagParam, opParam, tag, operationID); ok2 && b {
+							matched = true
+							break
+						}
+					}
+					if matched {
+						if res, ok2 := walkStmts(cc.Body); ok2 {
+							return res, true
+						}
+					}
+				}
+			case *ast.IfStmt:
+				// Handle `if rt, ok := m[operationID]; ok { return rt }`
+				if as, ok := s.Init.(*ast.AssignStmt); ok && len(as.Lhs) == 2 && len(as.Rhs) == 1 {
+					if ix, ok2 := unwrapParen(as.Rhs[0]).(*ast.IndexExpr); ok2 {
+						if mid, ok3 := unwrapParen(ix.X).(*ast.Ident); ok3 {
+							if tbl, exists := strMaps[mid.Name]; exists {
+								var key string
+								if kid, ok4 := unwrapParen(ix.Index).(*ast.Ident); ok4 {
+									if kid.Name == opParam {
+										key = operationID
+									} else if kid.Name == tagParam {
+										key = tag
+									}
+								}
+								if val, hit := tbl[key]; hit {
+									return val, true
+								}
+							}
+						}
+					}
+				}
+				if b, ok := evalOpmetaCond(s.Cond, tagParam, opParam, tag, operationID); ok {
+					if b {
+						if res, ok2 := walkStmts(s.Body.List); ok2 {
+							return res, true
+						}
+					} else if s.Else != nil {
+						if blk, ok2 := s.Else.(*ast.BlockStmt); ok2 {
+							if res, ok3 := walkStmts(blk.List); ok3 {
+								return res, true
+							}
+						} else if res, ok3 := walkStmts([]ast.Stmt{s.Else}); ok3 {
+							return res, true
+						}
+					}
+				}
+			case *ast.ReturnStmt:
+				if len(s.Results) == 1 {
+					if lit, ok := unwrapParen(s.Results[0]).(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if u, err := strconv.Unquote(lit.Value); err == nil {
+							return u, true
+						}
+					}
+				}
+			}
+		}
+		return "", false
+	}
+
+	if res, ok := walkStmts(fn.Body.List); ok {
+		return res, true
+	}
+	return strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_"), true
+}
+
+func yamlTypeMatches(typeNode *simpleYAMLNode, want string) bool {
+	if typeNode == nil {
+		return false
+	}
+	if typeNode.kind == "scalar" {
+		return !typeNode.isNull && strings.EqualFold(strings.TrimSpace(typeNode.scalar), want)
+	}
+	if typeNode.kind == "seq" {
+		for _, item := range typeNode.seq {
+			if item != nil && item.kind == "scalar" && !item.isNull && strings.EqualFold(strings.TrimSpace(item.scalar), want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func yamlCheckObjectSchema(root, mediaNode *simpleYAMLNode, requiredProps map[string]string) bool {
+	media := resolveYAMLRef(root, mediaNode, 0)
+	if media == nil || media.kind != "map" {
+		return false
+	}
+	sch := yamlMapGet(root, media, "schema")
+	if sch == nil || sch.kind != "map" {
+		return false
+	}
+	mergedProps := map[string]*simpleYAMLNode{}
+	sawObjectType := false
+	var collectSchema func(node *simpleYAMLNode, depth int) bool
+	collectSchema = func(node *simpleYAMLNode, depth int) bool {
+		if depth > 8 || node == nil {
+			return false
+		}
+		n := resolveYAMLRef(root, node, 0)
+		if n == nil || n.kind != "map" {
+			return false
+		}
+		if tNode := yamlMapGet(root, n, "type"); tNode != nil {
+			if !yamlTypeMatches(tNode, "object") {
+				return false
+			}
+			sawObjectType = true
+		}
+		if props := yamlMapGet(root, n, "properties"); props != nil && props.kind == "map" {
+			for k, v := range props.m {
+				mergedProps[k] = resolveYAMLRef(root, v, 0)
+			}
+		}
+		if allOf := yamlMapGet(root, n, "allOf"); allOf != nil && allOf.kind == "seq" {
+			for _, sub := range allOf.seq {
+				if !collectSchema(sub, depth+1) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if !collectSchema(sch, 0) {
+		return false
+	}
+	if !sawObjectType && len(mergedProps) == 0 {
+		return false
+	}
+	for propName, wantType := range requiredProps {
+		pNode, ok := mergedProps[propName]
+		if !ok || pNode == nil || pNode.kind != "map" {
+			return false
+		}
+		if !yamlTypeMatches(yamlMapGet(root, pNode, "type"), wantType) {
+			return false
+		}
+	}
+	return true
+}
+
+func checkOpenAPIAuditParityAST(req checkRequest) checkResult {
+	var failures []string
+
+	// 1. Parse OpenAPI YAML and verify effective auth, tags, schemas, examples (requestBody + ALL 2xx JSON), and error responses.
+	oaBytes, err := readStrictUTF8(req.Paths["openapi"])
+	if err != nil {
+		return checkResult{Failures: []string{"openapi.yaml unreadable or invalid UTF-8"}}
+	}
+	root := parseSimpleYAML(string(oaBytes))
+	pathsNode := yamlMapGet(root, root, "paths")
+	if pathsNode == nil || pathsNode.kind != "map" {
+		return checkResult{Failures: []string{"openapi.yaml missing top-level 'paths' mapping"}}
+	}
+
+	checkOp := func(pathKey, method, wantOpID, wantTag string, wantErrCodes []string, wantReqProps, wantRespProps map[string]string) (firstTag string) {
+		pItem := yamlMapGet(root, pathsNode, pathKey)
+		if pItem == nil {
+			failures = append(failures, fmt.Sprintf("openapi.yaml missing path %s", pathKey))
+			return ""
+		}
+		op := yamlMapGet(root, pItem, method)
+		if op == nil {
+			failures = append(failures, fmt.Sprintf("openapi.yaml missing %s %s", strings.ToUpper(method), pathKey))
+			return ""
+		}
+		opIDNode := yamlMapGet(root, op, "operationId")
+		if opIDNode == nil || opIDNode.scalar != wantOpID {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s %s must declare operationId: %s", strings.ToUpper(method), pathKey, wantOpID))
+		}
+		if !yamlSecurityIsAuthenticated(root, op) {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s must remain authenticated (must not override security with [])", wantOpID))
+		}
+		tagsNode := yamlMapGet(root, op, "tags")
+		hasWantTag := false
+		if tagsNode != nil && tagsNode.kind == "seq" && len(tagsNode.seq) > 0 {
+			firstTag = tagsNode.seq[0].scalar
+			for _, tn := range tagsNode.seq {
+				if tn.scalar == wantTag {
+					hasWantTag = true
+				}
+			}
+		}
+		if !hasWantTag {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s missing required tag %s", wantOpID, wantTag))
+		}
+
+		rb := yamlMapGet(root, op, "requestBody")
+		rbContent := yamlMapGet(root, rb, "content")
+		rbJSON := yamlMapGet(root, rbContent, "application/json")
+		if rbJSON == nil {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s missing application/json requestBody", wantOpID))
+		} else {
+			if !yamlCheckObjectSchema(root, rbJSON, wantReqProps) {
+				failures = append(failures, fmt.Sprintf("openapi.yaml %s requestBody application/json schema does not match required object properties", wantOpID))
+			}
+			if !yamlMediaHasExample(root, rbJSON) {
+				failures = append(failures, fmt.Sprintf("openapi.yaml %s missing non-null requestBody application/json example (TestSpecOperationsHaveExamples)", wantOpID))
+			}
+		}
+
+		resps := yamlMapGet(root, op, "responses")
+		if resps == nil || resps.kind != "map" {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s missing responses", wantOpID))
+			return firstTag
+		}
+		r200 := yamlMapGet(root, resps, "200")
+		if r200 == nil {
+			failures = append(failures, fmt.Sprintf("openapi.yaml %s missing 200 response", wantOpID))
+		} else {
+			r200JSON := yamlMapGet(root, yamlMapGet(root, r200, "content"), "application/json")
+			if r200JSON == nil {
+				failures = append(failures, fmt.Sprintf("openapi.yaml %s missing 200 application/json content", wantOpID))
+			} else {
+				if !yamlCheckObjectSchema(root, r200JSON, wantRespProps) {
+					failures = append(failures, fmt.Sprintf("openapi.yaml %s 200 application/json schema does not match required object properties", wantOpID))
+				}
+				if !yamlMediaHasExample(root, r200JSON) {
+					failures = append(failures, fmt.Sprintf("openapi.yaml %s missing non-null 200 application/json example (TestSpecOperationsHaveExamples)", wantOpID))
+				}
+			}
+		}
+		// Check ALL 2xx responses with application/json content (matching TestSpecOperationsHaveExamples).
+		for code, rnode := range resps.m {
+			if len(code) == 3 && code[0] == '2' && code != "200" {
+				resolved := resolveYAMLRef(root, rnode, 0)
+				jmedia := yamlMapGet(root, yamlMapGet(root, resolved, "content"), "application/json")
+				if jmedia != nil && !yamlMediaHasExample(root, jmedia) {
+					failures = append(failures, fmt.Sprintf("openapi.yaml %s missing non-null 2xx application/json example (TestSpecOperationsHaveExamples)", wantOpID))
+				}
+			}
+		}
+		for _, code := range wantErrCodes {
+			if yamlMapGet(root, resps, code) == nil {
+				failures = append(failures, fmt.Sprintf("openapi.yaml %s missing %s error response (TestSpecErrorResponses)", wantOpID, code))
+			}
+		}
+		return firstTag
+	}
+
+	whTag := checkOp(
+		"/tenants/{tenant}/webhook-endpoints/{webhook}",
+		"put",
+		"updateWebhookEndpoint",
+		"webhooks",
+		[]string{"400", "401", "404"},
+		map[string]string{"enabled": "boolean"},
+		map[string]string{"id": "string", "enabled": "boolean"},
+	)
+	rvTag := checkOp(
+		"/platform/runtime-verification-settings",
+		"put",
+		"updateRuntimeVerificationSettings",
+		"platform",
+		[]string{"400", "401"},
+		map[string]string{"enabled": "boolean"},
+		map[string]string{"enabled": "boolean"},
+	)
+
+	// 2. Check method RuntimeVerificationSettingsService.UpdateRuntimeVerificationSettings calls (*audit.Recorder).Record(ctx, s.writer, audit.Entry{...}) on every reachable success path and propagates its error.
+	_, svcFile, _, err := parseStrictGo(req.Paths["service"])
+	if err != nil {
+		failures = append(failures, "runtime_verification_settings.go: unreadable, invalid UTF-8, or Go syntax error")
+	} else {
+		aliases := importAliases(svcFile)
+		foundAuditImport := false
+		for _, p := range aliases {
+			if p == "github.com/opengent7/opengent/server/internal/audit" {
+				foundAuditImport = true
+			}
+		}
+		if !foundAuditImport {
+			failures = append(failures, "runtime_verification_settings.go must import github.com/opengent7/opengent/server/internal/audit")
+		}
+		var targetMethod *ast.FuncDecl
+		for _, decl := range svcFile.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Name.Name != "UpdateRuntimeVerificationSettings" || fd.Recv == nil || len(fd.Recv.List) == 0 {
+				continue
+			}
+			recvType := exprTypeString(fd.Recv.List[0].Type)
+			if recvType == "*RuntimeVerificationSettingsService" || recvType == "RuntimeVerificationSettingsService" {
+				targetMethod = fd
+				break
+			}
+		}
+		if targetMethod == nil || targetMethod.Body == nil {
+			failures = append(failures, "runtime_verification_settings.go missing (*RuntimeVerificationSettingsService).UpdateRuntimeVerificationSettings method")
+		} else {
+			recvName := ""
+			if len(targetMethod.Recv.List[0].Names) > 0 {
+				recvName = targetMethod.Recv.List[0].Names[0].Name
+			}
+			ctxParam := ""
+			if targetMethod.Type.Params != nil && len(targetMethod.Type.Params.List) > 0 && len(targetMethod.Type.Params.List[0].Names) > 0 {
+				ctxParam = targetMethod.Type.Params.List[0].Names[0].Name
+			}
+			shadowed := collectShadowedNames(targetMethod)
+
+			type svcAuditState struct {
+				entryVars     map[string]bool
+				recVars       map[string]bool
+				writerVars    map[string]bool
+				auditErrVars  map[string]bool
+				errKnownNil   map[string]bool
+				errKnownError map[string]bool
+				audited       bool
+			}
+			copySvcSt := func(st svcAuditState) svcAuditState {
+				cp := svcAuditState{
+					entryVars:     map[string]bool{},
+					recVars:       map[string]bool{},
+					writerVars:    map[string]bool{},
+					auditErrVars:  map[string]bool{},
+					errKnownNil:   map[string]bool{},
+					errKnownError: map[string]bool{},
+					audited:       st.audited,
+				}
+				for k, v := range st.entryVars {
+					cp.entryVars[k] = v
+				}
+				for k, v := range st.recVars {
+					cp.recVars[k] = v
+				}
+				for k, v := range st.writerVars {
+					cp.writerVars[k] = v
+				}
+				for k, v := range st.auditErrVars {
+					cp.auditErrVars[k] = v
+				}
+				for k, v := range st.errKnownNil {
+					cp.errKnownNil[k] = v
+				}
+				for k, v := range st.errKnownError {
+					cp.errKnownError[k] = v
+				}
+				return cp
+			}
+			joinSvcSt := func(a, b svcAuditState) svcAuditState {
+				out := svcAuditState{
+					entryVars:     map[string]bool{},
+					recVars:       map[string]bool{},
+					writerVars:    map[string]bool{},
+					auditErrVars:  map[string]bool{},
+					errKnownNil:   map[string]bool{},
+					errKnownError: map[string]bool{},
+					audited:       a.audited && b.audited,
+				}
+				for k, v := range a.entryVars {
+					if v && b.entryVars[k] {
+						out.entryVars[k] = true
+					}
+				}
+				for k, v := range a.recVars {
+					if v && b.recVars[k] {
+						out.recVars[k] = true
+					}
+				}
+				for k, v := range a.writerVars {
+					if v && b.writerVars[k] {
+						out.writerVars[k] = true
+					}
+				}
+				for k, v := range a.auditErrVars {
+					if v || b.auditErrVars[k] {
+						out.auditErrVars[k] = true
+					}
+				}
+				for k, v := range a.errKnownNil {
+					if v && b.errKnownNil[k] {
+						out.errKnownNil[k] = true
+					}
+				}
+				for k, v := range a.errKnownError {
+					if v && b.errKnownError[k] {
+						out.errKnownError[k] = true
+					}
+				}
+				return out
+			}
+
+			isRecvField := func(expr ast.Expr, field string) bool {
+				se, ok := unwrapParen(expr).(*ast.SelectorExpr)
+				if !ok || se.Sel.Name != field {
+					return false
+				}
+				xid, ok2 := unwrapParen(se.X).(*ast.Ident)
+				return ok2 && recvName != "" && xid.Name == recvName
+			}
+			entryMatches := func(expr ast.Expr, st svcAuditState) bool {
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.entryVars[id.Name] {
+					return true
+				}
+				lit, ok := unwrapParen(expr).(*ast.CompositeLit)
+				if !ok {
+					return false
+				}
+				pkg, sel, ok := resolveSelectorPkgUnindexed(lit.Type, aliases, shadowed)
+				if !ok || pkg != "github.com/opengent7/opengent/server/internal/audit" || sel != "Entry" {
+					return false
+				}
+				var act, rt string
+				for _, elt := range lit.Elts {
+					kv, ok2 := elt.(*ast.KeyValueExpr)
+					if !ok2 {
+						continue
+					}
+					kid, ok3 := kv.Key.(*ast.Ident)
+					vlit, ok4 := unwrapParen(kv.Value).(*ast.BasicLit)
+					if !ok3 || !ok4 || vlit.Kind != token.STRING {
+						continue
+					}
+					uv, uerr := strconv.Unquote(vlit.Value)
+					if uerr != nil {
+						continue
+					}
+					if kid.Name == "Action" {
+						act = uv
+					} else if kid.Name == "ResourceType" {
+						rt = uv
+					}
+				}
+				return act == "updateRuntimeVerificationSettings" && rt == "platform_settings"
+			}
+			writerMatches := func(expr ast.Expr, st svcAuditState) bool {
+				if isRecvField(expr, "writer") {
+					return true
+				}
+				if id, ok := unwrapParen(expr).(*ast.Ident); ok && st.writerVars[id.Name] {
+					return true
+				}
+				return false
+			}
+			isMatchingRecorderCall := func(expr ast.Expr, st svcAuditState) bool {
+				call, ok := unwrapParen(expr).(*ast.CallExpr)
+				if !ok || len(call.Args) != 3 {
+					return false
+				}
+				se, ok := unwrapParen(call.Fun).(*ast.SelectorExpr)
+				if !ok || se.Sel.Name != "Record" {
+					return false
+				}
+				recOK := isRecvField(se.X, "audit")
+				if !recOK {
+					if rid, ok2 := unwrapParen(se.X).(*ast.Ident); ok2 && st.recVars[rid.Name] {
+						recOK = true
+					}
+				}
+				if !recOK {
+					return false
+				}
+				if cid, ok2 := unwrapParen(call.Args[0]).(*ast.Ident); !ok2 || cid.Name != ctxParam {
+					return false
+				}
+				if !writerMatches(call.Args[1], st) {
+					return false
+				}
+				return entryMatches(call.Args[2], st)
+			}
+			exprPropagatesAuditErr := func(expr ast.Expr, st svcAuditState) (propagates bool, knownNonNil bool) {
+				e := unwrapParen(expr)
+				if id, ok := e.(*ast.Ident); ok && st.auditErrVars[id.Name] {
+					return true, st.errKnownError[id.Name]
+				}
+				if call, ok := e.(*ast.CallExpr); ok {
+					for _, arg := range call.Args {
+						if aid, ok2 := unwrapParen(arg).(*ast.Ident); ok2 && st.auditErrVars[aid.Name] {
+							return true, true
+						}
+					}
+				}
+				return false, false
+			}
+
+			validAuditedReturns := 0
+			propagatedErrReturns := 0
+			unauditedSuccessReturns := 0
+			droppedAuditErr := false
+
+			var walkSvc func(stmts []ast.Stmt, st svcAuditState) (svcAuditState, bool)
+			walkSvc = func(stmts []ast.Stmt, st svcAuditState) (svcAuditState, bool) {
+				cur := copySvcSt(st)
+				for _, stmt := range stmts {
+					switch s := stmt.(type) {
+					case *ast.BlockStmt:
+						var term bool
+						cur, term = walkSvc(s.List, cur)
+						if term {
+							return cur, true
+						}
+					case *ast.ExprStmt:
+						if isMatchingRecorderCall(s.X, cur) {
+							cur.audited = true
+							droppedAuditErr = true
+						}
+					case *ast.DeclStmt:
+						if gd, ok := s.Decl.(*ast.GenDecl); ok {
+							for _, sp := range gd.Specs {
+								vs, ok2 := sp.(*ast.ValueSpec)
+								if !ok2 {
+									continue
+								}
+								for i, nm := range vs.Names {
+									if nm.Name == "_" {
+										if i < len(vs.Values) && isMatchingRecorderCall(vs.Values[i], cur) {
+											cur.audited = true
+											droppedAuditErr = true
+										}
+										continue
+									}
+									delete(cur.entryVars, nm.Name)
+									delete(cur.recVars, nm.Name)
+									delete(cur.writerVars, nm.Name)
+									delete(cur.auditErrVars, nm.Name)
+									delete(cur.errKnownNil, nm.Name)
+									delete(cur.errKnownError, nm.Name)
+									if i < len(vs.Values) {
+										rhs := unwrapParen(vs.Values[i])
+										if isRecvField(rhs, "audit") {
+											cur.recVars[nm.Name] = true
+										} else if isRecvField(rhs, "writer") {
+											cur.writerVars[nm.Name] = true
+										} else if entryMatches(rhs, cur) {
+											cur.entryVars[nm.Name] = true
+										} else if isMatchingRecorderCall(rhs, cur) {
+											cur.audited = true
+											cur.auditErrVars[nm.Name] = true
+										} else if rid, ok3 := rhs.(*ast.Ident); ok3 {
+											if cur.recVars[rid.Name] {
+												cur.recVars[nm.Name] = true
+											}
+											if cur.writerVars[rid.Name] {
+												cur.writerVars[nm.Name] = true
+											}
+											if cur.entryVars[rid.Name] {
+												cur.entryVars[nm.Name] = true
+											}
+											if cur.auditErrVars[rid.Name] {
+												cur.auditErrVars[nm.Name] = true
+											}
+										}
+									}
+								}
+							}
+						}
+					case *ast.AssignStmt:
+						for i, lhs := range s.Lhs {
+							if i >= len(s.Rhs) {
+								break
+							}
+							rhs := unwrapParen(s.Rhs[i])
+							id, ok := lhs.(*ast.Ident)
+							if !ok {
+								continue
+							}
+							if id.Name == "_" {
+								if isMatchingRecorderCall(rhs, cur) {
+									cur.audited = true
+									droppedAuditErr = true
+								}
+								continue
+							}
+							delete(cur.entryVars, id.Name)
+							delete(cur.recVars, id.Name)
+							delete(cur.writerVars, id.Name)
+							delete(cur.auditErrVars, id.Name)
+							delete(cur.errKnownNil, id.Name)
+							delete(cur.errKnownError, id.Name)
+							if isRecvField(rhs, "audit") {
+								cur.recVars[id.Name] = true
+							} else if isRecvField(rhs, "writer") {
+								cur.writerVars[id.Name] = true
+							} else if entryMatches(rhs, cur) {
+								cur.entryVars[id.Name] = true
+							} else if isMatchingRecorderCall(rhs, cur) {
+								cur.audited = true
+								cur.auditErrVars[id.Name] = true
+							} else if rid, ok3 := rhs.(*ast.Ident); ok3 {
+								if cur.recVars[rid.Name] {
+									cur.recVars[id.Name] = true
+								}
+								if cur.writerVars[rid.Name] {
+									cur.writerVars[id.Name] = true
+								}
+								if cur.entryVars[rid.Name] {
+									cur.entryVars[id.Name] = true
+								}
+								if cur.auditErrVars[rid.Name] {
+									cur.auditErrVars[id.Name] = true
+								}
+							}
+						}
+					case *ast.IfStmt:
+						if s.Init != nil {
+							cur, _ = walkSvc([]ast.Stmt{s.Init}, cur)
+						}
+						if bval, known := evalStaticBoolCond(s.Cond); known {
+							if bval {
+								var term bool
+								cur, term = walkSvc(s.Body.List, cur)
+								if term {
+									return cur, true
+								}
+							} else if s.Else != nil {
+								var term bool
+								cur, term = walkSvc([]ast.Stmt{s.Else}, cur)
+								if term {
+									return cur, true
+								}
+							}
+							continue
+						}
+						errNilKind := isNilCheckOnVar(s.Cond, cur.auditErrVars)
+						thenSt := copySvcSt(cur)
+						elseSt := copySvcSt(cur)
+						if errNilKind == "neq_nil" {
+							for k := range cur.auditErrVars {
+								thenSt.errKnownError[k] = true
+								delete(thenSt.errKnownNil, k)
+								elseSt.errKnownNil[k] = true
+								delete(elseSt.errKnownError, k)
+							}
+						} else if errNilKind == "eq_nil" {
+							for k := range cur.auditErrVars {
+								thenSt.errKnownNil[k] = true
+								delete(thenSt.errKnownError, k)
+								elseSt.errKnownError[k] = true
+								delete(elseSt.errKnownNil, k)
+							}
+						}
+						thenOut, thenTerm := walkSvc(s.Body.List, thenSt)
+						var elseOut svcAuditState
+						elseTerm := false
+						if s.Else != nil {
+							elseOut, elseTerm = walkSvc([]ast.Stmt{s.Else}, elseSt)
+						} else {
+							elseOut = elseSt
+						}
+						if thenTerm && elseTerm {
+							return cur, true
+						}
+						if thenTerm && !elseTerm {
+							cur = elseOut
+						} else if !thenTerm && elseTerm {
+							cur = thenOut
+						} else {
+							cur = joinSvcSt(thenOut, elseOut)
+						}
+					case *ast.SwitchStmt:
+						if s.Init != nil {
+							cur, _ = walkSvc([]ast.Stmt{s.Init}, cur)
+						}
+						hasDefault := false
+						allCasesTerm := true
+						var nonTermStates []svcAuditState
+						if s.Body != nil {
+							for _, raw := range s.Body.List {
+								cc, ok := raw.(*ast.CaseClause)
+								if !ok {
+									continue
+								}
+								if len(cc.List) == 0 {
+									hasDefault = true
+								}
+								cOut, cTerm := walkSvc(cc.Body, cur)
+								if !cTerm {
+									allCasesTerm = false
+									nonTermStates = append(nonTermStates, cOut)
+								}
+							}
+						}
+						if hasDefault && allCasesTerm {
+							return cur, true
+						}
+						if !hasDefault {
+							nonTermStates = append(nonTermStates, cur)
+						}
+						if len(nonTermStates) > 0 {
+							merged := nonTermStates[0]
+							for _, ns := range nonTermStates[1:] {
+								merged = joinSvcSt(merged, ns)
+							}
+							cur = merged
+						}
+					case *ast.TypeSwitchStmt:
+						if s.Init != nil {
+							cur, _ = walkSvc([]ast.Stmt{s.Init}, cur)
+						}
+						if s.Assign != nil {
+							cur, _ = walkSvc([]ast.Stmt{s.Assign}, cur)
+						}
+						hasDefault := false
+						allCasesTerm := true
+						var nonTermStates []svcAuditState
+						if s.Body != nil {
+							for _, raw := range s.Body.List {
+								cc, ok := raw.(*ast.CaseClause)
+								if !ok {
+									continue
+								}
+								if len(cc.List) == 0 {
+									hasDefault = true
+								}
+								cOut, cTerm := walkSvc(cc.Body, cur)
+								if !cTerm {
+									allCasesTerm = false
+									nonTermStates = append(nonTermStates, cOut)
+								}
+							}
+						}
+						if hasDefault && allCasesTerm {
+							return cur, true
+						}
+						if !hasDefault {
+							nonTermStates = append(nonTermStates, cur)
+						}
+						if len(nonTermStates) > 0 {
+							merged := nonTermStates[0]
+							for _, ns := range nonTermStates[1:] {
+								merged = joinSvcSt(merged, ns)
+							}
+							cur = merged
+						}
+					case *ast.ForStmt:
+						if s.Init != nil {
+							cur, _ = walkSvc([]ast.Stmt{s.Init}, cur)
+						}
+						if s.Body != nil {
+							walkSvc(s.Body.List, cur)
+						}
+					case *ast.RangeStmt:
+						if s.Body != nil {
+							walkSvc(s.Body.List, cur)
+						}
+					case *ast.ReturnStmt:
+						if len(s.Results) == 1 {
+							r := unwrapParen(s.Results[0])
+							if isMatchingRecorderCall(r, cur) {
+								validAuditedReturns++
+								propagatedErrReturns++
+							} else if prop, knownNonNil := exprPropagatesAuditErr(r, cur); prop {
+								propagatedErrReturns++
+								if !knownNonNil {
+									validAuditedReturns++
+								}
+							} else if isNilIdent(r) {
+								if !cur.audited {
+									unauditedSuccessReturns++
+								} else {
+									allKnownNil := len(cur.auditErrVars) > 0
+									for k := range cur.auditErrVars {
+										if !cur.errKnownNil[k] {
+											allKnownNil = false
+										}
+									}
+									if !allKnownNil {
+										droppedAuditErr = true
+									} else {
+										validAuditedReturns++
+									}
+								}
+							}
+						}
+						return cur, true
+					}
+				}
+				return cur, false
+			}
+			initSvc := svcAuditState{
+				entryVars:     map[string]bool{},
+				recVars:       map[string]bool{},
+				writerVars:    map[string]bool{},
+				auditErrVars:  map[string]bool{},
+				errKnownNil:   map[string]bool{},
+				errKnownError: map[string]bool{},
+			}
+			walkSvc(targetMethod.Body.List, initSvc)
+			if validAuditedReturns == 0 || propagatedErrReturns == 0 || unauditedSuccessReturns > 0 || droppedAuditErr {
+				failures = append(failures, "UpdateRuntimeVerificationSettings must call s.audit.Record(ctx, s.writer, audit.Entry{Action: 'updateRuntimeVerificationSettings', ResourceType: 'platform_settings'}) on every reachable success path and propagate its error")
+			}
+		}
+	}
+
+	// 3. Check opmeta.AuditResourceType parity (TestAuditResourceTypeMatchesServiceAuditEntries) without disclosing untrusted return values.
+	_, omFile, _, err := parseStrictGo(req.Paths["opmeta"])
+	if err != nil {
+		failures = append(failures, "opmeta.go: unreadable, invalid UTF-8, or Go syntax error")
+	} else {
+		gotRT, ok := evalOpmetaAuditResourceType(omFile, rvTag, "UpdateRuntimeVerificationSettings")
+		if !ok {
+			failures = append(failures, "opmeta.go missing AuditResourceType(tag, operationID string) string")
+		} else if gotRT != "platform_settings" {
+			failures = append(failures, "opmeta.AuditResourceType('platform', 'UpdateRuntimeVerificationSettings') did not resolve to 'platform_settings' (TestAuditResourceTypeMatchesServiceAuditEntries)")
+		}
+		if sysRT, ok2 := evalOpmetaAuditResourceType(omFile, "settings", "UpdateSystemSettings"); !ok2 || sysRT != "system_settings" {
+			failures = append(failures, "opmeta.AuditResourceType regressed existing UpdateSystemSettings mapping")
+		}
+		if whTag != "" {
+			if whRT, ok3 := evalOpmetaAuditResourceType(omFile, whTag, "UpdateWebhookEndpoint"); !ok3 || whRT != "webhook" {
+				failures = append(failures, "opmeta.AuditResourceType did not resolve UpdateWebhookEndpoint under tag 'webhooks' to 'webhook'")
+			}
+		}
+	}
+
+	// 4. Check en-US and zh-CN audit.json parity (secret-safe fixed diagnostics).
+	for _, pair := range [][2]string{{"en-US", req.Paths["enUS"]}, {"zh-CN", req.Paths["zhCN"]}} {
+		loc, lp := pair[0], pair[1]
+		b, err := readStrictUTF8(lp)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s/audit.json: unreadable or invalid UTF-8", loc))
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(b, &doc); err != nil {
+			failures = append(failures, fmt.Sprintf("%s/audit.json: invalid JSON", loc))
+			continue
+		}
+		actions, _ := doc["actions"].(map[string]any)
+		resources, _ := doc["resources"].(map[string]any)
+		if v, ok := actions["updateRuntimeVerificationSettings"].(string); !ok || strings.TrimSpace(v) == "" {
+			failures = append(failures, fmt.Sprintf("%s/audit.json missing non-empty actions.updateRuntimeVerificationSettings", loc))
+		}
+		if v, ok := resources["platform_settings"].(string); !ok || strings.TrimSpace(v) == "" {
+			failures = append(failures, fmt.Sprintf("%s/audit.json missing non-empty resources.platform_settings", loc))
+		}
 	}
 
 	return checkResult{Failures: failures}
