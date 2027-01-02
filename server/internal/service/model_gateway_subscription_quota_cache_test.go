@@ -549,7 +549,7 @@ func TestModelGatewayRouteOnlySingleflightEpochFencing(t *testing.T) {
 				for i := range 250 {
 					tid := fmt.Sprintf("tnt_w%d_%04d", worker, i)
 					creds.InvalidateTenantRoutes(tid)
-					_, _ = creds.routeEpochs(tid)
+					_ = creds.routeEpochs(tid)
 					if cur := creds.routeEpochGen.Load(); cur != nil && cur.count.Load() > 16 {
 						t.Errorf("routeEpochGen count=%d exceeded cap 16", cur.count.Load())
 						return
@@ -562,6 +562,194 @@ func TestModelGatewayRouteOnlySingleflightEpochFencing(t *testing.T) {
 			t.Fatalf("final routeEpochGen count exceeded cap 16: %+v", cur)
 		}
 		assertCacheInvariants(t, creds)
+	})
+
+	t.Run("deterministic 6-step global-reset plus InvalidateTenant interleaving is ABA-free", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		clk := clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC))
+		creds := NewCredentialService(st, box)
+		creds.SetClock(clk)
+		creds.SetCacheTTL(30 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		baseGlobal := creds.routeEpochs("tnt_1").global
+		creds.InvalidateTenantRoutes("tnt_1")
+		epInitial := creds.routeEpochs("tnt_1")
+		if epInitial != (routeEpochSnapshot{global: baseGlobal, routeGen: 0, tenant: 0, routeTenant: 1}) {
+			t.Fatalf("initial snapshot = %+v, want {%d 0 0 1}", epInitial, baseGlobal)
+		}
+
+		pausedAfterGlobalAdd := make(chan struct{})
+		resumeGlobalReset := make(chan struct{})
+		creds.testAfterGlobalEpochBump = func() {
+			close(pausedAfterGlobalAdd)
+			<-resumeGlobalReset
+		}
+
+		invAllDone := make(chan struct{})
+		go func() {
+			creds.InvalidateAll()
+			close(invAllDone)
+		}()
+		<-pausedAfterGlobalAdd
+
+		epIntermediate := creds.routeEpochs("tnt_1")
+		if epIntermediate != (routeEpochSnapshot{global: baseGlobal + 1, routeGen: 0, tenant: 0, routeTenant: 1}) {
+			t.Fatalf("intermediate snapshot = %+v, want {%d 0 0 1}", epIntermediate, baseGlobal+1)
+		}
+
+		loadEntered := make(chan struct{})
+		releaseLoad := make(chan struct{})
+		var loadOnce sync.Once
+		st.mu.Lock()
+		st.routeRevisionID = "mrr_stale_6step"
+		st.beforeRouteLoad = func(context.Context) {
+			loadOnce.Do(func() {
+				close(loadEntered)
+				<-releaseLoad
+			})
+		}
+		st.mu.Unlock()
+
+		caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+		resCh := make(chan gateway.ModelRoute, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			rt, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o")
+			resCh <- rt
+			errCh <- err
+		}()
+		<-loadEntered
+
+		close(resumeGlobalReset)
+		<-invAllDone
+		creds.testAfterGlobalEpochBump = nil
+
+		epAfterReset := creds.routeEpochs("tnt_1")
+		if epAfterReset != (routeEpochSnapshot{global: baseGlobal + 1, routeGen: 1, tenant: 0, routeTenant: 0}) {
+			t.Fatalf("post-reset snapshot = %+v, want {%d 1 0 0}", epAfterReset, baseGlobal+1)
+		}
+
+		creds.InvalidateTenant("tnt_1")
+		epAfterTenantInv := creds.routeEpochs("tnt_1")
+		if epAfterTenantInv != (routeEpochSnapshot{global: baseGlobal + 1, routeGen: 1, tenant: 1, routeTenant: 0}) {
+			t.Fatalf("post-InvalidateTenant snapshot = %+v, want {%d 1 1 0}", epAfterTenantInv, baseGlobal+1)
+		}
+		if epAfterTenantInv == epIntermediate {
+			t.Fatalf("ABA collision: intermediate %+v == final %+v", epIntermediate, epAfterTenantInv)
+		}
+
+		st.mu.Lock()
+		st.routeRevisionID = "mrr_fresh_6step"
+		st.mu.Unlock()
+		close(releaseLoad)
+
+		if err := <-errCh; err != nil {
+			t.Fatalf("ResolveModelRoute err = %v", err)
+		}
+		if rt := <-resCh; rt.RevisionID != "mrr_fresh_6step" {
+			t.Fatalf("stale route %q returned under 6-step interleaving, want mrr_fresh_6step", rt.RevisionID)
+		}
+		creds.routeMu.RLock()
+		cachedLen := len(creds.routeCache)
+		creds.routeMu.RUnlock()
+		if cachedLen != 0 {
+			t.Fatalf("stale in-flight load poisoned routeCache under 6-step interleaving, len=%d", cachedLen)
+		}
+	})
+
+	t.Run("exhaustive invalidation and preemption interleaving matrix never repeats any 4-tuple", func(t *testing.T) {
+		baseNow := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		rk := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "gpt-4o"}
+
+		type opKind int
+		const (
+			opInvTenantRoutes opKind = iota
+			opInvOtherTenantRoutes
+			opInvTenant
+			opInvAllRoutes
+			opInvAll
+			opCount
+		)
+
+		runSeq := func(seq []opKind) {
+			svc := NewCredentialService(nil, nil)
+			svc.SetClock(clocktest.New(baseNow))
+			svc.SetCacheTTL(30 * time.Second)
+			svc.routeEpochMaxTenants = 2
+			svc.EnableSingleProcessCache()
+			defer func() { _ = svc.Close() }()
+
+			var seen []routeEpochSnapshot
+			recordAndCheck := func(snap routeEpochSnapshot, step int, phase string) {
+				for idx, prev := range seen {
+					if snap == prev {
+						t.Fatalf("ABA collision in seq=%v at step=%d (%s): repeated snapshot %+v (prior idx=%d, all=%+v)",
+							seq, step, phase, snap, idx, seen)
+					}
+				}
+				seen = append(seen, snap)
+			}
+
+			seen = append(seen, svc.routeEpochs("tnt_1"))
+			otherSeq := 0
+			for step, op := range seq {
+				priorSnap := svc.routeEpochs("tnt_1")
+				switch op {
+				case opInvTenantRoutes:
+					svc.InvalidateTenantRoutes("tnt_1")
+					recordAndCheck(svc.routeEpochs("tnt_1"), step, "inv_tenant_routes")
+				case opInvOtherTenantRoutes:
+					otherSeq++
+					svc.InvalidateTenantRoutes(fmt.Sprintf("tnt_other_%d", otherSeq))
+					cur := svc.routeEpochs("tnt_1")
+					if cur != priorSnap {
+						recordAndCheck(cur, step, "inv_other_rot")
+					}
+				case opInvTenant:
+					svc.InvalidateTenant("tnt_1")
+					recordAndCheck(svc.routeEpochs("tnt_1"), step, "inv_tenant")
+				case opInvAllRoutes:
+					svc.InvalidateAllRoutes()
+					recordAndCheck(svc.routeEpochs("tnt_1"), step, "inv_all_routes")
+				case opInvAll:
+					var midSnap routeEpochSnapshot
+					svc.testAfterGlobalEpochBump = func() {
+						midSnap = svc.routeEpochs("tnt_1")
+					}
+					svc.InvalidateAll()
+					svc.testAfterGlobalEpochBump = nil
+					recordAndCheck(midSnap, step, "inv_all_mid")
+					finalSnap := svc.routeEpochs("tnt_1")
+					if finalSnap != midSnap {
+						recordAndCheck(finalSnap, step, "inv_all_post")
+					}
+				}
+
+				curSnap := svc.routeEpochs("tnt_1")
+				for _, staleSnap := range seen[:len(seen)-1] {
+					if staleSnap == curSnap {
+						t.Fatalf("stale snapshot %+v equals current %+v in seq=%v", staleSnap, curSnap, seq)
+					}
+					svc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: "stale"}, baseNow.Add(10*time.Second), baseNow, staleSnap)
+					if _, _, ok := svc.getCachedRoute(rk, baseNow); ok {
+						t.Fatalf("stale snapshot %+v poisoned routeCache against current %+v in seq=%v", staleSnap, curSnap, seq)
+					}
+				}
+			}
+		}
+
+		for a := range opCount {
+			for b := range opCount {
+				for c := range opCount {
+					for d := range opCount {
+						runSeq([]opKind{a, b, c, d})
+					}
+				}
+			}
+		}
 	})
 }
 
@@ -1690,12 +1878,11 @@ func TestSubscriptionQuotaMerge50ResponsesBeforeAfterMetrics(t *testing.T) {
 					})
 				}
 			case "phase2_route_only_consumer":
-				_, beforeRouteEpoch := replica.routeEpochs("tnt_1")
+				beforeRouteEpoch := replica.routeEpochs("tnt_1")
 				wantHandled := vkHandled.Load() + 1
 				bus.publish("route:tnt_1")
 				waitUntil(t, 2*time.Second, fmt.Sprintf("phase2 route-only consumer step %d", i), func() bool {
-					_, curRouteEpoch := replica.routeEpochs("tnt_1")
-					return curRouteEpoch > beforeRouteEpoch && vkHandled.Load() >= wantHandled
+					return replica.routeEpochs("tnt_1") != beforeRouteEpoch && vkHandled.Load() >= wantHandled
 				})
 			}
 

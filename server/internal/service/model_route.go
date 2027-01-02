@@ -71,7 +71,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		route     gateway.ModelRoute
 		expiresAt time.Time
 	}
-	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (routeFlightResult, error) {
+	load := func(loadCtx context.Context, writeCache bool, genEpoch routeEpochSnapshot) (routeFlightResult, error) {
 		startedAt := s.now()
 		ttl := s.effectiveCacheTTL()
 		expiresAt := startedAt.Add(ttl)
@@ -100,21 +100,21 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 			return routeFlightResult{}, err
 		}
 		if writeCache && ttl > 0 {
-			s.putCachedRoute(cacheKey, loaded, expiresAt, s.now(), genGlobal, genTenant)
+			s.putCachedRoute(cacheKey, loaded, expiresAt, s.now(), genEpoch)
 		}
 		return routeFlightResult{route: loaded, expiresAt: expiresAt}, nil
 	}
 	if !s.cacheActive() {
-		res, err := load(ctx, false, 0, 0)
+		res, err := load(ctx, false, routeEpochSnapshot{})
 		return res.route, err
 	}
-	genGlobal, genTenant := s.routeEpochs(caller.TenantID)
-	sfKey := routeSingleflightKey(caller.TenantID, caller.ProjectID, model, genGlobal, genTenant)
+	genEpoch := s.routeEpochs(caller.TenantID)
+	sfKey := routeSingleflightKey(caller.TenantID, caller.ProjectID, model, genEpoch)
 	ch := s.routeSF.DoChan(sfKey, func() (any, error) {
 		if !s.cacheActive() {
 			return nil, errCacheBypassed
 		}
-		if curG, curT := s.routeEpochs(caller.TenantID); curG != genGlobal || curT != genTenant {
+		if s.routeEpochs(caller.TenantID) != genEpoch {
 			return nil, errCacheEpochChanged
 		}
 		if cached, exp, ok := s.getCachedRoute(cacheKey, s.now()); ok {
@@ -122,24 +122,23 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelGatewayCacheFetchTimeout)
 		defer cancel()
-		return load(fetchCtx, true, genGlobal, genTenant)
+		return load(fetchCtx, true, genEpoch)
 	})
 	select {
 	case <-ctx.Done():
 		return gateway.ModelRoute{}, ctx.Err()
 	case r := <-ch:
-		curG, curT := s.routeEpochs(caller.TenantID)
-		stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
+		stale := !s.cacheActive() || s.routeEpochs(caller.TenantID) != genEpoch
 		if r.Err != nil {
 			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
-				res, err := load(ctx, false, 0, 0)
+				res, err := load(ctx, false, routeEpochSnapshot{})
 				return res.route, err
 			}
 			return gateway.ModelRoute{}, r.Err
 		}
 		res := r.Val.(routeFlightResult)
 		if stale || !s.now().Before(res.expiresAt) {
-			fresh, err := load(ctx, false, 0, 0)
+			fresh, err := load(ctx, false, routeEpochSnapshot{})
 			return fresh.route, err
 		}
 		return cloneModelRoute(res.route), nil

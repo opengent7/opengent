@@ -49,6 +49,13 @@ type routeEpochGen struct {
 	count   atomic.Int64
 }
 
+type routeEpochSnapshot struct {
+	global      uint64
+	routeGen    uint64
+	tenant      uint64
+	routeTenant uint64
+}
+
 var (
 	errCacheBypassed     = errors.New("model gateway cache bypassed")
 	errCacheEpochChanged = errors.New("model gateway cache epoch changed")
@@ -259,11 +266,10 @@ type modelRouteCacheKey struct {
 }
 
 type routeCacheEntry struct {
-	key         modelRouteCacheKey
-	route       gateway.ModelRoute
-	expiresAt   time.Time
-	globalEpoch uint64
-	tenantEpoch uint64
+	key       modelRouteCacheKey
+	route     gateway.ModelRoute
+	expiresAt time.Time
+	epoch     routeEpochSnapshot
 
 	heapIdx    int
 	tenantPrev *routeCacheEntry
@@ -587,9 +593,12 @@ func provCredHeapRemove(h *[]provCredHeapNode, e *providerCredCacheEntry) {
 	cur.entry.heapIdx = i
 }
 
-func routeSingleflightKey(tenantID, projectID, model string, genGlobal, genTenant uint64) string {
+func routeSingleflightKey(tenantID, projectID, model string, ep routeEpochSnapshot) string {
 	return tenantID + "\x00" + projectID + "\x00" + model + "\x00" +
-		strconv.FormatUint(genGlobal, 10) + "\x00" + strconv.FormatUint(genTenant, 10)
+		strconv.FormatUint(ep.global, 10) + "\x00" +
+		strconv.FormatUint(ep.routeGen, 10) + "\x00" +
+		strconv.FormatUint(ep.tenant, 10) + "\x00" +
+		strconv.FormatUint(ep.routeTenant, 10)
 }
 
 func credSingleflightKey(k modelCredCacheKey, genGlobal, genTenant uint64) string {
@@ -630,33 +639,33 @@ func (s *CredentialService) epochs(tenantID string) (uint64, uint64) {
 	return g, 0
 }
 
-func (s *CredentialService) routeEpochs(tenantID string) (uint64, uint64) {
-	cur := s.routeEpochGen.Load()
-	var gr, rt uint64
-	if cur != nil {
-		gr = cur.gen
+func (s *CredentialService) routeEpochs(tenantID string) routeEpochSnapshot {
+	var ep routeEpochSnapshot
+	if cur := s.routeEpochGen.Load(); cur != nil {
+		ep.routeGen = cur.gen
 		if tenantID != "" {
 			if v, ok := cur.tenants.Load(tenantID); ok {
-				rt = v.(*atomic.Uint64).Load()
+				ep.routeTenant = v.(*atomic.Uint64).Load()
 			}
 		}
 	}
-	g := s.globalEpoch.Load() + gr
-	if tenantID == "" {
-		return g, 0
+	if tenantID != "" {
+		if v, ok := s.tenantEpochs.Load(tenantID); ok {
+			ep.tenant = v.(*atomic.Uint64).Load()
+		}
 	}
-	var t uint64
-	if v, ok := s.tenantEpochs.Load(tenantID); ok {
-		t = v.(*atomic.Uint64).Load()
-	}
-	return g, t + rt
+	ep.global = s.globalEpoch.Load()
+	return ep
 }
 
 func (s *CredentialService) bumpGlobalEpoch() {
 	s.routeEpochMu.Lock()
 	s.globalEpoch.Add(1)
+	if fn := s.testAfterGlobalEpochBump; fn != nil {
+		fn()
+	}
 	if cur := s.routeEpochGen.Load(); cur != nil && cur.count.Load() > 0 {
-		s.routeEpochGen.Store(&routeEpochGen{gen: cur.gen})
+		s.routeEpochGen.Store(&routeEpochGen{gen: cur.gen + 1})
 	}
 	s.routeEpochMu.Unlock()
 }
@@ -1435,13 +1444,13 @@ func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time
 		s.routeMu.RUnlock()
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
-	curGlobal, curTenant := s.routeEpochs(key.tenantID)
-	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
+	curEpoch := s.routeEpochs(key.tenantID)
+	if !now.Before(e.expiresAt) || e.epoch != curEpoch {
 		s.routeMu.RUnlock()
 		s.routeMu.Lock()
 		if cur, exists := s.routeCache[key]; exists && cur == e {
-			gNow, tNow := s.routeEpochs(key.tenantID)
-			if !now.Before(cur.expiresAt) || cur.globalEpoch != gNow || cur.tenantEpoch != tNow {
+			nowEpoch := s.routeEpochs(key.tenantID)
+			if !now.Before(cur.expiresAt) || cur.epoch != nowEpoch {
 				s.removeRouteLocked(cur)
 			}
 		}
@@ -1454,12 +1463,11 @@ func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time
 	return cloneModelRoute(rt), exp, true
 }
 
-func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.ModelRoute, expiresAt, now time.Time, genGlobal, genTenant uint64) {
+func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.ModelRoute, expiresAt, now time.Time, ep routeEpochSnapshot) {
 	if !s.cacheActive() || !now.Before(expiresAt) {
 		return
 	}
-	curGlobal, curTenant := s.routeEpochs(key.tenantID)
-	if curGlobal != genGlobal || curTenant != genTenant {
+	if s.routeEpochs(key.tenantID) != ep {
 		return
 	}
 	maxEntries := s.effectiveCacheMaxEntries()
@@ -1470,7 +1478,7 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 		s.routeMu.Unlock()
 		return
 	}
-	if gNow, tNow := s.routeEpochs(key.tenantID); gNow != genGlobal || tNow != genTenant {
+	if s.routeEpochs(key.tenantID) != ep {
 		s.routeMu.Unlock()
 		return
 	}
@@ -1484,11 +1492,10 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 		s.removeRouteLocked(s.routeHeap[0].entry)
 	}
 	s.insertRouteLocked(&routeCacheEntry{
-		key:         key,
-		route:       cloned,
-		expiresAt:   expiresAt,
-		globalEpoch: genGlobal,
-		tenantEpoch: genTenant,
+		key:       key,
+		route:     cloned,
+		expiresAt: expiresAt,
+		epoch:     ep,
 	})
 	s.routeMu.Unlock()
 	s.ensureSweeperStarted()
