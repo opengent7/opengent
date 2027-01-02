@@ -22,6 +22,26 @@ const TARGET: Target = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("PoolGrantDialog", () => {
+  it("defers plansQuery until switching from tenant mode to plan mode", async () => {
+    const listPlans = vi.spyOn(api.plans, "list").mockResolvedValue({
+      items: [{ id: "pln_1", name: "Pro" } as components["schemas"]["Plan"]],
+    });
+    vi.spyOn(api.tenants, "list").mockResolvedValue({ items: [] });
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<PoolGrantDialog targets={[TARGET]} onClose={vi.fn()} />);
+
+    expect(
+      screen.getByRole("combobox", { name: i18n.t("platform:pool.grants.kinds.tenant") }),
+    ).toBeVisible();
+    expect(listPlans).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:pool.grants.kinds.plan") }),
+    );
+    await waitFor(() => expect(listPlans).toHaveBeenCalledTimes(1));
+  });
+
   it("renders inline ErrorAlert without firing a duplicate error toast on submit failure", async () => {
     vi.spyOn(api.plans, "list").mockResolvedValue({
       items: [{ id: "pln_1", name: "Pro" } as components["schemas"]["Plan"]],

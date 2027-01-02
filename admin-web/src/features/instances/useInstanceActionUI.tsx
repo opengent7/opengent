@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -16,18 +15,11 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { InstanceAction } from "~/features/instances/actions";
 import { type RunOptions, useInstanceAction } from "~/features/instances/useInstanceAction";
-import { targetsQuery } from "~/features/machines/api";
+import { normalizeTarget, targetsQuery } from "~/features/machines/api";
 
 const loadArchiveInstanceDialog = () =>
   import("~/features/instances/components/ArchiveInstanceDialog").then((m) => ({
@@ -66,6 +58,10 @@ type InstanceTargetSelectFieldProps = {
   onChange: (targetId: string) => void;
 };
 
+function selectNormalizedTargets<T extends { items: components["schemas"]["Target"][] }>(data: T) {
+  return { ...data, items: data.items.map(normalizeTarget) };
+}
+
 function InstanceTargetSelectField({
   tenant,
   projectId,
@@ -75,7 +71,11 @@ function InstanceTargetSelectField({
   onChange,
 }: InstanceTargetSelectFieldProps) {
   const { t, i18n } = useTranslation(["instances", "machines"]);
-  const targets = useQuery({ ...targetsQuery(tenant, projectId), retry: false });
+  const targets = useQuery({
+    ...targetsQuery(tenant, projectId),
+    select: selectNormalizedTargets,
+    retry: false,
+  });
   const readyTargets = (targets.data?.items ?? []).filter(
     (target) => target.status === "ready" && target.role !== "builder",
   );
@@ -102,35 +102,12 @@ function InstanceTargetSelectField({
   return (
     <Field>
       <FieldLabel>{t("instances:targetSelect.label")}</FieldLabel>
-      <Select<string>
+      <OptionSelect
+        label={t("instances:targetSelect.label")}
         value={value || DEFAULT_TARGET}
-        items={items}
-        onValueChange={(v) => {
-          if (v !== null) onChange(v === DEFAULT_TARGET ? "" : v);
-        }}
-      >
-        <SelectTrigger aria-label={t("instances:targetSelect.label")} className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            <SelectItem value={DEFAULT_TARGET}>{defaultLabel}</SelectItem>
-            {readyTargets.map((target) => (
-              <SelectItem key={target.id} value={target.id}>
-                <span className="truncate">{target.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {targetTypeLabel(target.type)}
-                </span>
-                {target.id === currentTargetId ? (
-                  <Badge variant="secondary" className="text-xs">
-                    {t("instances:targetSelect.current")}
-                  </Badge>
-                ) : null}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+        options={items}
+        onChange={(v) => onChange(v === DEFAULT_TARGET ? "" : v)}
+      />
       <FieldDescription>{t("instances:targetSelect.hint")}</FieldDescription>
     </Field>
   );

@@ -28,6 +28,7 @@ import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   nodeMutationFilters,
+  normalizeTarget,
   sandboxDriversQuery,
   targetsQuery,
   tenantHeaders,
@@ -35,12 +36,12 @@ import {
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { isPoolTenant, isReadOnlyPool } from "~/features/machines/pool";
-import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilities";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
+type SandboxDriver = components["schemas"]["SandboxDriver"];
 type TargetsSearch = {
   q?: string;
   type?: string;
@@ -50,6 +51,129 @@ type TargetsSearch = {
 const MAX_VISIBLE_PROJECT_BADGES = 3;
 const MAX_VISIBLE_LABEL_BADGES = 3;
 const MAX_OVERFLOW_TITLE_ITEMS = 20;
+const EMPTY_DRIVERS: readonly SandboxDriver[] = [];
+
+function selectNormalizedTargets<T extends { items: Target[] }>(data: T) {
+  return { ...data, items: data.items.map(normalizeTarget) };
+}
+
+function sandboxDriversKey(drivers: readonly SandboxDriver[]): string {
+  if (drivers.length === 0) return "";
+  const parts: string[] = [];
+  for (const d of drivers) {
+    parts.push(`${d.driver}\0${d.display_name ?? ""}`);
+  }
+  return parts.join("\x1f");
+}
+
+type IndexedTarget = { target: Target; haystack: string };
+type TargetIndexCacheEntry = {
+  lang: string;
+  driversKey: string;
+  entries: IndexedTarget[];
+};
+type TargetListSummary = {
+  tenant: string;
+  hasSandboxTargets: boolean;
+  needsProjectNames: boolean;
+  targetDriverKeys: string[];
+  presentTypes: Target["type"][];
+};
+
+const targetIndexCache = new WeakMap<readonly Target[], TargetIndexCacheEntry>();
+const targetSummaryCache = new WeakMap<readonly Target[], TargetListSummary>();
+
+function getTargetListSummary(items: readonly Target[], tenant: string): TargetListSummary {
+  const cached = targetSummaryCache.get(items);
+  if (cached && cached.tenant === tenant) return cached;
+  let hasSandboxTargets = false;
+  let needsProjectNames = false;
+  const driverSet = new Set<string>();
+  const typeSet = new Set<Target["type"]>();
+  for (const item of items) {
+    typeSet.add(item.type);
+    if (item.type === "sandbox") hasSandboxTargets = true;
+    if (item.sandbox?.driver) driverSet.add(item.sandbox.driver);
+    if (
+      !needsProjectNames &&
+      !isReadOnlyPool(item, tenant) &&
+      (item.visibility === "projects" || item.project_ids.length > 0)
+    ) {
+      needsProjectNames = true;
+    }
+  }
+  const summary: TargetListSummary = {
+    tenant,
+    hasSandboxTargets,
+    needsProjectNames,
+    targetDriverKeys: Array.from(driverSet),
+    presentTypes: Array.from(typeSet),
+  };
+  targetSummaryCache.set(items, summary);
+  return summary;
+}
+
+function buildDriverNameMap(drivers?: readonly SandboxDriver[]): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!drivers) return map;
+  for (const d of drivers) {
+    const trimmed = d.display_name?.trim();
+    if (trimmed) map.set(d.driver, trimmed);
+  }
+  return map;
+}
+
+function getIndexedTargets(
+  items: readonly Target[],
+  driversKey: string,
+  lang: string,
+  typeLabels: Readonly<Record<string, string>>,
+  resolveDriver: (driver: string) => string,
+): IndexedTarget[] {
+  const cached = targetIndexCache.get(items);
+  if (cached && cached.lang === lang && cached.driversKey === driversKey) {
+    return cached.entries;
+  }
+  const driverLabelCache = new Map<string, string>();
+  const entries = items.map((item) => {
+    let labelStr = "";
+    const labels = item.labels;
+    if (labels) {
+      const parts: string[] = [];
+      for (const [k, v] of Object.entries(labels)) {
+        parts.push(`${k}=${String(v)}`);
+      }
+      labelStr = parts.join(" ");
+    }
+    const driverKey = item.sandbox?.driver;
+    let resolvedDriver: string | undefined;
+    if (driverKey) {
+      resolvedDriver = driverLabelCache.get(driverKey);
+      if (resolvedDriver === undefined) {
+        resolvedDriver = resolveDriver(driverKey);
+        driverLabelCache.set(driverKey, resolvedDriver);
+      }
+    }
+    return {
+      target: item,
+      haystack: [
+        item.name,
+        item.id,
+        item.type,
+        typeLabels[item.type],
+        driverKey,
+        resolvedDriver,
+        item.status,
+        labelStr,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+    };
+  });
+  targetIndexCache.set(items, { lang, driversKey, entries });
+  return entries;
+}
 
 const loadConnectTargetWizard = () =>
   import("~/features/machines/components/ConnectTargetWizard").then((m) => ({
@@ -80,22 +204,26 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
   const { t, i18n } = useTranslation(["machines", "nav", "common"]);
   const navigate = useNavigate();
   const canConfig = useCan("config.view");
-  const query = useQuery(targetsQuery(tenant));
+  const query = useQuery({ ...targetsQuery(tenant), select: selectNormalizedTargets });
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const managePool = isPoolTenant(tenant);
-  const hasSandboxTargets = (query.data?.items ?? []).some((item) => item.type === "sandbox");
+  const allItems = query.data?.items;
+  const listSummary = allItems ? getTargetListSummary(allItems, tenant) : null;
+  const hasSandboxTargets = listSummary?.hasSandboxTargets ?? false;
   const driversQuery = useQuery({
     ...sandboxDriversQuery(tenant),
     enabled: !managePool && hasSandboxTargets,
     retry: false,
   });
-  const sandboxDrivers = driversQuery.data?.items ?? [];
-  const driverLabel = (driver: string) =>
-    sandboxDriverDisplayName(driver, sandboxDrivers, (key) =>
-      i18n.exists(`machines:sandbox.drivers.${key}`)
-        ? t(`machines:sandbox.drivers.${key}` as never)
-        : undefined,
-    );
+  const sandboxDrivers = driversQuery.data?.items ?? EMPTY_DRIVERS;
+  const driverNameByKey = buildDriverNameMap(sandboxDrivers);
+  const driverLabel = (driver: string) => {
+    const mapped = driverNameByKey.get(driver);
+    if (mapped) return mapped;
+    return i18n.exists(`machines:sandbox.drivers.${driver}`)
+      ? t(`machines:sandbox.drivers.${driver}` as never)
+      : driver;
+  };
   const [wizard, setWizard] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
   const [localSearchText, setLocalSearchText] = useState("");
@@ -122,38 +250,45 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
   };
   const setSearchText = (next: string) => updateFilters({ q: next });
   const setDriverFilter = (next: string) => updateFilters({ driver: next });
-  const availableDriverKeys = Array.from(
-    new Set([
-      ...sandboxDrivers.map((d) => d.driver),
-      ...(query.data?.items ?? [])
-        .map((item) => item.sandbox?.driver)
-        .filter((d): d is NonNullable<Target["sandbox"]>["driver"] => Boolean(d)),
-    ]),
-  );
+  const driverKeySet = new Set<string>();
+  for (const d of sandboxDrivers) driverKeySet.add(d.driver);
+  for (const driver of listSummary?.targetDriverKeys ?? []) driverKeySet.add(driver);
+  const availableDriverKeys = Array.from(driverKeySet);
   const needle = deferredSearch.trim().toLowerCase();
   const hasFilters = Boolean(needle) || typeFilter !== "all" || driverFilter !== "all";
-  const filteredTargets = query.data?.items.filter((item) => {
-    if (typeFilter !== "all" && item.type !== typeFilter) return false;
-    if (driverFilter !== "all" && item.sandbox?.driver !== driverFilter) return false;
-    if (!needle) return true;
-    const labelStr = Object.entries(item.labels)
-      .map(([k, v]) => `${k}=${String(v)}`)
-      .join(" ");
-    const hay = [
-      item.name,
-      item.id,
-      item.type,
-      t(`machines:types.${item.type}`),
-      item.sandbox?.driver,
-      item.sandbox ? driverLabel(item.sandbox.driver) : undefined,
-      item.status,
-      labelStr,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    return hay.includes(needle);
-  });
+  let filteredTargets: Target[] | undefined;
+  if (!allItems) {
+    filteredTargets = undefined;
+  } else if (!hasFilters) {
+    filteredTargets = allItems;
+  } else if (!needle) {
+    filteredTargets = allItems.filter((item) => {
+      if (typeFilter !== "all" && item.type !== typeFilter) return false;
+      if (driverFilter !== "all" && item.sandbox?.driver !== driverFilter) return false;
+      return true;
+    });
+  } else {
+    const typeLabels: Record<string, string> = {
+      docker: t("machines:types.docker"),
+      kubernetes: t("machines:types.kubernetes"),
+      ssh: t("machines:types.ssh"),
+      sandbox: t("machines:types.sandbox"),
+    };
+    const indexed = getIndexedTargets(
+      allItems,
+      sandboxDriversKey(sandboxDrivers),
+      i18n.language,
+      typeLabels,
+      driverLabel,
+    );
+    const matched: Target[] = [];
+    for (const { target: item, haystack } of indexed) {
+      if (typeFilter !== "all" && item.type !== typeFilter) continue;
+      if (driverFilter !== "all" && item.sandbox?.driver !== driverFilter) continue;
+      if (haystack.includes(needle)) matched.push(item);
+    }
+    filteredTargets = matched;
+  }
   const remove = useApiMutation({
     mutationFn: (target: Target) =>
       api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
@@ -161,11 +296,7 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
     success: t("machines:deleted"),
     onSuccess: () => setDeleting(null),
   });
-  const needsProjectNames = (query.data?.items ?? []).some(
-    (item) =>
-      !isReadOnlyPool(item, tenant) &&
-      (item.visibility === "projects" || item.project_ids.length > 0),
-  );
+  const needsProjectNames = listSummary?.needsProjectNames ?? false;
   const baseColumns = useTargetColumns(tenant, { sandboxDrivers, needsProjectNames });
   const columns: ColumnDef<Target>[] = [
     ...baseColumns,
@@ -216,19 +347,22 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
       },
     },
   ];
-  const uncoveredTypes =
-    query.data && classes.data
-      ? Array.from(
-          new Set(
-            query.data.items
-              .map((item) => item.type)
-              .filter(
-                (type) =>
-                  !classes.data.items.some((cls) => cls.allowed_target_types.includes(type)),
-              ),
-          ),
-        )
-      : [];
+  const uncoveredTypes: Target["type"][] = [];
+  if (listSummary && classes.data && listSummary.presentTypes.length > 0) {
+    const presentSet = new Set<string>(listSummary.presentTypes);
+    const coveredTypes = new Set<string>();
+    for (const cls of classes.data.items) {
+      for (const allowedType of cls.allowed_target_types) {
+        if (presentSet.has(allowedType)) {
+          coveredTypes.add(allowedType);
+        }
+      }
+      if (coveredTypes.size >= presentSet.size) break;
+    }
+    for (const type of listSummary.presentTypes) {
+      if (!coveredTypes.has(type)) uncoveredTypes.push(type);
+    }
+  }
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -391,12 +525,14 @@ export function useTargetColumns(
   });
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id: string) => projectNameById.get(id) ?? id;
-  const driverName = (driver: string) =>
-    sandboxDriverDisplayName(driver, sandboxDrivers, (key) =>
-      i18n.exists(`machines:sandbox.drivers.${key}`)
-        ? t(`sandbox.drivers.${key}` as never)
-        : undefined,
-    );
+  const driverNameByKey = buildDriverNameMap(sandboxDrivers);
+  const driverName = (driver: string) => {
+    const mapped = driverNameByKey.get(driver);
+    if (mapped) return mapped;
+    return i18n.exists(`machines:sandbox.drivers.${driver}`)
+      ? t(`sandbox.drivers.${driver}` as never)
+      : driver;
+  };
   return [
     {
       id: "name",

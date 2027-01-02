@@ -44,7 +44,10 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
   const [kind, setKind] = useState<GrantKind>("tenant");
   const [tenantId, setTenantId] = useState<string>();
   const [planId, setPlanId] = useState<string>();
-  const plans = useQuery(plansQuery());
+  const plans = useQuery({
+    ...plansQuery(),
+    enabled: kind === "plan",
+  });
   const planOptions = (plans.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
   const assignee = kind === "tenant" ? tenantId : planId;
   const create = useApiMutation({

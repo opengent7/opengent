@@ -1392,4 +1392,114 @@ describe("CreateInstanceWorkspace", () => {
     expect(within(group7).getAllByRole("radio")).toHaveLength(7);
     expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
   });
+
+  it("caps and searches large size and machine lists while keeping selected items visible", async () => {
+    const user = userEvent.setup();
+    const classes = Array.from({ length: 120 }, (_, i) => ({
+      id: `cls_${i}`,
+      key: `size-${String(i).padStart(3, "0")}`,
+      name: `Size ${String(i).padStart(3, "0")}`,
+      cpu_millis: 2000,
+      memory_bytes: 4 * 1024 ** 3,
+      disk_bytes: 20 * 1024 ** 3,
+      sandbox_level: "standard",
+      allowed_target_types: ["docker", "sandbox"],
+      allowed_project_ids: [],
+      default: i === 100,
+    }));
+    const targets = Array.from({ length: 120 }, (_, i) => ({
+      id: `tgt_${String(i).padStart(3, "0")}`,
+      name: `machine-${String(i).padStart(3, "0")}`,
+      type: i % 2 === 0 ? "sandbox" : "docker",
+      status: "ready",
+      role: "instances",
+      ...(i % 2 === 0
+        ? {
+            sandbox: {
+              driver: "drv-fast",
+              hosting: "saas",
+              capabilities: { custom_image: true, hibernate: "pause" },
+            },
+          }
+        : {}),
+    }));
+
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: classes } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: targets } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [
+        {
+          driver: "drv-fast",
+          display_name: "Fast Cloud Sandbox",
+          hosting: ["saas"],
+          egress_modes: ["tunnel"],
+          capabilities: { custom_image: true },
+          limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+        },
+      ],
+      relay_available: false,
+      relay_selectable: false,
+    } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rt_1", version: "2.4.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [],
+      can_choose: false,
+      can_choose_standard: false,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const classGroup = await screen.findByRole("radiogroup", {
+      name: i18n.t("instances:create.classLabel"),
+    });
+    expect(within(classGroup).getAllByRole("radio")).toHaveLength(7);
+    expect(within(classGroup).getByRole("radio", { name: /Size 100/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    const targetGroup = screen.getByRole("radiogroup", {
+      name: i18n.t("instances:create.targetLabel"),
+    });
+    expect(within(targetGroup).getAllByRole("radio")).toHaveLength(6);
+    expect(
+      await within(targetGroup).findByRole("radio", { name: /machine-000.*Fast Cloud Sandbox/ }),
+    ).toBeVisible();
+
+    const targetSearch = screen.getByPlaceholderText(i18n.t("machines:searchTargetsPlaceholder"));
+    await fillInput(user, targetSearch, "machine-115");
+    await waitFor(() =>
+      expect(within(targetGroup).getByRole("radio", { name: /machine-115/ })).toBeVisible(),
+    );
+    await user.click(within(targetGroup).getByRole("radio", { name: /machine-115/ }));
+    await user.clear(targetSearch);
+    await waitFor(() => expect(within(targetGroup).getAllByRole("radio")).toHaveLength(7));
+    expect(within(targetGroup).getByRole("radio", { name: /machine-115/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    const classSearch = screen.getByPlaceholderText(i18n.t("common:search.placeholderGeneric"));
+    await fillInput(user, classSearch, "size-088");
+    await waitFor(() =>
+      expect(within(classGroup).getByRole("radio", { name: /Size 088/ })).toBeVisible(),
+    );
+    await user.click(within(classGroup).getByRole("radio", { name: /Size 088/ }));
+    await user.clear(classSearch);
+    await waitFor(() => expect(within(classGroup).getAllByRole("radio")).toHaveLength(7));
+    expect(within(classGroup).getByRole("radio", { name: /Size 088/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
 });

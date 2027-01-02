@@ -366,4 +366,41 @@ describe("useInstanceActionUI rebuild and restore target selector", () => {
       expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, { targetId: "tgt_2" }),
     );
   });
+
+  it("caps and filters large target lists via OptionSelect SearchableSelect when >60 targets exist", async () => {
+    const manyTargets = Array.from({ length: 120 }, (_, i) => ({
+      id: `tgt_${String(i).padStart(3, "0")}`,
+      name: `host-${String(i).padStart(3, "0")}`,
+      type: "docker" as const,
+      access_mode: "agent" as const,
+      visibility: "tenant" as const,
+      project_ids: [],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "ready" as const,
+      nodes_total: 1,
+      nodes_ready: 1,
+      pool: false,
+      created_at: "2026-10-18T08:00:00Z",
+    }));
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: manyTargets });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: "打开重建" }));
+    const dialog = screen.getByRole("alertdialog", { name: "重建实例？" });
+    const combo = await within(dialog).findByRole("combobox", { name: "机器" });
+    await user.click(combo);
+
+    const listbox = await screen.findByRole("listbox", { name: "机器" });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(60);
+
+    const search = screen.getByPlaceholderText("输入关键词搜索…");
+    await fillInput(user, search, "host-115");
+    await user.click(await within(listbox).findByRole("option", { name: /host-115/ }));
+    await user.click(within(dialog).getByRole("button", { name: "重建" }));
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("rebuild", INSTANCE, { targetId: "tgt_115" }),
+    );
+  });
 });

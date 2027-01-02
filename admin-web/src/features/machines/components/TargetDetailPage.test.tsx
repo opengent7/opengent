@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
-import { POOL_TENANT } from "~/features/machines/api";
+import { machineKeys, POOL_TENANT } from "~/features/machines/api";
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
 import type { AnyTargetTab } from "~/features/machines/search";
 import { i18n } from "~/i18n";
@@ -140,7 +140,8 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      void client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+      await Promise.resolve();
     });
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
 
@@ -169,7 +170,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(4));
   });
 
-  it("immediately refetches on quick (<15s) tab switch back to nodes despite global 15s staleTime", async () => {
+  it("reuses cached nodes on quick (<15s) tab switch back to nodes and refetches once stale (>15s)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const listNodes = vi
       .spyOn(api.targets, "listNodes")
@@ -198,8 +199,23 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000);
     });
+    rerender(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="nodes" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("worker-1")).toBeVisible();
     expect(listNodes).toHaveBeenCalledTimes(1);
 
+    rerender(
+      <QueryClientProvider client={client}>
+        <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="reclaimable" onTabChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
     rerender(
       <QueryClientProvider client={client}>
         <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="nodes" onTabChange={vi.fn()} />
@@ -210,7 +226,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(await screen.findByText("worker-2")).toBeVisible();
   });
 
-  it("immediately refetches on quick (<15s) switch back to settings and fails closed while fetching or after error", async () => {
+  it("refetches stale (>15s) nodes when returning to settings and fails closed while fetching or after error", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
     const deferredRefetch = createDeferred<{ items: Node[] }>();
@@ -228,9 +244,6 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
 
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(1));
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
-    });
     rerender(
       <QueryClientProvider client={client}>
         <TargetDetailPage tenant="acme" targetId="tgt_dk" tab="reclaimable" onTabChange={vi.fn()} />
@@ -238,7 +251,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     );
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(16_000);
     });
     expect(listNodes).toHaveBeenCalledTimes(1);
 
@@ -262,7 +275,7 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     await waitFor(() => expect(deleteButton).toBeDisabled());
   });
 
-  it("keeps nodesQuery enabled and polling on settings tab so hasNodes delete guard stays accurate", async () => {
+  it("enables nodesQuery once on settings tab for hasNodes delete guard without 30s background polling", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(api.targets, "get").mockResolvedValue(makeTarget({ nodes_total: 0 }));
     const listNodes = vi
@@ -285,7 +298,13 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(screen.getByText(i18n.t("machines:delete.hasNodes"))).toBeVisible();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      await vi.advanceTimersByTimeAsync(95_000);
+    });
+
+    expect(listNodes).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
     });
 
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
@@ -366,7 +385,8 @@ describe("TargetDetailPage nodesQuery tab-scoped polling", () => {
     expect(confirmButton).toBeEnabled();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_100);
+      void client.refetchQueries({ queryKey: machineKeys.nodes("acme", "tgt_dk") });
+      await Promise.resolve();
     });
     await waitFor(() => expect(listNodes).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(confirmButton).toBeDisabled());

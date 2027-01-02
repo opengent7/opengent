@@ -209,4 +209,54 @@ describe("TargetsPage badge caps, project query gating, and lazy wizard", () => 
     expect(heading).toBeVisible();
     expect(heading.closest('[role="dialog"]')).not.toBeNull();
   });
+
+  it("filters by cached label and driver haystacks and computes deduplicated uncoveredTypes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        {
+          ...SANDBOX_TARGET,
+          id: "tgt_sb_1",
+          name: "alpha-sb",
+          labels: { team: "ml" },
+        } as unknown as Target,
+        {
+          ...DOCKER_TARGET,
+          id: "tgt_dk_1",
+          name: "beta-dk",
+          labels: { tier: "edge" },
+        } as unknown as Target,
+        {
+          ...DOCKER_TARGET,
+          id: "tgt_dk_2",
+          name: "gamma-dk",
+          labels: { tier: "core" },
+        } as unknown as Target,
+      ],
+    });
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [{ id: "cls_1", allowed_target_types: ["sandbox"] }],
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+
+    renderWithQueryClient(<TargetsPage tenant="acme" />);
+    await screen.findByText("alpha-sb");
+
+    expect(screen.getByText(i18n.t("machines:classMismatch.title"))).toBeVisible();
+    const mismatchDesc = i18n.t("machines:classMismatch.description", {
+      types: i18n.t("machines:types.docker"),
+    });
+    expect(screen.getByText(mismatchDesc)).toBeVisible();
+
+    const search = screen.getByPlaceholderText(i18n.t("machines:searchTargetsPlaceholder"));
+    await user.type(search, "tier=edge");
+    await waitFor(() => expect(screen.queryByText("alpha-sb")).toBeNull());
+    expect(screen.getByText("beta-dk")).toBeVisible();
+    expect(screen.queryByText("gamma-dk")).toBeNull();
+
+    await user.clear(search);
+    await user.type(search, "E2B");
+    await waitFor(() => expect(screen.getByText("alpha-sb")).toBeVisible());
+    expect(screen.queryByText("beta-dk")).toBeNull();
+  });
 });

@@ -59,6 +59,7 @@ import {
   type SandboxRevision,
 } from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
@@ -617,17 +618,52 @@ export function PlatformEntryEditor({
   );
 }
 
+const TEMPLATE_ROW_HEIGHT = 60;
+const TEMPLATE_VIEWPORT_HEIGHT = 384;
+const TEMPLATE_VIRTUAL_THRESHOLD = 50;
+
 type SandboxTemplatesProps = { templates: Array<components["schemas"]["SandboxTemplate"]> };
 
 function SandboxTemplates({ templates }: SandboxTemplatesProps) {
   const { t } = useTranslation("machines");
   const { formatDateTime } = useTimeZoneFormats();
+  const {
+    range,
+    ref: scrollerRef,
+    enabled: isVirtualized,
+  } = useRowWindow<HTMLUListElement>(
+    templates.length,
+    TEMPLATE_ROW_HEIGHT,
+    TEMPLATE_VIEWPORT_HEIGHT,
+    TEMPLATE_VIRTUAL_THRESHOLD,
+  );
+  const visibleTemplates = isVirtualized
+    ? templates.slice(range.startIndex, range.endIndex)
+    : templates;
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs font-medium">{t("sandbox.templates")}</p>
-      <ul className="flex flex-col divide-y border-y text-xs">
-        {templates.map((tpl) => (
-          <li key={tpl.name} className="flex flex-col gap-1 px-3 py-2">
+      <ul
+        ref={scrollerRef}
+        className={
+          isVirtualized
+            ? "flex max-h-96 flex-col divide-y overflow-y-auto border-y text-xs"
+            : "flex flex-col divide-y border-y text-xs"
+        }
+      >
+        {isVirtualized && range.topSpacer > 0 ? (
+          <li
+            aria-hidden="true"
+            className="shrink-0 border-0 p-0"
+            style={{ height: range.topSpacer }}
+          />
+        ) : null}
+        {visibleTemplates.map((tpl) => (
+          <li
+            key={tpl.name}
+            className="flex shrink-0 flex-col gap-1 px-3 py-2"
+            style={isVirtualized ? { minHeight: TEMPLATE_ROW_HEIGHT } : undefined}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono break-all">{tpl.image}</span>
               <StatusBadge kind="template" status={tpl.status} />
@@ -647,6 +683,13 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
             ) : null}
           </li>
         ))}
+        {isVirtualized && range.bottomSpacer > 0 ? (
+          <li
+            aria-hidden="true"
+            className="shrink-0 border-0 p-0"
+            style={{ height: range.bottomSpacer }}
+          />
+        ) : null}
       </ul>
     </div>
   );

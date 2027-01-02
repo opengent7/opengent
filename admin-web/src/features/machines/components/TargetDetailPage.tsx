@@ -131,7 +131,8 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const managePool = isPoolTenant(tenant);
   const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
   const current = tabs.includes(tab) ? tab : "nodes";
-  const isNodesTab = current === "nodes" || current === "settings";
+  const isNodesTab = current === "nodes";
+  const needsNodes = current === "nodes" || current === "settings";
   const query = useQuery(targetQuery(tenant, targetId));
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
   const driversQuery = useQuery({
@@ -142,9 +143,8 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const baseNodesQuery = nodesQuery(tenant, targetId);
   const nodes = useQuery({
     ...baseNodesQuery,
-    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && isNodesTab,
+    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && needsNodes,
     refetchInterval: isNodesTab ? baseNodesQuery.refetchInterval : false,
-    staleTime: 0,
   });
   const hasNodes =
     query.data !== undefined &&

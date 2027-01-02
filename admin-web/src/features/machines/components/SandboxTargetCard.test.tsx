@@ -507,3 +507,35 @@ it("unifies behavior, platform entry, migration, and egress into one save, hides
   await user.click(reloadBtn);
   await waitFor(() => expect(screen.queryByText(i18n.t("machines:sandbox.stale"))).toBeNull());
 });
+
+it("virtualizes large template lists inside a bounded scroll container", () => {
+  const templates = Array.from({ length: 200 }, (_, i) => ({
+    name: `tpl-${i}`,
+    image: `registry.example.com/runtime:${i}`,
+    status: "ready" as const,
+    cpu_count: 2,
+    memory_mb: 4096,
+    error: "",
+    updated_at: "2026-12-01T00:00:00Z",
+  }));
+  const target = makeSandboxTarget({
+    id: "tgt_many_tpl",
+    name: "e2b-many",
+    sandbox: { templates },
+  });
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+
+  const view = wrap(<SandboxTargetCard tenant="acme" target={target} />);
+  const list = view.container.querySelector("ul")!;
+  expect(list.className).toContain("max-h-96");
+  expect(list.className).toContain("overflow-y-auto");
+  const renderedItems = list.querySelectorAll("li:not([aria-hidden='true'])");
+  expect(renderedItems.length).toBeGreaterThan(0);
+  expect(renderedItems.length).toBeLessThan(40);
+  expect(screen.getByText("registry.example.com/runtime:0")).toBeVisible();
+  expect(screen.queryByText("registry.example.com/runtime:199")).toBeNull();
+});
