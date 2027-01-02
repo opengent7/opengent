@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -83,6 +85,8 @@ type RuntimeVerificationReport struct {
 	Settings   *VerificationSettings               `json:"settings,omitempty"`
 }
 
+const runtimeVerificationSweepConcurrency = 8
+
 type RuntimeVerificationService struct {
 	store              Store
 	audit              *audit.Recorder
@@ -90,6 +94,28 @@ type RuntimeVerificationService struct {
 	checker            RuntimeSelfChecker
 	gateB              RuntimeGateBRunner
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]struct{}
+}
+
+func (s *RuntimeVerificationService) acquireInFlight(id string) bool {
+	s.inFlightMu.Lock()
+	defer s.inFlightMu.Unlock()
+	if s.inFlight == nil {
+		s.inFlight = make(map[string]struct{})
+	}
+	if _, exists := s.inFlight[id]; exists {
+		return false
+	}
+	s.inFlight[id] = struct{}{}
+	return true
+}
+
+func (s *RuntimeVerificationService) releaseInFlight(id string) {
+	s.inFlightMu.Lock()
+	delete(s.inFlight, id)
+	s.inFlightMu.Unlock()
 }
 
 func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *InstanceService, checker RuntimeSelfChecker) *RuntimeVerificationService {
@@ -245,6 +271,9 @@ func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now
 	after := ""
 	var failures []error
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		params := sqlc.ListUnfinishedRuntimeVerificationsParams{AfterID: after, MaxRows: 100}
 		var rows []sqlc.RuntimeVerification
 		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
@@ -258,12 +287,32 @@ func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		pageErrs := make([]error, len(rows))
+		var g errgroup.Group
+		g.SetLimit(runtimeVerificationSweepConcurrency)
+		for i, row := range rows {
 			if err := ctx.Err(); err != nil {
-				return err
+				break
 			}
-			if err := s.advance(ctx, row.ID, now); err != nil {
-				failures = append(failures, fmt.Errorf("verification %s: %w", row.ID, err))
+			idx := i
+			verifID := row.ID
+			g.Go(func() error {
+				if err := ctx.Err(); err != nil {
+					return nil
+				}
+				if err := s.advance(ctx, verifID, now); err != nil {
+					pageErrs[idx] = fmt.Errorf("verification %s: %w", verifID, err)
+				}
+				return nil
+			})
+		}
+		_ = g.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, perr := range pageErrs {
+			if perr != nil {
+				failures = append(failures, perr)
 			}
 		}
 		if len(rows) < 100 {
@@ -352,9 +401,27 @@ func verificationCreationFailureMessage(err error) string {
 	}
 }
 
+type verificationProbeSnapshot struct {
+	v      sqlc.RuntimeVerification
+	inst   sqlc.AgentInstance
+	rv     sqlc.RuntimeVersion
+	hasRV  bool
+	report RuntimeVerificationReport
+}
+
 func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now time.Time) error {
-	var promoted *sqlc.RuntimeVersion
+	if !s.acquireInFlight(id) {
+		return nil
+	}
+	defer s.releaseInFlight(id)
+
+	var (
+		promoted *sqlc.RuntimeVersion
+		probe    *verificationProbeSnapshot
+	)
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		promoted = nil
+		probe = nil
 		v, err := q.LockRuntimeVerification(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -449,31 +516,25 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			case inst.RuntimeVersionID != v.RuntimeVersionID || (inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != v.RuntimeVersionID):
 				failure = "verification instance runtime version changed"
 			case inst.State == string(domain.StateRunning):
-				started := time.Now()
-				report.Checks, err = s.checker.SelfCheck(ctx, inst)
-				now = now.Add(time.Since(started))
-				cov := &domain.RuntimeVerificationCoverage{
-					SelfCheck: domain.GateCoverageFailed,
-					GateB:     domain.GateCoverageNotRun,
+				rv, rerr := q.GetRuntimeVersionByID(ctx, v.RuntimeVersionID)
+				if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
+					return rerr
 				}
-				if err != nil {
-					failure = "instance selfcheck request failed"
-				} else if !verificationPassed(report.Checks) {
-					failure = "instance selfcheck failed"
-				} else {
-					cov.SelfCheck = domain.GateCoveragePassed
-					if s.gateB != nil && !v.CustomImageBuildID.Valid {
-						rv, rerr := q.GetRuntimeVersionByID(ctx, v.RuntimeVersionID)
-						if rerr != nil || rv.Status == domain.RuntimeBlocked || rv.MetadataRevision != v.MetadataRevision {
-							cov.GateB = domain.GateCoverageBlocked
-						} else {
-							ev, gstatus, _ := s.gateB.RunGateB(ctx, v, rv, inst)
-							cov.GateB = gstatus
-							report.GateB = &ev
-						}
+				switch {
+				case rerr == nil && rv.Status == domain.RuntimeBlocked:
+					failure = "verification runtime version is blocked"
+				case rerr == nil && rv.MetadataRevision != v.MetadataRevision:
+					failure = "runtime metadata changed during verification"
+				default:
+					probe = &verificationProbeSnapshot{
+						v:      v,
+						inst:   inst,
+						rv:     rv,
+						hasRV:  rerr == nil,
+						report: report,
 					}
+					return nil
 				}
-				report.Coverage = cov
 			case !now.Before(v.CreatedAt.Time.Add(15 * time.Minute)):
 				failure = "verification timed out after 15 minutes"
 			default:
@@ -487,10 +548,94 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 		}
 		return s.cleanup(ctx, q, tx, v)
 	})
-	if err == nil && promoted != nil && s.onRuntimePublished != nil {
+	if err != nil {
+		return err
+	}
+	if probe != nil {
+		report := probe.report
+		failure := ""
+		started := time.Now()
+		var checkErr error
+		report.Checks, checkErr = s.checker.SelfCheck(ctx, probe.inst)
+		now = now.Add(time.Since(started))
+		cov := &domain.RuntimeVerificationCoverage{
+			SelfCheck: domain.GateCoverageFailed,
+			GateB:     domain.GateCoverageNotRun,
+		}
+		if checkErr != nil {
+			failure = "instance selfcheck request failed"
+		} else if !verificationPassed(report.Checks) {
+			failure = "instance selfcheck failed"
+		} else {
+			cov.SelfCheck = domain.GateCoveragePassed
+			if s.gateB != nil && !probe.v.CustomImageBuildID.Valid {
+				if !probe.hasRV || probe.rv.Status == domain.RuntimeBlocked || probe.rv.MetadataRevision != probe.v.MetadataRevision {
+					cov.GateB = domain.GateCoverageBlocked
+				} else {
+					ev, gstatus, _ := s.gateB.RunGateB(ctx, probe.v, probe.rv, probe.inst)
+					cov.GateB = gstatus
+					report.GateB = &ev
+				}
+			}
+		}
+		report.Coverage = cov
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err = s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			promoted = nil
+			curV, err := q.LockRuntimeVerification(ctx, probe.v.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if curV.Status != "running" || !curV.InstanceID.Valid || curV.InstanceID.String != probe.inst.ID {
+				return nil
+			}
+			curInst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: curV.TenantID, ID: curV.InstanceID.String})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			snapRunID := lifecycle.RuntimeRunOpID(probe.inst)
+			if curInst.State != string(domain.StateRunning) ||
+				curInst.RuntimeVersionID != curV.RuntimeVersionID ||
+				(curInst.PendingRuntimeVersionID.Valid && curInst.PendingRuntimeVersionID.String != curV.RuntimeVersionID) ||
+				curInst.StateChangedAt.Valid != probe.inst.StateChangedAt.Valid ||
+				(curInst.StateChangedAt.Valid && !curInst.StateChangedAt.Time.Equal(probe.inst.StateChangedAt.Time)) ||
+				lifecycle.RuntimeRunOpID(curInst) != snapRunID ||
+				!lifecycle.SameRuntimeRun(probe.inst, curInst, snapRunID) {
+				return nil
+			}
+			curRV, rerr := q.GetRuntimeVersionByID(ctx, curV.RuntimeVersionID)
+			if errors.Is(rerr, pgx.ErrNoRows) {
+				if probe.hasRV {
+					return nil
+				}
+			} else if rerr != nil {
+				return rerr
+			} else if curRV.MetadataRevision != curV.MetadataRevision {
+				return nil
+			}
+			p, err := s.finish(ctx, q, curV, report, now, failure)
+			if err != nil {
+				return err
+			}
+			promoted = p
+			return s.cleanup(ctx, q, tx, curV)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if promoted != nil && s.onRuntimePublished != nil {
 		s.onRuntimePublished(ctx, *promoted)
 	}
-	return err
+	return nil
 }
 
 func verificationPassed(checks []runtimeagent.Check) bool {

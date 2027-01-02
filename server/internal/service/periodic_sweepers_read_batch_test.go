@@ -1151,8 +1151,12 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 				if !reflect.DeepEqual(db.verifPages, wantPages) {
 					t.Fatalf("verifPages = %+v, want %+v", db.verifPages, wantPages)
 				}
-				if len(db.lockedVerifIDs) != 105 || db.lockedVerifIDs[0] != "rv_000" || db.lockedVerifIDs[104] != "rv_104" {
-					t.Fatalf("lockedVerifIDs len=%d first/last mismatch", len(db.lockedVerifIDs))
+				db.mu.Lock()
+				gotLocked := append([]string(nil), db.lockedVerifIDs...)
+				db.mu.Unlock()
+				slices.Sort(gotLocked)
+				if len(gotLocked) != 105 || gotLocked[0] != "rv_000" || gotLocked[104] != "rv_104" {
+					t.Fatalf("lockedVerifIDs len=%d first/last mismatch", len(gotLocked))
 				}
 
 				wantReadScopes := []store.Scope{
@@ -1180,9 +1184,9 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 
 				results = append(results, summary{
 					pages:   db.verifPages,
-					locked:  len(db.lockedVerifIDs),
-					firstID: db.lockedVerifIDs[0],
-					lastID:  db.lockedVerifIDs[len(db.lockedVerifIDs)-1],
+					locked:  len(gotLocked),
+					firstID: gotLocked[0],
+					lastID:  gotLocked[len(gotLocked)-1],
 					errMsg:  err.Error(),
 					hasErr1: errors.Is(err, advBoom1),
 					hasErr2: errors.Is(err, advBoom2),
@@ -1198,11 +1202,10 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 	t.Run("CancelStopsMidPageAndListErrorPropagates", func(t *testing.T) {
 		t.Parallel()
 
-		verifs := []sqlc.RuntimeVerification{
-			{ID: "rv_001", Status: "pending"},
-			{ID: "rv_002", Status: "pending"},
+		verifs := make([]sqlc.RuntimeVerification, 105)
+		for i := range verifs {
+			verifs[i] = sqlc.RuntimeVerification{ID: fmt.Sprintf("rv_%03d", i+1), Status: "pending"}
 		}
-		var cancelLockedCounts []int
 		for _, mode := range periodicSweeperStoreModes() {
 			t.Run(mode.name+"/Cancel", func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -1222,14 +1225,17 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("SweepVerifications cancel err = %v, want context.Canceled", err)
 				}
-				if len(db.lockedVerifIDs) != 1 || db.lockedVerifIDs[0] != "rv_001" {
-					t.Fatalf("lockedVerifIDs = %v, want [rv_001]", db.lockedVerifIDs)
+				db.mu.Lock()
+				gotLocked := append([]string(nil), db.lockedVerifIDs...)
+				gotPages := append([]periodicSweeperPageArg(nil), db.verifPages...)
+				db.mu.Unlock()
+				if len(gotPages) != 1 {
+					t.Fatalf("verifPages = %+v, want cancel to stop before page 2", gotPages)
 				}
-				cancelLockedCounts = append(cancelLockedCounts, len(db.lockedVerifIDs))
+				if !slices.Contains(gotLocked, "rv_001") {
+					t.Fatalf("lockedVerifIDs = %v, want rv_001 locked", gotLocked)
+				}
 			})
-		}
-		if len(cancelLockedCounts) == 2 && cancelLockedCounts[0] != cancelLockedCounts[1] {
-			t.Fatalf("cancel locked counts mismatch: %v", cancelLockedCounts)
 		}
 
 		page2Boom := errors.New("page 2 verification list failed")

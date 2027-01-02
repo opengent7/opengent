@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,15 +46,16 @@ type SandboxSessionOptions struct {
 }
 
 type SandboxSessionService struct {
-	store    Store
-	queue    *lifecycle.Queue
-	sessions SessionDeadlines
-	activity ActivityReader
-	drainer  IdleDrainer
-	audit    *audit.Recorder
-	notifier NotificationRenderer
-	opts     SandboxSessionOptions
-	logger   *slog.Logger
+	store       Store
+	queue       *lifecycle.Queue
+	sessions    SessionDeadlines
+	activity    ActivityReader
+	drainer     IdleDrainer
+	audit       *audit.Recorder
+	notifier    NotificationRenderer
+	opts        SandboxSessionOptions
+	logger      *slog.Logger
+	restartHook func(context.Context, sqlc.AgentInstance, domain.SessionRestartDecision, bool, domain.SandboxInstanceSettings, time.Time) (bool, error)
 }
 
 func NewSandboxSessionService(s Store, q *lifecycle.Queue, sessions SessionDeadlines, activity ActivityReader, rec *audit.Recorder,
@@ -74,7 +77,11 @@ func (s *SandboxSessionService) Policy() domain.SessionRestartPolicy { return s.
 
 func (s *SandboxSessionService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
-const sessionReadConcurrency = 8
+const (
+	sessionReadConcurrency         = 8
+	sandboxSessionSweepConcurrency = 16
+	sandboxSessionOpTimeout        = 30 * time.Second
+)
 
 func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time) error {
 	drivers := s.sessions.SessionDrivers()
@@ -105,7 +112,11 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		inst sqlc.AgentInstance
 		dec  domain.SessionRestartDecision
 	}
-	var forced, idle []candidate
+	var (
+		forced []candidate
+		idle   []candidate
+		warn   []sqlc.AgentInstance
+	)
 	targets := map[string]bool{}
 	for _, inst := range insts {
 		dec := domain.DecideSessionRestart(s.opts.Policy, s.input(inst, now, nil))
@@ -114,12 +125,39 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 			forced = append(forced, candidate{inst, dec})
 		case dec.NeedActivity:
 			idle = append(idle, candidate{inst, dec})
-			s.warnBeforeForce(ctx, inst, settings, now)
+			if s.shouldWarnBeforeForce(inst, settings, now) {
+				warn = append(warn, inst)
+			}
 		default:
-			s.warnBeforeForce(ctx, inst, settings, now)
+			if s.shouldWarnBeforeForce(inst, settings, now) {
+				warn = append(warn, inst)
+			}
 			continue
 		}
 		targets[inst.TargetID.String] = true
+	}
+	if len(warn) > 0 {
+		var wg errgroup.Group
+		wg.SetLimit(sandboxSessionSweepConcurrency)
+		for _, inst := range warn {
+			if ctx.Err() != nil {
+				break
+			}
+			item := inst
+			wg.Go(func() error {
+				if ctx.Err() != nil {
+					return nil
+				}
+				wctx, cancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
+				s.warnBeforeForce(wctx, item, settings, now)
+				cancel()
+				return nil
+			})
+		}
+		_ = wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if len(forced)+len(idle) == 0 {
 		return nil
@@ -128,55 +166,159 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 	if err != nil {
 		return err
 	}
-	byDeadline := func(a, b candidate) int { return a.inst.SessionDeadline.Time.Compare(b.inst.SessionDeadline.Time) }
+	byDeadline := func(a, b candidate) int {
+		if cmp := a.inst.SessionDeadline.Time.Compare(b.inst.SessionDeadline.Time); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.inst.ID, b.inst.ID)
+	}
 	slices.SortFunc(forced, byDeadline)
 	slices.SortFunc(idle, byDeadline)
-	for _, c := range forced {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	var restartingMu sync.Mutex
+
+	if len(forced) > 0 {
+		var fg errgroup.Group
+		fg.SetLimit(sandboxSessionSweepConcurrency)
+		for _, c := range forced {
+			if ctx.Err() != nil {
+				break
+			}
+			cand := c
+			fg.Go(func() error {
+				if ctx.Err() != nil {
+					return nil
+				}
+				rctx, cancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
+				started, err := s.restart(rctx, cand.inst, cand.dec, true, settings, now)
+				cancel()
+				if err != nil {
+					s.logger.WarnContext(ctx, "forced session restart failed", "instance_id", cand.inst.ID, "tenant_id", cand.inst.TenantID, "error", err)
+					return nil
+				}
+				if started {
+					restartingMu.Lock()
+					restarting[cand.inst.TargetID.String]++
+					restartingMu.Unlock()
+				}
+				return nil
+			})
 		}
-		started, err := s.restart(ctx, c.inst, c.dec, true, settings, now)
-		if err != nil {
-			s.logger.WarnContext(ctx, "forced session restart failed", "instance_id", c.inst.ID, "tenant_id", c.inst.TenantID, "error", err)
-			continue
-		}
-		if started {
-			restarting[c.inst.TargetID.String]++
+		_ = fg.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 	}
-	for _, c := range idle {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if len(idle) > 0 {
+		type idleProbeResult struct {
+			ready bool
+			dec   domain.SessionRestartDecision
 		}
-		if restarting[c.inst.TargetID.String] >= s.opts.MaxRestarts {
-			s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", c.inst.ID,
-				"target_id", c.inst.TargetID.String, "restarting", restarting[c.inst.TargetID.String])
-			continue
-		}
-		a, aerr := s.activity.Activity(ctx, c.inst)
-		act := sessionActivity(a, aerr)
-		in := s.input(c.inst, now, &act)
-		if aerr == nil && a.LastWorkEndedAt != nil {
-			ended := a.LastWorkEndedAt.UTC()
-			if ended.After(now) {
-				ended = now
+		probeResults := make([]idleProbeResult, len(idle))
+		var pg errgroup.Group
+		pg.SetLimit(sandboxSessionSweepConcurrency)
+		for i, c := range idle {
+			if ctx.Err() != nil {
+				break
 			}
-			if ended.After(in.LastAccess) {
-				in.LastAccess = ended
+			targetID := c.inst.TargetID.String
+			if cur := restarting[targetID]; cur >= s.opts.MaxRestarts {
+				s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", c.inst.ID,
+					"target_id", targetID, "restarting", cur)
+				continue
 			}
+			idx := i
+			cand := c
+			pg.Go(func() error {
+				if ctx.Err() != nil {
+					return nil
+				}
+				actCtx, actCancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
+				a, aerr := s.activity.Activity(actCtx, cand.inst)
+				actCancel()
+				act := sessionActivity(a, aerr)
+				in := s.input(cand.inst, now, &act)
+				if aerr == nil && a.LastWorkEndedAt != nil {
+					ended := a.LastWorkEndedAt.UTC()
+					if ended.After(now) {
+						ended = now
+					}
+					if ended.After(in.LastAccess) {
+						in.LastAccess = ended
+					}
+				}
+				dec := domain.DecideSessionRestart(s.opts.Policy, in)
+				if dec.Action != domain.SessionRestartWhenIdle {
+					s.logger.DebugContext(ctx, "session restart waits for an idle moment", "instance_id", cand.inst.ID, "reason", dec.Reason)
+					return nil
+				}
+				probeResults[idx] = idleProbeResult{ready: true, dec: dec}
+				return nil
+			})
 		}
-		dec := domain.DecideSessionRestart(s.opts.Policy, in)
-		if dec.Action != domain.SessionRestartWhenIdle {
-			s.logger.DebugContext(ctx, "session restart waits for an idle moment", "instance_id", c.inst.ID, "reason", dec.Reason)
-			continue
+		_ = pg.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		started, err := s.restart(ctx, c.inst, dec, false, settings, now)
-		if err != nil {
-			s.logger.WarnContext(ctx, "planned session restart failed", "instance_id", c.inst.ID, "tenant_id", c.inst.TenantID, "error", err)
-			continue
+
+		type readyCandidate struct {
+			cand candidate
+			dec  domain.SessionRestartDecision
 		}
-		if started {
-			restarting[c.inst.TargetID.String]++
+		byTarget := make(map[string][]readyCandidate)
+		var targetOrder []string
+		for i, res := range probeResults {
+			if !res.ready {
+				continue
+			}
+			targetID := idle[i].inst.TargetID.String
+			if _, exists := byTarget[targetID]; !exists {
+				targetOrder = append(targetOrder, targetID)
+			}
+			byTarget[targetID] = append(byTarget[targetID], readyCandidate{cand: idle[i], dec: res.dec})
+		}
+
+		if len(targetOrder) > 0 {
+			var ig errgroup.Group
+			ig.SetLimit(sandboxSessionSweepConcurrency)
+			for _, targetID := range targetOrder {
+				if ctx.Err() != nil {
+					break
+				}
+				tid := targetID
+				queue := byTarget[tid]
+				cur := restarting[tid]
+				ig.Go(func() error {
+					for _, item := range queue {
+						if ctx.Err() != nil {
+							return nil
+						}
+						if cur >= s.opts.MaxRestarts {
+							s.logger.DebugContext(ctx, "session restart deferred: too many restarts on the target", "instance_id", item.cand.inst.ID,
+								"target_id", tid, "restarting", cur)
+							continue
+						}
+						rctx, rcancel := context.WithTimeout(ctx, sandboxSessionOpTimeout)
+						restartFn := s.restart
+						if s.restartHook != nil {
+							restartFn = s.restartHook
+						}
+						started, err := restartFn(rctx, item.cand.inst, item.dec, false, settings, now)
+						rcancel()
+						if err != nil {
+							s.logger.WarnContext(ctx, "planned session restart failed", "instance_id", item.cand.inst.ID, "tenant_id", item.cand.inst.TenantID, "error", err)
+							continue
+						}
+						if started {
+							cur++
+						}
+					}
+					return nil
+				})
+			}
+			_ = ig.Wait()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -431,18 +573,24 @@ func (s *SandboxSessionService) settings(ctx context.Context) (domain.SandboxIns
 	return out, nil
 }
 
-func (s *SandboxSessionService) warnBeforeForce(ctx context.Context, inst sqlc.AgentInstance, settings domain.SandboxInstanceSettings, now time.Time) {
+func (s *SandboxSessionService) shouldWarnBeforeForce(inst sqlc.AgentInstance, settings domain.SandboxInstanceSettings, now time.Time) bool {
 	if settings.SessionRestartWarningMinutes <= 0 || !sessionCurrent(inst) {
-		return
+		return false
 	}
 	if inst.SessionWarnedAt.Valid && !inst.SessionWarnedAt.Time.Before(inst.StateChangedAt.Time) {
+		return false
+	}
+	deadline := inst.SessionDeadline.Time.UTC()
+	_, force := s.opts.Policy.Plan(deadline, inst.ID)
+	return settings.SessionRestartWarnDue(force, now)
+}
+
+func (s *SandboxSessionService) warnBeforeForce(ctx context.Context, inst sqlc.AgentInstance, settings domain.SandboxInstanceSettings, now time.Time) {
+	if !s.shouldWarnBeforeForce(inst, settings, now) {
 		return
 	}
 	deadline := inst.SessionDeadline.Time.UTC()
 	_, force := s.opts.Policy.Plan(deadline, inst.ID)
-	if !settings.SessionRestartWarnDue(force, now) {
-		return
-	}
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		n, err := q.MarkInstanceSessionWarned(ctx, sqlc.MarkInstanceSessionWarnedParams{
 			At: ts(now), TenantID: inst.TenantID, ID: inst.ID, StateChangedAt: inst.StateChangedAt,
