@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -29,8 +30,9 @@ func (e *RPMError) Error() string {
 }
 
 type rpms struct {
-	mu sync.Mutex
-	m  map[string][]time.Time
+	mu  sync.Mutex
+	m   map[string][]time.Time
+	gen atomic.Uint64
 }
 
 func firstAfter(ts []time.Time, target time.Time) int {
@@ -109,6 +111,7 @@ func (l *rpms) reserve(who string, limit int, longest time.Duration, now time.Ti
 		ts = slices.Insert(ts, idx, at)
 	}
 	l.m[who] = ts
+	l.gen.Add(1)
 	return at, nil
 }
 
@@ -136,6 +139,7 @@ func (l *rpms) giveBack(who string, at time.Time) {
 		} else {
 			l.m[who] = ts
 		}
+		l.gen.Add(1)
 	}
 }
 
@@ -162,6 +166,17 @@ func (l *rpms) wait(ctx context.Context, who string, limit int, longest time.Dur
 	}
 }
 
+func countActiveRPM(ts []time.Time, cutoff time.Time) int {
+	n := len(ts)
+	if n == 0 || !ts[n-1].After(cutoff) {
+		return 0
+	}
+	if ts[0].After(cutoff) {
+		return n
+	}
+	return n - firstAfter(ts, cutoff)
+}
+
 func (l *rpms) free(who string, limit int, now time.Time) bool {
 	if limit <= 0 {
 		return true
@@ -172,4 +187,49 @@ func (l *rpms) free(who string, limit int, now time.Time) bool {
 		return true
 	}
 	return len(l.prune(who, now)) < limit
+}
+
+func (l *rpms) freeCandidate(c Candidate, now time.Time) bool {
+	limit := c.Limits.MaxRPM
+	if limit <= 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.m) == 0 {
+		return true
+	}
+	var keyBuf [128]byte
+	ts := l.m[string(appendWho(keyBuf[:0], c))]
+	return countActiveRPM(ts, now.Add(-rpmSpan)) < limit
+}
+
+func (l *rpms) markBusy(cs []Candidate, start int, ready []bool, now time.Time) (uint64, time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	gen := l.gen.Load()
+	if len(l.m) == 0 {
+		return gen, time.Time{}
+	}
+	cutoff := now.Add(-rpmSpan)
+	var keyBuf [128]byte
+	var earliestFree time.Time
+	for i := start; i < len(cs); i++ {
+		if !ready[i] {
+			continue
+		}
+		limit := cs[i].Limits.MaxRPM
+		if limit <= 0 {
+			continue
+		}
+		ts := l.m[string(appendWho(keyBuf[:0], cs[i]))]
+		if countActiveRPM(ts, cutoff) >= limit {
+			ready[i] = false
+			freeAt := ts[len(ts)-limit].Add(rpmSpan)
+			if earliestFree.IsZero() || freeAt.Before(earliestFree) {
+				earliestFree = freeAt
+			}
+		}
+	}
+	return gen, earliestFree
 }

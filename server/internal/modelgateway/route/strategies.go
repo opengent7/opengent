@@ -64,9 +64,52 @@ func (u tokenUse) decayed(now time.Time) float64 {
 	return u.n * math.Exp2(-age/usageHalfLife.Seconds())
 }
 
+type usageEntry struct {
+	key  string
+	use  tokenUse
+	prev *usageEntry
+	next *usageEntry
+}
+
 type usageTrack struct {
-	mu sync.Mutex
-	m  map[string]tokenUse
+	mu   sync.RWMutex
+	m    map[string]*usageEntry
+	head *usageEntry
+	tail *usageEntry
+}
+
+func (u *usageTrack) linkTailLocked(e *usageEntry) {
+	e.prev = u.tail
+	e.next = nil
+	if u.tail != nil {
+		u.tail.next = e
+	} else {
+		u.head = e
+	}
+	u.tail = e
+}
+
+func (u *usageTrack) unlinkLocked(e *usageEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		u.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		u.tail = e.prev
+	}
+	e.prev = nil
+	e.next = nil
+}
+
+func (u *usageTrack) moveToTailLocked(e *usageEntry) {
+	if e == u.tail {
+		return
+	}
+	u.unlinkLocked(e)
+	u.linkTailLocked(e)
 }
 
 func (s *State) RecordUsage(c Candidate, tokens int64) {
@@ -74,37 +117,42 @@ func (s *State) RecordUsage(c Candidate, tokens int64) {
 		tokens = 1
 	}
 	now := s.now()
-	who := c.Who()
+	var keyBuf [128]byte
+	whoBytes := appendWho(keyBuf[:0], c)
 	s.usage.mu.Lock()
 	defer s.usage.mu.Unlock()
 	if s.usage.m == nil {
-		s.usage.m = map[string]tokenUse{}
+		s.usage.m = map[string]*usageEntry{}
 	}
-	if _, ok := s.usage.m[who]; !ok && len(s.usage.m) >= maxStatEntries {
-		evictOldestUsage(s.usage.m, now)
+	if e, ok := s.usage.m[string(whoBytes)]; ok {
+		cur := e.use.decayed(now)
+		e.use = tokenUse{n: cur + float64(tokens), at: now}
+		s.usage.moveToTailLocked(e)
+		return
 	}
-	cur := s.usage.m[who].decayed(now)
-	s.usage.m[who] = tokenUse{n: cur + float64(tokens), at: now}
-}
-
-func evictOldestUsage(m map[string]tokenUse, now time.Time) {
-	for k, v := range m {
-		if now.Sub(v.at) > 4*usageHalfLife {
-			delete(m, k)
+	var reused *usageEntry
+	if len(s.usage.m) >= maxStatEntries {
+		for s.usage.head != nil && now.Sub(s.usage.head.use.at) > 4*usageHalfLife {
+			oldest := s.usage.head
+			s.usage.unlinkLocked(oldest)
+			delete(s.usage.m, oldest.key)
+			reused = oldest
+		}
+		for len(s.usage.m) >= maxStatEntries && s.usage.head != nil {
+			oldest := s.usage.head
+			s.usage.unlinkLocked(oldest)
+			delete(s.usage.m, oldest.key)
+			reused = oldest
 		}
 	}
-	if len(m) >= maxStatEntries {
-		evictOne(m)
+	e := reused
+	if e == nil {
+		e = &usageEntry{}
 	}
-}
-
-func (s *State) usageOf(c Candidate, now time.Time) float64 {
-	s.usage.mu.Lock()
-	defer s.usage.mu.Unlock()
-	if s.usage.m == nil {
-		return 0
-	}
-	return s.usage.m[c.Who()].decayed(now)
+	e.key = string(whoBytes)
+	e.use = tokenUse{n: float64(tokens), at: now}
+	s.usage.m[e.key] = e
+	s.usage.linkTailLocked(e)
 }
 
 type speedSample struct {
@@ -113,15 +161,66 @@ type speedSample struct {
 	at     time.Time
 }
 
+type speedEntry struct {
+	key    string
+	sample speedSample
+	prev   *speedEntry
+	next   *speedEntry
+}
+
 type speedProbe struct {
 	n     int
 	turns int
 }
 
 type speedTrack struct {
-	mu     sync.Mutex
-	m      map[string]speedSample
+	mu     sync.RWMutex
+	m      map[string]*speedEntry
+	head   *speedEntry
+	tail   *speedEntry
 	probes map[string]speedProbe
+}
+
+func (st *speedTrack) linkTailLocked(e *speedEntry) {
+	e.prev = st.tail
+	e.next = nil
+	if st.tail != nil {
+		st.tail.next = e
+	} else {
+		st.head = e
+	}
+	st.tail = e
+}
+
+func (st *speedTrack) unlinkLocked(e *speedEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		st.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		st.tail = e.prev
+	}
+	e.prev = nil
+	e.next = nil
+}
+
+func (st *speedTrack) moveToTailLocked(e *speedEntry) {
+	if e == st.tail {
+		return
+	}
+	st.unlinkLocked(e)
+	st.linkTailLocked(e)
+}
+
+func appendCandidateModelKey(dst []byte, c Candidate) []byte {
+	dst = append(dst, c.ProviderID...)
+	dst = append(dst, '/')
+	dst = append(dst, c.AccountID...)
+	dst = append(dst, '\x00', 'm', '\x00')
+	return append(dst, c.BackendModel...)
 }
 
 func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64, streamDur time.Duration) {
@@ -129,7 +228,6 @@ func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64,
 		return
 	}
 	now := s.now()
-	key := modelKey(c.Who(), c.BackendModel)
 	ttftMS := float64(ttft.Milliseconds())
 	if ttftMS < 1 {
 		ttftMS = 1
@@ -140,50 +238,56 @@ func (s *State) RecordSpeed(c Candidate, ttft time.Duration, outputTokens int64,
 			tps = float64(outputTokens) / secs
 		}
 	}
+	var keyBuf [192]byte
+	mkBytes := appendCandidateModelKey(keyBuf[:0], c)
 	s.speeds.mu.Lock()
 	defer s.speeds.mu.Unlock()
 	if s.speeds.m == nil {
-		s.speeds.m = map[string]speedSample{}
+		s.speeds.m = map[string]*speedEntry{}
 	}
-	if _, ok := s.speeds.m[key]; !ok && len(s.speeds.m) >= maxStatEntries {
-		for k, v := range s.speeds.m {
-			if now.Sub(v.at) > 2*speedHalfLife {
-				delete(s.speeds.m, k)
+	if e, ok := s.speeds.m[string(mkBytes)]; ok {
+		prev := e.sample
+		if now.Sub(prev.at) > 2*speedHalfLife {
+			e.sample = speedSample{ttftMS: ttftMS, tps: tps, at: now}
+		} else {
+			const alpha = 0.4
+			nextTTFT := alpha*ttftMS + (1-alpha)*prev.ttftMS
+			nextTPS := prev.tps
+			if tps > 0 {
+				if nextTPS <= 0 {
+					nextTPS = tps
+				} else {
+					nextTPS = alpha*tps + (1-alpha)*nextTPS
+				}
 			}
+			e.sample = speedSample{ttftMS: nextTTFT, tps: nextTPS, at: now}
 		}
-		if len(s.speeds.m) >= maxStatEntries {
-			evictOne(s.speeds.m)
-		}
-	}
-	prev, ok := s.speeds.m[key]
-	if !ok || now.Sub(prev.at) > 2*speedHalfLife {
-		s.speeds.m[key] = speedSample{ttftMS: ttftMS, tps: tps, at: now}
+		s.speeds.moveToTailLocked(e)
 		return
 	}
-	const alpha = 0.4
-	nextTTFT := alpha*ttftMS + (1-alpha)*prev.ttftMS
-	nextTPS := prev.tps
-	if tps > 0 {
-		if nextTPS <= 0 {
-			nextTPS = tps
-		} else {
-			nextTPS = alpha*tps + (1-alpha)*nextTPS
+	var reused *speedEntry
+	if len(s.speeds.m) >= maxStatEntries {
+		for s.speeds.head != nil && now.Sub(s.speeds.head.sample.at) > 2*speedHalfLife {
+			oldest := s.speeds.head
+			s.speeds.unlinkLocked(oldest)
+			delete(s.speeds.m, oldest.key)
+			reused = oldest
+		}
+		for len(s.speeds.m) >= maxStatEntries && s.speeds.head != nil {
+			oldest := s.speeds.head
+			s.speeds.unlinkLocked(oldest)
+			delete(s.speeds.m, oldest.key)
+			reused = oldest
 		}
 	}
-	s.speeds.m[key] = speedSample{ttftMS: nextTTFT, tps: nextTPS, at: now}
-}
-
-func (s *State) speedOf(c Candidate, now time.Time) (ttftMS, tps float64, ok bool) {
-	s.speeds.mu.Lock()
-	defer s.speeds.mu.Unlock()
-	if s.speeds.m == nil {
-		return 0, 0, false
+	e := reused
+	if e == nil {
+		e = &speedEntry{}
 	}
-	sm, exists := s.speeds.m[modelKey(c.Who(), c.BackendModel)]
-	if !exists || now.Sub(sm.at) > speedHalfLife || sm.ttftMS <= 0 {
-		return 0, 0, false
-	}
-	return sm.ttftMS, sm.tps, true
+	e.key = string(mkBytes)
+	e.sample = speedSample{ttftMS: ttftMS, tps: tps, at: now}
+	s.speeds.m[e.key] = e
+	s.speeds.linkTailLocked(e)
 }
 
 type drainCursors struct {
@@ -316,7 +420,7 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	out = FilterStandIns(out)
 
 	if policy.SinkMode != SinkKeep && strategy != StrategyWeighted && strategy != StrategyRotate && strategy != StrategyManual {
-		out = s.sinkLast(out)
+		out = s.sinkLastInPlace(out)
 	}
 	out = spentLast(out)
 	out = s.restLast(out)
@@ -523,6 +627,26 @@ func freeExpiringOrder(cs []Candidate, now time.Time) []Candidate {
 	return append(out, paid...)
 }
 
+func permuteCandidatesInPlace(cs []Candidate, perm []int) {
+	for i := range perm {
+		if perm[i] < 0 || perm[i] == i {
+			continue
+		}
+		tmp := cs[i]
+		cur := i
+		for {
+			next := perm[cur]
+			perm[cur] = -1
+			if next == i {
+				cs[cur] = tmp
+				break
+			}
+			cs[cur] = cs[next]
+			cur = next
+		}
+	}
+}
+
 func (s *State) rotateOrder(group string, cs []Candidate, sticky string, policy Policy) []Candidate {
 	if len(cs) < 2 {
 		return cs
@@ -530,23 +654,41 @@ func (s *State) rotateOrder(group string, cs []Candidate, sticky string, policy 
 	if s.willKeepSticky(sticky, policy, cs) {
 		return cs
 	}
-	awake := make([]Candidate, 0, len(cs))
-	var resting []Candidate
-	for _, c := range cs {
-		if _, rest := s.RestOf(c); rest {
-			resting = append(resting, c)
-		} else {
-			awake = append(awake, c)
-		}
-	}
-	if len(awake) < 2 {
+	var restBuf [64]bool
+	isRest, restCount, firstRest := s.restingMask(cs, s.now(), restBuf[:])
+	awakeCount := len(cs) - restCount
+	if awakeCount < 2 {
 		return cs
 	}
-	start := s.turns.next(group) % len(awake)
-	rotated := make([]Candidate, 0, len(cs))
-	rotated = append(rotated, awake[start:]...)
-	rotated = append(rotated, awake[:start]...)
-	return append(rotated, resting...)
+	start := s.turns.next(group) % awakeCount
+	if restCount == 0 {
+		if start > 0 {
+			slices.Reverse(cs[:start])
+			slices.Reverse(cs[start:])
+			slices.Reverse(cs)
+		}
+		return cs
+	}
+	if firstRest < awakeCount {
+		restTmp := make([]Candidate, 0, restCount)
+		w := firstRest
+		for i := firstRest; i < len(cs); i++ {
+			if isRest[i] {
+				restTmp = append(restTmp, cs[i])
+			} else {
+				cs[w] = cs[i]
+				w++
+			}
+		}
+		copy(cs[w:], restTmp)
+	}
+	if start > 0 {
+		awake := cs[:awakeCount]
+		slices.Reverse(awake[:start])
+		slices.Reverse(awake[start:])
+		slices.Reverse(awake)
+	}
+	return cs
 }
 
 func (s *State) leastUsedOrder(cs []Candidate) []Candidate {
@@ -554,22 +696,47 @@ func (s *State) leastUsedOrder(cs []Candidate) []Candidate {
 		return cs
 	}
 	now := s.now()
-	uses := make([]float64, len(cs))
-	for i, c := range cs {
-		uses[i] = s.usageOf(c, now)
+	s.usage.mu.RLock()
+	if len(s.usage.m) == 0 {
+		s.usage.mu.RUnlock()
+		return cs
 	}
-	idx := make([]int, len(cs))
+	var useBuf [64]float64
+	var uses []float64
+	if len(cs) <= len(useBuf) {
+		uses = useBuf[:len(cs)]
+	} else {
+		uses = make([]float64, len(cs))
+	}
+	var keyBuf [128]byte
+	anyNonZero := false
+	for i := range cs {
+		if e, ok := s.usage.m[string(appendWho(keyBuf[:0], cs[i]))]; ok {
+			if d := e.use.decayed(now); d > 0 {
+				uses[i] = d
+				anyNonZero = true
+			}
+		}
+	}
+	s.usage.mu.RUnlock()
+	if !anyNonZero {
+		return cs
+	}
+	var idxBuf [64]int
+	var idx []int
+	if len(cs) <= len(idxBuf) {
+		idx = idxBuf[:len(cs)]
+	} else {
+		idx = make([]int, len(cs))
+	}
 	for i := range idx {
 		idx[i] = i
 	}
-	sort.SliceStable(idx, func(a, b int) bool {
-		return uses[idx[a]] < uses[idx[b]]
+	slices.SortStableFunc(idx, func(a, b int) int {
+		return cmp.Compare(uses[a], uses[b])
 	})
-	out := make([]Candidate, len(cs))
-	for i, j := range idx {
-		out[i] = cs[j]
-	}
-	return out
+	permuteCandidatesInPlace(cs, idx)
+	return cs
 }
 
 func (s *State) rollbackFastestProbe(group string) {
@@ -601,33 +768,61 @@ func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy
 		return cs, false
 	}
 	now := s.now()
+	var restBuf [64]bool
+	isRest, restCount, _ := s.restingMask(cs, now, restBuf[:])
+
 	var measured, unmeasured, resting []int
+	if restCount > 0 {
+		resting = make([]int, 0, restCount)
+	}
 	ttfts := make([]float64, len(cs))
 	tpss := make([]float64, len(cs))
 	var paces []float64
-	for i, c := range cs {
-		if _, rest := s.RestOf(c); rest {
-			resting = append(resting, i)
-			continue
-		}
-		if ttft, tps, ok := s.speedOf(c, now); ok {
-			ttfts[i], tpss[i] = ttft, tps
-			measured = append(measured, i)
-			if tps > 0 {
-				paces = append(paces, tps)
+
+	s.speeds.mu.RLock()
+	hasSpeeds := len(s.speeds.m) > 0
+	if hasSpeeds {
+		measured = make([]int, 0, len(cs)-restCount)
+		paces = make([]float64, 0, len(cs)-restCount)
+		var keyBuf [192]byte
+		for i := range cs {
+			if restCount > 0 && isRest[i] {
+				resting = append(resting, i)
+				continue
 			}
-		} else {
-			unmeasured = append(unmeasured, i)
+			mk := appendCandidateModelKey(keyBuf[:0], cs[i])
+			if e, exists := s.speeds.m[string(mk)]; exists && now.Sub(e.sample.at) <= speedHalfLife && e.sample.ttftMS > 0 {
+				ttfts[i], tpss[i] = e.sample.ttftMS, e.sample.tps
+				measured = append(measured, i)
+				if e.sample.tps > 0 {
+					paces = append(paces, e.sample.tps)
+				}
+			} else {
+				unmeasured = append(unmeasured, i)
+			}
 		}
 	}
+	s.speeds.mu.RUnlock()
+
+	if !hasSpeeds {
+		unmeasured = make([]int, 0, len(cs)-restCount)
+		for i := range cs {
+			if restCount > 0 && isRest[i] {
+				resting = append(resting, i)
+			} else {
+				unmeasured = append(unmeasured, i)
+			}
+		}
+	}
+
 	var awake []int
 	if len(measured) > 0 {
 		midTPS := 0.0
 		if len(paces) > 0 {
-			sort.Float64s(paces)
+			slices.Sort(paces)
 			midTPS = paces[len(paces)/2]
 		}
-		est := make(map[int]float64, len(measured))
+		est := make([]float64, len(cs))
 		for _, i := range measured {
 			tps := tpss[i]
 			if tps <= 0 {
@@ -639,8 +834,10 @@ func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy
 				est[i] = ttfts[i]
 			}
 		}
-		sort.SliceStable(measured, func(a, b int) bool { return est[measured[a]] < est[measured[b]] })
-		band := make(map[int]int, len(measured))
+		slices.SortStableFunc(measured, func(a, b int) int {
+			return cmp.Compare(est[a], est[b])
+		})
+		band := make([]int, len(cs))
 		top := 0.0
 		for k, i := range measured {
 			if k == 0 {
@@ -650,15 +847,12 @@ func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy
 				top = est[i]
 			}
 		}
-		sort.SliceStable(measured, func(a, b int) bool {
-			if band[measured[a]] != band[measured[b]] {
-				return band[measured[a]] < band[measured[b]]
-			}
-			return measured[a] < measured[b]
+		slices.SortStableFunc(measured, func(a, b int) int {
+			return cmp.Or(cmp.Compare(band[a], band[b]), cmp.Compare(a, b))
 		})
 		awake = append(measured, unmeasured...)
 	} else {
-		awake = append(awake, unmeasured...)
+		awake = unmeasured
 	}
 	probed := false
 	if turns := fastestProbeTurns(measured, unmeasured); len(turns) > 0 && !s.willKeepSticky(sticky, policy, cs) {
@@ -688,11 +882,8 @@ func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy
 		s.speeds.mu.Unlock()
 	}
 	order := append(awake, resting...)
-	out := make([]Candidate, len(cs))
-	for i, j := range order {
-		out[i] = cs[j]
-	}
-	return out, probed
+	permuteCandidatesInPlace(cs, order)
+	return cs, probed
 }
 
 func sameCost(a, b float64) bool {

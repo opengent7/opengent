@@ -447,45 +447,57 @@ func (s *State) Order(strategy, group string, cs []Candidate, sticky string) []C
 	})
 }
 
-func (s *State) restLast(cs []Candidate) []Candidate {
-	if len(cs) < 2 {
-		return cs
-	}
+func (s *State) restingMask(cs []Candidate, now time.Time, stackBuf []bool) ([]bool, int, int) {
 	s.rests.mu.RLock()
 	if len(s.rests.m) == 0 {
 		s.rests.mu.RUnlock()
-		return cs
+		return nil, 0, -1
 	}
-	now := s.now()
-	var restBuf [64]bool
 	var isRest []bool
-	if len(cs) <= len(restBuf) {
-		isRest = restBuf[:len(cs)]
+	if len(cs) <= len(stackBuf) {
+		isRest = stackBuf[:len(cs)]
+		clear(isRest)
 	} else {
 		isRest = make([]bool, len(cs))
 	}
 	var keyBuf [192]byte
 	restCount := 0
+	firstRest := -1
 	for i := range cs {
 		if _, ok := restOfLocked(s.rests.m, now, cs[i], &keyBuf); ok {
 			isRest[i] = true
 			restCount++
+			if firstRest < 0 {
+				firstRest = i
+			}
 		}
 	}
 	s.rests.mu.RUnlock()
-	if restCount == 0 || restCount == len(cs) {
+	if restCount == 0 {
+		return nil, 0, -1
+	}
+	return isRest, restCount, firstRest
+}
+
+func (s *State) restLast(cs []Candidate) []Candidate {
+	if len(cs) < 2 {
 		return cs
 	}
-	out := make([]Candidate, 0, len(cs))
-	for i := range cs {
-		if !isRest[i] {
-			out = append(out, cs[i])
-		}
+	var restBuf [64]bool
+	isRest, restCount, firstRest := s.restingMask(cs, s.now(), restBuf[:])
+	if restCount == 0 || restCount == len(cs) || firstRest == len(cs)-restCount {
+		return cs
 	}
-	for i := range cs {
+	restTmp := make([]Candidate, 0, restCount)
+	w := firstRest
+	for i := firstRest; i < len(cs); i++ {
 		if isRest[i] {
-			out = append(out, cs[i])
+			restTmp = append(restTmp, cs[i])
+		} else {
+			cs[w] = cs[i]
+			w++
 		}
 	}
-	return out
+	copy(cs[w:], restTmp)
+	return cs
 }

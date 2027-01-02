@@ -160,6 +160,68 @@ type sunkCand struct {
 	seq  uint64
 }
 
+func (s *State) sinkLastInPlace(cs []Candidate) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	s.sunk.mu.RLock()
+	if len(s.sunk.m) == 0 {
+		s.sunk.mu.RUnlock()
+		return cs
+	}
+	var seqBuf [64]uint64
+	var seqs []uint64
+	if len(cs) <= len(seqBuf) {
+		seqs = seqBuf[:len(cs)]
+	} else {
+		seqs = make([]uint64, len(cs))
+	}
+	var keyBuf [128]byte
+	sunkCount := 0
+	firstSunk := -1
+	alreadyOrdered := true
+	var prevSeq uint64
+	for i := range cs {
+		k := append(keyBuf[:0], cs[i].ProviderID...)
+		k = append(k, '/')
+		k = append(k, cs[i].AccountID...)
+		if n := s.sunk.m[string(k)].n; n > 0 {
+			seqs[i] = n
+			sunkCount++
+			if firstSunk < 0 {
+				firstSunk = i
+			}
+			if n < prevSeq {
+				alreadyOrdered = false
+			}
+			prevSeq = n
+		}
+	}
+	s.sunk.mu.RUnlock()
+	if sunkCount == 0 || (firstSunk == len(cs)-sunkCount && alreadyOrdered) {
+		return cs
+	}
+	sunk := make([]sunkCand, 0, sunkCount)
+	w := firstSunk
+	for i := firstSunk; i < len(cs); i++ {
+		if seqs[i] == 0 {
+			cs[w] = cs[i]
+			w++
+		} else {
+			sunk = append(sunk, sunkCand{cand: cs[i], seq: seqs[i]})
+		}
+	}
+	if len(sunk) > 1 && !alreadyOrdered {
+		slices.SortStableFunc(sunk, func(a, b sunkCand) int {
+			return cmp.Compare(a.seq, b.seq)
+		})
+	}
+	for i := range sunk {
+		cs[w+i] = sunk[i].cand
+	}
+	return cs
+}
+
 func (s *State) sinkLast(cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs

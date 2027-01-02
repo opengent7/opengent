@@ -76,9 +76,10 @@ func (r *Registry) PeekTenant(tenantID string) *State {
 	if r == nil || tenantID == "" {
 		return nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.tenants[tenantID]
+	if m := r.snap.Load(); m != nil {
+		return (*m)[tenantID]
+	}
+	return nil
 }
 
 func (s *State) DrainActiveKey(group string) string {
@@ -143,37 +144,37 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.rpms.mu.Unlock()
 
-	s.usage.mu.Lock()
+	s.usage.mu.RLock()
 	if len(s.usage.m) > 0 {
 		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
-			if u, ok := s.usage.m[whos[i]]; ok {
-				if d := u.decayed(now); d > 0 {
+			if e, ok := s.usage.m[whos[i]]; ok {
+				if d := e.use.decayed(now); d > 0 {
 					out[i].DecayedTokens = int64(math.Round(d))
 				}
 			}
 		}
 	}
-	s.usage.mu.Unlock()
+	s.usage.mu.RUnlock()
 
-	s.speeds.mu.Lock()
+	s.speeds.mu.RLock()
 	if len(s.speeds.m) > 0 {
 		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			mk := appendModelKey(keyBuf[:0], whos[i], specs[i].BackendModel)
-			sm, exists := s.speeds.m[string(mk)]
-			if !exists || now.Sub(sm.at) > speedHalfLife || sm.ttftMS <= 0 {
+			e, exists := s.speeds.m[string(mk)]
+			if !exists || now.Sub(e.sample.at) > speedHalfLife || e.sample.ttftMS <= 0 {
 				continue
 			}
-			ttft := int64(math.Round(sm.ttftMS))
+			ttft := int64(math.Round(e.sample.ttftMS))
 			out[i].TTFTMS = &ttft
-			if sm.tps > 0 {
-				tps := math.Round(sm.tps*10) / 10
+			if e.sample.tps > 0 {
+				tps := math.Round(e.sample.tps*10) / 10
 				out[i].TPS = &tps
 			}
 		}
 	}
-	s.speeds.mu.Unlock()
+	s.speeds.mu.RUnlock()
 
 	s.sunk.mu.RLock()
 	if len(s.sunk.m) > 0 {

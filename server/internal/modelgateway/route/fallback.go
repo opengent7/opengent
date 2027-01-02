@@ -39,6 +39,12 @@ type retryEntry struct {
 }
 
 func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt DispatchOptions, try TryWithTimeoutFunc) Outcome {
+	if len(cs) == 0 {
+		return Outcome{}
+	}
+	if ctx.Err() != nil {
+		return Outcome{Err: modelgateway.NewError(modelgateway.ErrorClientAborted, 0, ctx.Err())}
+	}
 	budget := opt.Budget
 	if budget <= 0 {
 		budget = 1
@@ -66,17 +72,26 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 	var totalOut Outcome
 
 	runPass := func(cands []Candidate, passBudget int, checkDeadline bool) (pool []retryEntry, done bool) {
-		gave := map[string]bool{}
+		var gave map[string]bool
+		var readiness passReadiness
 		triedThisPass := 0
 		for i := 0; i < len(cands) && triedThisPass < passBudget; i++ {
+			if ctx.Err() != nil {
+				totalOut.Err = modelgateway.NewError(modelgateway.ErrorClientAborted, 0, ctx.Err())
+				return nil, true
+			}
 			if checkDeadline && !deadline.IsZero() && s.now().After(deadline) {
 				return nil, true
 			}
-			if j := s.laneMate(cands, i, gave, opt.RequestTokens); j > i {
+			if j := readiness.laneMate(s, cands, i, gave, opt.RequestTokens); j > i {
+				if gave == nil {
+					gave = map[string]bool{}
+				}
 				gave[cands[i].Who()] = true
 				mate := cands[j]
 				copy(cands[i+1:j+1], cands[i:j])
 				cands[i] = mate
+				readiness.onPromote(i, j)
 			}
 			c := cands[i]
 			acqCtx := ctx
@@ -88,7 +103,7 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 				}
 				acqCtx, acqCancel = context.WithTimeout(ctx, rem)
 			}
-			release, err := s.acquire(acqCtx, c)
+			release, selfLanesDelta, err := s.acquireWithDelta(acqCtx, c)
 			if acqCancel != nil {
 				acqCancel()
 			}
@@ -100,22 +115,26 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 				if checkDeadline && !deadline.IsZero() && (errors.Is(err, context.DeadlineExceeded) || s.now().After(deadline)) {
 					return nil, true
 				}
+				readiness.absorbSelfLanesDelta(s, selfLanesDelta)
 				bErr := busy(err)
 				if totalOut.Err == nil || modelgateway.Classify(totalOut.Err) == modelgateway.ErrorRateLimited {
 					totalOut.Err = bErr
 				}
-				var readyAt time.Time
-				var be *modelgateway.Error
-				if errors.As(bErr, &be) && be.RetryAfter > 0 {
-					readyAt = s.now().Add(be.RetryAfter)
+				if opt.Patience > 0 {
+					var readyAt time.Time
+					var be *modelgateway.Error
+					if errors.As(bErr, &be) && be.RetryAfter > 0 {
+						readyAt = s.now().Add(be.RetryAfter)
+					}
+					pool = append(pool, retryEntry{cand: c, readyAt: readyAt})
 				}
-				pool = append(pool, retryEntry{cand: c, readyAt: readyAt})
 				continue
 			}
 			if checkDeadline && !deadline.IsZero() && s.now().After(deadline) {
 				release()
 				return nil, true
 			}
+			readiness.invalidate()
 			triedThisPass++
 			totalOut.Tried++
 			totalOut.Last = c
@@ -157,7 +176,7 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 				if quotaExhausted && (opt.Strategy == StrategyDrain || opt.Strategy == StrategyPaceDrain) {
 					s.MarkQuotaExhausted(opt.Group, c, cands)
 				}
-				if !noRetry && isTransientBusy(class, status, quotaExhausted) {
+				if opt.Patience > 0 && !noRetry && isTransientBusy(class, status, quotaExhausted) {
 					var readyAt time.Time
 					if retry > 0 {
 						readyAt = s.now().Add(retry)

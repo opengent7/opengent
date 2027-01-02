@@ -4,8 +4,10 @@
 package route
 
 import (
+	"bytes"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -98,6 +100,23 @@ type Candidate struct {
 
 func (c Candidate) Who() string { return c.ProviderID + "/" + c.AccountID }
 
+func appendWho(dst []byte, c Candidate) []byte {
+	dst = append(dst, c.ProviderID...)
+	dst = append(dst, '/')
+	return append(dst, c.AccountID...)
+}
+
+func sameWho(a, b Candidate) bool {
+	if a.ProviderID == b.ProviderID {
+		return a.AccountID == b.AccountID
+	}
+	if len(a.ProviderID)+len(a.AccountID) != len(b.ProviderID)+len(b.AccountID) {
+		return false
+	}
+	var bufA, bufB [128]byte
+	return bytes.Equal(appendWho(bufA[:0], a), appendWho(bufB[:0], b))
+}
+
 func (c Candidate) stableMemberIndex() int {
 	if c.HasSnapshotIndex {
 		return c.SnapshotIndex
@@ -144,22 +163,40 @@ func (o Options) withDefaults() Options {
 
 type Registry struct {
 	opt     Options
+	snap    atomic.Pointer[map[string]*State]
 	mu      sync.Mutex
 	tenants map[string]*State
 }
 
 func NewRegistry(opt Options) *Registry {
-	return &Registry{opt: opt.withDefaults(), tenants: map[string]*State{}}
+	m := map[string]*State{}
+	r := &Registry{opt: opt.withDefaults(), tenants: m}
+	r.snap.Store(&m)
+	return r
 }
 
 func (r *Registry) Tenant(tenantID string) *State {
+	if m := r.snap.Load(); m != nil {
+		if s := (*m)[tenantID]; s != nil {
+			return s
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.tenants[tenantID]
-	if s == nil {
-		s = newState(r.opt)
-		r.tenants[tenantID] = s
+	if r.tenants == nil {
+		r.tenants = map[string]*State{}
 	}
+	if s := r.tenants[tenantID]; s != nil {
+		return s
+	}
+	s := newState(r.opt)
+	next := make(map[string]*State, len(r.tenants)+1)
+	for k, v := range r.tenants {
+		next[k] = v
+	}
+	next[tenantID] = s
+	r.tenants = next
+	r.snap.Store(&next)
 	return s
 }
 
