@@ -111,6 +111,9 @@ func withGatewayReadBatch(ctx context.Context, st Store, action authz.TenantActi
 	if len(steps) == 0 {
 		return nil
 	}
+	if len(steps) > 1 {
+		sc.RepeatableRead = true
+	}
 	wrapped := make([]func(q *sqlc.Queries) error, len(steps))
 	for i, step := range steps {
 		if step == nil {
