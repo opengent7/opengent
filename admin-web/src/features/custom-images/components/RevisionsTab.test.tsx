@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +13,7 @@ import type {
   CustomImageRevision,
 } from "~/features/custom-images/api";
 import { DeprecateImageButton } from "~/features/custom-images/components/PublishActions";
+import { PublishedBuildsCard } from "~/features/custom-images/components/PublishedBuildsCard";
 import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
 import { DEFAULT_IMAGE_SWITCHES } from "~/test/imagePolicy";
 
@@ -433,5 +434,51 @@ describe("deprecating", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "弃用" }));
     expect(await within(dialog).findByText("镜像已弃用。")).toBeVisible();
+  });
+
+  it("windows PublishedBuildsCard with exact 48px row stride + sticky thead offset and scrolls to runtime #999", async () => {
+    const runtimes1k = Array.from({ length: 1000 }, (_, i) => ({
+      id: `rtv_${i}`,
+      version: `rt-${i}.0.0`,
+      status: "published" as const,
+      is_default: i === 0,
+    }));
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: runtimes1k } as never);
+    vi.spyOn(api.customImages, "listBuilds").mockResolvedValue({ items: [] } as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <PublishedBuildsCard tenant="acme" image={{ ...IMAGE, published_revision: 1 }} />
+      </QueryClientProvider>,
+    );
+    const table = await screen.findByRole("table", { name: "各 Runtime 版本上的构建" });
+    const bodyRows = table.querySelectorAll("tbody tr");
+    expect(bodyRows.length).toBeGreaterThan(0);
+    expect(bodyRows.length).toBeLessThan(60);
+    expect(screen.queryByText("rt-1.0.0")).toBeNull();
+
+    const scroller = table.closest<HTMLDivElement>('[data-slot="table-container"]')!;
+    const thead = table.querySelector("thead")!;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 448 });
+    Object.defineProperty(scroller, "scrollHeight", {
+      configurable: true,
+      value: 40 + 1000 * 48,
+    });
+    Object.defineProperty(thead, "offsetHeight", { configurable: true, value: 40 });
+
+    scroller.scrollTop = 40 + 1000 * 48 - 448;
+    fireEvent.scroll(scroller);
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+
+    const lastCell = await screen.findByText("rt-1.0.0");
+    expect(lastCell).toBeVisible();
+    const lastRow = lastCell.closest("tr");
+    expect(lastRow).toHaveAttribute("aria-rowindex", "1001");
+    expect(lastRow).toHaveClass("h-12");
   });
 });

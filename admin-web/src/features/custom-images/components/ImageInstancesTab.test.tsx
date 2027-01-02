@@ -85,4 +85,14 @@ describe("ImageInstancesTab O(1) project Map lookup", () => {
       await waitFor(() => expect(screen.getByText(cellText)).toBeVisible());
     }
   });
+
+  it("skips tenantProjectsQuery when the image has zero instances", async () => {
+    vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] });
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<ImageInstancesTab tenant="acme" image={IMAGE} />);
+    await waitFor(() => expect(api.instances.list).toHaveBeenCalledTimes(1));
+    expect(listProjects).not.toHaveBeenCalled();
+  });
 });

@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -25,10 +25,179 @@ import { configKeys, secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Plugin = components["schemas"]["AgentPlugin"];
 type Version = components["schemas"]["AgentPluginVersion"];
+type SelectOption = { value: string; label: string };
+
 const NONE = "__none__";
+const DOMAIN_ROW_HEIGHT = 32;
+const DOMAIN_VIEWPORT_HEIGHT = 240;
+const DOMAIN_VIRTUAL_THRESHOLD = 50;
+
+function sameStringRecord(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const x of a) {
+    if (!b.has(x)) return false;
+  }
+  return true;
+}
+
+const PluginEnvRow = memo(function PluginEnvRow({
+  envName,
+  value,
+  options,
+  onChange,
+}: {
+  envName: string;
+  value: string;
+  options: SelectOption[];
+  onChange: (envName: string, secretId: string) => void;
+}) {
+  const { t } = useTranslation("capabilities");
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-48 font-mono text-xs">{envName}</span>
+      <OptionSelect
+        className="w-56"
+        label={t("review.secretFor", { env: envName })}
+        value={value}
+        options={options}
+        onChange={(v) => onChange(envName, v)}
+      />
+    </div>
+  );
+});
+
+const PluginDomainRow = memo(function PluginDomainRow({
+  domain,
+  uncovered,
+  checked,
+  onToggle,
+}: {
+  domain: string;
+  uncovered: boolean;
+  checked: boolean;
+  onToggle: (domain: string, checked: boolean) => void;
+}) {
+  const { t } = useTranslation("capabilities");
+  if (uncovered) {
+    return (
+      <div className="flex h-8 shrink-0 items-center">
+        <Field orientation="horizontal" className="min-w-0 flex-1">
+          <Checkbox
+            id={`review-domain-${domain}`}
+            checked={checked}
+            onCheckedChange={(c) => onToggle(domain, Boolean(c))}
+          />
+          <FieldLabel
+            htmlFor={`review-domain-${domain}`}
+            className="min-w-0 flex-1 font-mono font-normal"
+            title={domain}
+          >
+            <span className="truncate">{domain}</span>
+          </FieldLabel>
+        </Field>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-8 shrink-0 items-center gap-2">
+      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={domain}>
+        {domain}
+      </span>
+      <Badge className="shrink-0" variant="secondary">
+        {t("egress.statuses.allowed")}
+      </Badge>
+    </div>
+  );
+});
+
+function PluginDomainsList({
+  domains,
+  uncoveredSet,
+  selectedDomains,
+  onToggle,
+}: {
+  domains: readonly string[];
+  uncoveredSet: ReadonlySet<string>;
+  selectedDomains: ReadonlySet<string>;
+  onToggle: (domain: string, checked: boolean) => void;
+}) {
+  const { t } = useTranslation("capabilities");
+  const {
+    range: domainRange,
+    ref: domainsScrollerRef,
+    enabled: domainsWindowed,
+  } = useRowWindow<HTMLDivElement>(
+    domains.length,
+    DOMAIN_ROW_HEIGHT,
+    DOMAIN_VIEWPORT_HEIGHT,
+    DOMAIN_VIRTUAL_THRESHOLD,
+  );
+  const visibleDomains = domainsWindowed
+    ? domains.slice(domainRange.startIndex, domainRange.endIndex)
+    : domains;
+  if (!domainsWindowed) {
+    return (
+      <div className="flex flex-col" aria-label={t("review.domains")}>
+        {domains.map((d) => {
+          const uncovered = uncoveredSet.has(d);
+          return (
+            <PluginDomainRow
+              key={d}
+              domain={d}
+              uncovered={uncovered}
+              checked={uncovered && selectedDomains.has(d)}
+              onToggle={onToggle}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={domainsScrollerRef}
+      aria-label={t("review.domains")}
+      className="max-h-60 overflow-y-auto pr-1"
+    >
+      {domainRange.topSpacer > 0 ? (
+        <div aria-hidden="true" style={{ height: domainRange.topSpacer, flexShrink: 0 }} />
+      ) : null}
+      <div className="flex flex-col">
+        {visibleDomains.map((d) => {
+          const uncovered = uncoveredSet.has(d);
+          return (
+            <PluginDomainRow
+              key={d}
+              domain={d}
+              uncovered={uncovered}
+              checked={uncovered && selectedDomains.has(d)}
+              onToggle={onToggle}
+            />
+          );
+        })}
+      </div>
+      {domainRange.bottomSpacer > 0 ? (
+        <div aria-hidden="true" style={{ height: domainRange.bottomSpacer, flexShrink: 0 }} />
+      ) : null}
+    </div>
+  );
+}
+
 type PluginReviewDialogProps = {
   tenant: string;
   plugin: Plugin;
@@ -54,11 +223,42 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
       !gwSecretIds.has(s.id)
     );
   });
-  const [refs, setRefs] = useState<Record<string, string>>(
-    Object.fromEntries(plugin.secret_refs.map((r) => [r.env_name, r.secret_id])),
+  const secretOptions: SelectOption[] = [
+    { value: NONE, label: t("capabilities:review.pickSecret") },
+    ...selectableSecrets.map((s) => ({ value: s.id, label: s.name })),
+  ];
+  const uncoveredSet = new Set(version.uncovered_domains ?? []);
+  const initialRefs = Object.fromEntries(plugin.secret_refs.map((r) => [r.env_name, r.secret_id]));
+  const [refs, setRefs] = useState<Record<string, string>>(initialRefs);
+  const [selectedDomains, setSelectedDomains] = useState<ReadonlySet<string>>(
+    () => new Set(version.uncovered_domains ?? []),
   );
-  const [domains, setDomains] = useState<string[]>(version.uncovered_domains ?? []);
   const [error, setError] = useState<unknown>(null);
+
+  const [handleSecretChange] = useState(
+    () => (envName: string, secretId: string) =>
+      setRefs((prev) => {
+        if (secretId === NONE) {
+          if (!(envName in prev)) return prev;
+          const next = { ...prev };
+          delete next[envName];
+          return next;
+        }
+        if (prev[envName] === secretId) return prev;
+        return { ...prev, [envName]: secretId };
+      }),
+  );
+  const [handleDomainToggle] = useState(
+    () => (domain: string, checked: boolean) =>
+      setSelectedDomains((prev) => {
+        if (checked === prev.has(domain)) return prev;
+        const next = new Set(prev);
+        if (checked) next.add(domain);
+        else next.delete(domain);
+        return next;
+      }),
+  );
+
   const missingSecrets = m.env.filter((e) => !refs[e]);
   const approve = useApiMutation({
     mutationFn: async () => {
@@ -73,7 +273,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
       return api.agentPlugins.approveVersion({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id, version: version.id },
-        body: { allow_domains: domains },
+        body: { allow_domains: [...selectedDomains] },
       });
     },
     invalidate: [
@@ -95,11 +295,8 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
       )}
     </div>
   );
-  const initialRefs = Object.fromEntries(plugin.secret_refs.map((r) => [r.env_name, r.secret_id]));
-  const initialDomains = version.uncovered_domains ?? [];
   const dirty =
-    JSON.stringify(refs) !== JSON.stringify(initialRefs) ||
-    JSON.stringify(domains) !== JSON.stringify(initialDomains);
+    !sameStringRecord(refs, initialRefs) || !sameStringSet(selectedDomains, uncoveredSet);
   const guard = useDirtyGuard({ dirty, blocked: approve.isPending, onClose });
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
@@ -171,52 +368,25 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium">{t("capabilities:review.env")}</span>
               {m.env.map((e) => (
-                <div key={e} className="flex items-center gap-2">
-                  <span className="w-48 font-mono text-xs">{e}</span>
-                  <OptionSelect
-                    className="w-56"
-                    label={t("capabilities:review.secretFor", { env: e })}
-                    value={refs[e] ?? NONE}
-                    options={[
-                      { value: NONE, label: t("capabilities:review.pickSecret") },
-                      ...selectableSecrets.map((s) => ({ value: s.id, label: s.name })),
-                    ]}
-                    onChange={(v) => {
-                      const next = { ...refs };
-                      if (v === NONE) delete next[e];
-                      else next[e] = v;
-                      setRefs(next);
-                    }}
-                  />
-                </div>
+                <PluginEnvRow
+                  key={e}
+                  envName={e}
+                  value={refs[e] ?? NONE}
+                  options={secretOptions}
+                  onChange={handleSecretChange}
+                />
               ))}
             </div>
           ) : null}
           {m.domains.length > 0 ? (
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium">{t("capabilities:review.domains")}</span>
-              {m.domains.map((d) => {
-                const uncovered = (version.uncovered_domains ?? []).includes(d);
-                return uncovered ? (
-                  <Field key={d} orientation="horizontal">
-                    <Checkbox
-                      id={`review-domain-${d}`}
-                      checked={domains.includes(d)}
-                      onCheckedChange={(c) =>
-                        setDomains(c ? [...domains, d] : domains.filter((x) => x !== d))
-                      }
-                    />
-                    <FieldLabel htmlFor={`review-domain-${d}`} className="font-mono font-normal">
-                      {d}
-                    </FieldLabel>
-                  </Field>
-                ) : (
-                  <span key={d} className="flex items-center gap-2 font-mono text-xs">
-                    {d}{" "}
-                    <Badge variant="secondary">{t("capabilities:egress.statuses.allowed")}</Badge>
-                  </span>
-                );
-              })}
+              <PluginDomainsList
+                domains={m.domains}
+                uncoveredSet={uncoveredSet}
+                selectedDomains={selectedDomains}
+                onToggle={handleDomainToggle}
+              />
             </div>
           ) : null}
         </div>

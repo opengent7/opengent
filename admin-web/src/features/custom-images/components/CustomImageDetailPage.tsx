@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CopyIcon, PlayIcon, PlusIcon, RocketIcon } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -9,6 +9,11 @@ import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import {
+  LazyDeferredDialog,
+  LazyPanelBoundary,
+  type LazyPanelLoader,
+} from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -17,22 +22,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { useCan } from "~/features/access/useCan";
 import {
   type CustomImage,
+  type CustomImageBuild,
   customImageKeys,
   customImageQuery,
+  projectImagesInvalidationKey,
   recentBuildsQuery,
   revisionsQuery,
 } from "~/features/custom-images/api";
-import { BuildImageDialog } from "~/features/custom-images/components/BuildImageDialog";
-import { BuildsTab } from "~/features/custom-images/components/BuildsTab";
+import type { BuildImageDialog } from "~/features/custom-images/components/BuildImageDialog";
+import type { BuildsTab } from "~/features/custom-images/components/BuildsTab";
 import {
   DeprecateImageButton,
   PublishRevisionDialog,
   revisionPublishable,
 } from "~/features/custom-images/components/PublishActions";
-import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
+import type { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
-import { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
-import { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
+import type { ImageSettingsCard } from "~/features/custom-images/components/ImageSettingsCard";
+import type { RevisionsTab } from "~/features/custom-images/components/RevisionsTab";
 import { SpecTab } from "~/features/custom-images/components/SpecTab";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { IMAGE_TABS, type ImageTab } from "~/features/custom-images/search";
@@ -43,8 +50,33 @@ import {
   useCanReadImageRevisions,
   useCanViewImageBuilds,
 } from "~/features/custom-images/useImageAccess";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+const loadBuildImageDialog: LazyPanelLoader<ComponentProps<typeof BuildImageDialog>> = () =>
+  import("~/features/custom-images/components/BuildImageDialog").then((m) => ({
+    default: m.BuildImageDialog,
+  }));
+
+const loadImageInstancesTab: LazyPanelLoader<ComponentProps<typeof ImageInstancesTab>> = () =>
+  import("~/features/custom-images/components/ImageInstancesTab").then((m) => ({
+    default: m.ImageInstancesTab,
+  }));
+
+const loadRevisionsTab: LazyPanelLoader<ComponentProps<typeof RevisionsTab>> = () =>
+  import("~/features/custom-images/components/RevisionsTab").then((m) => ({
+    default: m.RevisionsTab,
+  }));
+
+const loadBuildsTab: LazyPanelLoader<ComponentProps<typeof BuildsTab>> = () =>
+  import("~/features/custom-images/components/BuildsTab").then((m) => ({
+    default: m.BuildsTab,
+  }));
+
+const loadImageSettingsCard: LazyPanelLoader<ComponentProps<typeof ImageSettingsCard>> = () =>
+  import("~/features/custom-images/components/ImageSettingsCard").then((m) => ({
+    default: m.ImageSettingsCard,
+  }));
 
 type CustomImageDetailPageProps = {
   tenant: string;
@@ -122,44 +154,80 @@ function ImageView({
           ))}
         </TabsList>
         <TabsContent value="spec" className="pt-4">
-          <SpecTab tenant={tenant} image={image} canManage={canManage} />
+          {current === "spec" ? (
+            <SpecTab tenant={tenant} image={image} canManage={canManage} />
+          ) : null}
         </TabsContent>
         <TabsContent value="instances" className="pt-4">
-          <ImageInstancesTab tenant={tenant} image={image} canViewBuilds={canViewBuilds} />
+          {current === "instances" ? (
+            <LazyPanelBoundary
+              load={loadImageInstancesTab}
+              namespaces={["customImages", "instances"]}
+              componentProps={{ tenant, image, canViewBuilds }}
+              fallback={<Skeleton className="h-64 w-full" />}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="revisions" className="pt-4">
-          <RevisionsTab
-            tenant={tenant}
-            image={image}
-            canViewBuilds={canViewBuilds}
-            canManage={canManage}
-            canApprove={canApprove}
-            onBuild={(revision) => setBuilding({ revision })}
-          />
+          {current === "revisions" ? (
+            <LazyPanelBoundary
+              load={loadRevisionsTab}
+              namespaces={["customImages", "common"]}
+              componentProps={{
+                tenant,
+                image,
+                canViewBuilds,
+                canManage,
+                canApprove,
+                onBuild: (revision) => setBuilding({ revision }),
+              }}
+              fallback={<Skeleton className="h-64 w-full" />}
+            />
+          ) : null}
         </TabsContent>
         {canViewBuilds ? (
           <TabsContent value="builds" className="pt-4">
-            <BuildsTab
-              tenant={tenant}
-              image={image}
-              canManage={canManage}
-              onBuild={() => setBuilding({})}
-            />
+            {current === "builds" ? (
+              <LazyPanelBoundary
+                load={loadBuildsTab}
+                namespaces={["customImages", "common"]}
+                componentProps={{
+                  tenant,
+                  image,
+                  canManage,
+                  onBuild: () => setBuilding({}),
+                }}
+                fallback={<Skeleton className="h-64 w-full" />}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
         {canViewBuilds ? (
           <TabsContent value="settings" className="flex flex-col gap-6 pt-4">
-            <ImageSettingsCard key={image.id} tenant={tenant} image={image} readOnly={!canManage} />
+            {current === "settings" ? (
+              <LazyPanelBoundary
+                key={image.id}
+                load={loadImageSettingsCard}
+                namespaces={["customImages", "common", "projects"]}
+                componentProps={{ tenant, image, readOnly: !canManage }}
+                fallback={<Skeleton className="h-64 w-full" />}
+              />
+            ) : null}
           </TabsContent>
         ) : null}
       </Tabs>
       {building ? (
-        <BuildImageDialog
-          tenant={tenant}
-          image={image}
-          revision={building.revision}
+        <LazyDeferredDialog
+          load={loadBuildImageDialog}
+          namespaces={["customImages", "common"]}
+          componentProps={{
+            tenant,
+            image,
+            revision: building.revision,
+            onClose: () => setBuilding(null),
+            onQueued: () => onTabChange("builds"),
+          }}
           onClose={() => setBuilding(null)}
-          onQueued={() => onTabChange("builds")}
         />
       ) : null}
     </>
@@ -177,21 +245,30 @@ type ImageHeaderProps = {
 function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: ImageHeaderProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const canViewInstances = useCan("instances.view");
   const canCreateImage = useCanCreateImage();
   const canReadRevisions = useCanReadImageRevisions(image);
   const canDuplicate = canCreateImage && canReadRevisions;
   const canLaunch =
     canViewInstances && image.status === "active" && Boolean(image.published_revision);
+  const canOfferHeaderPublish =
+    canManage &&
+    (image.status === "deprecated" ||
+      image.published_revision === undefined ||
+      image.published_revision < image.latest_revision);
   const projects = useQuery({
     ...tenantProjectsQuery(tenant),
     enabled: image.scope === "project" && Boolean(image.project_id),
   });
   const builds = useQuery({
     ...recentBuildsQuery(tenant, image.id, { poll: false }),
-    enabled: canManage,
+    enabled: canOfferHeaderPublish,
   });
-  const revisions = useQuery({ ...revisionsQuery(tenant, image.id), enabled: canManage });
+  const revisions = useQuery({
+    ...revisionsQuery(tenant, image.id),
+    enabled: canOfferHeaderPublish,
+  });
   const [deleting, setDeleting] = useState(false);
   const [publishing, setPublishing] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
@@ -214,11 +291,25 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
       }),
-    invalidate: [customImageKeys.all(tenant)],
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.lists(tenant) },
+      { queryKey: projectImagesInvalidationKey(tenant, image) },
+      ...(image.scope === "tenant" ? [{ queryKey: tenantKeys.detail(tenant), exact: true }] : []),
+    ],
     success: t("customImages:deleted"),
     toastError: false,
-    onSuccess: () =>
-      navigate({ to: "/t/$tenantSlug/config/custom-images", params: { tenantSlug: tenant } }),
+    onSuccess: async () => {
+      await navigate({ to: "/t/$tenantSlug/config/custom-images", params: { tenantSlug: tenant } });
+      queryClient.removeQueries({ queryKey: customImageKeys.detail(tenant, image.id) });
+      queryClient.removeQueries({
+        queryKey: customImageKeys.standaloneBuilds(tenant),
+        predicate: (q) => {
+          if (q.queryKey.length !== 5) return false;
+          const data = q.state.data as CustomImageBuild | undefined;
+          return data?.custom_image_id === image.id;
+        },
+      });
+    },
   });
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">

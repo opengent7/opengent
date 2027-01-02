@@ -9,12 +9,14 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { memo, useDeferredValue, useState } from "react";
+import { type ComponentProps, memo, useDeferredValue, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
+import { LazyDeferredDialog, type LazyPanelLoader } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -28,7 +30,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   buildInProgress,
@@ -40,7 +41,7 @@ import {
 } from "~/features/custom-images/api";
 import { PolicySummary } from "~/features/custom-images/components/PolicySummary";
 import { RescanButton } from "~/features/custom-images/components/RescanButton";
-import { WaiveScanDialog } from "~/features/custom-images/components/WaiveScanDialog";
+import type { WaiveScanDialog } from "~/features/custom-images/components/WaiveScanDialog";
 import { useMemberNames } from "~/features/projects/api";
 import {
   dbAgeDays,
@@ -63,6 +64,11 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber, formatRelative } from "~/lib/format";
 
 const PAGE_SIZE = 50;
+
+const loadWaiveScanDialog: LazyPanelLoader<ComponentProps<typeof WaiveScanDialog>> = () =>
+  import("~/features/custom-images/components/WaiveScanDialog").then((m) => ({
+    default: m.WaiveScanDialog,
+  }));
 
 type BuildScanTabProps = {
   tenant: string;
@@ -237,10 +243,15 @@ const ScanSummaryCard = memo(function ScanSummaryCard({
         <SeverityMatrix summary={summary} />
       </CardContent>
       {waiving ? (
-        <WaiveScanDialog
-          tenant={tenant}
-          build={b}
-          blocking={summary.blocking}
+        <LazyDeferredDialog
+          load={loadWaiveScanDialog}
+          namespaces={["customImages", "common"]}
+          componentProps={{
+            tenant,
+            build: b,
+            blocking: summary.blocking,
+            onClose: () => setWaiving(false),
+          }}
           onClose={() => setWaiving(false)}
         />
       ) : null}
@@ -504,25 +515,28 @@ const FindingsResults = memo(function FindingsResults({
 
 function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps) {
   const { t } = useTranslation(["customImages", "status", "common"]);
+  const searchRef = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(Boolean(filters.q));
   const deferredQ = useDeferredValue(filters.q);
   const sort = filters.sort ?? "severity";
-  const filtered = Boolean(filters.severity || filters.layer || filters.fixable || filters.q);
+  const filtered = Boolean(
+    filters.severity || filters.layer || filters.fixable || filters.q || hasSearchText,
+  );
   const set = (patch: Partial<FindingSearch>) => onFiltersChange({ ...filters, ...patch });
 
   return (
     <section className="flex flex-col gap-3" aria-label={t("customImages:findings.title")}>
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="w-56">
-          <InputGroupInput
-            placeholder={t("customImages:findings.search")}
-            aria-label={t("customImages:findings.search")}
-            value={filters.q ?? ""}
-            onChange={(e) => set({ q: e.target.value || undefined })}
-          />
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-        </InputGroup>
+        <DebouncedSearchInput
+          ref={searchRef}
+          value={filters.q}
+          onCommit={(q) => set({ q })}
+          onHasTextChange={setHasSearchText}
+          className="w-56"
+          placeholder={t("customImages:findings.search")}
+          aria-label={t("customImages:findings.search")}
+          clearSize="icon-xs"
+        />
         <FilterSelect
           label={t("customImages:findings.severity")}
           allLabel={t("customImages:findings.allSeverities")}
@@ -561,9 +575,10 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
           <Button
             variant="ghost"
             size="sm"
-            onClick={() =>
-              set({ severity: undefined, layer: undefined, fixable: undefined, q: undefined })
-            }
+            onClick={() => {
+              searchRef.current?.resetDraft();
+              set({ severity: undefined, layer: undefined, fixable: undefined, q: undefined });
+            }}
           >
             <XIcon data-icon="inline-start" />
             {t("customImages:filters.clear")}

@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { type CustomImageSpec, renderQuery } from "~/features/custom-images/api";
+import { DockerfileViewer } from "~/features/custom-images/components/DockerfileViewer";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 
 function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined) {
@@ -162,9 +163,11 @@ export const SpecPreview = memo(function SpecPreview({
                 <h3 className="text-xs font-medium text-muted-foreground">
                   {t("preview.dockerfile")}
                 </h3>
-                <pre className="max-h-[28rem] overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre">
-                  {result.dockerfile}
-                </pre>
+                <DockerfileViewer
+                  dockerfile={result.dockerfile}
+                  className="max-h-[28rem]"
+                  viewportHeight={448}
+                />
               </section>
             ) : null}
             {result.profile_script ? (
@@ -172,9 +175,11 @@ export const SpecPreview = memo(function SpecPreview({
                 <h3 className="text-xs font-medium text-muted-foreground">
                   {t("preview.profileScript")}
                 </h3>
-                <pre className="max-h-48 overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre">
-                  {result.profile_script}
-                </pre>
+                <DockerfileViewer
+                  dockerfile={result.profile_script}
+                  className="max-h-48"
+                  viewportHeight={192}
+                />
               </section>
             ) : null}
           </>

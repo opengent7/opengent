@@ -803,3 +803,28 @@ it("isolates spec typing inside LiveSpecPreview without re-rendering SpecFields 
   }
   expect(specFieldsSpy).toHaveBeenCalledTimes(0);
 });
+
+it("defers tenantProjectsQuery while scope is tenant and loads projects once switched to project scope", async () => {
+  const user = userEvent.setup();
+  const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: [
+      {
+        id: "prj_1",
+        slug: "alpha",
+        name: "Alpha",
+        description: "",
+        status: "active",
+        member_count: 1,
+        instance_count: 0,
+        created_at: "2026-10-20T00:00:00Z",
+        updated_at: "2026-10-20T00:00:00Z",
+      },
+    ],
+  } as never);
+  setup();
+  await screen.findByRole("region", { name: "Dockerfile" });
+  expect(listProjects).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "项目自用" }));
+  await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+});

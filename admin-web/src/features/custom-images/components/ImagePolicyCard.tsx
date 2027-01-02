@@ -33,6 +33,7 @@ import {
 import {
   clampSwitchesToFloor,
   graceHoursValid,
+  switchesEqual,
   switchesOf,
   type TenantImageSwitches,
 } from "~/features/custom-images/switches";
@@ -49,6 +50,39 @@ export function toPolicyState(v: TenantImagePolicyView): PolicyState {
     allow_scan_waiver: v.allow_scan_waiver,
     ...switchesOf(v),
   };
+}
+
+export function policyStateEquals(a: PolicyState, b: PolicyState): boolean {
+  return (
+    a.require_project_approval === b.require_project_approval &&
+    a.scan_block_severity === b.scan_block_severity &&
+    a.scan_block_unfixed === b.scan_block_unfixed &&
+    a.allow_scan_waiver === b.allow_scan_waiver &&
+    switchesEqual(a, b)
+  );
+}
+
+function policyViewKey(v: TenantImagePolicyView): string {
+  return [
+    v.require_project_approval,
+    v.scan_block_severity,
+    v.scan_block_unfixed,
+    v.allow_scan_waiver,
+    v.build_before_approval,
+    v.secret_scan_scope,
+    v.verification_mode,
+    v.require_tenant_image_verification,
+    v.blocked_runtime_action,
+    v.blocked_runtime_grace_hours,
+    v.upgrade_when_image_not_ready,
+    v.revision_rollout,
+    v.platform_floor.block_severity,
+    v.platform_floor.block_unfixed,
+    v.platform_floor.allow_waiver,
+    v.switch_floor.verification_min_mode,
+    v.switch_floor.allow_blocked_runtime_stay,
+    v.switch_floor.blocked_runtime_max_grace_hours,
+  ].join("|");
 }
 
 export function clampPolicyState(view: TenantImagePolicyView): PolicyState {
@@ -96,10 +130,12 @@ export function ImagePolicyFields({
   const floor = view.platform_floor;
   const saved = toPolicyState(view);
   const clamped = clampPolicyState(view);
-  const wasClamped = JSON.stringify(clamped) !== JSON.stringify(saved);
-  const switchesClamped =
-    JSON.stringify(clampSwitchesToFloor(switchesOf(view), view.switch_floor)) !==
-    JSON.stringify(switchesOf(view));
+  const wasClamped = !policyStateEquals(clamped, saved);
+  const rawSwitches = switchesOf(view);
+  const switchesClamped = !switchesEqual(
+    clampSwitchesToFloor(rawSwitches, view.switch_floor),
+    rawSwitches,
+  );
 
   return (
     <FieldGroup>
@@ -219,7 +255,7 @@ export function ImagePolicyCard({ tenant, onDirtyChange }: ImagePolicyCardProps)
         </CardContent>
       ) : (
         <PolicyForm
-          key={JSON.stringify(query.data)}
+          key={policyViewKey(query.data)}
           tenant={tenant}
           view={query.data}
           onDirtyChange={onDirtyChange}
@@ -241,9 +277,9 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   const writeBlocked = useImageWriteBlocked();
   const [p, setP] = useState(() => clampPolicyState(view));
   const [error, setError] = useState<unknown>(null);
-  const dirty = JSON.stringify(p) !== JSON.stringify(saved);
-  const [baseline, setBaseline] = useState(() => JSON.stringify(p));
-  const unsaved = JSON.stringify(p) !== baseline;
+  const dirty = !policyStateEquals(p, saved);
+  const [baseline, setBaseline] = useState<PolicyState>(() => p);
+  const unsaved = !policyStateEquals(p, baseline);
   useEffect(() => {
     onDirtyChange?.(unsaved);
     return () => onDirtyChange?.(false);
@@ -255,7 +291,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
     invalidate: [customImageKeys.policy(tenant)],
     success: t("settings:saved"),
     toastError: false,
-    onSuccess: () => setBaseline(JSON.stringify(p)),
+    onSuccess: () => setBaseline(p),
   });
   return (
     <>

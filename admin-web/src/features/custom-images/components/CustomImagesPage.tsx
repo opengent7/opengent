@@ -1,7 +1,5 @@
-import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   BotIcon,
   BoxIcon,
@@ -18,15 +16,14 @@ import {
   TerminalIcon,
   XIcon,
 } from "~/components/icons";
-import { useDeferredValue, useEffect, useState } from "react";
+import { type ComponentProps, useDeferredValue, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
-import { getSessionEpoch } from "~/features/auth/session";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
-import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
+import { LazyPanelBoundary, type LazyPanelLoader } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -41,46 +38,24 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
-import {
   Sheet,
   SheetContent,
   SheetDescription,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Spinner } from "~/components/ui/spinner";
-import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import {
   type CustomImage,
-  customImageKeys,
   customImagesQuery,
   IMAGE_SCOPES,
   IMAGE_STATUSES,
-  imagePolicyQuery,
 } from "~/features/custom-images/api";
-import {
-  clampPolicyState,
-  ImagePolicyFields,
-  policyBodyForSubmit,
-  policyFormValid,
-  type PolicyState,
-  toPolicyState,
-} from "~/features/custom-images/components/ImagePolicyCard";
+import type { CustomImagesTable } from "~/features/custom-images/components/CustomImagesTable";
+import type { ImagePolicySheetBody } from "~/features/custom-images/components/ImagePolicySheetBody";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
-import {
-  STANDARD_DEFAULT_IMAGE,
-  TenantDefaultImageFields,
-} from "~/features/custom-images/components/TenantDefaultImageCard";
-import { defaultImageErrorMessage, imageErrorMessage } from "~/features/custom-images/errors";
 import { TEMPLATE_PRESETS, type TemplatePreset } from "~/features/custom-images/presets";
 import {
   type CustomImageFilters,
@@ -90,19 +65,22 @@ import {
   type TemplateCatalogFilter,
   type TemplateViewMode,
 } from "~/features/custom-images/search";
-import {
-  useCanApproveImages,
-  useCanCreateImage,
-  useImageWriteBlocked,
-} from "~/features/custom-images/useImageAccess";
+import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
 import { STANDARD_IMAGE_VALUE } from "~/features/instances/constants";
-import { tenantKeys, tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
-import { useApiMutation } from "~/hooks/useApiMutation";
+import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
-import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 const CUSTOM_IMAGE_CARD_BATCH_SIZE = 24;
+
+const loadPolicySheetBody: LazyPanelLoader<ComponentProps<typeof ImagePolicySheetBody>> = () =>
+  import("~/features/custom-images/components/ImagePolicySheetBody").then((m) => ({
+    default: m.ImagePolicySheetBody,
+  }));
+
+const loadCustomImagesTable: LazyPanelLoader<ComponentProps<typeof CustomImagesTable>> = () =>
+  import("~/features/custom-images/components/CustomImagesTable").then((m) => ({
+    default: m.CustomImagesTable,
+  }));
 
 type CustomImagesPageProps = {
   tenant: string;
@@ -137,17 +115,46 @@ function PresetIcon({ category }: { category: TemplatePreset["categoryKey"] }) {
 
 export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomImagesPageProps) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
-  const navigate = useNavigate();
-  const { formatDateTime } = useTimeZoneFormats();
+  const queryClient = useQueryClient();
   const query = useQuery(customImagesQuery(tenant, filters.project));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const { showPresets, showCustom } = deriveTemplateCatalogVisibility(filters);
+  const [openedProjectsTenant, setOpenedProjectsTenant] = useState<string | null>(null);
+  const lastRetriedProjectsErrorRef = useRef(0);
+  const hasProjectScopedImages = Boolean(
+    query.data?.items.some((img) => img.scope === "project" && Boolean(img.project_id)),
+  );
+  const projectsEnabled =
+    showCustom &&
+    (openedProjectsTenant === tenant || Boolean(filters.project) || hasProjectScopedImages);
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: projectsEnabled,
+  });
+  const activateProjects = () => {
+    if (!showCustom) return;
+    if (!projectsEnabled) {
+      lastRetriedProjectsErrorRef.current = 0;
+      setOpenedProjectsTenant(tenant);
+      return;
+    }
+    const state = queryClient.getQueryState(tenantProjectsQuery(tenant).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedProjectsErrorRef.current
+    ) {
+      lastRetriedProjectsErrorRef.current = state.errorUpdateCount;
+      void projects.refetch();
+    }
+  };
   const canManagePolicy = useCan("settings.view");
   const canViewInstances = useCan("instances.view");
   const policyOpen = canManagePolicy && filters.tab === "policy";
-  const [sheetDirty, setSheetDirty] = useState(false);
   const [inspectedPreset, setInspectedPreset] = useState<TemplatePreset | null>(null);
   const [visibleCardLimit, setVisibleCardLimit] = useState(CUSTOM_IMAGE_CARD_BATCH_SIZE);
   const [prevCardsScopeKey, setPrevCardsScopeKey] = useState("");
+  const searchInputRef = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(Boolean(filters.q));
   const canCreate = useCanCreateImage();
   const canApprove = useCanApproveImages();
   let awaitingCount = 0;
@@ -158,14 +165,14 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const view: TemplateViewMode = filters.view ?? "cards";
   const set = (patch: Partial<CustomImageFilters>) =>
     onFiltersChange(patchTemplateCatalogFilters(filters, patch));
-  const qFilter = useSyncedDebouncedFilter(filters.q, (q) => set({ q }));
   const deferredQ = useDeferredValue(filters.q);
-  const policyGuard = useDirtyGuard({
-    dirty: sheetDirty,
-    onClose: () => set({ tab: "images" }),
-  });
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id?: string) => (id ? (projectNameById.get(id) ?? id) : "");
+  const loadedProjectOptions = (projects.data ?? []).map((p) => ({ value: p.id, label: p.name }));
+  const projectOptions =
+    filters.project && !projectNameById.has(filters.project)
+      ? [{ value: filters.project, label: filters.project }, ...loadedProjectOptions]
+      : loadedProjectOptions;
   const rows = query.data?.items.filter(
     (img) =>
       (!filters.scope || img.scope === filters.scope) &&
@@ -174,7 +181,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
       matches(img, deferredQ),
   );
   const customOnlyFilters = hasCustomOnlyFilters(filters);
-  const filtered = Boolean(qFilter.text.trim() || filters.q || customOnlyFilters);
+  const filtered = Boolean(hasSearchText || filters.q || customOnlyFilters);
 
   const normalizedSearch = deferredQ?.trim().toLowerCase() ?? "";
   const urgentSearch = filters.q?.trim().toLowerCase() ?? "";
@@ -209,125 +216,18 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
     );
   });
 
-  const { showPresets, showCustom } = deriveTemplateCatalogVisibility(filters);
-
-  const columns: ColumnDef<CustomImage>[] = [
-    {
-      id: "name",
-      header: t("customImages:fields.name"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <Link
-            to="/t/$tenantSlug/config/custom-images/$imageId"
-            params={{ tenantSlug: tenant, imageId: row.original.id }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
-          {row.original.description ? (
-            <span className="line-clamp-1 text-muted-foreground">{row.original.description}</span>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "key",
-      header: t("customImages:fields.key"),
-      meta: { label: t("customImages:fields.key") },
-      cell: ({ row }) => <span className="font-mono">{row.original.key}</span>,
-    },
-    {
-      id: "scope",
-      header: t("customImages:fields.scope"),
-      meta: { label: t("customImages:fields.scope") },
-      cell: ({ row }) =>
-        row.original.scope === "project" ? (
-          <span>
-            {t("customImages:scope.projectOf", { name: projectName(row.original.project_id) })}
-          </span>
-        ) : (
-          <span>{t("customImages:scope.tenant")}</span>
-        ),
-    },
-    {
-      id: "status",
-      header: t("customImages:fields.status"),
-      cell: ({ row }) => <StatusBadge kind="customImage" status={row.original.status} />,
-    },
-    {
-      id: "revision",
-      header: t("customImages:fields.revision"),
-      meta: { label: t("customImages:fields.revision") },
-      cell: ({ row }) => (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono tabular-nums">
-            {row.original.published_revision
-              ? t("customImages:revisionPublished", { n: row.original.published_revision })
-              : t("customImages:unpublished")}
-          </span>
-          <span className="text-muted-foreground tabular-nums">
-            {t("customImages:revisionLatest", { n: row.original.latest_revision })}
-          </span>
-          {row.original.pending_revisions > 0 ? (
-            <Link
-              to="/t/$tenantSlug/config/custom-images/$imageId"
-              params={{ tenantSlug: tenant, imageId: row.original.id }}
-              search={{ tab: "revisions" }}
-            >
-              <Badge variant="outline" className="hover:bg-accent">
-                {t("customImages:pendingCount", { count: row.original.pending_revisions })}
-              </Badge>
-            </Link>
-          ) : null}
-        </div>
-      ),
-    },
-    {
-      id: "autoRebuild",
-      header: t("customImages:fields.autoRebuild"),
-      meta: { label: t("customImages:fields.autoRebuild") },
-      cell: ({ row }) => (
-        <span className="text-muted-foreground">
-          {row.original.auto_rebuild ? t("customImages:yes") : t("customImages:no")}
-        </span>
-      ),
-    },
-    {
-      id: "updated",
-      header: t("customImages:fields.updatedAt"),
-      meta: { label: t("customImages:fields.updatedAt") },
-      cell: ({ row }) => (
-        <span className="text-muted-foreground tabular-nums">
-          {formatDateTime(row.original.updated_at)}
-        </span>
-      ),
-    },
-  ];
-
   const toolbarControls = (
     <div className="flex flex-wrap items-center gap-2">
-      <InputGroup className="w-56">
-        <InputGroupInput
-          placeholder={t("customImages:search")}
-          aria-label={t("customImages:search")}
-          value={qFilter.text}
-          onChange={(e) => qFilter.onChange(e.target.value)}
-        />
-        <InputGroupAddon>
-          <SearchIcon />
-        </InputGroupAddon>
-        {qFilter.text ? (
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              size="icon-xs"
-              aria-label={t("common:actions.clear")}
-              onClick={qFilter.clear}
-            >
-              <XIcon />
-            </InputGroupButton>
-          </InputGroupAddon>
-        ) : null}
-      </InputGroup>
+      <DebouncedSearchInput
+        ref={searchInputRef}
+        value={filters.q}
+        onCommit={(q) => set({ q })}
+        onHasTextChange={setHasSearchText}
+        className="w-56"
+        placeholder={t("customImages:search")}
+        aria-label={t("customImages:search")}
+        clearSize="icon-xs"
+      />
       <ToggleGroup
         variant="outline"
         size="sm"
@@ -343,13 +243,25 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
       </ToggleGroup>
       {showCustom ? (
         <>
-          <FilterSelect
-            label={t("customImages:fields.project")}
-            allLabel={t("customImages:filters.allProjects")}
-            value={filters.project}
-            options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(project) => set({ project })}
-          />
+          <div
+            className="inline-flex"
+            onPointerDownCapture={activateProjects}
+            onClickCapture={activateProjects}
+            onFocusCapture={activateProjects}
+            onKeyDownCapture={(e) => {
+              if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                activateProjects();
+              }
+            }}
+          >
+            <FilterSelect
+              label={t("customImages:fields.project")}
+              allLabel={t("customImages:filters.allProjects")}
+              value={filters.project}
+              options={projectOptions}
+              onChange={(project) => set({ project })}
+            />
+          </div>
           <FilterSelect
             label={t("customImages:fields.scope")}
             allLabel={t("customImages:filters.allScopes")}
@@ -387,7 +299,7 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
           variant="ghost"
           size="sm"
           onClick={() => {
-            qFilter.resetDraft();
+            searchInputRef.current?.resetDraft();
             onFiltersChange({
               ...filters,
               q: undefined,
@@ -779,43 +691,19 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
 
         {showCustom ? (
           view === "table" ? (
-            <DataTable
-              columns={columns}
-              data={rows}
-              isPending={query.isPending}
-              error={query.error}
-              onRetry={() => void query.refetch()}
-              getRowId={(img) => img.id}
-              onRowClick={(row) =>
-                void navigate({
-                  to: "/t/$tenantSlug/config/custom-images/$imageId",
-                  params: { tenantSlug: tenant, imageId: row.id },
-                })
-              }
-              defaultHidden={["autoRebuild"]}
-              empty={
-                filtered
-                  ? { icon: SearchIcon, title: t("customImages:empty.filtered") }
-                  : {
-                      icon: ContainerIcon,
-                      title: t("customImages:empty.title"),
-                      description: t("customImages:empty.description"),
-                      action: canCreate ? (
-                        <Button
-                          nativeButton={false}
-                          render={
-                            <Link
-                              to="/t/$tenantSlug/config/custom-images/new"
-                              params={{ tenantSlug: tenant }}
-                            />
-                          }
-                        >
-                          <PlusIcon data-icon="inline-start" />
-                          {t("customImages:empty.action")}
-                        </Button>
-                      ) : undefined,
-                    }
-              }
+            <LazyPanelBoundary
+              load={loadCustomImagesTable}
+              componentProps={{
+                tenant,
+                rows,
+                isPending: query.isPending,
+                error: query.error,
+                onRetry: () => void query.refetch(),
+                filtered,
+                canCreate,
+                projectNameById,
+              }}
+              fallback={<Skeleton className="h-64 w-full" />}
             />
           ) : (
             customCardsSection
@@ -933,193 +821,55 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
       </Sheet>
 
       {canManagePolicy ? (
-        <Sheet open={policyOpen} onOpenChange={policyGuard.onOpenChange}>
-          <SheetContent className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-2xl">
-            <SheetHeader className="border-b px-6 py-4">
-              <SheetTitle>{t("customImages:policySheet.title")}</SheetTitle>
-              <SheetDescription>{t("customImages:policySheet.description")}</SheetDescription>
-            </SheetHeader>
-            {policyOpen ? (
-              <ImagePolicySheetBody key={tenant} tenant={tenant} onDirtyChange={setSheetDirty} />
-            ) : null}
-          </SheetContent>
-          <ConfirmDialog {...policyGuard.confirmProps} />
-        </Sheet>
+        <ImagePolicyDrawer
+          tenant={tenant}
+          open={policyOpen}
+          onClose={() => set({ tab: "images" })}
+        />
       ) : null}
     </div>
   );
 }
 
-type Tenant = components["schemas"]["Tenant"];
-
-function ImagePolicySheetBody({
+function ImagePolicyDrawer({
   tenant,
-  onDirtyChange,
+  open,
+  onClose,
 }: {
   tenant: string;
-  onDirtyChange: (dirty: boolean) => void;
+  open: boolean;
+  onClose: () => void;
 }) {
-  const { t } = useTranslation(["customImages", "common", "settings"]);
-  const tenantDetail = useQuery(tenantQuery(tenant));
-  const imagesQuery = useQuery(customImagesQuery(tenant));
-  const policyQuery = useQuery(imagePolicyQuery(tenant));
-  const writeBlocked = useImageWriteBlocked();
-
-  const [defaultDraft, setDefaultDraft] = useState<string | null>(null);
-  const [policyDraft, setPolicyDraft] = useState<PolicyState | null>(null);
-  const [defaultError, setDefaultError] = useState<unknown>(null);
-  const [policyError, setPolicyError] = useState<unknown>(null);
-
-  const tenantData: Tenant | undefined = tenantDetail.data;
-  const savedDefault = tenantData?.default_custom_image_id ?? STANDARD_DEFAULT_IMAGE;
-  const defaultValue = defaultDraft ?? savedDefault;
-  const defaultDirty = Boolean(tenantData && defaultValue !== savedDefault);
-
-  const policyView = policyQuery.data;
-  const savedPolicy = policyView ? toPolicyState(policyView) : null;
-  const clampedPolicy = policyView ? clampPolicyState(policyView) : null;
-  const policyValue = policyDraft ?? clampedPolicy;
-  const policyDirty = Boolean(
-    policyView &&
-    !writeBlocked &&
-    policyValue &&
-    savedPolicy &&
-    JSON.stringify(policyValue) !== JSON.stringify(savedPolicy),
-  );
-  const policyUnsaved = Boolean(
-    policyView &&
-    !writeBlocked &&
-    policyDraft !== null &&
-    clampedPolicy &&
-    JSON.stringify(policyDraft) !== JSON.stringify(clampedPolicy),
-  );
-  const policyValid = !policyView || !policyValue || policyFormValid(policyValue, policyView);
-
-  useEffect(() => {
-    onDirtyChange(defaultDirty || policyUnsaved);
-    return () => onDirtyChange(false);
-  }, [defaultDirty, onDirtyChange, policyUnsaved]);
-
-  const saveDefault = useApiMutation({
-    mutationFn: (nextVal: string) =>
-      api.tenants.update({
-        path: { tenant: tenantData?.slug ?? tenant },
-        body: { default_custom_image_id: nextVal === STANDARD_DEFAULT_IMAGE ? null : nextVal },
-      }),
-    invalidate: [tenantKeys.detail(tenant), customImageKeys.all(tenant)],
-    toastError: false,
+  const { t } = useTranslation(["customImages"]);
+  const [sheetDirty, setSheetDirty] = useState(false);
+  const policyGuard = useDirtyGuard({
+    dirty: sheetDirty,
+    onClose,
   });
-
-  const savePolicy = useApiMutation({
-    mutationFn: (body: PolicyState) => api.tenants.setImagePolicy({ path: { tenant }, body }),
-    invalidate: [customImageKeys.policy(tenant)],
-    toastError: false,
-  });
-
-  const saving = saveDefault.isPending || savePolicy.isPending;
-  const canSave = (defaultDirty || policyDirty) && (!policyDirty || policyValid) && !saving;
-
-  const handleSave = async () => {
-    if (!canSave) return;
-    const epoch = getSessionEpoch();
-    setDefaultError(null);
-    setPolicyError(null);
-    let defaultOk = true;
-    let policyOk = true;
-    if (defaultDirty) {
-      try {
-        await saveDefault.mutateAsync(defaultValue);
-        if (getSessionEpoch() !== epoch) return;
-        setDefaultDraft(null);
-      } catch (err) {
-        if (getSessionEpoch() !== epoch) return;
-        defaultOk = false;
-        setDefaultError(err);
-      }
-    }
-    if (policyDirty && policyView && policyValue) {
-      if (getSessionEpoch() !== epoch) return;
-      try {
-        await savePolicy.mutateAsync(policyBodyForSubmit(policyValue, policyView));
-        if (getSessionEpoch() !== epoch) return;
-        setPolicyDraft(null);
-      } catch (err) {
-        if (getSessionEpoch() !== epoch) return;
-        policyOk = false;
-        setPolicyError(err);
-      }
-    }
-    if (getSessionEpoch() !== epoch) return;
-    if (defaultOk && policyOk) {
-      toast.add({ type: "success", title: t("settings:saved") });
-    }
-  };
 
   return (
-    <>
-      <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
-        <section aria-label={t("customImages:tenantDefault.title")} className="flex flex-col gap-3">
-          <h3 className="text-sm font-medium text-foreground">
-            {t("customImages:tenantDefault.title")}
-          </h3>
-          {tenantDetail.isPending || imagesQuery.isPending ? (
-            <Skeleton className="h-20" aria-busy="true" />
-          ) : tenantDetail.isError ? (
-            <ErrorAlert error={tenantDetail.error} onRetry={() => void tenantDetail.refetch()} />
-          ) : imagesQuery.isError ? (
-            <ErrorAlert error={imagesQuery.error} onRetry={() => void imagesQuery.refetch()} />
-          ) : tenantData ? (
-            <>
-              {defaultError ? (
-                <ErrorAlert error={defaultError} message={defaultImageErrorMessage(defaultError)} />
-              ) : null}
-              <TenantDefaultImageFields
-                tenant={tenantData}
-                images={imagesQuery.data.items}
-                value={defaultValue}
-                disabled={saving}
-                onChange={setDefaultDraft}
-              />
-            </>
-          ) : null}
-        </section>
-
-        <section
-          aria-label={t("customImages:imagePolicy.title")}
-          className="flex flex-col gap-4 border-t pt-6"
-        >
-          <h3 className="text-sm font-medium text-foreground">
-            {t("customImages:imagePolicy.title")}
-          </h3>
-          {policyQuery.isPending ? (
-            <Skeleton className="h-48" aria-busy="true" />
-          ) : policyQuery.isError ? (
-            <ErrorAlert error={policyQuery.error} onRetry={() => void policyQuery.refetch()} />
-          ) : policyView && policyValue ? (
-            <>
-              {policyError ? (
-                <ErrorAlert
-                  error={policyError}
-                  message={imageErrorMessage(policyError, "policy")}
-                />
-              ) : null}
-              <ImagePolicyFields
-                view={policyView}
-                value={policyValue}
-                writeBlocked={writeBlocked || saving}
-                onChange={setPolicyDraft}
-              />
-            </>
-          ) : null}
-        </section>
-      </div>
-
-      <SheetFooter className="flex-row justify-end border-t px-6 py-4">
-        <Button type="button" disabled={!canSave} onClick={() => void handleSave()}>
-          {saving ? <Spinner data-icon="inline-start" /> : null}
-          {t("common:actions.save")}
-        </Button>
-      </SheetFooter>
-    </>
+    <Sheet open={open} onOpenChange={policyGuard.onOpenChange}>
+      <SheetContent className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-2xl">
+        <SheetHeader className="border-b px-6 py-4">
+          <SheetTitle>{t("customImages:policySheet.title")}</SheetTitle>
+          <SheetDescription>{t("customImages:policySheet.description")}</SheetDescription>
+        </SheetHeader>
+        {open ? (
+          <LazyPanelBoundary
+            key={tenant}
+            load={loadPolicySheetBody}
+            namespaces={["customImages", "common", "settings"]}
+            componentProps={{ tenant, onDirtyChange: setSheetDirty }}
+            fallback={
+              <div className="flex flex-1 flex-col gap-4 px-6 py-5" aria-busy="true">
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-48 w-full" />
+              </div>
+            }
+          />
+        ) : null}
+      </SheetContent>
+      <ConfirmDialog {...policyGuard.confirmProps} />
+    </Sheet>
   );
 }

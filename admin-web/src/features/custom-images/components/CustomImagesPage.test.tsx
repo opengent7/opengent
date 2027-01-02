@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -402,5 +402,54 @@ describe("CustomImagesPage policy drawer", () => {
     );
     expect(starterSearches).toContainEqual({ preset: "python-uv", project: "prj_1" });
     expect(starterSearches.some((s) => s.preset === "standard")).toBe(false);
+  });
+
+  it("gates tenantProjectsQuery on presets and tenant-only image lists, and avoids JSON.stringify on policy switch toggles", async () => {
+    const user = userEvent.setup();
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.customImages, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cim_tenant_only",
+          key: "tenant-only",
+          name: "Tenant Only",
+          description: "",
+          scope: "tenant",
+          status: "active",
+          latest_revision: 1,
+          published_revision: 1,
+          pending_revisions: 0,
+          auto_rebuild: true,
+          allowed_project_ids: [],
+          verification: {},
+          created_at: "2026-10-23T08:00:00Z",
+          updated_at: "2026-10-23T08:00:00Z",
+        },
+      ],
+    } as never);
+
+    setup({ catalog: "presets" });
+    expect(await screen.findByRole("region", { name: "官方预设" })).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+    cleanup();
+
+    setup({ catalog: "custom" });
+    expect(await screen.findByRole("link", { name: "Tenant Only" })).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+    cleanup();
+
+    setup({ tab: "policy", catalog: "custom" });
+    const sw = await screen.findByRole("switch", { name: "项目自用镜像的修订需要审批" });
+    await screen.findByRole("combobox", { name: "默认镜像" });
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    await user.click(sw);
+    const policyStringifyCalls = stringifySpy.mock.calls.filter(
+      ([arg]) =>
+        typeof arg === "object" &&
+        arg !== null &&
+        !Array.isArray(arg) &&
+        ("require_project_approval" in arg || "allow_build_network" in arg),
+    );
+    expect(policyStringifyCalls).toHaveLength(0);
   });
 });

@@ -180,10 +180,31 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     expect(screen.queryByRole("link", { name: "复制为新镜像" })).toBeNull();
   });
 
-  it("stops 3s recent-builds polling off-tab (spec/revisions) and polls only while on the builds tab", async () => {
+  it("skips eager recent-builds and revisions queries on settings/spec when latest revision is already published, and polls only on builds tab", async () => {
+    await Promise.all([
+      import("./ImageSettingsCard"),
+      import("./RevisionsTab"),
+      import("./BuildsTab"),
+    ]);
     vi.useFakeTimers();
     vi.spyOn(api.customImages, "get").mockResolvedValue(PUBLISHED_IMAGE);
     vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.projects, "listMembers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const listRevisions = vi.spyOn(api.customImages, "listRevisions").mockResolvedValue({
+      items: [
+        {
+          id: "rev_2",
+          revision: 2,
+          approval_status: "approved",
+          spec: { version: 1, apt: ["git"] },
+          spec_hash: "abc",
+          dockerfile: "FROM base",
+          created_at: "2026-10-20T00:00:00Z",
+        },
+      ],
+    } as never);
     const listBuilds = vi.spyOn(api.customImages, "listBuilds").mockResolvedValue({
       items: [
         {
@@ -218,7 +239,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
         <CustomImageDetailPage
           tenant="acme"
           imageId={PUBLISHED_IMAGE.id}
-          tab="spec"
+          tab="settings"
           onTabChange={vi.fn()}
         />
       </QueryClientProvider>,
@@ -227,12 +248,23 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
     });
-    expect(listBuilds).toHaveBeenCalledTimes(1);
+    expect(listBuilds).toHaveBeenCalledTimes(0);
+    expect(listRevisions).toHaveBeenCalledTimes(0);
 
+    rerender(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={PUBLISHED_IMAGE.id}
+          tab="spec"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
-    expect(listBuilds).toHaveBeenCalledTimes(1);
+    expect(listBuilds).toHaveBeenCalledTimes(0);
 
     rerender(
       <QueryClientProvider client={client}>
@@ -248,6 +280,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
       await vi.advanceTimersByTimeAsync(100);
     });
     const countOnRevisions = listBuilds.mock.calls.length;
+    expect(countOnRevisions).toBe(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
@@ -283,6 +316,64 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
     expect(listBuilds).toHaveBeenCalledTimes(countBeforeLeaving);
+
+    unmount();
+    client.clear();
+  });
+
+  it("stops 3s recent-builds polling off-tab when probing an unpublished newer revision in ImageHeader", async () => {
+    vi.useFakeTimers();
+    const unpublishedNewer: CustomImage = { ...PUBLISHED_IMAGE, published_revision: 1 };
+    vi.spyOn(api.customImages, "get").mockResolvedValue(unpublishedNewer);
+    const listBuilds = vi.spyOn(api.customImages, "listBuilds").mockResolvedValue({
+      items: [
+        {
+          id: "cib_live",
+          custom_image_id: unpublishedNewer.id,
+          revision: 2,
+          runtime_version_id: "rtv_1",
+          base_image_ref: "reg/rt:1",
+          platform: "linux/amd64",
+          trigger: "manual",
+          status: "building",
+          error_code: "",
+          error: "",
+          image_ref: "",
+          added_bytes: 0,
+          log_bytes: 0,
+          scan_status: "pending",
+          verification_status: "pending",
+          scan_summary: {},
+          stripped_files: [],
+          log_truncated: false,
+          created_by: "usr_1",
+          created_at: "2026-10-20T00:00:00Z",
+          updated_at: "2026-10-20T00:00:00Z",
+        },
+      ],
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <CustomImageDetailPage
+          tenant="acme"
+          imageId={unpublishedNewer.id}
+          tab="spec"
+          onTabChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listBuilds).toHaveBeenCalledTimes(1);
 
     unmount();
     client.clear();

@@ -1,17 +1,14 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { HistoryIcon } from "~/components/icons";
-import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { type ComponentProps, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
-import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog, type LazyPanelLoader } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -23,25 +20,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Spinner } from "~/components/ui/spinner";
-import { Textarea } from "~/components/ui/textarea";
 import {
   type CustomImage,
   type CustomImageRevision,
   customImageKeys,
   revisionsQuery,
 } from "~/features/custom-images/api";
+import { DockerfileViewer } from "~/features/custom-images/components/DockerfileViewer";
 import {
   PublishRevisionDialog,
   revisionPublishable,
 } from "~/features/custom-images/components/PublishActions";
 import { PublishedBuildsCard } from "~/features/custom-images/components/PublishedBuildsCard";
+import type { RejectRevisionDialog } from "~/features/custom-images/components/RejectRevisionDialog";
 import { SpecSummary } from "~/features/custom-images/components/SpecSummary";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const loadRejectRevisionDialog: LazyPanelLoader<ComponentProps<typeof RejectRevisionDialog>> = () =>
+  import("~/features/custom-images/components/RejectRevisionDialog").then((m) => ({
+    default: m.RejectRevisionDialog,
+  }));
 
 type RevisionsTabProps = {
   tenant: string;
@@ -74,7 +74,11 @@ export function RevisionsTab({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id, revision: r.revision },
       }),
-    invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.detail(tenant, image.id), exact: true },
+      { queryKey: customImageKeys.revisions(tenant, image.id) },
+      { queryKey: customImageKeys.lists(tenant) },
+    ],
     success: (r) => t("customImages:review.approved", { n: r.revision }),
     error: (err) => imageErrorMessage(err, "review"),
   });
@@ -199,10 +203,15 @@ export function RevisionsTab({
         onConfirm={() => (approving ? approve.mutateAsync(approving) : Promise.resolve())}
       />
       {rejecting ? (
-        <RejectDialog
-          tenant={tenant}
-          image={image}
-          revision={rejecting}
+        <LazyDeferredDialog
+          load={loadRejectRevisionDialog}
+          namespaces={["customImages", "common"]}
+          componentProps={{
+            tenant,
+            image,
+            revision: rejecting,
+            onClose: () => setRejecting(null),
+          }}
           onClose={() => setRejecting(null)}
         />
       ) : null}
@@ -213,44 +222,6 @@ export function RevisionsTab({
         onClose={() => setPublishing(null)}
       />
     </div>
-  );
-}
-
-const DOCKERFILE_LINE_HEIGHT = 20;
-const DOCKERFILE_VIEWPORT_HEIGHT = 384;
-const DOCKERFILE_VIRTUAL_THRESHOLD = 100;
-
-function DockerfileViewer({ dockerfile }: { dockerfile: string }) {
-  const lines = dockerfile ? dockerfile.split("\n") : [];
-  const {
-    range,
-    ref: scroller,
-    enabled,
-  } = useRowWindow<HTMLPreElement>(
-    lines.length,
-    DOCKERFILE_LINE_HEIGHT,
-    DOCKERFILE_VIEWPORT_HEIGHT,
-    DOCKERFILE_VIRTUAL_THRESHOLD,
-  );
-  if (!enabled) {
-    return (
-      <pre className="overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre">
-        {dockerfile}
-      </pre>
-    );
-  }
-  return (
-    <pre
-      ref={scroller}
-      tabIndex={0}
-      className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5 whitespace-pre"
-    >
-      {range.topSpacer > 0 ? <div aria-hidden="true" style={{ height: range.topSpacer }} /> : null}
-      <div>{lines.slice(range.startIndex, range.endIndex).join("\n")}</div>
-      {range.bottomSpacer > 0 ? (
-        <div aria-hidden="true" style={{ height: range.bottomSpacer }} />
-      ) : null}
-    </pre>
   );
 }
 
@@ -293,89 +264,6 @@ function RevisionDialog({ revision: r, onClose }: RevisionDialogProps) {
             {t("common:actions.close")}
           </Button>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-type RejectDialogProps = {
-  tenant: string;
-  image: CustomImage;
-  revision: CustomImageRevision;
-  onClose: () => void;
-};
-
-function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
-  const { t } = useTranslation(["customImages", "common"]);
-  const [error, setError] = useState<unknown>(null);
-  const schema = z.object({
-    reason: z
-      .string()
-      .trim()
-      .min(1, t("customImages:validation.reason"))
-      .max(500, t("customImages:validation.reason")),
-  });
-  type Values = z.infer<typeof schema>;
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { reason: "" } });
-  const reject = useApiMutation({
-    mutationFn: (v: Values) =>
-      api.customImages.rejectRevision({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { custom_image: image.id, revision: revision.revision },
-        body: { reason: v.reason },
-      }),
-    invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
-    success: (r) => t("customImages:review.rejected", { n: r.revision }),
-    toastError: false,
-    onSuccess: onClose,
-  });
-  const reasonError = form.formState.errors.reason;
-  return (
-    <Dialog open onOpenChange={(o) => !o && !reject.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {t("customImages:review.rejectTitle", { n: revision.revision })}
-          </DialogTitle>
-          <DialogDescription>
-            {t("customImages:review.rejectDescription", { name: image.name })}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          noValidate
-          onSubmit={form.handleSubmit((v) => {
-            setError(null);
-            reject.mutate(v, { onError: setError });
-          })}
-        >
-          <FieldGroup>
-            {error ? (
-              <ErrorAlert error={error} message={imageErrorMessage(error, "review")} />
-            ) : null}
-            <Field data-invalid={Boolean(reasonError)}>
-              <FieldLabel htmlFor="cim-reject-reason">
-                {t("customImages:review.reasonLabel")}
-              </FieldLabel>
-              <Textarea
-                id="cim-reject-reason"
-                autoFocus
-                rows={3}
-                aria-invalid={Boolean(reasonError)}
-                {...form.register("reason")}
-              />
-              <FieldError errors={[reasonError]} />
-            </Field>
-          </FieldGroup>
-          <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" disabled={reject.isPending} onClick={onClose}>
-              {t("common:actions.cancel")}
-            </Button>
-            <Button type="submit" variant="destructive" disabled={reject.isPending}>
-              {reject.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("customImages:review.reject")}
-            </Button>
-          </DialogFooter>
-        </form>
       </DialogContent>
     </Dialog>
   );

@@ -1,7 +1,22 @@
 import { z } from "zod";
 
 import type { CustomImageSpec } from "~/features/custom-images/api";
+import {
+  EMPTY_SPEC_FORM,
+  type ProvidersMode,
+  SELECTABLE_RUNTIME_PROVIDERS,
+  type SelectableRuntimeProvider,
+  type SpecFormValues,
+} from "~/features/custom-images/constants";
 import { i18n } from "~/i18n";
+
+export {
+  EMPTY_SPEC_FORM,
+  SELECTABLE_RUNTIME_PROVIDERS,
+  type ProvidersMode,
+  type SelectableRuntimeProvider,
+  type SpecFormValues,
+};
 
 export const LIMITS = {
   apt: 100,
@@ -25,44 +40,6 @@ export const PIP_RE =
 export const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 export const IMAGE_PATH_RE = /^(\/[A-Za-z0-9._@+=,-]+)+$/;
 export const FILE_MODE_RE = /^0?[0-7]{3}$/;
-
-export const SELECTABLE_RUNTIME_PROVIDERS = [
-  "claude-code",
-  "codex",
-  "opencode",
-  "pi",
-  "antigravity",
-] as const;
-
-export type SelectableRuntimeProvider = (typeof SELECTABLE_RUNTIME_PROVIDERS)[number];
-
-export type ProvidersMode = "default" | "custom";
-
-export type SpecFormValues = {
-  baseVersion: 1 | 2;
-  providersMode: ProvidersMode;
-  providers: SelectableRuntimeProvider[];
-  apt: string;
-  npm: string;
-  pip: string;
-  pathPrepend: string;
-  env: { name: string; value: string }[];
-  files: { path: string; mode: string; content: string }[];
-  run: { command: string }[];
-};
-
-export const EMPTY_SPEC_FORM: SpecFormValues = {
-  baseVersion: 1,
-  providersMode: "default",
-  providers: [],
-  apt: "",
-  npm: "",
-  pip: "",
-  pathPrepend: "",
-  env: [],
-  files: [],
-  run: [],
-};
 
 export function lines(text: string): string[] {
   return text

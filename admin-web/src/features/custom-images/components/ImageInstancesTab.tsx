@@ -36,10 +36,14 @@ export function ImageInstancesTab({ tenant, image, canViewBuilds = true }: Image
     query.isPlaceholderData,
     { list: "custom_image_instances", tenant, imageId: image.id },
   );
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const instanceItems = query.data?.items ?? [];
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: instanceItems.length > 0,
+  });
   const members = useMemberNames(
     tenant,
-    (query.data?.items ?? []).map((i) => i.owner_id),
+    instanceItems.map((i) => i.owner_id),
   );
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id: string) => projectNameById.get(id) ?? id;

@@ -1,4 +1,4 @@
-import { EMPTY_SPEC_FORM, type SpecFormValues } from "~/features/custom-images/schema";
+import { EMPTY_SPEC_FORM, type SpecFormValues } from "~/features/custom-images/constants";
 
 export type TemplatePresetId =
   | "standard"
