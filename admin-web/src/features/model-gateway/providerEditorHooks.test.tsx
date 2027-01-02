@@ -405,4 +405,88 @@ describe("useProviderModels", () => {
     expect(result.current.selectedCount).toBe(0);
     expect(result.current.isDirty).toBe(false);
   });
+
+  it("skips no-op reconcileForUrls updates when configured protocols remain compatible", () => {
+    const { result } = renderHook(
+      () =>
+        useProviderModels({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          initialFetchModels: true,
+          defaultAutoPublishRoutes: false,
+          baseApi: "chat",
+          currentDraftUrls: () => ({
+            chat: "https://api.openai.com/v1",
+            responses: "",
+            anthropic: "",
+            gemini: "",
+            models: "",
+          }),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.onManualModelInputChange("gpt-5");
+    });
+    act(() => {
+      result.current.onAddManualModel();
+    });
+    const mergedBefore = result.current.mergedModels;
+    const overridesBefore = result.current.protocolOverrides;
+
+    act(() => {
+      result.current.reconcileForUrls({
+        chat: "https://api.openai.com/v1/extra",
+        responses: "",
+        anthropic: "",
+        gemini: "",
+        models: "",
+      });
+    });
+
+    expect(result.current.mergedModels).toBe(mergedBefore);
+    expect(result.current.protocolOverrides).toBe(overridesBefore);
+  });
+
+  it.each([true, false])(
+    "tracks explicit user auto-publish opt-in when toggling off then on (defaultAutoPublishRoutes=%s)",
+    (defaultAutoPublishRoutes) => {
+      const { result } = renderHook(
+        () =>
+          useProviderModels({
+            tenant: "acme",
+            initial: null,
+            editing: true,
+            initialFetchModels: true,
+            defaultAutoPublishRoutes,
+            baseApi: "chat",
+            currentDraftUrls: () => ({
+              chat: "https://api.openai.com/v1",
+              responses: "",
+              anthropic: "",
+              gemini: "",
+              models: "",
+            }),
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      expect(result.current.autoPublishRoutes).toBe(defaultAutoPublishRoutes);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(false);
+
+      act(() => {
+        result.current.onAutoPublishRoutesChange(false);
+      });
+      expect(result.current.autoPublishRoutes).toBe(false);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(false);
+
+      act(() => {
+        result.current.onAutoPublishRoutesChange(true);
+      });
+      expect(result.current.autoPublishRoutes).toBe(true);
+      expect(result.current.explicitlyEnabledAutoPublish).toBe(true);
+    },
+  );
 });

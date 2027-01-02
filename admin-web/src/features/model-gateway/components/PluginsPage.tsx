@@ -31,10 +31,7 @@ import {
   modelGatewayKeys,
   type TenantPlugin,
 } from "~/features/model-gateway/api";
-import {
-  EXTERNAL_PLUGIN_KEYS,
-  type ExternalPluginKey,
-} from "~/features/model-gateway/components/ExternalConnectorEditor";
+import { EXTERNAL_PLUGIN_KEYS, type ExternalPluginKey } from "~/features/model-gateway/constants";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { PluginDetails, PluginKindBadge } from "~/features/model-gateway/components/PluginDetails";
 import { useApiMutation } from "~/hooks/useApiMutation";

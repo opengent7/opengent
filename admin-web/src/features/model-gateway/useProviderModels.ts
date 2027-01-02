@@ -282,6 +282,27 @@ function useMergedModels(
   return applyModelOverrides(baseModels, selectedOverrides, protocolOverrides, slugOverrides);
 }
 
+function computeInvalidAliases(selectedModels: readonly ProviderDraftModel[]): {
+  invalidAliasById: Record<string, boolean>;
+  hasInvalidAlias: boolean;
+} {
+  const invalidAliasById: Record<string, boolean> = {};
+  let hasInvalidAlias = false;
+  for (const m of selectedModels) {
+    const alias = m.modelSlug?.trim() ?? "";
+    if (alias !== "" && !MODEL_SLUG_RE.test(alias)) {
+      invalidAliasById[m.id] = true;
+      hasInvalidAlias = true;
+    }
+  }
+  return { invalidAliasById, hasInvalidAlias };
+}
+
+function useInvalidAliases(selectedModels: readonly ProviderDraftModel[]) {
+  "use memo";
+  return computeInvalidAliases(selectedModels);
+}
+
 function useModelsChanged(
   mergedModels: readonly ProviderDraftModel[],
   catalog: readonly CatalogEntry[] | undefined,
@@ -458,17 +479,34 @@ export function useProviderModels({
   };
 
   const reconcileForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
+    const clearPresets = Boolean(opts?.clearPresets) && presetModels.length > 0;
     const configured = configuredProtocolsForUrls(nextUrls);
-    const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
-    const manualIds = new Set(manualModels.map((m) => m.id));
-    const clearPresets = Boolean(opts?.clearPresets);
+    const hasDiscovered = discoveredModels.length > 0;
+    const needsManualClamp =
+      configured.length > 0 &&
+      manualModels.some((m) => {
+        const filtered = m.protocols.filter((p) => configured.includes(p));
+        const updated = filtered.length > 0 ? filtered : [configured[0]!];
+        return (
+          updated.length !== m.protocols.length || updated.some((p, i) => p !== m.protocols[i])
+        );
+      });
+    const needsOverrideClamp =
+      configured.length > 0 &&
+      Object.values(protocolOverrides).some((protos) =>
+        protos.some((p) => !configured.includes(p)),
+      );
+    if (!clearPresets && !hasDiscovered && !needsManualClamp && !needsOverrideClamp) {
+      return;
+    }
+
     const clearedPresetIds = clearPresets
       ? new Set(presetModels.map((m) => m.id))
       : new Set<string>();
     const survivingPresetIds = clearPresets
       ? new Set<string>()
       : new Set(presetModels.map((m) => m.id));
-    if (clearPresets && presetModels.length > 0) {
+    if (clearPresets) {
       setPresetModels([]);
     }
     const keptDiscovered: DiscoveredDraftModel[] = [];
@@ -500,18 +538,27 @@ export function useProviderModels({
     if (removedDiscoveredIds.size > 0) {
       setDiscoveredModels(keptDiscovered);
     }
+    const needsCatalogIds = clearPresets || removedDiscoveredIds.size > 0 || needsOverrideClamp;
+    const catalogIds = needsCatalogIds
+      ? new Set((catalogQuery.data ?? []).map((e) => e.backend_model))
+      : new Set<string>();
     const staleIds = new Set<string>();
-    for (const id of [...removedDiscoveredIds, ...clearedPresetIds]) {
-      if (
-        !catalogIds.has(id) &&
-        !manualIds.has(id) &&
-        !keptDiscoveredIds.has(id) &&
-        !survivingPresetIds.has(id)
-      ) {
-        staleIds.add(id);
+    if (removedDiscoveredIds.size > 0 || clearedPresetIds.size > 0) {
+      const manualIds = new Set(manualModels.map((m) => m.id));
+      for (const id of [...removedDiscoveredIds, ...clearedPresetIds]) {
+        if (
+          !catalogIds.has(id) &&
+          !manualIds.has(id) &&
+          !keptDiscoveredIds.has(id) &&
+          !survivingPresetIds.has(id)
+        ) {
+          staleIds.add(id);
+        }
       }
     }
-    pruneAndClampForProtocols(staleIds, configured, catalogIds);
+    if (staleIds.size > 0 || needsManualClamp || needsOverrideClamp) {
+      pruneAndClampForProtocols(staleIds, configured, catalogIds);
+    }
   };
 
   const applyPresetSelection = (
@@ -586,14 +633,7 @@ export function useProviderModels({
     protocolOverrides,
     slugOverrides,
   );
-  const invalidAliasById: Record<string, boolean> = {};
-  for (const m of selectedModels) {
-    const alias = m.modelSlug?.trim() ?? "";
-    if (alias !== "" && !MODEL_SLUG_RE.test(alias)) {
-      invalidAliasById[m.id] = true;
-    }
-  }
-  const hasInvalidAlias = Object.keys(invalidAliasById).length > 0;
+  const { invalidAliasById, hasInvalidAlias } = useInvalidAliases(selectedModels);
   const modelsChanged = useModelsChanged(mergedModels, catalogQuery.data, baseline.duplicateModels);
   const isDirty =
     fetchModels !== baseline.fetchModels ||
@@ -711,6 +751,7 @@ export function useProviderModels({
     setFetchError,
     onClearDiscovered: () => setDiscoveredModels([]),
     autoPublishRoutes,
+    explicitlyEnabledAutoPublish: autoPublishOverride === true,
     onAutoPublishRoutesChange: (next: boolean) => setAutoPublishOverride(next),
     reconcileForUrls,
     applyPresetSelection,

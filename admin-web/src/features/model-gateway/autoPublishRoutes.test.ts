@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { OpenGentApiError } from "@opengent/sdk";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -814,5 +815,450 @@ describe("autoPublishRouteGroupsForProvider", () => {
         }),
       }),
     );
+  });
+
+  it("merges 12 snapshot variants targeting one existing route group into a single PUT", async () => {
+    const claudeGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_claude_45",
+      model_slug: "claude-sonnet-4-5",
+      auto_model_key: "claude-sonnet-4-5",
+      managed_mode: "auto",
+      members: [
+        {
+          id: "mrm_other",
+          provider_id: "mgw_other",
+          backend_model: "claude-sonnet-4-5",
+          backend_route_ref: "",
+          protocol: "anthropic",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [claudeGroup] });
+    const update = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      ...claudeGroup,
+      draft_version: 3,
+    });
+    const mutated: string[] = [];
+
+    const targets = Array.from({ length: 12 }, (_, i) => {
+      const model = `claude-sonnet-4-5-202601${String(i + 10).padStart(2, "0")}`;
+      return { backendModel: model, modelSlug: model, protocol: "anthropic" as const };
+    });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets, {
+      onGroupMutated: (g) => mutated.push(g.id),
+    });
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]![0].body.members).toHaveLength(13);
+    expect(summary).toEqual({
+      created: 0,
+      updated: 1,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+    expect(mutated).toEqual(["mrg_claude_45"]);
+  });
+
+  it("coalesces live getProvider lookups, reuses run-scoped verified disabled IDs, preserves manual strategy, and evicts transient getProvider errors", async () => {
+    const disabledIds = Array.from({ length: 10 }, (_, i) => `mgw_dead_${i}`);
+    const disabledSet = new Set(disabledIds);
+    const groups: RouteGroup[] = Array.from({ length: 20 }, (_, g) => ({
+      ...EXISTING_GROUP,
+      id: `mrg_d_${g}`,
+      model_slug: `model-d-${g}`,
+      strategy: "order",
+      members: disabledIds.map((pid, idx) => ({
+        id: `mrm_${g}_${idx}`,
+        provider_id: pid,
+        backend_model: `model-d-${g}`,
+        backend_route_ref: "",
+        protocol: "chat",
+        priority: idx,
+        weight: 1,
+        enabled: true,
+      })),
+    }));
+    const manualGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_manual_guard",
+      model_slug: "model-manual-guard",
+      strategy: "manual",
+      members: [
+        {
+          id: "mrm_manual_dead",
+          provider_id: disabledIds[0]!,
+          backend_model: "model-manual-guard",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [...groups, manualGroup],
+    });
+    const getProvider = vi
+      .spyOn(api.modelGateway, "getProvider")
+      .mockImplementation(async ({ path }) => {
+        await new Promise((r) => setTimeout(r, 2));
+        return {
+          ...PROVIDER,
+          id: path.provider,
+          status: disabledSet.has(path.provider) ? "disabled" : "active",
+        };
+      });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path, body }) => {
+        const members = body.members ?? [];
+        for (let i = 0; i < members.length; i += 1) {
+          if (disabledSet.has(members[i]!.provider_id) && members[i]!.enabled !== false) {
+            throw {
+              code: "INVALID_STATE",
+              message: `members[${i}] disabled`,
+              details: { member_index: i },
+            };
+          }
+        }
+        return { ...EXISTING_GROUP, id: path.route_group, draft_version: 3 };
+      });
+    const targets = [
+      ...Array.from({ length: 20 }, (_, g) => ({
+        backendModel: `model-d-${g}`,
+        modelSlug: `model-d-${g}`,
+        protocol: "chat" as const,
+      })),
+      {
+        backendModel: "model-manual-guard",
+        modelSlug: "model-manual-guard",
+        protocol: "chat" as const,
+      },
+    ];
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets);
+    expect(summary.updated).toBe(20);
+    expect(summary.failed.map((f) => f.model)).toEqual(["model-manual-guard"]);
+    expect(getProvider).toHaveBeenCalledTimes(10);
+    expect(update.mock.calls.length).toBeLessThan(100);
+    const manualCalls = update.mock.calls.filter(
+      ([req]) => req.path.route_group === "mrg_manual_guard",
+    );
+    expect(manualCalls).toHaveLength(1);
+    expect(manualCalls[0]![0].body.members?.[0]?.enabled).not.toBe(false);
+
+    vi.restoreAllMocks();
+    const flakyGroups: RouteGroup[] = [0, 1].map((g) => ({
+      ...EXISTING_GROUP,
+      id: `mrg_flaky_${g}`,
+      model_slug: `flaky-${g}`,
+      strategy: "order",
+      members: [
+        {
+          id: `mrm_flaky_${g}`,
+          provider_id: "mgw_flaky_dead",
+          backend_model: `flaky-${g}`,
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    }));
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: flakyGroups });
+    let lookupAttempt = 0;
+    const flakyGetProvider = vi
+      .spyOn(api.modelGateway, "getProvider")
+      .mockImplementation(async ({ path }) => {
+        lookupAttempt += 1;
+        if (lookupAttempt === 1) {
+          throw new OpenGentApiError(503, "UNAVAILABLE", "transient lookup error");
+        }
+        return { ...PROVIDER, id: path.provider, status: "disabled" };
+      });
+    vi.spyOn(api.modelRouteGroups, "update").mockImplementation(async ({ path, body }) => {
+      if (path.route_group === "mrg_flaky_1") {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      const members = body.members ?? [];
+      if (members[0]?.provider_id === "mgw_flaky_dead" && members[0]?.enabled !== false) {
+        throw {
+          code: "INVALID_STATE",
+          message: "members[0] disabled",
+          details: { member_index: 0 },
+        };
+      }
+      return { ...EXISTING_GROUP, id: path.route_group, draft_version: 3 };
+    });
+
+    const flakySummary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      { backendModel: "flaky-0", modelSlug: "flaky-0", protocol: "chat" },
+      { backendModel: "flaky-1", modelSlug: "flaky-1", protocol: "chat" },
+    ]);
+    expect(flakyGetProvider).toHaveBeenCalledTimes(2);
+    expect(flakySummary.updated).toBe(1);
+    expect(flakySummary.failed.map((f) => f.model)).toEqual(["flaky-0"]);
+  });
+
+  it("enforces the 20-member route group cap across existing merges, reusable slots, and newly created groups", async () => {
+    const makeMembers = (count: number, prefix: string) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `mrm_${prefix}_${i}`,
+        provider_id: `mgw_other_${i}`,
+        backend_model: `${prefix}-existing-${i}`,
+        backend_route_ref: "",
+        protocol: "chat" as const,
+        priority: i,
+        weight: 1,
+        enabled: true,
+      }));
+
+    const group19: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_19",
+      model_slug: "cap-19",
+      members: makeMembers(19, "c19"),
+    };
+    const group20Full: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_20_full",
+      model_slug: "cap-20-full",
+      members: makeMembers(20, "c20f"),
+    };
+    const group20Reusable: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_20_reuse",
+      model_slug: "cap-20-reuse",
+      members: [
+        {
+          id: "mrm_reusable",
+          provider_id: PROVIDER.id,
+          backend_model: "cap-20-reuse-disabled",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: false,
+        },
+        ...makeMembers(19, "c20r"),
+      ],
+    };
+
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [group19, group20Full, group20Reusable],
+    });
+    const createSpy = vi
+      .spyOn(api.modelRouteGroups, "create")
+      .mockImplementation(async ({ body }) => ({
+        ...EXISTING_GROUP,
+        id: "mrg_new_22",
+        model_slug: body.model_slug,
+        draft_version: 1,
+        members: (body.members ?? []).map((m, i) => ({
+          id: `mrm_new_${i}`,
+          provider_id: m.provider_id,
+          backend_model: m.backend_model,
+          backend_route_ref: "",
+          protocol: m.protocol,
+          priority: i,
+          weight: m.weight ?? 1,
+          enabled: m.enabled ?? true,
+        })),
+      }));
+    const updateSpy = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path, body }) => {
+        expect(body.members!.length).toBeLessThanOrEqual(20);
+        return { ...EXISTING_GROUP, id: path.route_group, draft_version: 3 };
+      });
+
+    const newGroupTargets = Array.from({ length: 22 }, (_, i) => ({
+      backendModel: `cap-new-${i}`,
+      modelSlug: "cap-new",
+      protocol: "chat" as const,
+    }));
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      { backendModel: "cap-19-add-1", modelSlug: "cap-19", protocol: "chat" },
+      { backendModel: "cap-19-add-2", modelSlug: "cap-19", protocol: "chat" },
+      { backendModel: "cap-20-overflow", modelSlug: "cap-20-full", protocol: "chat" },
+      { backendModel: "cap-20-reuse-disabled", modelSlug: "cap-20-reuse", protocol: "chat" },
+      { backendModel: "cap-20-reuse-overflow", modelSlug: "cap-20-reuse", protocol: "chat" },
+      ...newGroupTargets,
+    ]);
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenCalledTimes(3);
+    const updatedGroupIds = updateSpy.mock.calls.map(([req]) => req.path.route_group).sort();
+    expect(updatedGroupIds).toEqual(["mrg_19", "mrg_20_reuse", "mrg_new_22"]);
+    for (const [req] of updateSpy.mock.calls) {
+      expect(req.body.members).toHaveLength(20);
+    }
+    expect(summary.created).toBe(1);
+    expect(summary.updated).toBe(3);
+    expect(summary.failed).toHaveLength(5);
+    expect(summary.failed.map((f) => f.model)).toEqual([
+      "cap-19",
+      "cap-20-full",
+      "cap-20-reuse",
+      "cap-new",
+      "cap-new",
+    ]);
+    for (const failure of summary.failed) {
+      expect(failure.error).toBeInstanceOf(OpenGentApiError);
+      expect((failure.error as OpenGentApiError).status).toBe(400);
+      expect((failure.error as OpenGentApiError).code).toBe("INVALID_ARGUMENT");
+    }
+  });
+
+  it.each([
+    {
+      label: "HTTP 422 while navigator.onLine=false does not trip",
+      online: false,
+      makeError: () => new OpenGentApiError(422, "INVALID_ARGUMENT", "unprocessable"),
+      shouldTrip: false,
+    },
+    {
+      label: "HTTP 400 while navigator.onLine=false does not trip",
+      online: false,
+      makeError: () => ({ status: 400, code: "INVALID_ARGUMENT", message: "bad" }),
+      shouldTrip: false,
+    },
+    {
+      label: "HTTP 409 online does not trip",
+      online: true,
+      makeError: () => new OpenGentApiError(409, "CONFLICT", "conflict"),
+      shouldTrip: false,
+    },
+    {
+      label: "HTTP 403 while navigator.onLine=false does not trip",
+      online: false,
+      makeError: () => new OpenGentApiError(403, "PERMISSION_DENIED", "forbidden"),
+      shouldTrip: false,
+    },
+    {
+      label: "structured non-transient API code without status while offline does not trip",
+      online: false,
+      makeError: () => ({ code: "INVALID_STATE", message: "invalid state" }),
+      shouldTrip: false,
+    },
+    {
+      label: "SDK DOMException TimeoutError trips",
+      online: true,
+      makeError: () => new DOMException("The operation timed out", "TimeoutError"),
+      shouldTrip: true,
+    },
+    {
+      label: "HTTP 503 trips",
+      online: true,
+      makeError: () => new OpenGentApiError(503, "UNAVAILABLE", "service unavailable"),
+      shouldTrip: true,
+    },
+    {
+      label: "HTTP 408 trips",
+      online: true,
+      makeError: () => new OpenGentApiError(408, "DEADLINE_EXCEEDED", "request timeout"),
+      shouldTrip: true,
+    },
+    {
+      label: "HTTP 429 trips",
+      online: true,
+      makeError: () => new OpenGentApiError(429, "RATE_LIMITED", "too many requests"),
+      shouldTrip: true,
+    },
+    {
+      label: "TypeError Failed to fetch trips",
+      online: true,
+      makeError: () => new TypeError("Failed to fetch"),
+      shouldTrip: true,
+    },
+    {
+      label: "untyped Error while navigator.onLine=false trips",
+      online: false,
+      makeError: () => new Error("connection lost"),
+      shouldTrip: true,
+    },
+  ])("circuit breaker classification: $label", async ({ online, makeError, shouldTrip }) => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.modelRouteGroups, "create").mockImplementation(async () => {
+      throw makeError();
+    });
+    const targets = Array.from({ length: 24 }, (_, i) => ({
+      backendModel: `cb-model-${i}`,
+      modelSlug: `cb-model-${i}`,
+      protocol: "chat" as const,
+    }));
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets);
+    expect(summary.failed).toHaveLength(24);
+    if (shouldTrip) {
+      expect(createSpy.mock.calls.length).toBeLessThanOrEqual(8);
+    } else {
+      expect(createSpy).toHaveBeenCalledTimes(24);
+    }
+  });
+
+  it("preserves canonical tie-breaking across large provider project scopes", async () => {
+    const projectIds = Array.from({ length: 500 }, (_, i) => `prj_${i}`);
+    const wideScopedProvider: GatewayProvider = { ...PROVIDER, allowed_project_ids: projectIds };
+    const candidates: RouteGroup[] = [
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_manual_clean",
+        model_slug: "gpt-5-6-manual",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "manual",
+        allowed_project_ids: ["prj_1"],
+      },
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_auto_clean",
+        model_slug: "gpt-5-6-auto",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "auto",
+        allowed_project_ids: ["prj_499"],
+      },
+      {
+        ...EXISTING_GROUP,
+        id: "mrg_has_member",
+        model_slug: "gpt-5-6-member",
+        auto_model_key: "gpt-5-6",
+        managed_mode: "manual",
+        allowed_project_ids: ["prj_2"],
+        members: [
+          {
+            id: "mrm_disabled_self",
+            provider_id: wideScopedProvider.id,
+            backend_model: "gpt-5.6-20260101",
+            backend_route_ref: "",
+            protocol: "chat",
+            priority: 0,
+            weight: 1,
+            enabled: false,
+          },
+        ],
+      },
+    ];
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: candidates });
+    const update = vi
+      .spyOn(api.modelRouteGroups, "update")
+      .mockImplementation(async ({ path }) => ({ ...EXISTING_GROUP, id: path.route_group }));
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", wideScopedProvider, [
+      { backendModel: "gpt-5.6-20260101", modelSlug: "gpt-5.6-20260101", protocol: "chat" },
+      { backendModel: "gpt-5.6-20260202", modelSlug: "gpt-5.6-20260202", protocol: "chat" },
+    ]);
+
+    expect(summary.updated).toBe(2);
+    const updatedIds = update.mock.calls.map(([req]) => req.path.route_group).sort();
+    expect(updatedIds).toEqual(["mrg_auto_clean", "mrg_has_member"]);
   });
 });
