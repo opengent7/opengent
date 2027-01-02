@@ -109,21 +109,34 @@ ORDER BY b.tenant_id, b.id FOR UPDATE OF b;
 -- name: SweepImageBuildReferences :execrows
 -- scope: platform 镜像仓库回收时检查跨租户的构建引用。
 WITH retained AS (
-    SELECT b.id FROM custom_image_builds b
-    WHERE b.image_ref <> '' AND EXISTS (
-        SELECT 1 FROM agent_instances i WHERE i.tenant_id = b.tenant_id AND i.state <> 'purged'
-          AND (i.custom_image_build_id = b.id
-               OR i.pending_image ->> 'custom_image_build_id' = b.id
-               OR (i.sandbox_image = b.image_ref AND i.sandbox_runtime_version_id = b.runtime_version_id))
-    )
+    SELECT i.tenant_id, i.custom_image_build_id AS id
+    FROM agent_instances i
+    WHERE i.custom_image_build_id IS NOT NULL AND i.state <> 'purged'
     UNION
-    SELECT b.id FROM custom_image_builds b
+    SELECT i.tenant_id, (i.pending_image ->> 'custom_image_build_id') AS id
+    FROM agent_instances i
+    WHERE i.pending_image IS NOT NULL AND i.state <> 'purged'
+      AND (i.pending_image ->> 'custom_image_build_id') IS NOT NULL
+    UNION
+    SELECT b.tenant_id, b.id
+    FROM (
+        SELECT DISTINCT i.tenant_id, i.sandbox_image, i.sandbox_runtime_version_id
+        FROM agent_instances i
+        WHERE i.sandbox_image IS NOT NULL AND i.state <> 'purged'
+    ) s
+    JOIN custom_image_builds b
+      ON b.tenant_id = s.tenant_id
+     AND b.image_ref = s.sandbox_image
+     AND b.runtime_version_id = s.sandbox_runtime_version_id
+    WHERE b.image_ref <> ''
+    UNION
+    SELECT b.tenant_id, b.id FROM custom_image_builds b
     JOIN runtime_rollout_instances ri ON ri.tenant_id = b.tenant_id AND ri.previous_custom_image_build_id = b.id
     JOIN runtime_rollouts r ON r.id = ri.rollout_id
     WHERE r.rollback_status = 'rolling_back' AND ri.rollback_state IN ('pending', 'waiting_active_op', 'rolling_back')
     UNION
-    SELECT latest.id FROM (
-        SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform) b.id
+    SELECT latest.tenant_id, latest.id FROM (
+        SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform) b.tenant_id, b.id
         FROM custom_image_builds b
         JOIN custom_images ci ON ci.tenant_id = b.tenant_id AND ci.id = b.custom_image_id AND ci.published_revision = b.revision
         JOIN runtime_versions rv ON rv.id = b.runtime_version_id AND rv.status IN ('published', 'deprecated')
@@ -131,8 +144,8 @@ WITH retained AS (
         ORDER BY b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform, b.finished_at DESC NULLS LAST, b.id DESC
     ) latest
     UNION
-    SELECT usable.id FROM (
-        SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform) b.id
+    SELECT usable.tenant_id, usable.id FROM (
+        SELECT DISTINCT ON (b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform) b.tenant_id, b.id
         FROM custom_image_builds b
         JOIN custom_images ci ON ci.tenant_id = b.tenant_id AND ci.id = b.custom_image_id AND ci.published_revision = b.revision
         JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
@@ -140,14 +153,14 @@ WITH retained AS (
         ORDER BY b.tenant_id, b.custom_image_id, b.runtime_version_id, b.platform, b.finished_at DESC NULLS LAST, b.id DESC
     ) usable
     UNION
-    SELECT r.id FROM (
-        SELECT b.id, row_number() OVER (PARTITION BY b.tenant_id, b.custom_image_id ORDER BY b.finished_at DESC NULLS LAST, b.id DESC) AS n
+    SELECT r.tenant_id, r.id FROM (
+        SELECT b.tenant_id, b.id, row_number() OVER (PARTITION BY b.tenant_id, b.custom_image_id ORDER BY b.finished_at DESC NULLS LAST, b.id DESC) AS n
         FROM custom_image_builds b WHERE b.status = 'succeeded'
     ) r WHERE r.n <= 3
 ), changes AS MATERIALIZED (
     -- 发布、回滚可同时持有多行构建锁。跳过正在写入的行，留到下一轮清扫。
     SELECT b.id, b.unreferenced_since IS NOT NULL AS clear_marker
-    FROM custom_image_builds b LEFT JOIN retained r ON r.id = b.id
+    FROM custom_image_builds b LEFT JOIN retained r ON r.tenant_id = b.tenant_id AND r.id = b.id
     WHERE (b.unreferenced_since IS NOT NULL AND r.id IS NOT NULL)
        OR (b.unreferenced_since IS NULL AND r.id IS NULL AND b.image_ref <> ''
            AND b.status IN ('succeeded', 'built', 'rejected', 'failed'))
@@ -175,10 +188,20 @@ UPDATE custom_image_builds b SET status = 'pruned', updated_at = now()
 WHERE b.tenant_id = @tenant_id AND b.id = @id AND b.status IN ('succeeded', 'built', 'rejected', 'failed')
   AND b.image_ref <> '' AND b.unreferenced_since < @cutoff::timestamptz
   AND NOT EXISTS (
-      SELECT 1 FROM agent_instances i WHERE i.tenant_id = b.tenant_id AND i.state <> 'purged'
-        AND (i.custom_image_build_id = b.id
-             OR i.pending_image ->> 'custom_image_build_id' = b.id
-             OR (i.sandbox_image = b.image_ref AND i.sandbox_runtime_version_id = b.runtime_version_id))
+      SELECT 1 FROM agent_instances i
+      WHERE i.tenant_id = b.tenant_id AND i.state <> 'purged'
+        AND i.custom_image_build_id IS NOT NULL AND i.custom_image_build_id = b.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_instances i
+      WHERE i.tenant_id = b.tenant_id AND i.state <> 'purged'
+        AND i.pending_image IS NOT NULL AND (i.pending_image ->> 'custom_image_build_id') = b.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_instances i
+      WHERE i.tenant_id = b.tenant_id AND i.state <> 'purged'
+        AND i.sandbox_image IS NOT NULL AND i.sandbox_image = b.image_ref
+        AND i.sandbox_runtime_version_id = b.runtime_version_id
   )
   AND NOT EXISTS (
       SELECT 1 FROM runtime_rollout_instances ri
@@ -211,4 +234,4 @@ WHERE b.tenant_id = @tenant_id AND b.id = @id AND b.status IN ('succeeded', 'bui
 -- 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
 -- name: CountLiveBuildsWithImageRef :one
 SELECT count(*) FROM custom_image_builds
-WHERE tenant_id = @tenant_id AND image_ref = @image_ref AND id <> @id AND status <> 'pruned';
+WHERE tenant_id = @tenant_id AND image_ref = @image_ref AND image_ref <> '' AND id <> @id AND status <> 'pruned';

@@ -232,3 +232,244 @@ SELECT id, name FROM projects WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids'):
 -- name: UsageMemberLabels :many
 SELECT u.id, u.name, u.email FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND u.id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: UsageReportPage :many
+WITH grouped AS MATERIALIZED (
+    SELECT
+        (CASE sqlc.arg('group_by')::text
+            WHEN 'project' THEN r.project_id
+            WHEN 'member' THEN r.user_id
+            WHEN 'instance' THEN r.instance_id
+            WHEN 'target' THEN r.target_id
+            WHEN 'target_scope' THEN r.target_scope
+            WHEN 'custom_image' THEN (CASE WHEN r.metric = 'image_storage_gib_hours' THEN r.instance_id
+                ELSE coalesce((SELECT b.custom_image_id FROM custom_image_builds b
+                               WHERE b.tenant_id = r.tenant_id AND b.id = r.instance_id), r.instance_id) END)
+            ELSE r.instance_class END)::text AS key,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'instance_running_seconds'), 0)::float8 AS instance_running_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'vcpu_seconds'), 0)::float8 AS vcpu_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'memory_gib_seconds'), 0)::float8 AS memory_gib_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'storage_gib_hours'), 0)::float8 AS storage_gib_hours,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'wake_count'), 0)::float8 AS wake_count,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'snapshot_storage_gib_hours'), 0)::float8 AS snapshot_storage_gib_hours,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'image_build_seconds'), 0)::float8 AS image_build_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'image_storage_gib_hours'), 0)::float8 AS image_storage_gib_hours
+    FROM usage_records r
+    WHERE r.tenant_id = sqlc.arg('tenant_id')
+      AND r.period_start >= sqlc.arg('since')
+      AND r.period_start < sqlc.arg('until')
+      AND (sqlc.narg('project_id')::text IS NULL OR r.project_id = sqlc.narg('project_id'))
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR r.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.arg('group_by')::text <> 'custom_image' OR r.metric IN ('image_build_seconds', 'image_storage_gib_hours'))
+    GROUP BY 1
+),
+totals AS (
+    SELECT
+        coalesce(sum(instance_running_seconds), 0)::float8 AS total_instance_running_seconds,
+        coalesce(sum(vcpu_seconds), 0)::float8 AS total_vcpu_seconds,
+        coalesce(sum(memory_gib_seconds), 0)::float8 AS total_memory_gib_seconds,
+        coalesce(sum(storage_gib_hours), 0)::float8 AS total_storage_gib_hours,
+        coalesce(sum(wake_count), 0)::float8 AS total_wake_count,
+        coalesce(sum(snapshot_storage_gib_hours), 0)::float8 AS total_snapshot_storage_gib_hours,
+        coalesce(sum(image_build_seconds), 0)::float8 AS total_image_build_seconds,
+        coalesce(sum(image_storage_gib_hours), 0)::float8 AS total_image_storage_gib_hours,
+        count(*)::bigint AS total_groups
+    FROM grouped
+),
+page AS (
+    SELECT g.*
+    FROM grouped g
+    WHERE sqlc.arg('skip_page')::boolean = false
+      AND (sqlc.narg('after_key')::text IS NULL
+           OR g.instance_running_seconds < sqlc.narg('after_running_seconds')::float8
+           OR (g.instance_running_seconds = sqlc.narg('after_running_seconds')::float8
+               AND g.key COLLATE "C" > sqlc.narg('after_key')::text COLLATE "C"))
+    ORDER BY g.instance_running_seconds DESC, g.key COLLATE "C" ASC
+    LIMIT sqlc.narg('page_limit')::bigint
+)
+SELECT
+    (p.key IS NOT NULL)::boolean AS has_item,
+    coalesce(p.key, '')::text AS key,
+    coalesce(p.instance_running_seconds, 0)::float8 AS instance_running_seconds,
+    coalesce(p.vcpu_seconds, 0)::float8 AS vcpu_seconds,
+    coalesce(p.memory_gib_seconds, 0)::float8 AS memory_gib_seconds,
+    coalesce(p.storage_gib_hours, 0)::float8 AS storage_gib_hours,
+    coalesce(p.wake_count, 0)::float8 AS wake_count,
+    coalesce(p.snapshot_storage_gib_hours, 0)::float8 AS snapshot_storage_gib_hours,
+    coalesce(p.image_build_seconds, 0)::float8 AS image_build_seconds,
+    coalesce(p.image_storage_gib_hours, 0)::float8 AS image_storage_gib_hours,
+    t.total_instance_running_seconds,
+    t.total_vcpu_seconds,
+    t.total_memory_gib_seconds,
+    t.total_storage_gib_hours,
+    t.total_wake_count,
+    t.total_snapshot_storage_gib_hours,
+    t.total_image_build_seconds,
+    t.total_image_storage_gib_hours,
+    t.total_groups
+FROM totals t
+LEFT JOIN page p ON true
+WHERE t.total_groups > 0
+ORDER BY p.instance_running_seconds DESC, p.key COLLATE "C" ASC;
+
+-- name: LLMUsageReportExportPage :many
+WITH raw_groups AS MATERIALIZED (
+    SELECT
+        (CASE sqlc.arg('group_by')::text
+            WHEN 'project' THEN project_id
+            WHEN 'member' THEN user_id
+            WHEN 'provider' THEN coalesce(provider_id, '')
+            WHEN 'model' THEN coalesce(model, '')
+            WHEN 'route_group' THEN coalesce(route_group_id, '')
+            WHEN 'day' THEN to_char(period_start AT TIME ZONE sqlc.arg('tz')::text, 'YYYY-MM-DD')
+            ELSE '' END)::text AS key,
+        (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
+        coalesce(cost_currency, '')::text AS cost_currency,
+        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
+        (cost_status IS NOT DISTINCT FROM 'subscription')::boolean AS subscription,
+        sum(request_count)::bigint AS request_count,
+        sum(failed_count)::bigint AS failed_count,
+        sum(denied_count)::bigint AS denied_count,
+        sum(aborted_count)::bigint AS aborted_count,
+        sum(latency_ms)::bigint AS latency_ms,
+        sum(usage_reported_count)::bigint AS usage_reported_count,
+        sum(input_tokens)::bigint AS input_tokens,
+        sum(output_tokens)::bigint AS output_tokens,
+        sum(cache_read_tokens)::bigint AS cache_read_tokens,
+        sum(cache_write_tokens)::bigint AS cache_write_tokens,
+        sum(cache_write_1h_tokens)::bigint AS cache_write_1h_tokens,
+        sum(reasoning_tokens)::bigint AS reasoning_tokens,
+        sum(web_search_requests)::bigint AS web_search_requests,
+        sum(cost_amount)::numeric AS cost_amount,
+        sum(attempt_count)::bigint AS attempt_count
+    FROM llm_usage_hourly
+    WHERE tenant_id = sqlc.arg('tenant_id')
+      AND period_start >= sqlc.arg('since')
+      AND period_start < sqlc.arg('until')
+      AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('user_id')::text IS NULL OR user_id = sqlc.narg('user_id'))
+    GROUP BY 1, 2, 3, 4, 5
+),
+per_key_currency AS (
+    SELECT
+        key,
+        cost_currency,
+        sum(cost_amount)::numeric AS amount
+    FROM raw_groups
+    WHERE NOT subscription AND estimated AND cost_currency <> ''
+    GROUP BY 1, 2
+),
+per_key_costs AS (
+    SELECT
+        key,
+        jsonb_object_agg(cost_currency, amount::text)::jsonb AS estimated_costs
+    FROM per_key_currency
+    GROUP BY 1
+),
+grouped AS MATERIALIZED (
+    SELECT
+        r.key,
+        (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN r.key ELSE '' END)::text AS requested_model,
+        (CASE
+            WHEN sqlc.arg('group_by')::text = 'model' AND count(DISTINCT r.served_model) = 1
+            THEN min(r.served_model)
+            ELSE ''
+        END)::text AS served_model,
+        sum(r.request_count)::bigint AS request_count,
+        sum(r.failed_count)::bigint AS failed_count,
+        sum(r.denied_count)::bigint AS denied_count,
+        sum(r.aborted_count)::bigint AS aborted_count,
+        sum(r.latency_ms)::bigint AS latency_ms,
+        sum(r.usage_reported_count)::bigint AS usage_reported_count,
+        sum(r.input_tokens)::bigint AS input_tokens,
+        sum(r.output_tokens)::bigint AS output_tokens,
+        sum(r.cache_read_tokens)::bigint AS cache_read_tokens,
+        sum(r.cache_write_tokens)::bigint AS cache_write_tokens,
+        sum(r.cache_write_1h_tokens)::bigint AS cache_write_1h_tokens,
+        sum(r.reasoning_tokens)::bigint AS reasoning_tokens,
+        sum(r.web_search_requests)::bigint AS web_search_requests,
+        sum(r.attempt_count)::bigint AS attempt_count,
+        coalesce(sum(r.request_count) FILTER (WHERE r.subscription), 0)::bigint AS subscription_request_count,
+        coalesce(sum(r.request_count) FILTER (WHERE NOT r.subscription AND (NOT r.estimated OR r.cost_currency = '')), 0)::bigint AS unpriced_request_count,
+        coalesce(c.estimated_costs, '{}'::jsonb) AS estimated_costs
+    FROM raw_groups r
+    LEFT JOIN per_key_costs c ON c.key = r.key
+    GROUP BY r.key, c.estimated_costs
+),
+meta AS (
+    SELECT
+        (SELECT count(*)::bigint FROM grouped) AS total_groups,
+        coalesce((SELECT array_agg(c.cost_currency ORDER BY c.cost_currency COLLATE "C") FROM (SELECT DISTINCT cost_currency FROM per_key_currency) c), ARRAY[]::text[])::text[] AS currencies
+),
+page AS (
+    SELECT g.*
+    FROM grouped g
+    WHERE sqlc.narg('after_key')::text IS NULL
+       OR (sqlc.arg('group_by')::text = 'day' AND g.key COLLATE "C" > sqlc.narg('after_key')::text COLLATE "C")
+       OR (sqlc.arg('group_by')::text <> 'day'
+           AND (g.request_count < sqlc.narg('after_request_count')::bigint
+                OR (g.request_count = sqlc.narg('after_request_count')::bigint
+                    AND g.key COLLATE "C" > sqlc.narg('after_key')::text COLLATE "C")))
+    ORDER BY
+        (CASE WHEN sqlc.arg('group_by')::text = 'day' THEN 0::bigint ELSE g.request_count END) DESC,
+        g.key COLLATE "C" ASC
+    LIMIT sqlc.arg('page_limit')::bigint
+)
+SELECT
+    (p.key IS NOT NULL)::boolean AS has_item,
+    coalesce(p.key, '')::text AS key,
+    coalesce(p.requested_model, '')::text AS requested_model,
+    coalesce(p.served_model, '')::text AS served_model,
+    coalesce(p.request_count, 0)::bigint AS request_count,
+    coalesce(p.failed_count, 0)::bigint AS failed_count,
+    coalesce(p.denied_count, 0)::bigint AS denied_count,
+    coalesce(p.aborted_count, 0)::bigint AS aborted_count,
+    coalesce(p.latency_ms, 0)::bigint AS latency_ms,
+    coalesce(p.usage_reported_count, 0)::bigint AS usage_reported_count,
+    coalesce(p.input_tokens, 0)::bigint AS input_tokens,
+    coalesce(p.output_tokens, 0)::bigint AS output_tokens,
+    coalesce(p.cache_read_tokens, 0)::bigint AS cache_read_tokens,
+    coalesce(p.cache_write_tokens, 0)::bigint AS cache_write_tokens,
+    coalesce(p.cache_write_1h_tokens, 0)::bigint AS cache_write_1h_tokens,
+    coalesce(p.reasoning_tokens, 0)::bigint AS reasoning_tokens,
+    coalesce(p.web_search_requests, 0)::bigint AS web_search_requests,
+    coalesce(p.attempt_count, 0)::bigint AS attempt_count,
+    coalesce(p.subscription_request_count, 0)::bigint AS subscription_request_count,
+    coalesce(p.unpriced_request_count, 0)::bigint AS unpriced_request_count,
+    coalesce(p.estimated_costs, '{}'::jsonb)::jsonb AS estimated_costs,
+    m.total_groups,
+    m.currencies
+FROM meta m
+LEFT JOIN page p ON true
+WHERE m.total_groups > 0
+ORDER BY
+    (CASE WHEN sqlc.arg('group_by')::text = 'day' THEN 0::bigint ELSE p.request_count END) DESC,
+    p.key COLLATE "C" ASC;
+
+-- name: GetProjectLLMBudgetAndUsage :one
+SELECT
+    b.budget_usd_daily,
+    b.budget_usd_monthly,
+    b.budget_tokens_daily,
+    u.usd_daily,
+    u.usd_monthly,
+    u.tokens_daily
+FROM project_llm_budgets b
+CROSS JOIN LATERAL (
+    SELECT
+        coalesce(sum(e.cost_amount) FILTER (WHERE e.occurred_at >= sqlc.arg('day_start') AND e.cost_status = 'estimated' AND e.cost_currency = 'USD'), 0)::double precision AS usd_daily,
+        coalesce(sum(e.cost_amount) FILTER (WHERE e.cost_status = 'estimated' AND e.cost_currency = 'USD'), 0)::double precision AS usd_monthly,
+        coalesce(sum(coalesce(e.input_tokens, 0) + coalesce(e.output_tokens, 0) + coalesce(e.cache_read_tokens, 0) + coalesce(e.cache_write_tokens, 0)) FILTER (WHERE e.occurred_at >= sqlc.arg('day_start')), 0)::bigint AS tokens_daily
+    FROM llm_usage_events e
+    WHERE (b.budget_usd_daily IS NOT NULL OR b.budget_usd_monthly IS NOT NULL OR b.budget_tokens_daily IS NOT NULL)
+      AND e.tenant_id = sqlc.arg('tenant_id')
+      AND e.project_id = sqlc.arg('project_id')
+      AND e.occurred_at >= (CASE
+          WHEN b.budget_usd_monthly IS NULL AND sqlc.arg('day_start')::timestamptz > sqlc.arg('month_start')::timestamptz
+          THEN sqlc.arg('day_start')::timestamptz
+          ELSE sqlc.arg('month_start')::timestamptz
+      END)
+      AND e.occurred_at < coalesce(sqlc.narg('before')::timestamptz, 'infinity'::timestamptz)
+) u
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.project_id = sqlc.arg('project_id');

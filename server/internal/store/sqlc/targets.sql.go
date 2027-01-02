@@ -1432,8 +1432,9 @@ SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb,
        c.driver, c.configuration_revision, t.xmin::text AS template_version
 FROM sandbox_templates t
 JOIN target_sandbox_configs c ON c.tenant_id = t.tenant_id AND c.target_id = t.target_id
-WHERE EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
-  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+WHERE t.image <> ''
+  AND EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.image_ref <> '' AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.image_ref <> '' AND b.status <> 'pruned')
   AND (t.error NOT LIKE 'cleanup:%' OR t.updated_at < $1::timestamptz)
 ORDER BY t.updated_at, t.target_id, t.name
 LIMIT $2
@@ -2396,8 +2397,9 @@ SELECT t.name
 FROM sandbox_templates t
 WHERE t.tenant_id = $1 AND t.target_id = $2 AND t.name = $3
   AND t.xmin::text = $4::text
-  AND EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
-  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+  AND t.image <> ''
+  AND EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.image_ref <> '' AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.image_ref <> '' AND b.status <> 'pruned')
 FOR UPDATE
 `
 

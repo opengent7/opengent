@@ -26,11 +26,29 @@ ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows);
 -- name: ListUnfinishedRuntimeVerifications :many
 -- scope: platform 在线验证清理任务扫描未完成或实例尚未清除的验证记录。
 -- Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
-SELECT v.* FROM runtime_verifications v
-WHERE (sqlc.arg(after_id)::text = '' OR v.id > sqlc.arg(after_id))
-  AND (v.status IN ('pending', 'running') OR EXISTS (
-      SELECT 1 FROM agent_instances i WHERE i.tenant_id = v.tenant_id AND i.id = v.instance_id AND i.state <> 'purged'))
-ORDER BY v.id LIMIT sqlc.arg(max_rows);
+SELECT v.*
+FROM (
+    SELECT u.id
+    FROM (
+        SELECT rv.id
+        FROM runtime_verifications rv
+        WHERE rv.status IN ('pending', 'running')
+          AND (sqlc.arg(after_id)::text = '' OR rv.id > sqlc.arg(after_id))
+        UNION
+        SELECT rv.id
+        FROM agent_instances i
+        JOIN runtime_verifications rv
+          ON rv.tenant_id = i.tenant_id
+         AND rv.instance_id = i.id
+         AND rv.instance_id IS NOT NULL
+        WHERE i.state <> 'purged'
+          AND (sqlc.arg(after_id)::text = '' OR rv.id > sqlc.arg(after_id))
+    ) u
+    ORDER BY u.id
+    LIMIT sqlc.arg(max_rows)
+) c
+JOIN runtime_verifications v ON v.id = c.id
+ORDER BY v.id;
 
 -- name: LockRuntimeVerification :one
 SELECT * FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED;

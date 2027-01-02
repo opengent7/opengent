@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,6 +138,299 @@ func (r *usageReportsLLMReportRows) Scan(dest ...any) error {
 	*dest[19].(*string) = row.CostAmount
 	*dest[20].(*int64) = row.AttemptCount
 	return nil
+}
+
+type usageReportsUsagePageRows struct {
+	usageReportsBaseRows
+	rows []sqlc.UsageReportPageRow
+	idx  int
+}
+
+func (r *usageReportsUsagePageRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *usageReportsUsagePageRows) Scan(dest ...any) error {
+	row := r.rows[r.idx-1]
+	*dest[0].(*bool) = row.HasItem
+	*dest[1].(*string) = row.Key
+	*dest[2].(*float64) = row.InstanceRunningSeconds
+	*dest[3].(*float64) = row.VcpuSeconds
+	*dest[4].(*float64) = row.MemoryGibSeconds
+	*dest[5].(*float64) = row.StorageGibHours
+	*dest[6].(*float64) = row.WakeCount
+	*dest[7].(*float64) = row.SnapshotStorageGibHours
+	*dest[8].(*float64) = row.ImageBuildSeconds
+	*dest[9].(*float64) = row.ImageStorageGibHours
+	*dest[10].(*float64) = row.TotalInstanceRunningSeconds
+	*dest[11].(*float64) = row.TotalVcpuSeconds
+	*dest[12].(*float64) = row.TotalMemoryGibSeconds
+	*dest[13].(*float64) = row.TotalStorageGibHours
+	*dest[14].(*float64) = row.TotalWakeCount
+	*dest[15].(*float64) = row.TotalSnapshotStorageGibHours
+	*dest[16].(*float64) = row.TotalImageBuildSeconds
+	*dest[17].(*float64) = row.TotalImageStorageGibHours
+	*dest[18].(*int64) = row.TotalGroups
+	return nil
+}
+
+type usageReportsLLMExportPageRows struct {
+	usageReportsBaseRows
+	rows []sqlc.LLMUsageReportExportPageRow
+	idx  int
+}
+
+func (r *usageReportsLLMExportPageRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *usageReportsLLMExportPageRows) Scan(dest ...any) error {
+	row := r.rows[r.idx-1]
+	*dest[0].(*bool) = row.HasItem
+	*dest[1].(*string) = row.Key
+	*dest[2].(*string) = row.RequestedModel
+	*dest[3].(*string) = row.ServedModel
+	*dest[4].(*int64) = row.RequestCount
+	*dest[5].(*int64) = row.FailedCount
+	*dest[6].(*int64) = row.DeniedCount
+	*dest[7].(*int64) = row.AbortedCount
+	*dest[8].(*int64) = row.LatencyMs
+	*dest[9].(*int64) = row.UsageReportedCount
+	*dest[10].(*int64) = row.InputTokens
+	*dest[11].(*int64) = row.OutputTokens
+	*dest[12].(*int64) = row.CacheReadTokens
+	*dest[13].(*int64) = row.CacheWriteTokens
+	*dest[14].(*int64) = row.CacheWrite1hTokens
+	*dest[15].(*int64) = row.ReasoningTokens
+	*dest[16].(*int64) = row.WebSearchRequests
+	*dest[17].(*int64) = row.AttemptCount
+	*dest[18].(*int64) = row.SubscriptionRequestCount
+	*dest[19].(*int64) = row.UnpricedRequestCount
+	*dest[20].(*[]byte) = row.EstimatedCosts
+	*dest[21].(*int64) = row.TotalGroups
+	*dest[22].(*[]string) = row.Currencies
+	return nil
+}
+
+func emulateUsageReportPage(raw []sqlc.UsageReportRow, skipPage bool, afterKey pgtype.Text, afterRunning pgtype.Float8, pageLimit pgtype.Int8) []sqlc.UsageReportPageRow {
+	if len(raw) == 0 {
+		return nil
+	}
+	byKey := make(map[string]int, len(raw))
+	grouped := make([]UsageReportRow, 0, len(raw))
+	var totals UsageMetrics
+	for _, r := range raw {
+		idx, ok := byKey[r.Key]
+		if !ok {
+			idx = len(grouped)
+			byKey[r.Key] = idx
+			grouped = append(grouped, UsageReportRow{Key: r.Key})
+		}
+		grouped[idx].Metrics.add(r.Metric, r.Total)
+		totals.add(r.Metric, r.Total)
+	}
+	sort.SliceStable(grouped, func(i, j int) bool {
+		a, b := grouped[i], grouped[j]
+		aNaN, bNaN := math.IsNaN(a.Metrics.InstanceRunningSeconds), math.IsNaN(b.Metrics.InstanceRunningSeconds)
+		if aNaN != bNaN {
+			return aNaN
+		}
+		if !aNaN && a.Metrics.InstanceRunningSeconds != b.Metrics.InstanceRunningSeconds {
+			return a.Metrics.InstanceRunningSeconds > b.Metrics.InstanceRunningSeconds
+		}
+		return a.Key < b.Key
+	})
+	totalGroups := int64(len(grouped))
+	makeRow := func(hasItem bool, item UsageReportRow) sqlc.UsageReportPageRow {
+		return sqlc.UsageReportPageRow{
+			HasItem:                      hasItem,
+			Key:                          item.Key,
+			InstanceRunningSeconds:       item.Metrics.InstanceRunningSeconds,
+			VcpuSeconds:                  item.Metrics.VCPUSeconds,
+			MemoryGibSeconds:             item.Metrics.MemoryGiBSeconds,
+			StorageGibHours:              item.Metrics.StorageGiBHours,
+			WakeCount:                    item.Metrics.WakeCount,
+			SnapshotStorageGibHours:      item.Metrics.SnapshotStorageGiBHours,
+			ImageBuildSeconds:            item.Metrics.ImageBuildSeconds,
+			ImageStorageGibHours:         item.Metrics.ImageStorageGiBHours,
+			TotalInstanceRunningSeconds:  totals.InstanceRunningSeconds,
+			TotalVcpuSeconds:             totals.VCPUSeconds,
+			TotalMemoryGibSeconds:        totals.MemoryGiBSeconds,
+			TotalStorageGibHours:         totals.StorageGiBHours,
+			TotalWakeCount:               totals.WakeCount,
+			TotalSnapshotStorageGibHours: totals.SnapshotStorageGiBHours,
+			TotalImageBuildSeconds:       totals.ImageBuildSeconds,
+			TotalImageStorageGibHours:    totals.ImageStorageGiBHours,
+			TotalGroups:                  totalGroups,
+		}
+	}
+	if skipPage {
+		return []sqlc.UsageReportPageRow{makeRow(false, UsageReportRow{})}
+	}
+	var filtered []UsageReportRow
+	for _, g := range grouped {
+		if afterKey.Valid {
+			if !(g.Metrics.InstanceRunningSeconds < afterRunning.Float64 ||
+				(g.Metrics.InstanceRunningSeconds == afterRunning.Float64 && g.Key > afterKey.String)) {
+				continue
+			}
+		}
+		filtered = append(filtered, g)
+		if pageLimit.Valid && int64(len(filtered)) >= pageLimit.Int64 {
+			break
+		}
+	}
+	if len(filtered) == 0 {
+		return []sqlc.UsageReportPageRow{makeRow(false, UsageReportRow{})}
+	}
+	out := make([]sqlc.UsageReportPageRow, len(filtered))
+	for i, g := range filtered {
+		out[i] = makeRow(true, g)
+	}
+	return out
+}
+
+func emulateLLMUsageExportPage(groupBy string, raw []sqlc.LLMUsageReportRow, afterKey pgtype.Text, afterReq pgtype.Int8, pageLimit int64) ([]sqlc.LLMUsageReportExportPageRow, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	type agg struct {
+		key        string
+		reqModel   string
+		served     map[string]struct{}
+		metrics    LLMUsageMetrics
+		subCount   int64
+		unpCount   int64
+		estAmounts map[string]*big.Rat
+	}
+	byKey := map[string]*agg{}
+	allCurrencies := map[string]struct{}{}
+	for _, r := range raw {
+		a, ok := byKey[r.Key]
+		if !ok {
+			a = &agg{
+				key:        r.Key,
+				served:     map[string]struct{}{},
+				estAmounts: map[string]*big.Rat{},
+			}
+			if groupBy == LLMGroupModel {
+				a.reqModel = r.Key
+			}
+			byKey[r.Key] = a
+		}
+		if groupBy == LLMGroupModel {
+			a.served[r.ServedModel] = struct{}{}
+		}
+		a.metrics.add(r)
+		switch {
+		case r.Subscription:
+			a.subCount += r.RequestCount
+		case !r.Estimated || r.CostCurrency == "":
+			a.unpCount += r.RequestCount
+		default:
+			rat, ok := new(big.Rat).SetString(r.CostAmount)
+			if !ok {
+				return nil, fmt.Errorf("decode cost amount %q", r.CostAmount)
+			}
+			if a.estAmounts[r.CostCurrency] == nil {
+				a.estAmounts[r.CostCurrency] = new(big.Rat)
+			}
+			a.estAmounts[r.CostCurrency].Add(a.estAmounts[r.CostCurrency], rat)
+			allCurrencies[r.CostCurrency] = struct{}{}
+		}
+	}
+	currencies := make([]string, 0, len(allCurrencies))
+	for c := range allCurrencies {
+		currencies = append(currencies, c)
+	}
+	slices.Sort(currencies)
+
+	groups := make([]*agg, 0, len(byKey))
+	for _, a := range byKey {
+		groups = append(groups, a)
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		a, b := groups[i], groups[j]
+		if groupBy == LLMGroupDay {
+			return a.key < b.key
+		}
+		if a.metrics.RequestCount != b.metrics.RequestCount {
+			return a.metrics.RequestCount > b.metrics.RequestCount
+		}
+		return a.key < b.key
+	})
+	totalGroups := int64(len(groups))
+	var filtered []*agg
+	for _, a := range groups {
+		if afterKey.Valid {
+			if groupBy == LLMGroupDay {
+				if a.key <= afterKey.String {
+					continue
+				}
+			} else if a.metrics.RequestCount > afterReq.Int64 || (a.metrics.RequestCount == afterReq.Int64 && a.key <= afterKey.String) {
+				continue
+			}
+		}
+		filtered = append(filtered, a)
+		if int64(len(filtered)) >= pageLimit {
+			break
+		}
+	}
+	if len(filtered) == 0 {
+		return []sqlc.LLMUsageReportExportPageRow{{
+			HasItem:     false,
+			TotalGroups: totalGroups,
+			Currencies:  currencies,
+		}}, nil
+	}
+	out := make([]sqlc.LLMUsageReportExportPageRow, len(filtered))
+	for i, a := range filtered {
+		served := ""
+		if groupBy == LLMGroupModel && len(a.served) == 1 {
+			for s := range a.served {
+				served = s
+			}
+		}
+		estMap := make(map[string]string, len(a.estAmounts))
+		for cur, rat := range a.estAmounts {
+			estMap[cur] = rat.FloatString(20)
+		}
+		estJSON, _ := json.Marshal(estMap)
+		out[i] = sqlc.LLMUsageReportExportPageRow{
+			HasItem:                  true,
+			Key:                      a.key,
+			RequestedModel:           a.reqModel,
+			ServedModel:              served,
+			RequestCount:             a.metrics.RequestCount,
+			FailedCount:              a.metrics.FailedCount,
+			DeniedCount:              a.metrics.DeniedCount,
+			AbortedCount:             a.metrics.AbortedCount,
+			LatencyMs:                a.metrics.LatencyMS,
+			UsageReportedCount:       a.metrics.UsageReportedCount,
+			InputTokens:              a.metrics.InputTokens,
+			OutputTokens:             a.metrics.OutputTokens,
+			CacheReadTokens:          a.metrics.CacheReadTokens,
+			CacheWriteTokens:         a.metrics.CacheWriteTokens,
+			CacheWrite1hTokens:       a.metrics.CacheWrite1hTokens,
+			ReasoningTokens:          a.metrics.ReasoningTokens,
+			WebSearchRequests:        a.metrics.WebSearchRequests,
+			AttemptCount:             a.metrics.AttemptCount,
+			SubscriptionRequestCount: a.subCount,
+			UnpricedRequestCount:     a.unpCount,
+			EstimatedCosts:           estJSON,
+			TotalGroups:              totalGroups,
+			Currencies:               currencies,
+		}
+	}
+	return out, nil
 }
 
 type usageReportsUsageRows struct {
@@ -331,6 +628,60 @@ func (db *usageReportsFakeDB) Query(ctx context.Context, query string, args ...a
 			return nil, db.llmMainErr
 		}
 		return &usageReportsLLMReportRows{rows: db.llmMainRows}, nil
+	case strings.Contains(query, "-- name: UsageReportPage :many"):
+		groupBy := args[0].(string)
+		var projectIDs []string
+		if raw, ok := args[5].([]string); ok && raw != nil {
+			projectIDs = append([]string(nil), raw...)
+		}
+		skipPage := args[6].(bool)
+		afterKey := args[7].(pgtype.Text)
+		afterRunning := args[8].(pgtype.Float8)
+		pageLimit := args[9].(pgtype.Int8)
+
+		db.mu.Lock()
+		db.queryLog = append(db.queryLog, "UsageReport:"+groupBy)
+		db.usageReportCalls = append(db.usageReportCalls, recordedUsageReportCall{
+			groupBy:    groupBy,
+			tenantID:   args[1].(string),
+			projectID:  args[4].(pgtype.Text),
+			projectIDs: projectIDs,
+		})
+		db.mu.Unlock()
+
+		if db.usageReportErr != nil {
+			return nil, db.usageReportErr
+		}
+		return &usageReportsUsagePageRows{rows: emulateUsageReportPage(db.usageRows, skipPage, afterKey, afterRunning, pageLimit)}, nil
+	case strings.Contains(query, "-- name: LLMUsageReportExportPage :many"):
+		groupBy := args[0].(string)
+		var projectIDs []string
+		if raw, ok := args[6].([]string); ok && raw != nil {
+			projectIDs = append([]string(nil), raw...)
+		}
+		afterKey := args[8].(pgtype.Text)
+		afterReq := args[9].(pgtype.Int8)
+		pageLimit := args[10].(int64)
+
+		db.mu.Lock()
+		db.queryLog = append(db.queryLog, "LLMUsageReportExportPage:"+groupBy)
+		db.llmReportCalls = append(db.llmReportCalls, recordedLLMReportCall{
+			groupBy:    groupBy,
+			tenantID:   args[2].(string),
+			projectID:  args[5].(pgtype.Text),
+			projectIDs: projectIDs,
+			userID:     args[7].(pgtype.Text),
+		})
+		db.mu.Unlock()
+
+		if db.llmMainErr != nil {
+			return nil, db.llmMainErr
+		}
+		rows, err := emulateLLMUsageExportPage(groupBy, db.llmMainRows, afterKey, afterReq, pageLimit)
+		if err != nil {
+			return nil, err
+		}
+		return &usageReportsLLMExportPageRows{rows: rows}, nil
 	case strings.Contains(query, "-- name: UsageReport :many"):
 		groupBy := args[0].(string)
 		var projectIDs []string

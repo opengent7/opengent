@@ -1,9 +1,9 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -106,15 +106,18 @@ func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRe
 }
 
 func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageReportRequestObject) (gen.ExportLlmUsageReportResponseObject, error) {
+	reqCtx := requestContext(ctx)
 	p := req.Params
-	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
+	prep, err := a.LLMUsage.PrepareExportCSV(reqCtx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf(`attachment; filename="llm-usage-%s-%s-%s.csv"`, r.GroupBy, r.From.Format(time.DateOnly), r.To.Format(time.DateOnly))
-	return gen.ExportLlmUsageReport200TextcsvResponse{
-		Body: bytes.NewReader(body), ContentLength: int64(len(body)),
-		Headers: gen.ExportLlmUsageReport200ResponseHeaders{ContentDisposition: &name},
+	name := fmt.Sprintf(`attachment; filename="llm-usage-%s-%s-%s.csv"`, prep.GroupBy, prep.From.Format(time.DateOnly), prep.To.Format(time.DateOnly))
+	return exportCSVStreamResponse{
+		disposition: name,
+		stream: func(w io.Writer) error {
+			return a.LLMUsage.WritePreparedExportCSV(reqCtx, prep, w)
+		},
 	}, nil
 }
 

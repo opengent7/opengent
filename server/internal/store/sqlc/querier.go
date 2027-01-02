@@ -653,6 +653,7 @@ type Querier interface {
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectLLMBudget(ctx context.Context, arg GetProjectLLMBudgetParams) (ProjectLlmBudget, error)
+	GetProjectLLMBudgetAndUsage(ctx context.Context, arg GetProjectLLMBudgetAndUsageParams) (GetProjectLLMBudgetAndUsageRow, error)
 	GetProjectLLMUsageBudgetWindow(ctx context.Context, arg GetProjectLLMUsageBudgetWindowParams) (GetProjectLLMUsageBudgetWindowRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。
@@ -822,6 +823,7 @@ type Querier interface {
 	IsOperationAwaitStopActive(ctx context.Context, arg IsOperationAwaitStopActiveParams) (bool, error)
 	LLMUsageProviderLabels(ctx context.Context, arg LLMUsageProviderLabelsParams) ([]LLMUsageProviderLabelsRow, error)
 	LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) ([]LLMUsageReportRow, error)
+	LLMUsageReportExportPage(ctx context.Context, arg LLMUsageReportExportPageParams) ([]LLMUsageReportExportPageRow, error)
 	LLMUsageRouteGroupLabels(ctx context.Context, arg LLMUsageRouteGroupLabelsParams) ([]LLMUsageRouteGroupLabelsRow, error)
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error)
@@ -1925,6 +1927,7 @@ type Querier interface {
 	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)
 	UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error)
 	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
+	UsageReportPage(ctx context.Context, arg UsageReportPageParams) ([]UsageReportPageRow, error)
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 	UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error)
 	UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error)

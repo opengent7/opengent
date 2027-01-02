@@ -126,6 +126,71 @@ func (q *Queries) EarliestUsageEvent(ctx context.Context, fallback pgtype.Timest
 	return column_1, err
 }
 
+const getProjectLLMBudgetAndUsage = `-- name: GetProjectLLMBudgetAndUsage :one
+SELECT
+    b.budget_usd_daily,
+    b.budget_usd_monthly,
+    b.budget_tokens_daily,
+    u.usd_daily,
+    u.usd_monthly,
+    u.tokens_daily
+FROM project_llm_budgets b
+CROSS JOIN LATERAL (
+    SELECT
+        coalesce(sum(e.cost_amount) FILTER (WHERE e.occurred_at >= $1 AND e.cost_status = 'estimated' AND e.cost_currency = 'USD'), 0)::double precision AS usd_daily,
+        coalesce(sum(e.cost_amount) FILTER (WHERE e.cost_status = 'estimated' AND e.cost_currency = 'USD'), 0)::double precision AS usd_monthly,
+        coalesce(sum(coalesce(e.input_tokens, 0) + coalesce(e.output_tokens, 0) + coalesce(e.cache_read_tokens, 0) + coalesce(e.cache_write_tokens, 0)) FILTER (WHERE e.occurred_at >= $1), 0)::bigint AS tokens_daily
+    FROM llm_usage_events e
+    WHERE (b.budget_usd_daily IS NOT NULL OR b.budget_usd_monthly IS NOT NULL OR b.budget_tokens_daily IS NOT NULL)
+      AND e.tenant_id = $2
+      AND e.project_id = $3
+      AND e.occurred_at >= (CASE
+          WHEN b.budget_usd_monthly IS NULL AND $1::timestamptz > $4::timestamptz
+          THEN $1::timestamptz
+          ELSE $4::timestamptz
+      END)
+      AND e.occurred_at < coalesce($5::timestamptz, 'infinity'::timestamptz)
+) u
+WHERE b.tenant_id = $2 AND b.project_id = $3
+`
+
+type GetProjectLLMBudgetAndUsageParams struct {
+	DayStart   pgtype.Timestamptz
+	TenantID   string
+	ProjectID  string
+	MonthStart pgtype.Timestamptz
+	Before     pgtype.Timestamptz
+}
+
+type GetProjectLLMBudgetAndUsageRow struct {
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	UsdDaily          float64
+	UsdMonthly        float64
+	TokensDaily       int64
+}
+
+func (q *Queries) GetProjectLLMBudgetAndUsage(ctx context.Context, arg GetProjectLLMBudgetAndUsageParams) (GetProjectLLMBudgetAndUsageRow, error) {
+	row := q.db.QueryRow(ctx, getProjectLLMBudgetAndUsage,
+		arg.DayStart,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.MonthStart,
+		arg.Before,
+	)
+	var i GetProjectLLMBudgetAndUsageRow
+	err := row.Scan(
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.UsdDaily,
+		&i.UsdMonthly,
+		&i.TokensDaily,
+	)
+	return i, err
+}
+
 const getUsageRollupState = `-- name: GetUsageRollupState :one
 SELECT last_period FROM usage_rollup_state WHERE id = 1
 `
@@ -207,6 +272,238 @@ func (q *Queries) InsertStorageSamplesBatch(ctx context.Context, arg InsertStora
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const lLMUsageReportExportPage = `-- name: LLMUsageReportExportPage :many
+WITH raw_groups AS MATERIALIZED (
+    SELECT
+        (CASE $1::text
+            WHEN 'project' THEN project_id
+            WHEN 'member' THEN user_id
+            WHEN 'provider' THEN coalesce(provider_id, '')
+            WHEN 'model' THEN coalesce(model, '')
+            WHEN 'route_group' THEN coalesce(route_group_id, '')
+            WHEN 'day' THEN to_char(period_start AT TIME ZONE $2::text, 'YYYY-MM-DD')
+            ELSE '' END)::text AS key,
+        (CASE WHEN $1::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
+        coalesce(cost_currency, '')::text AS cost_currency,
+        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
+        (cost_status IS NOT DISTINCT FROM 'subscription')::boolean AS subscription,
+        sum(request_count)::bigint AS request_count,
+        sum(failed_count)::bigint AS failed_count,
+        sum(denied_count)::bigint AS denied_count,
+        sum(aborted_count)::bigint AS aborted_count,
+        sum(latency_ms)::bigint AS latency_ms,
+        sum(usage_reported_count)::bigint AS usage_reported_count,
+        sum(input_tokens)::bigint AS input_tokens,
+        sum(output_tokens)::bigint AS output_tokens,
+        sum(cache_read_tokens)::bigint AS cache_read_tokens,
+        sum(cache_write_tokens)::bigint AS cache_write_tokens,
+        sum(cache_write_1h_tokens)::bigint AS cache_write_1h_tokens,
+        sum(reasoning_tokens)::bigint AS reasoning_tokens,
+        sum(web_search_requests)::bigint AS web_search_requests,
+        sum(cost_amount)::numeric AS cost_amount,
+        sum(attempt_count)::bigint AS attempt_count
+    FROM llm_usage_hourly
+    WHERE tenant_id = $3
+      AND period_start >= $4
+      AND period_start < $5
+      AND ($6::text IS NULL OR project_id = $6)
+      AND ($7::text[] IS NULL OR project_id = ANY($7::text[]))
+      AND ($8::text IS NULL OR user_id = $8)
+    GROUP BY 1, 2, 3, 4, 5
+),
+per_key_currency AS (
+    SELECT
+        key,
+        cost_currency,
+        sum(cost_amount)::numeric AS amount
+    FROM raw_groups
+    WHERE NOT subscription AND estimated AND cost_currency <> ''
+    GROUP BY 1, 2
+),
+per_key_costs AS (
+    SELECT
+        key,
+        jsonb_object_agg(cost_currency, amount::text)::jsonb AS estimated_costs
+    FROM per_key_currency
+    GROUP BY 1
+),
+grouped AS MATERIALIZED (
+    SELECT
+        r.key,
+        (CASE WHEN $1::text = 'model' THEN r.key ELSE '' END)::text AS requested_model,
+        (CASE
+            WHEN $1::text = 'model' AND count(DISTINCT r.served_model) = 1
+            THEN min(r.served_model)
+            ELSE ''
+        END)::text AS served_model,
+        sum(r.request_count)::bigint AS request_count,
+        sum(r.failed_count)::bigint AS failed_count,
+        sum(r.denied_count)::bigint AS denied_count,
+        sum(r.aborted_count)::bigint AS aborted_count,
+        sum(r.latency_ms)::bigint AS latency_ms,
+        sum(r.usage_reported_count)::bigint AS usage_reported_count,
+        sum(r.input_tokens)::bigint AS input_tokens,
+        sum(r.output_tokens)::bigint AS output_tokens,
+        sum(r.cache_read_tokens)::bigint AS cache_read_tokens,
+        sum(r.cache_write_tokens)::bigint AS cache_write_tokens,
+        sum(r.cache_write_1h_tokens)::bigint AS cache_write_1h_tokens,
+        sum(r.reasoning_tokens)::bigint AS reasoning_tokens,
+        sum(r.web_search_requests)::bigint AS web_search_requests,
+        sum(r.attempt_count)::bigint AS attempt_count,
+        coalesce(sum(r.request_count) FILTER (WHERE r.subscription), 0)::bigint AS subscription_request_count,
+        coalesce(sum(r.request_count) FILTER (WHERE NOT r.subscription AND (NOT r.estimated OR r.cost_currency = '')), 0)::bigint AS unpriced_request_count,
+        coalesce(c.estimated_costs, '{}'::jsonb) AS estimated_costs
+    FROM raw_groups r
+    LEFT JOIN per_key_costs c ON c.key = r.key
+    GROUP BY r.key, c.estimated_costs
+),
+meta AS (
+    SELECT
+        (SELECT count(*)::bigint FROM grouped) AS total_groups,
+        coalesce((SELECT array_agg(c.cost_currency ORDER BY c.cost_currency COLLATE "C") FROM (SELECT DISTINCT cost_currency FROM per_key_currency) c), ARRAY[]::text[])::text[] AS currencies
+),
+page AS (
+    SELECT g.key, g.requested_model, g.served_model, g.request_count, g.failed_count, g.denied_count, g.aborted_count, g.latency_ms, g.usage_reported_count, g.input_tokens, g.output_tokens, g.cache_read_tokens, g.cache_write_tokens, g.cache_write_1h_tokens, g.reasoning_tokens, g.web_search_requests, g.attempt_count, g.subscription_request_count, g.unpriced_request_count, g.estimated_costs
+    FROM grouped g
+    WHERE $9::text IS NULL
+       OR ($1::text = 'day' AND g.key COLLATE "C" > $9::text COLLATE "C")
+       OR ($1::text <> 'day'
+           AND (g.request_count < $10::bigint
+                OR (g.request_count = $10::bigint
+                    AND g.key COLLATE "C" > $9::text COLLATE "C")))
+    ORDER BY
+        (CASE WHEN $1::text = 'day' THEN 0::bigint ELSE g.request_count END) DESC,
+        g.key COLLATE "C" ASC
+    LIMIT $11::bigint
+)
+SELECT
+    (p.key IS NOT NULL)::boolean AS has_item,
+    coalesce(p.key, '')::text AS key,
+    coalesce(p.requested_model, '')::text AS requested_model,
+    coalesce(p.served_model, '')::text AS served_model,
+    coalesce(p.request_count, 0)::bigint AS request_count,
+    coalesce(p.failed_count, 0)::bigint AS failed_count,
+    coalesce(p.denied_count, 0)::bigint AS denied_count,
+    coalesce(p.aborted_count, 0)::bigint AS aborted_count,
+    coalesce(p.latency_ms, 0)::bigint AS latency_ms,
+    coalesce(p.usage_reported_count, 0)::bigint AS usage_reported_count,
+    coalesce(p.input_tokens, 0)::bigint AS input_tokens,
+    coalesce(p.output_tokens, 0)::bigint AS output_tokens,
+    coalesce(p.cache_read_tokens, 0)::bigint AS cache_read_tokens,
+    coalesce(p.cache_write_tokens, 0)::bigint AS cache_write_tokens,
+    coalesce(p.cache_write_1h_tokens, 0)::bigint AS cache_write_1h_tokens,
+    coalesce(p.reasoning_tokens, 0)::bigint AS reasoning_tokens,
+    coalesce(p.web_search_requests, 0)::bigint AS web_search_requests,
+    coalesce(p.attempt_count, 0)::bigint AS attempt_count,
+    coalesce(p.subscription_request_count, 0)::bigint AS subscription_request_count,
+    coalesce(p.unpriced_request_count, 0)::bigint AS unpriced_request_count,
+    coalesce(p.estimated_costs, '{}'::jsonb)::jsonb AS estimated_costs,
+    m.total_groups,
+    m.currencies
+FROM meta m
+LEFT JOIN page p ON true
+WHERE m.total_groups > 0
+ORDER BY
+    (CASE WHEN $1::text = 'day' THEN 0::bigint ELSE p.request_count END) DESC,
+    p.key COLLATE "C" ASC
+`
+
+type LLMUsageReportExportPageParams struct {
+	GroupBy           string
+	Tz                string
+	TenantID          string
+	Since             pgtype.Timestamptz
+	Until             pgtype.Timestamptz
+	ProjectID         pgtype.Text
+	ProjectIds        []string
+	UserID            pgtype.Text
+	AfterKey          pgtype.Text
+	AfterRequestCount pgtype.Int8
+	PageLimit         int64
+}
+
+type LLMUsageReportExportPageRow struct {
+	HasItem                  bool
+	Key                      string
+	RequestedModel           string
+	ServedModel              string
+	RequestCount             int64
+	FailedCount              int64
+	DeniedCount              int64
+	AbortedCount             int64
+	LatencyMs                int64
+	UsageReportedCount       int64
+	InputTokens              int64
+	OutputTokens             int64
+	CacheReadTokens          int64
+	CacheWriteTokens         int64
+	CacheWrite1hTokens       int64
+	ReasoningTokens          int64
+	WebSearchRequests        int64
+	AttemptCount             int64
+	SubscriptionRequestCount int64
+	UnpricedRequestCount     int64
+	EstimatedCosts           []byte
+	TotalGroups              int64
+	Currencies               []string
+}
+
+func (q *Queries) LLMUsageReportExportPage(ctx context.Context, arg LLMUsageReportExportPageParams) ([]LLMUsageReportExportPageRow, error) {
+	rows, err := q.db.Query(ctx, lLMUsageReportExportPage,
+		arg.GroupBy,
+		arg.Tz,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ProjectID,
+		arg.ProjectIds,
+		arg.UserID,
+		arg.AfterKey,
+		arg.AfterRequestCount,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LLMUsageReportExportPageRow{}
+	for rows.Next() {
+		var i LLMUsageReportExportPageRow
+		if err := rows.Scan(
+			&i.HasItem,
+			&i.Key,
+			&i.RequestedModel,
+			&i.ServedModel,
+			&i.RequestCount,
+			&i.FailedCount,
+			&i.DeniedCount,
+			&i.AbortedCount,
+			&i.LatencyMs,
+			&i.UsageReportedCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.CacheWrite1hTokens,
+			&i.ReasoningTokens,
+			&i.WebSearchRequests,
+			&i.AttemptCount,
+			&i.SubscriptionRequestCount,
+			&i.UnpricedRequestCount,
+			&i.EstimatedCosts,
+			&i.TotalGroups,
+			&i.Currencies,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInstanceUsage = `-- name: ListInstanceUsage :many
@@ -710,6 +1007,172 @@ func (q *Queries) UsageReport(ctx context.Context, arg UsageReportParams) ([]Usa
 	for rows.Next() {
 		var i UsageReportRow
 		if err := rows.Scan(&i.Key, &i.Metric, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageReportPage = `-- name: UsageReportPage :many
+WITH grouped AS MATERIALIZED (
+    SELECT
+        (CASE $1::text
+            WHEN 'project' THEN r.project_id
+            WHEN 'member' THEN r.user_id
+            WHEN 'instance' THEN r.instance_id
+            WHEN 'target' THEN r.target_id
+            WHEN 'target_scope' THEN r.target_scope
+            WHEN 'custom_image' THEN (CASE WHEN r.metric = 'image_storage_gib_hours' THEN r.instance_id
+                ELSE coalesce((SELECT b.custom_image_id FROM custom_image_builds b
+                               WHERE b.tenant_id = r.tenant_id AND b.id = r.instance_id), r.instance_id) END)
+            ELSE r.instance_class END)::text AS key,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'instance_running_seconds'), 0)::float8 AS instance_running_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'vcpu_seconds'), 0)::float8 AS vcpu_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'memory_gib_seconds'), 0)::float8 AS memory_gib_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'storage_gib_hours'), 0)::float8 AS storage_gib_hours,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'wake_count'), 0)::float8 AS wake_count,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'snapshot_storage_gib_hours'), 0)::float8 AS snapshot_storage_gib_hours,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'image_build_seconds'), 0)::float8 AS image_build_seconds,
+        coalesce(sum(r.value) FILTER (WHERE r.metric = 'image_storage_gib_hours'), 0)::float8 AS image_storage_gib_hours
+    FROM usage_records r
+    WHERE r.tenant_id = $2
+      AND r.period_start >= $3
+      AND r.period_start < $4
+      AND ($5::text IS NULL OR r.project_id = $5)
+      AND ($6::text[] IS NULL OR r.project_id = ANY($6::text[]))
+      AND ($1::text <> 'custom_image' OR r.metric IN ('image_build_seconds', 'image_storage_gib_hours'))
+    GROUP BY 1
+),
+totals AS (
+    SELECT
+        coalesce(sum(instance_running_seconds), 0)::float8 AS total_instance_running_seconds,
+        coalesce(sum(vcpu_seconds), 0)::float8 AS total_vcpu_seconds,
+        coalesce(sum(memory_gib_seconds), 0)::float8 AS total_memory_gib_seconds,
+        coalesce(sum(storage_gib_hours), 0)::float8 AS total_storage_gib_hours,
+        coalesce(sum(wake_count), 0)::float8 AS total_wake_count,
+        coalesce(sum(snapshot_storage_gib_hours), 0)::float8 AS total_snapshot_storage_gib_hours,
+        coalesce(sum(image_build_seconds), 0)::float8 AS total_image_build_seconds,
+        coalesce(sum(image_storage_gib_hours), 0)::float8 AS total_image_storage_gib_hours,
+        count(*)::bigint AS total_groups
+    FROM grouped
+),
+page AS (
+    SELECT g.key, g.instance_running_seconds, g.vcpu_seconds, g.memory_gib_seconds, g.storage_gib_hours, g.wake_count, g.snapshot_storage_gib_hours, g.image_build_seconds, g.image_storage_gib_hours
+    FROM grouped g
+    WHERE $7::boolean = false
+      AND ($8::text IS NULL
+           OR g.instance_running_seconds < $9::float8
+           OR (g.instance_running_seconds = $9::float8
+               AND g.key COLLATE "C" > $8::text COLLATE "C"))
+    ORDER BY g.instance_running_seconds DESC, g.key COLLATE "C" ASC
+    LIMIT $10::bigint
+)
+SELECT
+    (p.key IS NOT NULL)::boolean AS has_item,
+    coalesce(p.key, '')::text AS key,
+    coalesce(p.instance_running_seconds, 0)::float8 AS instance_running_seconds,
+    coalesce(p.vcpu_seconds, 0)::float8 AS vcpu_seconds,
+    coalesce(p.memory_gib_seconds, 0)::float8 AS memory_gib_seconds,
+    coalesce(p.storage_gib_hours, 0)::float8 AS storage_gib_hours,
+    coalesce(p.wake_count, 0)::float8 AS wake_count,
+    coalesce(p.snapshot_storage_gib_hours, 0)::float8 AS snapshot_storage_gib_hours,
+    coalesce(p.image_build_seconds, 0)::float8 AS image_build_seconds,
+    coalesce(p.image_storage_gib_hours, 0)::float8 AS image_storage_gib_hours,
+    t.total_instance_running_seconds,
+    t.total_vcpu_seconds,
+    t.total_memory_gib_seconds,
+    t.total_storage_gib_hours,
+    t.total_wake_count,
+    t.total_snapshot_storage_gib_hours,
+    t.total_image_build_seconds,
+    t.total_image_storage_gib_hours,
+    t.total_groups
+FROM totals t
+LEFT JOIN page p ON true
+WHERE t.total_groups > 0
+ORDER BY p.instance_running_seconds DESC, p.key COLLATE "C" ASC
+`
+
+type UsageReportPageParams struct {
+	GroupBy             string
+	TenantID            string
+	Since               pgtype.Timestamptz
+	Until               pgtype.Timestamptz
+	ProjectID           pgtype.Text
+	ProjectIds          []string
+	SkipPage            bool
+	AfterKey            pgtype.Text
+	AfterRunningSeconds pgtype.Float8
+	PageLimit           pgtype.Int8
+}
+
+type UsageReportPageRow struct {
+	HasItem                      bool
+	Key                          string
+	InstanceRunningSeconds       float64
+	VcpuSeconds                  float64
+	MemoryGibSeconds             float64
+	StorageGibHours              float64
+	WakeCount                    float64
+	SnapshotStorageGibHours      float64
+	ImageBuildSeconds            float64
+	ImageStorageGibHours         float64
+	TotalInstanceRunningSeconds  float64
+	TotalVcpuSeconds             float64
+	TotalMemoryGibSeconds        float64
+	TotalStorageGibHours         float64
+	TotalWakeCount               float64
+	TotalSnapshotStorageGibHours float64
+	TotalImageBuildSeconds       float64
+	TotalImageStorageGibHours    float64
+	TotalGroups                  int64
+}
+
+func (q *Queries) UsageReportPage(ctx context.Context, arg UsageReportPageParams) ([]UsageReportPageRow, error) {
+	rows, err := q.db.Query(ctx, usageReportPage,
+		arg.GroupBy,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ProjectID,
+		arg.ProjectIds,
+		arg.SkipPage,
+		arg.AfterKey,
+		arg.AfterRunningSeconds,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageReportPageRow{}
+	for rows.Next() {
+		var i UsageReportPageRow
+		if err := rows.Scan(
+			&i.HasItem,
+			&i.Key,
+			&i.InstanceRunningSeconds,
+			&i.VcpuSeconds,
+			&i.MemoryGibSeconds,
+			&i.StorageGibHours,
+			&i.WakeCount,
+			&i.SnapshotStorageGibHours,
+			&i.ImageBuildSeconds,
+			&i.ImageStorageGibHours,
+			&i.TotalInstanceRunningSeconds,
+			&i.TotalVcpuSeconds,
+			&i.TotalMemoryGibSeconds,
+			&i.TotalStorageGibHours,
+			&i.TotalWakeCount,
+			&i.TotalSnapshotStorageGibHours,
+			&i.TotalImageBuildSeconds,
+			&i.TotalImageStorageGibHours,
+			&i.TotalGroups,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

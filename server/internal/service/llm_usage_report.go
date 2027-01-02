@@ -1,16 +1,21 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"slices"
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -584,6 +589,462 @@ func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, t
 		})
 }
 
+func llmUsageCSVHeader(groupBy string, costVisible bool, currencies []string) []string {
+	header := []string{
+		groupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
+		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens", "reasoning_tokens", "avg_latency_ms", "attempt_count",
+	}
+	if groupBy == LLMGroupModel {
+		header = append([]string{groupBy, "label", "requested_model", "served_model"}, header[2:]...)
+	}
+	if costVisible {
+		for _, c := range currencies {
+			header = append(header, "estimated_cost_"+c)
+		}
+		header = append(header, "unpriced_request_count", "subscription_request_count")
+	}
+	header = append(header, "web_search_requests")
+	return header
+}
+
+func llmUsageCSVRecord(groupBy string, costVisible bool, currencies []string, row LLMUsageReportRow) []string {
+	n := func(v int64) string { return strconv.FormatInt(v, 10) }
+	m := row.Metrics
+	line := []string{
+		csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
+		n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens), n(m.CacheWrite1hTokens), n(m.ReasoningTokens),
+		strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64), n(m.AttemptCount),
+	}
+	if groupBy == LLMGroupModel {
+		line = append([]string{csvSafe(row.Key), csvSafe(row.Label), csvSafe(row.RequestedModel), csvSafe(row.ServedModel)}, line[2:]...)
+	}
+	if costVisible {
+		if row.Cost != nil {
+			for _, cur := range currencies {
+				amount := ""
+				for _, c := range row.Cost.Estimated {
+					if c.Currency == cur {
+						amount = c.Amount
+					}
+				}
+				line = append(line, amount)
+			}
+			line = append(line, n(row.Cost.UnpricedRequestCount), n(row.Cost.SubscriptionRequestCount))
+		} else {
+			for range currencies {
+				line = append(line, "")
+			}
+			line = append(line, "0", "0")
+		}
+	}
+	line = append(line, n(m.WebSearchRequests))
+	return line
+}
+
+func decodeLLMUsageExportPageRow(groupBy string, costVisible bool, r sqlc.LLMUsageReportExportPageRow) (LLMUsageReportRow, error) {
+	row := LLMUsageReportRow{
+		Key:   r.Key,
+		Label: r.Key,
+		Metrics: LLMUsageMetrics{
+			RequestCount:       r.RequestCount,
+			FailedCount:        r.FailedCount,
+			DeniedCount:        r.DeniedCount,
+			AbortedCount:       r.AbortedCount,
+			AttemptCount:       r.AttemptCount,
+			UsageReportedCount: r.UsageReportedCount,
+			InputTokens:        r.InputTokens,
+			OutputTokens:       r.OutputTokens,
+			CacheReadTokens:    r.CacheReadTokens,
+			CacheWriteTokens:   r.CacheWriteTokens,
+			CacheWrite1hTokens: r.CacheWrite1hTokens,
+			ReasoningTokens:    r.ReasoningTokens,
+			WebSearchRequests:  r.WebSearchRequests,
+			LatencyMS:          r.LatencyMs,
+		},
+	}
+	if groupBy == LLMGroupModel {
+		row.RequestedModel = r.RequestedModel
+		row.ServedModel = r.ServedModel
+	}
+	if costVisible {
+		costs := &LLMCosts{
+			Estimated:                []LLMCostTotal{},
+			UnpricedRequestCount:     r.UnpricedRequestCount,
+			SubscriptionRequestCount: r.SubscriptionRequestCount,
+		}
+		if len(r.EstimatedCosts) > 2 {
+			var raw map[string]string
+			if err := json.Unmarshal(r.EstimatedCosts, &raw); err != nil {
+				return LLMUsageReportRow{}, fmt.Errorf("decode estimated costs: %w", err)
+			}
+			if len(raw) > 0 {
+				curs := make([]string, 0, len(raw))
+				for cur := range raw {
+					curs = append(curs, cur)
+				}
+				slices.Sort(curs)
+				for _, cur := range curs {
+					amt, ok := new(big.Rat).SetString(raw[cur])
+					if !ok {
+						return LLMUsageReportRow{}, fmt.Errorf("decode cost amount %q", raw[cur])
+					}
+					costs.Estimated = append(costs.Estimated, LLMCostTotal{
+						Currency: cur,
+						Amount:   domain.FormatDecimal(amt, domain.LLMCostScale),
+					})
+				}
+			}
+		}
+		row.Cost = costs
+	}
+	return row, nil
+}
+
+func attachLLMUsageLabelsWithQueries(ctx context.Context, q *sqlc.Queries, tenantID, groupBy string, items []LLMUsageReportRow) error {
+	if !llmUsageGroupNeedsLabels(groupBy) || len(items) == 0 {
+		return nil
+	}
+	pageKeys := make([]string, len(items))
+	for i := range items {
+		pageKeys[i] = items[i].Key
+	}
+	labels, err := llmUsageLabels(ctx, q, tenantID, groupBy, pageKeys)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if l, ok := labels[items[i].Key]; ok && l != "" {
+			items[i].Label = l
+		}
+	}
+	return nil
+}
+
+func (s *LLMUsageService) attachLLMUsageLabels(ctx context.Context, readScope store.Scope, tenantID, groupBy string, items []LLMUsageReportRow) error {
+	if !llmUsageGroupNeedsLabels(groupBy) || len(items) == 0 {
+		return nil
+	}
+	return withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		return attachLLMUsageLabelsWithQueries(ctx, q, tenantID, groupBy, items)
+	})
+}
+
+type PreparedLLMUsageCSVExport struct {
+	GroupBy     string
+	From, To    time.Time
+	TZ          string
+	CostVisible bool
+	TotalRows   int64
+	Currencies  []string
+
+	readScope             store.Scope
+	tenantID              string
+	since, until          time.Time
+	projectID             string
+	projects              []string
+	userID                string
+	firstChunk            []LLMUsageReportRow
+	hasMore               bool
+	nextAfterRequestCount int64
+	nextAfterKey          string
+	chunkSize             int
+	snap                  *exportSnapshotTx
+}
+
+func (p *PreparedLLMUsageCSVExport) Close() {
+	if p == nil {
+		return
+	}
+	p.snap.Close(context.Background())
+}
+
+func (s *LLMUsageService) PrepareExportCSV(ctx context.Context, in LLMUsageReportInput, now time.Time) (*PreparedLLMUsageCSVExport, error) {
+	if !slices.Contains(llmUsageGroups, in.GroupBy) {
+		return nil, invalidArgument("group_by", errors.New("group_by must be member, project, provider, model, route_group or day"))
+	}
+	if in.Granularity != "" && in.Granularity != LLMGranularityDay && in.Granularity != LLMGranularityHour {
+		return nil, invalidArgument("granularity", errors.New("granularity must be day or hour"))
+	}
+	win, err := newReportWindow(in.From, in.To, in.TZ, now)
+	if err != nil {
+		return nil, err
+	}
+	if in.Granularity == LLMGranularityHour {
+		days := int(win.To.Sub(win.From)/(24*time.Hour)) + 1
+		if days > maxHourlySpanDays {
+			return nil, invalidArgument("granularity", fmt.Errorf("hourly granularity supports at most %d days", maxHourlySpanDays))
+		}
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	v, err := s.resolveReportView(ctx, readScope, sc.TenantID, in.ProjectID, p, false)
+	if err != nil {
+		return nil, fmt.Errorf("llm usage report: %w", err)
+	}
+
+	snap, err := openExportSnapshotTx(ctx, s.store, readScope)
+	if err != nil {
+		return nil, fmt.Errorf("llm usage report: %w", err)
+	}
+	keepSnap := false
+	defer func() {
+		if !keepSnap {
+			snap.Close(ctx)
+		}
+	}()
+
+	chunkSize := usageCSVExportChunkSize
+	pageParams := sqlc.LLMUsageReportExportPageParams{
+		GroupBy:    in.GroupBy,
+		Tz:         win.Loc.String(),
+		TenantID:   sc.TenantID,
+		Since:      ts(win.Since),
+		Until:      ts(win.Until),
+		ProjectID:  optText(in.ProjectID),
+		ProjectIds: v.projects,
+		UserID:     optText(v.userID),
+		PageLimit:  int64(chunkSize + 1),
+	}
+	var pageRows []sqlc.LLMUsageReportExportPageRow
+	if snap != nil {
+		pageRows, err = snap.queries().LLMUsageReportExportPage(ctx, pageParams)
+	} else {
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var qerr error
+			pageRows, qerr = q.LLMUsageReportExportPage(ctx, pageParams)
+			return qerr
+		})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("llm usage report: %w", err)
+	}
+
+	prep := &PreparedLLMUsageCSVExport{
+		GroupBy:     in.GroupBy,
+		From:        win.From,
+		To:          win.To,
+		TZ:          win.Loc.String(),
+		CostVisible: v.cost,
+		readScope:   readScope,
+		tenantID:    sc.TenantID,
+		since:       win.Since,
+		until:       win.Until,
+		projectID:   in.ProjectID,
+		projects:    v.projects,
+		userID:      v.userID,
+		chunkSize:   chunkSize,
+	}
+	if v.cost && len(pageRows) > 0 && len(pageRows[0].Currencies) > 0 {
+		prep.Currencies = slices.Clone(pageRows[0].Currencies)
+		slices.Sort(prep.Currencies)
+	}
+	if in.GroupBy == LLMGroupDay {
+		byKey := make(map[string]LLMUsageReportRow, len(pageRows))
+		for _, r := range pageRows {
+			if !r.HasItem {
+				continue
+			}
+			row, err := decodeLLMUsageExportPageRow(in.GroupBy, v.cost, r)
+			if err != nil {
+				return nil, fmt.Errorf("llm usage report: %w", err)
+			}
+			byKey[row.Key] = row
+		}
+		for d := win.From; !d.After(win.To); d = d.AddDate(0, 0, 1) {
+			k := d.Format(time.DateOnly)
+			if _, ok := byKey[k]; !ok {
+				row := LLMUsageReportRow{Key: k, Label: k}
+				if v.cost {
+					row.Cost = (&costAcc{}).costs()
+				}
+				byKey[k] = row
+			}
+		}
+		keys := make([]string, 0, len(byKey))
+		for k := range byKey {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		prep.firstChunk = make([]LLMUsageReportRow, len(keys))
+		for i, k := range keys {
+			prep.firstChunk[i] = byKey[k]
+		}
+		prep.TotalRows = int64(len(prep.firstChunk))
+	} else if len(pageRows) > 0 {
+		prep.TotalRows = pageRows[0].TotalGroups
+		if pageRows[0].HasItem {
+			prep.hasMore = len(pageRows) > chunkSize
+			limit := min(len(pageRows), chunkSize)
+			prep.firstChunk = make([]LLMUsageReportRow, limit)
+			for i := range limit {
+				row, err := decodeLLMUsageExportPageRow(in.GroupBy, v.cost, pageRows[i])
+				if err != nil {
+					return nil, fmt.Errorf("llm usage report: %w", err)
+				}
+				prep.firstChunk[i] = row
+			}
+			if prep.hasMore {
+				last := prep.firstChunk[limit-1]
+				prep.nextAfterRequestCount = last.Metrics.RequestCount
+				prep.nextAfterKey = last.Key
+			}
+			if snap != nil {
+				err = attachLLMUsageLabelsWithQueries(ctx, snap.queries(), sc.TenantID, in.GroupBy, prep.firstChunk)
+			} else {
+				err = s.attachLLMUsageLabels(ctx, readScope, sc.TenantID, in.GroupBy, prep.firstChunk)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("llm usage report: %w", err)
+			}
+		}
+	}
+	if !prep.hasMore {
+		snap.Close(ctx)
+	}
+
+	if s.audit != nil {
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "exportLlmUsageReport", ResourceType: "tenant", ResourceID: sc.TenantID,
+				Params: map[string]any{
+					"group_by": prep.GroupBy, "from": prep.From.Format(time.DateOnly), "to": prep.To.Format(time.DateOnly),
+					"tz": prep.TZ, "project_id": in.ProjectID, "rows": prep.TotalRows, "cost_included": prep.CostVisible,
+				},
+			})
+		}); err != nil {
+			return nil, fmt.Errorf("audit llm usage export: %w", err)
+		}
+	}
+	if prep.hasMore && snap != nil {
+		prep.snap = snap
+		keepSnap = true
+	}
+	return prep, nil
+}
+
+func (s *LLMUsageService) WritePreparedExportCSV(ctx context.Context, prep *PreparedLLMUsageCSVExport, w io.Writer) error {
+	if prep == nil {
+		return errors.New("llm usage csv export not prepared")
+	}
+	defer prep.snap.Close(ctx)
+	bw := bufio.NewWriterSize(w, exportStreamBufferBytes)
+	cw := csv.NewWriter(bw)
+	if err := cw.Write(llmUsageCSVHeader(prep.GroupBy, prep.CostVisible, prep.Currencies)); err != nil {
+		return fmt.Errorf("write llm usage csv header: %w", err)
+	}
+	for _, row := range prep.firstChunk {
+		if err := cw.Write(llmUsageCSVRecord(prep.GroupBy, prep.CostVisible, prep.Currencies, row)); err != nil {
+			return fmt.Errorf("write llm usage csv row: %w", err)
+		}
+	}
+	if err := flushCSVStream(cw, bw, w); err != nil {
+		return fmt.Errorf("flush llm usage csv: %w", err)
+	}
+
+	chunkSize := prep.chunkSize
+	if chunkSize <= 0 {
+		chunkSize = usageCSVExportChunkSize
+	}
+	hasMore := prep.hasMore
+	afterReqCount := prep.nextAfterRequestCount
+	afterKey := prep.nextAfterKey
+	chunkBuf := make([]LLMUsageReportRow, 0, chunkSize)
+	for hasMore {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		pageParams := sqlc.LLMUsageReportExportPageParams{
+			GroupBy:           prep.GroupBy,
+			Tz:                prep.TZ,
+			TenantID:          prep.tenantID,
+			Since:             ts(prep.since),
+			Until:             ts(prep.until),
+			ProjectID:         optText(prep.projectID),
+			ProjectIds:        prep.projects,
+			UserID:            optText(prep.userID),
+			AfterKey:          pgtype.Text{String: afterKey, Valid: true},
+			AfterRequestCount: pgtype.Int8{Int64: afterReqCount, Valid: true},
+			PageLimit:         int64(chunkSize + 1),
+		}
+		var pageRows []sqlc.LLMUsageReportExportPageRow
+		var err error
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("llm usage csv export snapshot closed")
+			}
+			pageRows, err = q.LLMUsageReportExportPage(ctx, pageParams)
+		} else {
+			err = withScopeReadBatch(ctx, s.store, prep.readScope, func(q *sqlc.Queries) error {
+				var qerr error
+				pageRows, qerr = q.LLMUsageReportExportPage(ctx, pageParams)
+				return qerr
+			})
+		}
+		if err != nil {
+			return fmt.Errorf("llm usage report: %w", err)
+		}
+		if len(pageRows) == 0 || !pageRows[0].HasItem {
+			break
+		}
+		hasMore = len(pageRows) > chunkSize
+		limit := min(len(pageRows), chunkSize)
+		chunkBuf = chunkBuf[:0]
+		for i := range limit {
+			row, err := decodeLLMUsageExportPageRow(prep.GroupBy, prep.CostVisible, pageRows[i])
+			if err != nil {
+				return fmt.Errorf("llm usage report: %w", err)
+			}
+			chunkBuf = append(chunkBuf, row)
+		}
+		if prep.snap != nil {
+			q := prep.snap.queries()
+			if q == nil {
+				return errors.New("llm usage csv export snapshot closed")
+			}
+			err = attachLLMUsageLabelsWithQueries(ctx, q, prep.tenantID, prep.GroupBy, chunkBuf)
+		} else {
+			err = s.attachLLMUsageLabels(ctx, prep.readScope, prep.tenantID, prep.GroupBy, chunkBuf)
+		}
+		if err != nil {
+			return fmt.Errorf("llm usage report: %w", err)
+		}
+		for _, row := range chunkBuf {
+			if err := cw.Write(llmUsageCSVRecord(prep.GroupBy, prep.CostVisible, prep.Currencies, row)); err != nil {
+				return fmt.Errorf("write llm usage csv row: %w", err)
+			}
+		}
+		if err := flushCSVStream(cw, bw, w); err != nil {
+			return fmt.Errorf("flush llm usage csv: %w", err)
+		}
+		last := chunkBuf[limit-1]
+		afterReqCount = last.Metrics.RequestCount
+		afterKey = last.Key
+	}
+	return nil
+}
+
+func (s *LLMUsageService) StreamExportCSV(ctx context.Context, in LLMUsageReportInput, now time.Time, w io.Writer) (*LLMUsageReport, error) {
+	prep, err := s.PrepareExportCSV(ctx, in, now)
+	if err != nil {
+		return nil, err
+	}
+	defer prep.snap.Close(ctx)
+	if err := s.WritePreparedExportCSV(ctx, prep, w); err != nil {
+		return nil, err
+	}
+	return &LLMUsageReport{
+		GroupBy:     prep.GroupBy,
+		From:        prep.From,
+		To:          prep.To,
+		TZ:          prep.TZ,
+		CostVisible: prep.CostVisible,
+	}, nil
+}
+
 func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput, now time.Time) ([]byte, *LLMUsageReport, error) {
 	r, err := s.Report(ctx, in, now)
 	if err != nil {
@@ -597,55 +1058,11 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 	}
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	n := func(v int64) string { return strconv.FormatInt(v, 10) }
-	header := []string{
-		r.GroupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
-		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens", "reasoning_tokens", "avg_latency_ms", "attempt_count",
-	}
-	if r.GroupBy == LLMGroupModel {
-		header = append([]string{r.GroupBy, "label", "requested_model", "served_model"}, header[2:]...)
-	}
-	if r.CostVisible {
-		for _, c := range currencies {
-			header = append(header, "estimated_cost_"+c)
-		}
-		header = append(header, "unpriced_request_count", "subscription_request_count")
-	}
-	header = append(header, "web_search_requests")
-	if err := w.Write(header); err != nil {
+	if err := w.Write(llmUsageCSVHeader(r.GroupBy, r.CostVisible, currencies)); err != nil {
 		return nil, nil, fmt.Errorf("write llm usage csv header: %w", err)
 	}
 	for _, row := range r.Items {
-		m := row.Metrics
-		line := []string{
-			csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
-			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens), n(m.CacheWrite1hTokens), n(m.ReasoningTokens),
-			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64), n(m.AttemptCount),
-		}
-		if r.GroupBy == LLMGroupModel {
-			line = append([]string{csvSafe(row.Key), csvSafe(row.Label), csvSafe(row.RequestedModel), csvSafe(row.ServedModel)}, line[2:]...)
-		}
-		if r.CostVisible {
-			if row.Cost != nil {
-				for _, cur := range currencies {
-					amount := ""
-					for _, c := range row.Cost.Estimated {
-						if c.Currency == cur {
-							amount = c.Amount
-						}
-					}
-					line = append(line, amount)
-				}
-				line = append(line, n(row.Cost.UnpricedRequestCount), n(row.Cost.SubscriptionRequestCount))
-			} else {
-				for range currencies {
-					line = append(line, "")
-				}
-				line = append(line, "0", "0")
-			}
-		}
-		line = append(line, n(m.WebSearchRequests))
-		if err := w.Write(line); err != nil {
+		if err := w.Write(llmUsageCSVRecord(r.GroupBy, r.CostVisible, currencies, row)); err != nil {
 			return nil, nil, fmt.Errorf("write llm usage csv row: %w", err)
 		}
 	}

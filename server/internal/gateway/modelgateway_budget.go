@@ -80,6 +80,7 @@ type budgetCacheEntry struct {
 	fetchedAt        time.Time
 	dayKey           int64
 	monthKey         int64
+	hasMonthly       bool
 	limit            BudgetLimit
 	base             BudgetWindowUsage
 	deltaUSDDaily    float64
@@ -105,10 +106,11 @@ func (e *budgetCacheEntry) effectiveUsage() BudgetWindowUsage {
 	}
 }
 
-func (e *budgetCacheEntry) applyRefresh(fetchedAt time.Time, dayKey, monthKey int64, lim BudgetLimit, usage BudgetWindowUsage, tracker *budgetRefreshDelta) {
+func (e *budgetCacheEntry) applyRefresh(fetchedAt time.Time, dayKey, monthKey int64, hasMonthly bool, lim BudgetLimit, usage BudgetWindowUsage, tracker *budgetRefreshDelta) {
 	e.fetchedAt = fetchedAt
 	e.dayKey = dayKey
 	e.monthKey = monthKey
+	e.hasMonthly = hasMonthly
 	e.limit = lim
 	e.base = usage
 	e.deltaUSDDaily = tracker.usdDaily
@@ -615,12 +617,12 @@ func (t *budgetScopeTable) shardIndex(key budgetScopeKey) uint64 {
 	return h & (budgetGuardShards - 1)
 }
 
-func (t *budgetScopeTable) lookup(sh *budgetScopeShard, key budgetScopeKey, now time.Time, dayKey, monthKey int64, ttl time.Duration) (BudgetLimit, BudgetWindowUsage, bool) {
+func (t *budgetScopeTable) lookup(sh *budgetScopeShard, key budgetScopeKey, now time.Time, dayKey, monthKey int64, needMonthly bool, ttl time.Duration) (BudgetLimit, BudgetWindowUsage, bool) {
 	sh.mu.Lock()
 	if len(sh.committedHeap) > 0 {
 		sh.pruneDormantCommittedLocked(now.UnixMicro(), maxDormantCommittedPrune)
 	}
-	if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < ttl {
+	if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && (!needMonthly || e.hasMonthly) && now.Sub(e.fetchedAt) < ttl {
 		sh.cache.moveToFront(e)
 		lim, usage := e.limit, e.effectiveUsage()
 		sh.mu.Unlock()
@@ -669,6 +671,7 @@ func (t *budgetScopeTable) storeEntry(
 	key budgetScopeKey,
 	fetchedAt time.Time,
 	dayKey, monthKey int64,
+	hasMonthly bool,
 	lim BudgetLimit,
 	usage BudgetWindowUsage,
 	tracker *budgetRefreshDelta,
@@ -678,7 +681,14 @@ func (t *budgetScopeTable) storeEntry(
 	sh.mu.Lock()
 	for {
 		if existing := sh.cache.entries[key]; existing != nil {
-			existing.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			if !hasMonthly && existing.hasMonthly && existing.dayKey == dayKey && existing.monthKey == monthKey && fetchedAt.Sub(existing.fetchedAt) < ttl {
+				sh.cache.moveToFront(existing)
+				effective := existing.effectiveUsage()
+				removeRefreshDelta(sh.refreshing, key, tracker)
+				sh.mu.Unlock()
+				return effective
+			}
+			existing.applyRefresh(fetchedAt, dayKey, monthKey, hasMonthly, lim, usage, tracker)
 			sh.cache.moveToFront(existing)
 			effective := existing.effectiveUsage()
 			removeRefreshDelta(sh.refreshing, key, tracker)
@@ -698,7 +708,7 @@ func (t *budgetScopeTable) storeEntry(
 
 		if reserved {
 			entry := &budgetCacheEntry{key: key}
-			entry.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			entry.applyRefresh(fetchedAt, dayKey, monthKey, hasMonthly, lim, usage, tracker)
 			sh.cache.insertFront(entry)
 			effective := entry.effectiveUsage()
 			removeRefreshDelta(sh.refreshing, key, tracker)
@@ -712,7 +722,14 @@ func (t *budgetScopeTable) storeEntry(
 		if claimedFromOther {
 			if existing := sh.cache.entries[key]; existing != nil {
 				t.total.Add(-1)
-				existing.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+				if !hasMonthly && existing.hasMonthly && existing.dayKey == dayKey && existing.monthKey == monthKey && fetchedAt.Sub(existing.fetchedAt) < ttl {
+					sh.cache.moveToFront(existing)
+					effective := existing.effectiveUsage()
+					removeRefreshDelta(sh.refreshing, key, tracker)
+					sh.mu.Unlock()
+					return effective
+				}
+				existing.applyRefresh(fetchedAt, dayKey, monthKey, hasMonthly, lim, usage, tracker)
 				sh.cache.moveToFront(existing)
 				effective := existing.effectiveUsage()
 				removeRefreshDelta(sh.refreshing, key, tracker)
@@ -720,7 +737,7 @@ func (t *budgetScopeTable) storeEntry(
 				return effective
 			}
 			entry := &budgetCacheEntry{key: key}
-			entry.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			entry.applyRefresh(fetchedAt, dayKey, monthKey, hasMonthly, lim, usage, tracker)
 			sh.cache.insertFront(entry)
 			effective := entry.effectiveUsage()
 			removeRefreshDelta(sh.refreshing, key, tracker)
@@ -807,9 +824,14 @@ func utcBudgetWindowStarts(now time.Time) (dayStart, monthStart time.Time) {
 	return dayStart, monthStart
 }
 
-func budgetFlightKey(key budgetScopeKey, dayKey, monthKey int64) string {
+func budgetFlightKey(key budgetScopeKey, dayKey, monthKey int64, needMonthly bool) string {
 	var buf [96]byte
 	b := buf[:0]
+	if needMonthly {
+		b = append(b, 'M', '|')
+	} else {
+		b = append(b, 'D', '|')
+	}
 	b = strconv.AppendInt(b, dayKey, 10)
 	b = append(b, '|')
 	b = strconv.AppendInt(b, monthKey, 10)
@@ -868,7 +890,8 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		BudgetTokensDaily: mc.BudgetTokensDaily,
 	}
 	if mc.VirtualKeyID != "" && vkLimit.hasSpendLimit() && g.store != nil {
-		usage, err := g.getVirtualKeyUsage(ctx, mc.TenantID, mc.VirtualKeyID, now, dayKey, monthKey)
+		needMonthly := vkLimit.BudgetUSDMonthly != nil && *vkLimit.BudgetUSDMonthly > 0
+		usage, err := g.getVirtualKeyUsage(ctx, mc.TenantID, mc.VirtualKeyID, now, dayKey, monthKey, needMonthly)
 		if err != nil {
 			return BudgetDecision{Release: noopRelease}, err
 		}
@@ -1066,15 +1089,17 @@ func (g *BudgetGuard) loadBudgetEntry(
 	shardIdx uint64,
 	key budgetScopeKey,
 	dayKey, monthKey int64,
+	needMonthly bool,
+	hasMonthly bool,
 	fetch func(ctx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error),
 ) (BudgetLimit, BudgetWindowUsage, error) {
 	sh := &table.shards[shardIdx]
 	ttl := g.ttl()
-	flightKey := budgetFlightKey(key, dayKey, monthKey)
+	flightKey := budgetFlightKey(key, dayKey, monthKey, needMonthly)
 	ch := sh.flight.DoChan(flightKey, func() (any, error) {
 		sh.mu.Lock()
 		cutoff := g.now()
-		if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < ttl {
+		if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && (!needMonthly || e.hasMonthly) && cutoff.Sub(e.fetchedAt) < ttl {
 			sh.cache.moveToFront(e)
 			res := projectBudgetResult{limit: e.limit, usage: e.effectiveUsage()}
 			sh.mu.Unlock()
@@ -1107,7 +1132,7 @@ func (g *BudgetGuard) loadBudgetEntry(
 			return nil, err
 		}
 		fetchedAt := g.now()
-		effective := table.storeEntry(shardIdx, key, fetchedAt, dayKey, monthKey, lim, usage, tracker, ttl)
+		effective := table.storeEntry(shardIdx, key, fetchedAt, dayKey, monthKey, hasMonthly, lim, usage, tracker, ttl)
 		removed = true
 		return projectBudgetResult{limit: lim, usage: effective}, nil
 	})
@@ -1129,26 +1154,32 @@ func (g *BudgetGuard) loadBudgetEntry(
 func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now time.Time, dayKey, monthKey int64) (BudgetLimit, BudgetWindowUsage, error) {
 	key := budgetScopeKey{tenantID: tenantID, scopeID: projectID}
 	shardIdx := g.proj.shardIndex(key)
-	if lim, usage, hit := g.proj.lookup(&g.proj.shards[shardIdx], key, now, dayKey, monthKey, g.ttl()); hit {
+	if lim, usage, hit := g.proj.lookup(&g.proj.shards[shardIdx], key, now, dayKey, monthKey, false, g.ttl()); hit {
 		return lim, usage, nil
 	}
 	dayStart, monthStart := utcBudgetWindowStarts(now)
-	return g.loadBudgetEntry(ctx, &g.proj, shardIdx, key, dayKey, monthKey,
+	return g.loadBudgetEntry(ctx, &g.proj, shardIdx, key, dayKey, monthKey, false, true,
 		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
 			return g.store.GetProjectBudgetAndUsage(fetchCtx, tenantID, projectID, dayStart, monthStart, cutoff)
 		})
 }
 
-func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now time.Time, dayKey, monthKey int64) (BudgetWindowUsage, error) {
+func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now time.Time, dayKey, monthKey int64, needMonthly bool) (BudgetWindowUsage, error) {
 	key := budgetScopeKey{tenantID: tenantID, scopeID: virtualKeyID}
 	shardIdx := g.vk.shardIndex(key)
-	if _, usage, hit := g.vk.lookup(&g.vk.shards[shardIdx], key, now, dayKey, monthKey, g.ttl()); hit {
+	if _, usage, hit := g.vk.lookup(&g.vk.shards[shardIdx], key, now, dayKey, monthKey, needMonthly, g.ttl()); hit {
 		return usage, nil
 	}
 	dayStart, monthStart := utcBudgetWindowStarts(now)
-	_, usage, err := g.loadBudgetEntry(ctx, &g.vk, shardIdx, key, dayKey, monthKey,
+	queryMonthStart := monthStart
+	hasMonthly := true
+	if !needMonthly && dayStart.After(monthStart) {
+		queryMonthStart = dayStart
+		hasMonthly = false
+	}
+	_, usage, err := g.loadBudgetEntry(ctx, &g.vk, shardIdx, key, dayKey, monthKey, needMonthly, hasMonthly,
 		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
-			u, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, monthStart, cutoff)
+			u, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, queryMonthStart, cutoff)
 			return BudgetLimit{}, u, err
 		})
 	return usage, err
