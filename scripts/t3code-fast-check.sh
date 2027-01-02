@@ -19,7 +19,7 @@
 #     --dry-run              当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
 #   资源护栏环境变量（防止多 Agent 并发下 V8 OOM 与双 Vitest 线程池过度抢占 CPU/RAM）：
 #     T3_FAST_CHECK_NODE_HEAP_MB  未显式设置 --max-old-space-size 时的默认 Node 堆上限 MB（默认 4096；设 0 禁用）
-#     T3_FAST_CHECK_MAX_WORKERS   传给 vp test run 的 --maxWorkers 上限（默认按 CPU 核数自适应 1..4；设 0 禁用）
+#     T3_FAST_CHECK_MAX_WORKERS   传给 vp test run 的 --maxWorkers 上限（默认并发按 CPU 核数自适应 1..4，串行 2..6；设 0 禁用）
 #     T3_FAST_CHECK_JOBS          只读步骤并发槽位上限（默认 2；T3_FAST_CHECK_SERIAL=1 时强制为 1）
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES
@@ -158,6 +158,27 @@ T3_DIR="$PWD_PHYS_VAL"
 
 RUN_TMPDIR=""
 STEP_PIDS=()
+remove_step_pid() {
+  local target=$1 pid next=()
+  for pid in ${STEP_PIDS[@]+"${STEP_PIDS[@]}"}; do
+    if [ "$pid" != "$target" ]; then
+      next+=("$pid")
+    fi
+  done
+  STEP_PIDS=(${next[@]+"${next[@]}"})
+}
+terminate_single_group() {
+  local pid=$1 tries=0
+  kill -TERM -- -"$pid" 2>/dev/null || true
+  while [ "$tries" -lt 10 ]; do
+    if ! kill -0 -- -"$pid" 2>/dev/null; then
+      break
+    fi
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  kill -KILL -- -"$pid" 2>/dev/null || true
+}
 terminate_step_groups() {
   local pid tries any_alive
   if [ "${#STEP_PIDS[@]}" -eq 0 ]; then
@@ -1032,8 +1053,15 @@ esac
 
 NODE_HEAP_MB="${T3_FAST_CHECK_NODE_HEAP_MB:-4096}"
 case "$NODE_HEAP_MB" in
-  ''|*[!0-9]*)
-    echo "t3code-fast-check: T3_FAST_CHECK_NODE_HEAP_MB must be a non-negative integer, got '$NODE_HEAP_MB'" >&2
+  0) ;;
+  [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9][0-9])
+    if [ "$NODE_HEAP_MB" -gt 1048576 ]; then
+      echo "t3code-fast-check: T3_FAST_CHECK_NODE_HEAP_MB must be <= 1048576, got '$NODE_HEAP_MB'" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    ;;
+  *)
+    echo "t3code-fast-check: T3_FAST_CHECK_NODE_HEAP_MB must be a canonical non-negative integer (0..1048576), got '$NODE_HEAP_MB'" >&2
     exit "$EXIT_BLOCKED"
     ;;
 esac
@@ -1043,8 +1071,14 @@ if [ "${T3_FAST_CHECK_SERIAL:-0}" = "1" ]; then
 else
   STEP_JOBS="${T3_FAST_CHECK_JOBS:-2}"
   case "$STEP_JOBS" in
-    ''|*[!0-9]*|0)
-      echo "t3code-fast-check: T3_FAST_CHECK_JOBS must be a positive integer, got '$STEP_JOBS'" >&2
+    [1-9]|[1-9][0-9])
+      if [ "$STEP_JOBS" -gt 64 ]; then
+        echo "t3code-fast-check: T3_FAST_CHECK_JOBS must be <= 64, got '$STEP_JOBS'" >&2
+        exit "$EXIT_BLOCKED"
+      fi
+      ;;
+    *)
+      echo "t3code-fast-check: T3_FAST_CHECK_JOBS must be a canonical positive integer (1..64), got '$STEP_JOBS'" >&2
       exit "$EXIT_BLOCKED"
       ;;
   esac
@@ -1053,8 +1087,15 @@ fi
 if [ -n "${T3_FAST_CHECK_MAX_WORKERS+x}" ] && [ -n "${T3_FAST_CHECK_MAX_WORKERS}" ]; then
   TEST_MAX_WORKERS="$T3_FAST_CHECK_MAX_WORKERS"
   case "$TEST_MAX_WORKERS" in
-    *[!0-9]*)
-      echo "t3code-fast-check: T3_FAST_CHECK_MAX_WORKERS must be a non-negative integer, got '$TEST_MAX_WORKERS'" >&2
+    0) ;;
+    [1-9]|[1-9][0-9]|[1-9][0-9][0-9])
+      if [ "$TEST_MAX_WORKERS" -gt 256 ]; then
+        echo "t3code-fast-check: T3_FAST_CHECK_MAX_WORKERS must be <= 256, got '$TEST_MAX_WORKERS'" >&2
+        exit "$EXIT_BLOCKED"
+      fi
+      ;;
+    *)
+      echo "t3code-fast-check: T3_FAST_CHECK_MAX_WORKERS must be a canonical non-negative integer (0..256), got '$TEST_MAX_WORKERS'" >&2
       exit "$EXIT_BLOCKED"
       ;;
   esac
@@ -1075,14 +1116,54 @@ if [ "$TEST_MAX_WORKERS" -gt 0 ]; then
   VP_TEST_WORKER_ARGS=(--maxWorkers="$TEST_MAX_WORKERS")
 fi
 
+node_options_has_heap_limit() {
+  local raw=${1:-}
+  [ -n "$raw" ] || return 1
+  OG_RAW_NODE_OPTIONS="$raw" env -u NODE_OPTIONS node -e '
+    const s = process.env.OG_RAW_NODE_OPTIONS || "";
+    const tokens = [];
+    let cur = "";
+    let inQuote = false;
+    let hasTok = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQuote) {
+        if (ch === "\\" && i + 1 < s.length) {
+          cur += s[++i];
+        } else if (ch === "\"") {
+          inQuote = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === "\"") {
+        inQuote = true;
+        hasTok = true;
+      } else if (/\s/.test(ch)) {
+        if (hasTok) {
+          tokens.push(cur);
+          cur = "";
+          hasTok = false;
+        }
+      } else {
+        cur += ch;
+        hasTok = true;
+      }
+    }
+    if (hasTok) tokens.push(cur);
+    const matched = tokens.some((t) => /^--max[-_]old[-_]space[-_]size(?:=|$)/.test(t));
+    process.exit(matched ? 0 : 1);
+  '
+}
+
 EFFECTIVE_NODE_OPTIONS="${NODE_OPTIONS:-}"
+HEAP_META_VALUE=""
 if [ "$NODE_HEAP_MB" -gt 0 ]; then
-  case " ${EFFECTIVE_NODE_OPTIONS} " in
-    *" --max-old-space-size="*|*" --max-old-space-size "*) ;;
-    *)
-      EFFECTIVE_NODE_OPTIONS="${EFFECTIVE_NODE_OPTIONS:+${EFFECTIVE_NODE_OPTIONS} }--max-old-space-size=${NODE_HEAP_MB}"
-      ;;
-  esac
+  if node_options_has_heap_limit "$EFFECTIVE_NODE_OPTIONS"; then
+    HEAP_META_VALUE="caller"
+  else
+    EFFECTIVE_NODE_OPTIONS="${EFFECTIVE_NODE_OPTIONS:+${EFFECTIVE_NODE_OPTIONS} }--max-old-space-size=${NODE_HEAP_MB}"
+    HEAP_META_VALUE="$NODE_HEAP_MB"
+  fi
 fi
 
 EXTRA_META=""
@@ -1102,8 +1183,8 @@ if [ "${#BROWSER_SKIPPED_FILES[@]}" -gt 0 ]; then
   EXTRA_META="${EXTRA_META} browser_skipped=${#BROWSER_SKIPPED_FILES[@]}"
 fi
 EXTRA_META="${EXTRA_META} jobs=${STEP_JOBS} max_workers=${TEST_MAX_WORKERS}"
-if [ "$NODE_HEAP_MB" -gt 0 ]; then
-  EXTRA_META="${EXTRA_META} heap_mb=${NODE_HEAP_MB}"
+if [ -n "$HEAP_META_VALUE" ]; then
+  EXTRA_META="${EXTRA_META} heap_mb=${HEAP_META_VALUE}"
 fi
 echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}${EXTRA_META}"
 
@@ -1194,24 +1275,63 @@ fi
 
 if [ "${#READ_ONLY_STEPS[@]}" -le 1 ] || [ "$STEP_JOBS" -le 1 ]; then
   for step in "${READ_ONLY_STEPS[@]+"${READ_ONLY_STEPS[@]}"}"; do
-    run_fast_step "$step" || exit "$EXIT_FAIL"
+    done_file="$RUN_TMPDIR/step-${step}.done"
+    set -m
+    (
+      rc=0
+      run_fast_step "$step" || rc=$?
+      : >"$done_file"
+      exit "$rc"
+    ) &
+    pid=$!
+    set +m
+    STEP_PIDS=("$pid")
+    rc=0
+    wait "$pid" || rc=$?
+    if [ ! -f "$done_file" ]; then
+      terminate_single_group "$pid"
+      [ "$rc" -eq 0 ] && rc=1
+    fi
+    remove_step_pid "$pid"
+    if [ "$rc" -ne 0 ]; then
+      exit "$EXIT_FAIL"
+    fi
   done
 else
   STEP_PIDS=()
   ACTIVE_SLOTS=()
   STEP_NAMES_LAUNCHED=()
   STEP_PIDS_BY_INDEX=()
+  STEP_RCS_BY_INDEX=()
+  reap_finished_slots() {
+    local next_slots=() slot apid astep aidx rrc
+    for slot in ${ACTIVE_SLOTS[@]+"${ACTIVE_SLOTS[@]}"}; do
+      apid=${slot%%:*}
+      local rest=${slot#*:}
+      astep=${rest%%:*}
+      aidx=${rest#*:}
+      if [ -f "$RUN_TMPDIR/step-${astep}.done" ]; then
+        rrc=0
+        wait "$apid" || rrc=$?
+        STEP_RCS_BY_INDEX[$aidx]="$rrc"
+        remove_step_pid "$apid"
+      elif ! kill -0 "$apid" 2>/dev/null; then
+        terminate_single_group "$apid"
+        rrc=0
+        wait "$apid" || rrc=$?
+        [ "$rrc" -eq 0 ] && rrc=1
+        STEP_RCS_BY_INDEX[$aidx]="$rrc"
+        remove_step_pid "$apid"
+      else
+        next_slots+=("$slot")
+      fi
+    done
+    ACTIVE_SLOTS=(${next_slots[@]+"${next_slots[@]}"})
+  }
+  launch_idx=0
   for step in "${READ_ONLY_STEPS[@]}"; do
     while [ "${#ACTIVE_SLOTS[@]}" -ge "$STEP_JOBS" ]; do
-      NEXT_SLOTS=()
-      for slot in "${ACTIVE_SLOTS[@]}"; do
-        apid=${slot%%:*}
-        astep=${slot#*:}
-        if [ ! -f "$RUN_TMPDIR/step-${astep}.done" ] && kill -0 "$apid" 2>/dev/null; then
-          NEXT_SLOTS+=("$slot")
-        fi
-      done
-      ACTIVE_SLOTS=(${NEXT_SLOTS[@]+"${NEXT_SLOTS[@]}"})
+      reap_finished_slots
       if [ "${#ACTIVE_SLOTS[@]}" -ge "$STEP_JOBS" ]; then
         sleep 0.05
       fi
@@ -1226,16 +1346,26 @@ else
     pid=$!
     set +m
     STEP_PIDS+=("$pid")
-    ACTIVE_SLOTS+=("${pid}:${step}")
+    ACTIVE_SLOTS+=("${pid}:${step}:${launch_idx}")
     STEP_NAMES_LAUNCHED+=("$step")
     STEP_PIDS_BY_INDEX+=("$pid")
+    STEP_RCS_BY_INDEX+=("")
+    launch_idx=$((launch_idx + 1))
   done
   ANY_FAILED=0
   for idx in "${!STEP_NAMES_LAUNCHED[@]}"; do
     step="${STEP_NAMES_LAUNCHED[$idx]}"
     pid="${STEP_PIDS_BY_INDEX[$idx]}"
-    rc=0
-    wait "$pid" || rc=$?
+    rc="${STEP_RCS_BY_INDEX[$idx]}"
+    if [ -z "$rc" ]; then
+      rc=0
+      wait "$pid" || rc=$?
+      if [ ! -f "$RUN_TMPDIR/step-${step}.done" ]; then
+        terminate_single_group "$pid"
+        [ "$rc" -eq 0 ] && rc=1
+      fi
+      remove_step_pid "$pid"
+    fi
     cat "$RUN_TMPDIR/step-${step}.out"
     cat "$RUN_TMPDIR/step-${step}.err" >&2
     if [ "$rc" -ne 0 ]; then

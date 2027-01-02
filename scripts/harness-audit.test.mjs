@@ -4432,13 +4432,15 @@ test("t3code-fast-check.sh enforces bounded NODE_OPTIONS heap, --maxWorkers, and
     const binDir = join(work, "bin");
     const vpLog = join(work, "vp.log");
     const envLog = join(work, "env.log");
-    const activeDir = join(work, "active");
-    const maxActiveFile = join(work, "max-active.txt");
+    const eventsDir = join(work, "events");
+    const killWrapperPidFile = join(work, "kill-wrapper.pid");
+    const killDescPidFile = join(work, "kill-desc.pid");
+    const sigDescPidFile = join(work, "sig-desc.pid");
     mkdirSync(join(outerRepo, "scripts"), { recursive: true });
     mkdirSync(join(t3Dir, "node_modules/.bin"), { recursive: true });
     mkdirSync(join(t3Dir, "apps/web/src"), { recursive: true });
     mkdirSync(binDir, { recursive: true });
-    mkdirSync(activeDir, { recursive: true });
+    mkdirSync(eventsDir, { recursive: true });
     writeFileSync(
       join(outerRepo, "scripts/t3code-fast-check.sh"),
       readFileSyncSafe(join(repoRoot, "scripts/t3code-fast-check.sh")),
@@ -4481,14 +4483,38 @@ line="vp"
 for a in "$@"; do line+=" [$a]"; done
 printf '%s\\n' "$line" >> "${vpLog}"
 printf 'NODE_OPTIONS=%s\\n' "\${NODE_OPTIONS:-}" >> "${envLog}"
-if [ "\${TRACK_CONCURRENCY:-0}" = "1" ]; then
-  marker="${activeDir}/$$.$RANDOM"
-  : > "$marker"
-  cur=$(find "${activeDir}" -type f | wc -l | tr -d ' ')
-  prev=$(cat "${maxActiveFile}" 2>/dev/null || echo 0)
-  if [ "$cur" -gt "$prev" ]; then echo "$cur" > "${maxActiveFile}"; fi
-  sleep 0.25
-  rm -f "$marker"
+if [ "\${TRACK_EVENTS:-0}" = "1" ]; then
+  tag="\${1:-other}"
+  if [ "$tag" = "test" ] && [[ "$*" == *"reactCompilerCoverage"* ]]; then
+    tag="compiler"
+  fi
+  evfile="${eventsDir}/\${tag}.ev"
+  now_ms=$(${JSON.stringify(process.execPath)} -e 'process.stdout.write(String(Date.now()))')
+  printf 'START %s %s\\n' "$now_ms" "$tag" > "$evfile"
+  case "$tag" in
+    fmt) sleep 0.08 ;;
+    lint) sleep 0.55 ;;
+    test) sleep 0.20 ;;
+    compiler) sleep 0.15 ;;
+  esac
+  end_ms=$(${JSON.stringify(process.execPath)} -e 'process.stdout.write(String(Date.now()))')
+  printf 'END %s %s\\n' "$end_ms" "$tag" >> "$evfile"
+fi
+if [ "\${SIMULATE_SIGKILL_WRAPPER:-0}" = "1" ] && [ "\${1:-}" = "lint" ]; then
+  sleep 30 &
+  printf '%s\\n' "$!" > "${killDescPidFile}.tmp"
+  mv "${killDescPidFile}.tmp" "${killDescPidFile}"
+  printf '%s\\n' "$PPID" > "${killWrapperPidFile}.tmp"
+  mv "${killWrapperPidFile}.tmp" "${killWrapperPidFile}"
+  wait
+  exit 0
+fi
+if [ "\${HANG_ON_LINT:-0}" = "1" ] && [ "\${1:-}" = "lint" ]; then
+  sleep 30 &
+  printf '%s\\n' "$!" > "${sigDescPidFile}.tmp"
+  mv "${sigDescPidFile}.tmp" "${sigDescPidFile}"
+  wait
+  exit 0
 fi
 exit 0
 `,
@@ -4497,13 +4523,26 @@ exit 0
 
     const baseEnv = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
     delete baseEnv.NODE_OPTIONS;
+    delete baseEnv.T3_FAST_CHECK_NODE_HEAP_MB;
+    delete baseEnv.T3_FAST_CHECK_MAX_WORKERS;
+    delete baseEnv.T3_FAST_CHECK_JOBS;
+    delete baseEnv.T3_FAST_CHECK_SERIAL;
 
-    // 1) Invalid env vars fail closed with exit 2 (BLOCKED).
+    // 1) Invalid, zero-padded, or overflow env vars fail closed with exit 2 (BLOCKED).
     for (const [k, v] of [
       ["T3_FAST_CHECK_NODE_HEAP_MB", "abc"],
+      ["T3_FAST_CHECK_NODE_HEAP_MB", "00"],
+      ["T3_FAST_CHECK_NODE_HEAP_MB", "01"],
+      ["T3_FAST_CHECK_NODE_HEAP_MB", "99999999999999999999"],
       ["T3_FAST_CHECK_JOBS", "0"],
+      ["T3_FAST_CHECK_JOBS", "00"],
+      ["T3_FAST_CHECK_JOBS", "01"],
+      ["T3_FAST_CHECK_JOBS", "65"],
+      ["T3_FAST_CHECK_JOBS", "99999999999999999999"],
       ["T3_FAST_CHECK_JOBS", "-1"],
       ["T3_FAST_CHECK_MAX_WORKERS", "bad"],
+      ["T3_FAST_CHECK_MAX_WORKERS", "00"],
+      ["T3_FAST_CHECK_MAX_WORKERS", "257"],
     ]) {
       const bad = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--dry-run", "apps/web/src/Foo.tsx"], {
         cwd: outerRepo,
@@ -4522,21 +4561,32 @@ exit 0
       { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_MAX_WORKERS: "3" }, encoding: "utf8" },
     );
     assert.equal(defRun.status, 0, defRun.stderr);
+    assert.match(defRun.stdout, /heap_mb=4096\b/);
     const vpOut = readFileSyncSafe(vpLog);
     assert.match(vpOut, /^vp \[test\] \[run\] \[--maxWorkers=3\] \[\.\/apps\/web\/src\/Foo\.test\.tsx\]$/m);
     assert.match(vpOut, /^vp \[test\] \[run\] \[--maxWorkers=3\] \[\.\/apps\/web\/src\/reactCompilerCoverage\.test\.ts\] \[-t\]/m);
     assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--max-old-space-size=4096/);
 
-    // 3) Existing caller NODE_OPTIONS with --max-old-space-size is preserved without duplication; other flags are appended to.
-    writeFileSync(envLog, "");
-    const customHeap = await spawnAsync(
-      "bash",
-      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
-      { cwd: outerRepo, env: { ...baseEnv, NODE_OPTIONS: "--max-old-space-size=8192 --trace-warnings" }, encoding: "utf8" },
-    );
-    assert.equal(customHeap.status, 0, customHeap.stderr);
-    assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--max-old-space-size=8192 --trace-warnings/);
-    assert.equal(readFileSyncSafe(envLog).includes("4096"), false);
+    // 3) Table-driven NODE_OPTIONS caller heap override preservation (hyphens, underscores, quoted tokens, repeated flags).
+    for (const callerNodeOpts of [
+      "--max-old-space-size=8192 --trace-warnings",
+      "--max_old_space_size=8192",
+      '"--max-old-space-size=8192"',
+      '"--max_old_space_size=8192" --trace-warnings',
+      "--max-old-space-size=2048 --max-old-space-size=8192",
+    ]) {
+      writeFileSync(envLog, "");
+      const customHeap = await spawnAsync(
+        "bash",
+        ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+        { cwd: outerRepo, env: { ...baseEnv, NODE_OPTIONS: callerNodeOpts }, encoding: "utf8" },
+      );
+      assert.equal(customHeap.status, 0, `${callerNodeOpts}: ${customHeap.stderr}`);
+      assert.match(customHeap.stdout, /heap_mb=caller\b/, `${callerNodeOpts}: expected heap_mb=caller metadata`);
+      const loggedEnv = readFileSyncSafe(envLog);
+      assert.ok(loggedEnv.includes(`NODE_OPTIONS=${callerNodeOpts}`), `${callerNodeOpts}: caller NODE_OPTIONS altered:\n${loggedEnv}`);
+      assert.equal(loggedEnv.includes("4096"), false, `${callerNodeOpts}: must not inject default 4096:\n${loggedEnv}`);
+    }
 
     writeFileSync(envLog, "");
     const appendHeap = await spawnAsync(
@@ -4545,6 +4595,7 @@ exit 0
       { cwd: outerRepo, env: { ...baseEnv, NODE_OPTIONS: "--trace-warnings", T3_FAST_CHECK_NODE_HEAP_MB: "3072" }, encoding: "utf8" },
     );
     assert.equal(appendHeap.status, 0, appendHeap.stderr);
+    assert.match(appendHeap.stdout, /heap_mb=3072\b/);
     assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--trace-warnings --max-old-space-size=3072/);
 
     // 4) T3_FAST_CHECK_MAX_WORKERS=0 omits --maxWorkers; T3_FAST_CHECK_NODE_HEAP_MB=0 omits heap flag.
@@ -4556,19 +4607,148 @@ exit 0
       { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_MAX_WORKERS: "0", T3_FAST_CHECK_NODE_HEAP_MB: "0" }, encoding: "utf8" },
     );
     assert.equal(disabledRun.status, 0, disabledRun.stderr);
+    assert.equal(disabledRun.stdout.includes("heap_mb="), false);
     assert.equal(readFileSyncSafe(vpLog).includes("--maxWorkers"), false);
     assert.equal(readFileSyncSafe(envLog).includes("--max-old-space-size"), false);
 
-    // 5) T3_FAST_CHECK_JOBS=2 caps 4 parallel read-only steps (fmt_check, lint, tests, compiler) to <= 2 concurrent processes.
-    writeFileSync(maxActiveFile, "0");
+    // 5) Deterministic event-stream proof: T3_FAST_CHECK_JOBS=2 achieves exact max concurrency 2,
+    //    never exceeds 2, and reuses the slot freed by quick `fmt` while slower `lint` is still active.
     const boundedRun = await spawnAsync(
       "bash",
       ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
-      { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_JOBS: "2", TRACK_CONCURRENCY: "1" }, encoding: "utf8" },
+      { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_JOBS: "2", TRACK_EVENTS: "1" }, encoding: "utf8" },
     );
     assert.equal(boundedRun.status, 0, boundedRun.stderr);
-    const maxObserved = Number(readFileSyncSafe(maxActiveFile).trim());
-    assert.ok(maxObserved >= 1 && maxObserved <= 2, `expected max concurrent steps <= 2, observed ${maxObserved}`);
+    const intervals = new Map();
+    const timeline = [];
+    for (const fname of readdirSync(eventsDir)) {
+      const lines = readFileSyncSafe(join(eventsDir, fname)).trim().split("\n");
+      const [, sMs, tag] = lines[0].split(" ");
+      const [, eMs] = lines[1].split(" ");
+      intervals.set(tag, { start: Number(sMs), end: Number(eMs) });
+      timeline.push({ t: Number(sMs), delta: 1 });
+      timeline.push({ t: Number(eMs), delta: -1 });
+    }
+    timeline.sort((a, b) => a.t - b.t || a.delta - b.delta);
+    let cur = 0;
+    let peak = 0;
+    for (const ev of timeline) {
+      cur += ev.delta;
+      if (cur > peak) peak = cur;
+    }
+    assert.equal(peak, 2, `expected exact peak concurrency 2, got ${peak} (${JSON.stringify([...intervals.entries()])})`);
+    assert.ok(
+      intervals.get("test").start < intervals.get("lint").end,
+      `expected test step to start in freed fmt slot while lint was still running: ${JSON.stringify([...intervals.entries()])}`,
+    );
+
+    // 6) Externally SIGKILLed step wrapper without .done must clean up its surviving process group and exit 1.
+    const readPid = (p) => {
+      if (!existsSync(p)) return null;
+      const raw = readFileSyncSafe(p).trim();
+      return /^[1-9][0-9]*$/.test(raw) ? Number(raw) : null;
+    };
+    {
+      const child = spawn("bash", ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"], {
+        cwd: outerRepo,
+        env: { ...baseEnv, T3_FAST_CHECK_JOBS: "2", SIMULATE_SIGKILL_WRAPPER: "1" },
+        stdio: "ignore",
+      });
+      let wrapPid = null;
+      let descPid = null;
+      try {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          wrapPid = readPid(killWrapperPidFile);
+          descPid = readPid(killDescPidFile);
+          if (wrapPid && descPid) break;
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        assert.ok(wrapPid && descPid, "wrapper and descendant PIDs were not recorded");
+        process.kill(wrapPid, "SIGKILL");
+        const done = await new Promise((resolveDone) => {
+          const t = setTimeout(() => resolveDone({ timedOut: true, code: null }), 5000);
+          child.once("close", (code) => {
+            clearTimeout(t);
+            resolveDone({ timedOut: false, code });
+          });
+        });
+        assert.equal(done.timedOut, false, "runner hung after wrapper SIGKILL");
+        assert.equal(done.code, 1, `expected exit 1 after wrapper SIGKILL, got ${done.code}`);
+        await new Promise((r) => setTimeout(r, 80));
+        let descAlive = true;
+        try {
+          process.kill(descPid, 0);
+        } catch {
+          descAlive = false;
+        }
+        assert.equal(descAlive, false, `descendant pid ${descPid} survived wrapper SIGKILL`);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+        if (descPid) {
+          try { process.kill(descPid, "SIGKILL"); } catch {}
+        }
+      }
+    }
+
+    // 7) Signal supervision across JOBS=1, SERIAL=1, and default parallel scheduler (INT, TERM, HUP).
+    const expectedCodes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+    for (const [modeLabel, modeEnv] of [
+      ["JOBS=1", { T3_FAST_CHECK_JOBS: "1" }],
+      ["SERIAL=1", { T3_FAST_CHECK_SERIAL: "1" }],
+      ["DEFAULT_PARALLEL", { T3_FAST_CHECK_JOBS: "2" }],
+    ]) {
+      for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+        rmSync(sigDescPidFile, { force: true });
+        const child = spawn("bash", ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"], {
+          cwd: outerRepo,
+          env: { ...baseEnv, ...modeEnv, HANG_ON_LINT: "1" },
+          stdio: "ignore",
+        });
+        let descPid = null;
+        try {
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline) {
+            descPid = readPid(sigDescPidFile);
+            if (descPid) break;
+            await new Promise((r) => setTimeout(r, 30));
+          }
+          assert.ok(descPid !== null, `${modeLabel}/${sig}: descendant did not start`);
+          const t0 = Date.now();
+          child.kill(sig);
+          const closed = await new Promise((resolveDone) => {
+            const t = setTimeout(() => resolveDone({ timedOut: true, code: null, signal: null }), 5000);
+            child.once("close", (code, signal) => {
+              clearTimeout(t);
+              resolveDone({ timedOut: false, code, signal });
+            });
+          });
+          assert.equal(closed.timedOut, false, `${modeLabel}/${sig}: timed out waiting for exit`);
+          assert.ok(Date.now() - t0 < 4000, `${modeLabel}/${sig}: took too long to terminate`);
+          assert.ok(
+            closed.signal === sig || closed.code === expectedCodes[sig],
+            `${modeLabel}/${sig}: unexpected exit code=${closed.code} signal=${closed.signal}`,
+          );
+          await new Promise((r) => setTimeout(r, 80));
+          let alive = true;
+          try {
+            process.kill(descPid, 0);
+          } catch {
+            alive = false;
+          }
+          assert.equal(alive, false, `${modeLabel}/${sig}: descendant pid ${descPid} survived`);
+        } finally {
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill("SIGKILL"); } catch {}
+          }
+          if (descPid) {
+            try { process.kill(descPid, "SIGKILL"); } catch {}
+          }
+        }
+      }
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
