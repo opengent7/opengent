@@ -203,7 +203,6 @@ describe("$providerId route loader", () => {
     qc.clear();
   });
 
-<<<<<<< HEAD
   describe("provider tab resolution helpers", () => {
     it("returns native and external tab lists matching ProviderDetailPage", () => {
       expect(getProviderTabs("native")).toEqual(["accounts", "models"]);

@@ -1,6 +1,7 @@
 import { jwtIdentity, OpenGentApiError } from "@opengent/sdk";
 
 import { api } from "~/api/client";
+import { retryAfterMs } from "~/api/queryClient";
 import {
   appendSSOReturnNonce,
   broadcastAuthEvent,
@@ -35,7 +36,9 @@ type BootRestoreOutcome =
 
 type BootPrefetchSlot<T> = {
   promise: Promise<T>;
-  settled?: { ok: true; value: T; fetchedAt: number } | { ok: false; error: unknown };
+  settled?:
+    | { ok: true; value: T; fetchedAt: number }
+    | { ok: false; error: unknown; failedAt: number };
 };
 
 type MeData = Awaited<ReturnType<typeof api.me.get>>;
@@ -54,6 +57,7 @@ type PendingBootPrefetch = {
 export type BootPrefetchConsumer<T> = {
   data?: T;
   fetchedAt?: number;
+  abort: () => void;
   takeInflight: (signal?: AbortSignal) => Promise<T> | undefined;
 };
 
@@ -138,6 +142,25 @@ function extractBootTenantSlug(pathname: string | undefined): string | undefined
   }
 }
 
+const BOOT_UNSPECIFIED_429_WINDOW_MS = 5_000;
+
+function isReplayableBootError(
+  error: unknown,
+  failedAt: number,
+  replayTerminal4xx: boolean,
+): boolean {
+  if (!(error instanceof OpenGentApiError)) return false;
+  if (replayTerminal4xx && (error.status === 403 || error.status === 404)) {
+    return true;
+  }
+  if (error.status === 429) {
+    const cooldownMs = retryAfterMs(error);
+    const windowMs = cooldownMs > 0 ? cooldownMs : BOOT_UNSPECIFIED_429_WINDOW_MS;
+    return Date.now() - failedAt < windowMs;
+  }
+  return false;
+}
+
 function trackBootSlot<T>(promise: Promise<T>): BootPrefetchSlot<T> {
   const slot: BootPrefetchSlot<T> = { promise };
   void promise.then(
@@ -145,7 +168,7 @@ function trackBootSlot<T>(promise: Promise<T>): BootPrefetchSlot<T> {
       slot.settled = { ok: true, value, fetchedAt: Date.now() };
     },
     (error: unknown) => {
-      slot.settled = { ok: false, error };
+      slot.settled = { ok: false, error, failedAt: Date.now() };
     },
   );
   return slot;
@@ -200,34 +223,36 @@ function buildBootConsumer<T>(
   isEntryValid: () => boolean,
   replayTerminal4xx = false,
 ): BootPrefetchConsumer<T> {
+  const abort = () => {
+    abortController.abort();
+  };
   if (slot.settled?.ok === true) {
     return {
       data: slot.settled.value,
       fetchedAt: slot.settled.fetchedAt,
+      abort,
       takeInflight: () => undefined,
     };
   }
   let consumed = false;
-  if (slot.settled?.ok === false) {
-    const err = slot.settled.error;
-    const isTerminal =
-      replayTerminal4xx &&
-      err instanceof OpenGentApiError &&
-      (err.status === 403 || err.status === 404);
-    return {
-      takeInflight: () => {
-        if (!isTerminal || consumed || !isEntryValid()) return undefined;
-        consumed = true;
-        return Promise.reject(err);
-      },
-    };
-  }
   return {
+    abort,
     takeInflight: (signal?: AbortSignal) => {
       if (consumed) return undefined;
       consumed = true;
-      if (!isEntryValid() || abortController.signal.aborted) {
+      if (!isEntryValid()) {
         abortController.abort();
+        return undefined;
+      }
+      if (slot.settled?.ok === true) {
+        return Promise.resolve(slot.settled.value);
+      }
+      if (slot.settled?.ok === false) {
+        return isReplayableBootError(slot.settled.error, slot.settled.failedAt, replayTerminal4xx)
+          ? Promise.reject(slot.settled.error)
+          : undefined;
+      }
+      if (abortController.signal.aborted) {
         return undefined;
       }
       if (signal) {

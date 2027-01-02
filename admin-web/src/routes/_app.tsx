@@ -73,25 +73,19 @@ export const Route = createFileRoute("/_app")({
     const tenantSlug = extractTenantSlugFromPath(location.pathname);
     const boot = consumeBootPrefetch(tenantSlug);
     const skipTenantPrefetch = boot.me?.data?.user.must_change_password === true;
-    if (tenantSlug && !skipTenantPrefetch) {
+    let bootTenant = boot.tenant;
+    if (skipTenantPrefetch) {
+      bootTenant?.abort();
+      bootTenant = undefined;
+    } else if (tenantSlug) {
       const tq = tenantQuery(tenantSlug);
-      if (boot.tenant?.data !== undefined) {
-        context.queryClient.setQueryData(tq.queryKey, boot.tenant.data, {
-          updatedAt: boot.tenant.fetchedAt,
+      if (bootTenant?.data !== undefined) {
+        context.queryClient.setQueryData(tq.queryKey, bootTenant.data, {
+          updatedAt: bootTenant.fetchedAt,
         });
-      } else {
-        const baseTenantQueryFn = tq.queryFn;
-        void context.queryClient.prefetchQuery({
-          ...tq,
-          queryFn: (ctx) => {
-            const inflight = boot.tenant?.takeInflight(ctx.signal);
-            if (inflight) return inflight;
-            if (typeof baseTenantQueryFn !== "function") {
-              throw new Error("Missing tenant query function");
-            }
-            return baseTenantQueryFn(ctx);
-          },
-        });
+        bootTenant = undefined;
+      } else if (!bootTenant) {
+        void context.queryClient.prefetchQuery(tq);
       }
     }
     const mq = meQuery();
@@ -111,9 +105,15 @@ export const Route = createFileRoute("/_app")({
         }
         return baseMeQueryFn(ctx);
       },
+    }).catch((err: unknown) => {
+      bootTenant?.abort();
+      throw err;
     });
-    if (me.user.must_change_password) throw redirect({ to: "/change-password" });
-    return { me };
+    if (me.user.must_change_password) {
+      bootTenant?.abort();
+      throw redirect({ to: "/change-password" });
+    }
+    return { me, bootTenant };
   },
   pendingMs: 150,
   pendingComponent: AppShellPending,

@@ -1389,4 +1389,111 @@ describe("primeBootSession chained boot data prefetch", () => {
       process.off("unhandledRejection", unhandled);
     }
   });
+
+  it("replays active /me and tenant 429 cooldowns and tenant 403/404, while dropping expired 429s and 500s", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    vi.useFakeTimers();
+    try {
+      const { api } = await import("~/api/client");
+      const cases = [
+        {
+          label: "me 429 active cooldown",
+          target: "me" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow me", { retry_after_seconds: 60 }),
+          advanceMs: 1_000,
+          shouldReplay: true,
+        },
+        {
+          label: "me 429 expired cooldown",
+          target: "me" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow me", { retry_after_seconds: 10 }),
+          advanceMs: 11_000,
+          shouldReplay: false,
+        },
+        {
+          label: "me 500 transient",
+          target: "me" as const,
+          error: new OpenGentApiError(500, "INTERNAL", "boom"),
+          advanceMs: 0,
+          shouldReplay: false,
+        },
+        {
+          label: "tenant 403 terminal",
+          target: "tenant" as const,
+          error: new OpenGentApiError(403, "FORBIDDEN", "denied"),
+          advanceMs: 0,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 404 terminal",
+          target: "tenant" as const,
+          error: new OpenGentApiError(404, "NOT_FOUND", "missing"),
+          advanceMs: 0,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 429 active cooldown",
+          target: "tenant" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow tenant", {
+            retry_after_seconds: 60,
+          }),
+          advanceMs: 5_000,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 429 expired cooldown",
+          target: "tenant" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow tenant", {
+            retry_after_seconds: 10,
+          }),
+          advanceMs: 11_000,
+          shouldReplay: false,
+        },
+        {
+          label: "tenant 500 transient",
+          target: "tenant" as const,
+          error: new OpenGentApiError(500, "INTERNAL", "boom"),
+          advanceMs: 0,
+          shouldReplay: false,
+        },
+      ];
+
+      for (const c of cases) {
+        (api.session as { accessToken?: string }).accessToken = undefined;
+        mocks.refreshToken.mockResolvedValueOnce({
+          access_token: `tok_${c.label}`,
+          must_change_password: false,
+        });
+        if (c.target === "me") {
+          mocks.meGet.mockRejectedValueOnce(c.error);
+          mocks.tenantGet.mockResolvedValueOnce({ id: "tnt_acme", slug: "acme" });
+        } else {
+          mocks.meGet.mockResolvedValueOnce({ user: { id: "usr_1" }, tenants: [] });
+          mocks.tenantGet.mockRejectedValueOnce(c.error);
+        }
+        primeBootSession({ pathname: "/admin/t/acme" });
+        await vi.advanceTimersByTimeAsync(10);
+        await expect(restoreSession()).resolves.toBe(true);
+        if (c.advanceMs > 0) {
+          await vi.advanceTimersByTimeAsync(c.advanceMs);
+        }
+
+        const consumed = consumeBootPrefetch("acme");
+        const slot = c.target === "me" ? consumed.me : consumed.tenant;
+        const replayed = slot?.takeInflight();
+        if (c.shouldReplay) {
+          expect(replayed, c.label).toBeDefined();
+          await expect(replayed).rejects.toBe(c.error);
+        } else {
+          expect(replayed, c.label).toBeUndefined();
+        }
+        expect(slot?.takeInflight(), `${c.label} single-use`).toBeUndefined();
+      }
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      process.off("unhandledRejection", unhandled);
+    }
+  });
 });

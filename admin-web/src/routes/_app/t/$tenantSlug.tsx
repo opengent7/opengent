@@ -24,7 +24,14 @@ import {
 } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
-import { detectLocale, i18n, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
+import {
+  cancelPendingAutoLocale,
+  detectLocale,
+  i18n,
+  isLocale,
+  LOCALE_STORAGE_KEY,
+  setLocale,
+} from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
 import { useThemeStore } from "~/stores/theme";
 
@@ -37,9 +44,23 @@ function readStoredLocale(): string | null {
 }
 
 export const Route = createFileRoute("/_app/t/$tenantSlug")({
-  beforeLoad: async ({ context, params, location, preload }) => {
+  beforeLoad: async ({ context, params, location, preload, abortController }) => {
     const slug = params.tenantSlug;
     const { queryClient, me } = context;
+    const tq = tenantQuery(slug);
+    const bootTenant = context.bootTenant?.slug === slug ? context.bootTenant : undefined;
+    const baseTenantQueryFn = tq.queryFn;
+    const tenantOptions =
+      bootTenant && typeof baseTenantQueryFn === "function"
+        ? {
+            ...tq,
+            queryFn: (ctx: Parameters<typeof baseTenantQueryFn>[0]) => {
+              const inflight = bootTenant.takeInflight(ctx.signal);
+              if (inflight) return inflight;
+              return baseTenantQueryFn(ctx);
+            },
+          }
+        : tq;
     const knownMembership = me.tenants.find((t) => t.slug === slug || t.id === slug);
     const shouldPrefetchProjects = needsProjectsForTenantAccess(me, knownMembership);
     let tenant: components["schemas"]["Tenant"];
@@ -47,7 +68,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
     try {
       if (shouldPrefetchProjects) {
         const [tenantResult, projectsResult] = await Promise.allSettled([
-          ensureRouteQueryData(queryClient, tenantQuery(slug)),
+          ensureRouteQueryData(queryClient, tenantOptions),
           ensureRouteQueryData(queryClient, tenantProjectsQuery(slug)),
         ]);
         if (tenantResult.status === "rejected") throw tenantResult.reason;
@@ -58,7 +79,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
           projects = projectsResult.value;
         }
       } else {
-        tenant = await ensureRouteQueryData(queryClient, tenantQuery(slug));
+        tenant = await ensureRouteQueryData(queryClient, tenantOptions);
         const resolvedMembership = me.tenants.find((t) => t.id === tenant.id);
         if (needsProjectsForTenantAccess(me, resolvedMembership, tenant.status)) {
           projects = await ensureRouteQueryData(queryClient, tenantProjectsQuery(slug));
@@ -94,10 +115,16 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
         });
       }
     }
-    if (!preload && !me.user.locale && !readStoredLocale() && isLocale(tenant.default_locale)) {
-      const targetLocale = detectLocale({ tenant: tenant.default_locale });
-      if (targetLocale !== i18n.language) {
-        await setLocale(targetLocale, false).catch(() => undefined);
+    if (!preload && !abortController?.signal.aborted) {
+      if (!me.user.locale && !readStoredLocale() && isLocale(tenant.default_locale)) {
+        const targetLocale = detectLocale({ tenant: tenant.default_locale });
+        if (targetLocale !== i18n.language) {
+          await setLocale(targetLocale, false, abortController?.signal).catch(() => undefined);
+        } else {
+          cancelPendingAutoLocale(targetLocale);
+        }
+      } else {
+        cancelPendingAutoLocale(isLocale(i18n.language) ? i18n.language : undefined);
       }
     }
     return { access, tenant };
@@ -168,8 +195,13 @@ function TenantLayout() {
     if (!userLocale && !readStoredLocale() && isLocale(defaultLocale)) {
       const targetLocale = detectLocale({ tenant: defaultLocale });
       if (targetLocale !== i18n.language) {
-        void setLocale(targetLocale, false);
+        const controller = new AbortController();
+        void setLocale(targetLocale, false, controller.signal);
+        return () => controller.abort();
       }
+      cancelPendingAutoLocale(targetLocale);
+    } else {
+      cancelPendingAutoLocale(isLocale(i18n.language) ? i18n.language : undefined);
     }
   }, [defaultLocale, userLocale]);
 

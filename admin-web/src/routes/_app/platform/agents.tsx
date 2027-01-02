@@ -19,6 +19,14 @@ const AGENT_STATUSES = [
 ] as const;
 const AGENT_CHANNELS = ["stable", "beta"] as const;
 
+function selectActiveAgentKey(
+  items: readonly { key: string }[] | undefined,
+  requested: string | undefined,
+): string | undefined {
+  if (!items || items.length === 0) return undefined;
+  return requested && items.some((a) => a.key === requested) ? requested : items[0]?.key;
+}
+
 export const Route = createFileRoute("/_app/platform/agents")({
   validateSearch: defineSearchSchema((raw) => ({
     agent: parseOptionalString(raw.agent),
@@ -31,17 +39,24 @@ export const Route = createFileRoute("/_app/platform/agents")({
     if (preload) return;
     const { queryClient } = context;
     const agentsOpts = agentsQuery();
+    const cachedActiveKey = selectActiveAgentKey(
+      queryClient.getQueryData(agentsOpts.queryKey)?.items,
+      deps.agent,
+    );
     const agentsPrefetch = queryClient.prefetchQuery(agentsOpts);
     void queryClient.prefetchQuery(runtimeCatalogQuery());
     void queryClient.prefetchQuery(agentPackageSettingsQuery());
-    if (deps.agent) {
-      void queryClient.prefetchQuery(agentVersionsQuery(deps.agent));
+    if (cachedActiveKey) {
+      void queryClient.prefetchQuery(agentVersionsQuery(cachedActiveKey));
     } else {
       void agentsPrefetch.then(() => {
         if (abortController?.signal.aborted) return;
-        const firstKey = queryClient.getQueryData(agentsOpts.queryKey)?.items?.[0]?.key;
-        if (firstKey) {
-          void queryClient.prefetchQuery(agentVersionsQuery(firstKey));
+        const activeKey = selectActiveAgentKey(
+          queryClient.getQueryData(agentsOpts.queryKey)?.items,
+          deps.agent,
+        );
+        if (activeKey) {
+          void queryClient.prefetchQuery(agentVersionsQuery(activeKey));
         }
       });
     }

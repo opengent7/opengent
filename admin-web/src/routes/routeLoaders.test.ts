@@ -1,3 +1,4 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -6,8 +7,10 @@ import { createQueryClient } from "~/api/queryClient";
 import type { TenantAccess } from "~/features/access/permissions";
 import { meQuery } from "~/features/auth/api";
 import { clearLocallyLoggedOut } from "~/features/auth/crossTab";
-import { primeBootSession } from "~/features/auth/session";
+import { advanceSessionEpoch, primeBootSession } from "~/features/auth/session";
+import { agentsQuery, agentVersionsQuery } from "~/features/platform/api";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
+import * as i18nMod from "~/i18n";
 import { i18n, LOCALE_STORAGE_KEY } from "~/i18n";
 import { Route as AppRoute } from "~/routes/_app";
 import { Route as PlatformAgentsRoute } from "~/routes/_app/platform/agents";
@@ -291,12 +294,32 @@ describe("new lightweight non-blocking route loaders", () => {
     expect(keys).toHaveLength(5);
 
     keys.length = 0;
+    qc.setQueryData(agentsQuery().queryKey, {
+      items: [{ key: "claude-code" }, { key: "codex" }],
+    } as never);
     await runLoader(PlatformAgentsRoute, {
       context: { queryClient: qc },
-      deps: { agent: "claude-code" },
+      deps: { agent: "codex" },
       preload: false,
     });
     expect(keys).toHaveLength(4);
+    expect(keys.map((k) => JSON.stringify(k))).toContain(
+      JSON.stringify(agentVersionsQuery("codex").queryKey),
+    );
+
+    keys.length = 0;
+    await runLoader(PlatformAgentsRoute, {
+      context: { queryClient: qc },
+      deps: { agent: "unknown-agent" },
+      preload: false,
+    });
+    expect(keys).toHaveLength(4);
+    expect(keys.map((k) => JSON.stringify(k))).toContain(
+      JSON.stringify(agentVersionsQuery("claude-code").queryKey),
+    );
+    expect(keys.map((k) => JSON.stringify(k))).not.toContain(
+      JSON.stringify(agentVersionsQuery("unknown-agent").queryKey),
+    );
 
     keys.length = 0;
     await runLoader(ModelGatewayIndexRoute, {
@@ -306,6 +329,47 @@ describe("new lightweight non-blocking route loaders", () => {
       preload: false,
     });
     expect(keys).toHaveLength(1);
+    qc.clear();
+  });
+
+  it("validates ?agent= against loaded catalog on cold boot and never prefetches unknown agent versions", async () => {
+    const qc = createQueryClient();
+    const prefetched: Array<readonly unknown[]> = [];
+    vi.spyOn(qc, "prefetchQuery").mockImplementation(async (opts) => {
+      prefetched.push(opts.queryKey as readonly unknown[]);
+      if (JSON.stringify(opts.queryKey) === JSON.stringify(agentsQuery().queryKey)) {
+        qc.setQueryData(agentsQuery().queryKey, {
+          items: [{ key: "claude-code" }, { key: "codex" }],
+        } as never);
+      }
+    });
+
+    await runLoader(PlatformAgentsRoute, {
+      context: { queryClient: qc },
+      deps: { agent: "unknown" },
+      abortController: new AbortController(),
+      preload: false,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const serialized = prefetched.map((k) => JSON.stringify(k));
+    expect(serialized).toContain(JSON.stringify(agentVersionsQuery("claude-code").queryKey));
+    expect(serialized).not.toContain(JSON.stringify(agentVersionsQuery("unknown").queryKey));
+
+    prefetched.length = 0;
+    qc.removeQueries({ queryKey: agentsQuery().queryKey });
+    const abortController = new AbortController();
+    abortController.abort();
+    await runLoader(PlatformAgentsRoute, {
+      context: { queryClient: qc },
+      deps: { agent: "codex" },
+      abortController,
+      preload: false,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(prefetched.map((k) => JSON.stringify(k)).some((k) => k.includes("versions"))).toBe(
+      false,
+    );
     qc.clear();
   });
 });
@@ -397,6 +461,251 @@ describe("_app boot prefetch reuse and $tenantSlug locale switch", () => {
       });
       expect(changeSpy).not.toHaveBeenCalled();
     } finally {
+      await i18n.changeLanguage(prevLang);
+      qc.clear();
+    }
+  });
+
+  it("hands off early tenant 403/404 and 429 Retry-After from _app to $tenantSlug with strictly 1 tenant request", async () => {
+    vi.useFakeTimers();
+    const appBeforeLoad = AppRoute.options.beforeLoad as (args: {
+      context: { queryClient: QueryClient };
+      location: { pathname: string; href: string };
+    }) => Promise<{ me: ReturnType<typeof makeMe>; bootTenant?: unknown }>;
+    const tenantBeforeLoad = TenantLayoutRoute.options.beforeLoad as (args: {
+      context: {
+        queryClient: QueryClient;
+        me: ReturnType<typeof makeMe>;
+        bootTenant?: unknown;
+      };
+      params: { tenantSlug: string };
+      location: { pathname: string };
+      preload?: boolean;
+    }) => Promise<unknown>;
+
+    try {
+      for (const status of [403, 404] as const) {
+        const qc = createQueryClient();
+        advanceSessionEpoch();
+        (api.session as { accessToken?: string }).accessToken = undefined;
+        let resolveMe!: (v: ReturnType<typeof makeMe>) => void;
+
+        vi.spyOn(api.auth, "refreshToken").mockResolvedValueOnce({
+          access_token: `boot_tok_${status}`,
+          must_change_password: false,
+        } as never);
+        const meSpy = vi.spyOn(api.me, "get").mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveMe = resolve as (v: ReturnType<typeof makeMe>) => void;
+            }),
+        );
+        const tenantSpy = vi
+          .spyOn(api.tenants, "get")
+          .mockRejectedValueOnce(new OpenGentApiError(status, "ERR", `tenant ${status}`));
+
+        primeBootSession({ pathname: "/admin/t/acme" });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(meSpy).toHaveBeenCalledTimes(1);
+        expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+        const appPromise = appBeforeLoad({
+          context: { queryClient: qc },
+          location: { pathname: "/t/acme", href: "/t/acme" },
+        });
+        await vi.advanceTimersByTimeAsync(10);
+        resolveMe(makeMe());
+        const appCtx = await appPromise;
+        expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+        await expect(
+          tenantBeforeLoad({
+            context: { queryClient: qc, me: appCtx.me, bootTenant: appCtx.bootTenant },
+            params: { tenantSlug: "acme" },
+            location: { pathname: "/t/acme" },
+            preload: false,
+          }),
+        ).rejects.toMatchObject({ options: { to: "/no-access", search: { tenant: "acme" } } });
+        expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+        vi.restoreAllMocks();
+        qc.clear();
+      }
+
+      const qc = createQueryClient();
+      advanceSessionEpoch();
+      (api.session as { accessToken?: string }).accessToken = undefined;
+      let resolveMe429!: (v: ReturnType<typeof makeMe>) => void;
+      const err429 = new OpenGentApiError(429, "RATE_LIMITED", "slow down", {
+        retry_after_seconds: 60,
+      });
+
+      vi.spyOn(api.auth, "refreshToken").mockResolvedValueOnce({
+        access_token: "boot_tok_429",
+        must_change_password: false,
+      } as never);
+      vi.spyOn(api.me, "get").mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveMe429 = resolve as (v: ReturnType<typeof makeMe>) => void;
+          }),
+      );
+      const tenantSpy = vi
+        .spyOn(api.tenants, "get")
+        .mockRejectedValueOnce(err429)
+        .mockResolvedValueOnce(makeTenant({ default_locale: "en-US" }) as never);
+
+      primeBootSession({ pathname: "/admin/t/acme" });
+      await vi.advanceTimersByTimeAsync(10);
+      const appPromise = appBeforeLoad({
+        context: { queryClient: qc },
+        location: { pathname: "/t/acme", href: "/t/acme" },
+      });
+      await vi.advanceTimersByTimeAsync(10);
+      resolveMe429(makeMe());
+      const appCtx = await appPromise;
+      expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+      await expect(
+        tenantBeforeLoad({
+          context: { queryClient: qc, me: appCtx.me, bootTenant: appCtx.bootTenant },
+          params: { tenantSlug: "acme" },
+          location: { pathname: "/t/acme" },
+          preload: false,
+        }),
+      ).rejects.toBe(err429);
+      expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+      await expect(
+        tenantBeforeLoad({
+          context: { queryClient: qc, me: appCtx.me },
+          params: { tenantSlug: "acme" },
+          location: { pathname: "/t/acme" },
+          preload: false,
+        }),
+      ).rejects.toBe(err429);
+      expect(tenantSpy).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(
+        tenantBeforeLoad({
+          context: { queryClient: qc, me: appCtx.me },
+          params: { tenantSlug: "acme" },
+          location: { pathname: "/t/acme" },
+          preload: false,
+        }),
+      ).resolves.toMatchObject({ tenant: { slug: "acme" } });
+      expect(tenantSpy).toHaveBeenCalledTimes(2);
+
+      vi.restoreAllMocks();
+      qc.clear();
+
+      const qcMe = createQueryClient();
+      advanceSessionEpoch();
+      (api.session as { accessToken?: string }).accessToken = undefined;
+      const me429 = new OpenGentApiError(429, "RATE_LIMITED", "slow me", {
+        retry_after_seconds: 60,
+      });
+      let tenantSignal: AbortSignal | undefined;
+      vi.spyOn(api.auth, "refreshToken").mockResolvedValueOnce({
+        access_token: "boot_tok_me_429",
+        must_change_password: false,
+      } as never);
+      const meSpy = vi.spyOn(api.me, "get").mockRejectedValueOnce(me429);
+      vi.spyOn(api.tenants, "get").mockImplementationOnce((opts?: { signal?: AbortSignal }) => {
+        tenantSignal = opts?.signal;
+        return new Promise(() => undefined);
+      });
+
+      primeBootSession({ pathname: "/admin/t/acme" });
+      await vi.advanceTimersByTimeAsync(10);
+      await expect(
+        appBeforeLoad({
+          context: { queryClient: qcMe },
+          location: { pathname: "/t/acme", href: "/t/acme" },
+        }),
+      ).rejects.toBe(me429);
+      expect(meSpy).toHaveBeenCalledTimes(1);
+      expect(tenantSignal?.aborted).toBe(true);
+
+      await expect(
+        appBeforeLoad({
+          context: { queryClient: qcMe },
+          location: { pathname: "/t/acme", href: "/t/acme" },
+        }),
+      ).rejects.toBe(me429);
+      expect(meSpy).toHaveBeenCalledTimes(1);
+      qcMe.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prevents a cancelled Tenant A delayed zh-CN locale switch from overwriting Tenant B en-US", async () => {
+    const qc = createQueryClient();
+    const tenantA = makeTenant({ id: "tnt_a", slug: "tenant-a", default_locale: "zh-CN" });
+    const tenantB = makeTenant({ id: "tnt_b", slug: "tenant-b", default_locale: "en-US" });
+    qc.setQueryData(tenantQuery("tenant-a").queryKey, tenantA as never);
+    qc.setQueryData(tenantQuery("tenant-b").queryKey, tenantB as never);
+
+    const me = makeMe();
+    me.tenants = [
+      { id: "tnt_a", slug: "tenant-a", name: "A", role: "tenant_admin", status: "active" },
+      { id: "tnt_b", slug: "tenant-b", name: "B", role: "tenant_admin", status: "active" },
+    ];
+
+    const prevLang = i18n.language;
+    await i18nMod.initI18n("en-US");
+    expect(i18n.language).toBe("en-US");
+
+    const beforeLoad = TenantLayoutRoute.options.beforeLoad as (args: {
+      context: { queryClient: QueryClient; me: ReturnType<typeof makeMe> };
+      params: { tenantSlug: string };
+      location: { pathname: string };
+      preload?: boolean;
+      abortController?: AbortController;
+    }) => Promise<unknown>;
+
+    let releaseTenantAChange!: () => void;
+    let tenantAStarted!: () => void;
+    const tenantAStartedPromise = new Promise<void>((r) => {
+      tenantAStarted = r;
+    });
+    const origChange = i18n.changeLanguage.bind(i18n);
+    vi.spyOn(i18n, "changeLanguage").mockImplementation(((lng?: string) => {
+      if (lng === "zh-CN") {
+        tenantAStarted();
+        return new Promise((resolve) => {
+          releaseTenantAChange = () => {
+            void origChange(lng).then(resolve);
+          };
+        }) as ReturnType<typeof i18n.changeLanguage>;
+      }
+      return origChange(lng);
+    }) as typeof i18n.changeLanguage);
+
+    try {
+      const navA = beforeLoad({
+        context: { queryClient: qc, me },
+        params: { tenantSlug: "tenant-a" },
+        location: { pathname: "/t/tenant-a" },
+        preload: false,
+      });
+      await tenantAStartedPromise;
+
+      await beforeLoad({
+        context: { queryClient: qc, me },
+        params: { tenantSlug: "tenant-b" },
+        location: { pathname: "/t/tenant-b" },
+        preload: false,
+      });
+      expect(i18n.language).toBe("en-US");
+
+      releaseTenantAChange();
+      await navA;
+      expect(i18n.language).toBe("en-US");
+    } finally {
+      vi.restoreAllMocks();
       await i18n.changeLanguage(prevLang);
       qc.clear();
     }
