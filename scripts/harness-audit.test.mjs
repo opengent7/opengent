@@ -4325,7 +4325,7 @@ test("check-audit-labels.mjs shares direct contract module and passes full OpenA
   }
 });
 
-test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable and preserves pnpm fallback and BLOCKED semantics", async () => {
+test("admin-web-preflight prefers direct node_modules/.bin/tsgo with tsc and pnpm fallbacks and BLOCKED semantics", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-admin-direct-bin-"));
   try {
     mkdirSync(join(work, "admin-web/node_modules/.bin"), { recursive: true });
@@ -4340,6 +4340,11 @@ test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable
     writeFileSync(join(work, "admin-web/scripts/audit-labels-contract.mjs"), "export {};\n");
     writeFileSync(join(work, "admin-web/src/App.tsx"), "export const App = () => null;\n");
     writeFileSync(join(work, "admin-web/src/conventions.test.ts"), "export {};\n");
+    writeFileSync(
+      join(work, "admin-web/node_modules/.bin/tsgo"),
+      `#!/usr/bin/env bash\necho "direct-tsgo $*" >> ${JSON.stringify(callLog)}\n`,
+      { mode: 0o755 },
+    );
     writeFileSync(
       join(work, "admin-web/node_modules/.bin/tsc"),
       `#!/usr/bin/env bash\necho "direct-tsc $*" >> ${JSON.stringify(callLog)}\n`,
@@ -4368,14 +4373,24 @@ test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable
     // Missing pnpm on PATH must remain BLOCKED (fail closed).
     assert.equal(adminCheck.runner(work, { env: { PATH: "" } }).status, "BLOCKED");
 
-    // With pnpm + node on PATH and executable .bin/{tsc,vp}, direct binaries are invoked without pnpm wrapper overhead.
+    // With executable .bin/{tsgo,tsc,vp}, direct tsgo is preferred over tsc without pnpm wrapper overhead.
+    const tsgoRes = adminCheck.runner(work, { env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` } });
+    assert.equal(tsgoRes.status, "PASS", `direct tsgo bin run failed: ${tsgoRes.reason}`);
+    const tsgoLines = readFileSyncSafe(callLog).trim().split("\n").filter(Boolean);
+    assert.ok(tsgoLines.some((l) => l === "direct-tsgo --noEmit"), `expected direct tsgo: ${tsgoLines}`);
+    assert.equal(tsgoLines.some((l) => l === "direct-tsc --noEmit"), false, `unexpected tsc when tsgo present: ${tsgoLines}`);
+    assert.ok(tsgoLines.some((l) => l.startsWith("direct-vp lint ")), `expected direct vp lint: ${tsgoLines}`);
+    assert.ok(tsgoLines.some((l) => l.startsWith("direct-vp fmt --check ")), `expected direct vp fmt: ${tsgoLines}`);
+    assert.ok(tsgoLines.some((l) => l.startsWith("direct-vp test run --passWithNoTests")), `expected direct vp test: ${tsgoLines}`);
+    assert.equal(tsgoLines.some((l) => l.startsWith("pnpm ")), false, `unexpected pnpm wrapper calls: ${tsgoLines}`);
+
+    // Removing .bin/tsgo falls back to direct .bin/tsc.
+    rmSync(join(work, "admin-web/node_modules/.bin/tsgo"));
+    writeFileSync(callLog, "");
     const directRes = adminCheck.runner(work, { env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` } });
-    assert.equal(directRes.status, "PASS", `direct bin run failed: ${directRes.reason}`);
+    assert.equal(directRes.status, "PASS", `direct tsc fallback failed: ${directRes.reason}`);
     const logLines = readFileSyncSafe(callLog).trim().split("\n").filter(Boolean);
-    assert.ok(logLines.some((l) => l === "direct-tsc --noEmit"), `expected direct tsc: ${logLines}`);
-    assert.ok(logLines.some((l) => l.startsWith("direct-vp lint ")), `expected direct vp lint: ${logLines}`);
-    assert.ok(logLines.some((l) => l.startsWith("direct-vp fmt --check ")), `expected direct vp fmt: ${logLines}`);
-    assert.ok(logLines.some((l) => l.startsWith("direct-vp test run --passWithNoTests")), `expected direct vp test: ${logLines}`);
+    assert.ok(logLines.some((l) => l === "direct-tsc --noEmit"), `expected direct tsc fallback: ${logLines}`);
     assert.equal(logLines.some((l) => l.startsWith("pnpm ")), false, `unexpected pnpm wrapper calls: ${logLines}`);
 
     // Removing .bin shims transparently falls back to pnpm.

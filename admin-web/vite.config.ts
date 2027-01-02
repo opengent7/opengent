@@ -4,7 +4,7 @@ import babel, { defineRolldownBabelPreset } from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-import { defineConfig } from "vite-plus";
+import { defineConfig, type PluginOption } from "vite-plus";
 
 import { parallelReactCompilerPlugins } from "./scripts/parallel-react-compiler";
 
@@ -51,8 +51,10 @@ const jsdomTsTests = [
   "src/theme/theme.test.ts",
 ];
 
-async function serveOnly<T extends object>(plugin: Promise<T>): Promise<T & { apply: "serve" }> {
-  return { ...(await plugin), apply: "serve" };
+type BabelPlugin = Awaited<ReturnType<typeof babel>>;
+
+async function serveOnly(plugin: Promise<BabelPlugin>): Promise<Awaited<PluginOption>> {
+  return { ...(await plugin), apply: "serve" as const };
 }
 
 export default defineConfig({

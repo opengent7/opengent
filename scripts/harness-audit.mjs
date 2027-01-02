@@ -2021,12 +2021,13 @@ function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
   const testFiles = collectAdminWebTestFiles(repoRoot, changedFiles);
   const buildCommands = (root, env) => {
     const adminDir = join(root, "admin-web");
-    const tscBin = resolveAdminWebLocalBin(root, "tsc", env);
+    const typecheckBin =
+      resolveAdminWebLocalBin(root, "tsgo", env) ?? resolveAdminWebLocalBin(root, "tsc", env);
     const vpBin = resolveAdminWebLocalBin(root, "vp", env);
     const cmds = [
-      tscBin
+      typecheckBin
         ? {
-            command: tscBin,
+            command: typecheckBin,
             args: ["--noEmit"],
             cwd: adminDir,
             displayCommand: "pnpm -C admin-web typecheck",
