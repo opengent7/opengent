@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
 func TestGzipJSONMiddleware(t *testing.T) {
@@ -911,6 +914,127 @@ func TestGzipEdgeCasesAndPoolIsolation(t *testing.T) {
 		})
 		if allocs != 0 {
 			t.Fatalf("small JSON through gzipJSON allocated %v times/op, want 0", allocs)
+		}
+	})
+
+	t.Run("Wrapped writer panic triggers production recovery HTTP 500", func(t *testing.T) {
+		type passthroughGinWriter struct {
+			gin.ResponseWriter
+		}
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		r := gin.New()
+		r.Use(recovery(logger, func(c *gin.Context, _ *slog.Logger, e *errs.Error) {
+			c.JSON(http.StatusInternalServerError, gin.H{"code": e.Code, "message": e.Message})
+		}))
+		r.Use(gzipJSON())
+		r.Use(func(c *gin.Context) {
+			c.Writer = &passthroughGinWriter{ResponseWriter: c.Writer}
+			c.Next()
+		})
+		r.GET("/wrapped-panic-small", func(c *gin.Context) {
+			c.Header("Content-Type", "application/json")
+			c.Status(http.StatusOK)
+			_, _ = c.Writer.WriteString(`{"partial":"must-not-appear"}`)
+			panic("wrapped-small-boom")
+		})
+		r.GET("/wrapped-panic-committed", func(c *gin.Context) {
+			c.Header("Content-Type", "application/json")
+			_, _ = c.Writer.WriteString(strings.Repeat("k", gzipMinBytes+128))
+			panic("wrapped-committed-boom")
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/wrapped-panic-small", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("wrapped small panic status = %d, want 500", rec.Code)
+		}
+		if rec.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("wrapped small panic must not set Content-Encoding, got %q", rec.Header().Get("Content-Encoding"))
+		}
+		if strings.Contains(rec.Body.String(), "must-not-appear") {
+			t.Fatalf("wrapped small panic leaked uncommitted buffer: %q", rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "internal error") {
+			t.Fatalf("wrapped small panic body = %q, want internal error JSON", rec.Body.String())
+		}
+
+		req2 := httptest.NewRequest(http.MethodGet, "/wrapped-panic-committed", nil)
+		req2.Header.Set("Accept-Encoding", "gzip")
+		rec2 := httptest.NewRecorder()
+		r.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusOK {
+			t.Fatalf("wrapped committed panic status = %d, want 200 (headers already sent)", rec2.Code)
+		}
+		if rec2.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatalf("wrapped committed panic Content-Encoding = %q, want gzip", rec2.Header().Get("Content-Encoding"))
+		}
+		if strings.Contains(rec2.Body.String(), "internal error") {
+			t.Fatalf("recovery must not append 500 body to already-committed gzip stream")
+		}
+	})
+
+	t.Run("Zero plaintext response retention across pooled writers", func(t *testing.T) {
+		r := gin.New()
+		r.Use(gzipJSON())
+		var inspected *thresholdGzipWriter
+		r.Use(func(c *gin.Context) {
+			if gw, ok := c.Writer.(*thresholdGzipWriter); ok {
+				inspected = gw
+			}
+			c.Next()
+		})
+
+		largeSecret := "TENANT-A-LARGE-SECRET-9f8e7d6c5b4a"
+		largeBody := `{"secret":"` + strings.Repeat(largeSecret, 128) + `"}`
+		smallSecret := "TENANT-A-SMALL-SECRET-1a2b3c4d5e6f"
+		smallBody := `{"secret":"` + smallSecret + `"}`
+
+		r.GET("/secret-large", func(c *gin.Context) {
+			c.Data(http.StatusOK, "application/json", []byte(largeBody))
+		})
+		r.GET("/secret-small", func(c *gin.Context) {
+			c.Data(http.StatusOK, "application/json", []byte(smallBody))
+		})
+		r.GET("/secret-chunked", func(c *gin.Context) {
+			c.Header("Content-Type", "application/json")
+			_, _ = c.Writer.WriteString(smallBody)
+			_, _ = c.Writer.WriteString(strings.Repeat("x", gzipMinBytes))
+		})
+
+		for _, tc := range []struct {
+			path       string
+			secret     string
+			compressed bool
+		}{
+			{path: "/secret-large", secret: largeSecret, compressed: true},
+			{path: "/secret-small", secret: smallSecret, compressed: false},
+			{path: "/secret-chunked", secret: smallSecret, compressed: true},
+		} {
+			inspected = nil
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if tc.compressed && rec.Header().Get("Content-Encoding") != "gzip" {
+				t.Fatalf("%s: expected gzip", tc.path)
+			}
+			if inspected == nil {
+				t.Fatalf("%s: expected thresholdGzipWriter", tc.path)
+			}
+			if inspected.gz != nil {
+				t.Fatalf("%s: pooled thresholdGzipWriter retained non-nil gzip.Writer", tc.path)
+			}
+			if bytes.Contains(inspected.buf[:], []byte(tc.secret)) {
+				t.Fatalf("%s: pooled thresholdGzipWriter.buf retained secret bytes", tc.path)
+			}
+			for i, b := range inspected.buf {
+				if b != 0 {
+					t.Fatalf("%s: pooled thresholdGzipWriter.buf[%d] = %d, want 0", tc.path, i, b)
+				}
+			}
 		}
 	})
 }

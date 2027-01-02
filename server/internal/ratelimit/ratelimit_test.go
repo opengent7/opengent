@@ -369,3 +369,123 @@ func TestMemoryColdSweepTryLockNeverBlocksHotWriter(t *testing.T) {
 		t.Fatalf("expected remaining locked shard to drain after unlock, got %d", got)
 	}
 }
+
+func TestMemorySingleShardExpiredWindowsDrainedBelowThreshold(t *testing.T) {
+	clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
+	m := NewMemory(1_000_000, time.Minute, clk)
+
+	target := &m.shards[0]
+	sameShardKeys := make([]string, 0, 51)
+	for i := 0; len(sameShardKeys) < 51; i++ {
+		cand := "same_shard_" + strconv.Itoa(i)
+		if m.shard(cand) == target {
+			sameShardKeys = append(sameShardKeys, cand)
+		}
+	}
+
+	for _, k := range sameShardKeys[:50] {
+		if ok, _ := m.Allow(k); !ok {
+			t.Fatalf("allow %s failed", k)
+		}
+	}
+	if got := m.nonEmptyShards.v.Load(); got != 1 {
+		t.Fatalf("nonEmptyShards = %d, want 1", got)
+	}
+	if got := m.totalWindows(); got != 50 {
+		t.Fatalf("populated totalWindows = %d, want 50", got)
+	}
+
+	clk.Advance(2 * time.Minute)
+	freshKey := sameShardKeys[50]
+	for range 8 {
+		if ok, _ := m.Allow(freshKey); !ok {
+			t.Fatal("fresh key on same shard must be allowed")
+		}
+	}
+	if got := m.totalWindows(); got != 1 {
+		t.Fatalf("single-shard expired windows below threshold must drain, got %d remaining", got)
+	}
+	if got := m.nonEmptyShards.v.Load(); got != 1 {
+		t.Fatalf("nonEmptyShards after drain = %d, want 1", got)
+	}
+}
+
+func TestMemoryAllowNCostOverflowAndQuotaBoundaries(t *testing.T) {
+	tests := []struct {
+		name        string
+		limit       int
+		initialCost int
+		nextCost    int
+		wantAllow   bool
+		wantRetry   time.Duration
+	}{
+		{
+			name:        "max int cost overflows naive addition",
+			limit:       10,
+			initialCost: 1,
+			nextCost:    math.MaxInt,
+			wantAllow:   false,
+			wantRetry:   40 * time.Second,
+		},
+		{
+			name:        "max int limit with max int second cost denied without overflow",
+			limit:       math.MaxInt,
+			initialCost: 1,
+			nextCost:    math.MaxInt,
+			wantAllow:   false,
+			wantRetry:   40 * time.Second,
+		},
+		{
+			name:        "max int limit exact remaining quota allowed",
+			limit:       math.MaxInt,
+			initialCost: 1,
+			nextCost:    math.MaxInt - 1,
+			wantAllow:   true,
+			wantRetry:   0,
+		},
+		{
+			name:        "exact remaining quota allowed",
+			limit:       10,
+			initialCost: 3,
+			nextCost:    7,
+			wantAllow:   true,
+			wantRetry:   0,
+		},
+		{
+			name:        "one unit over remaining quota denied",
+			limit:       10,
+			initialCost: 3,
+			nextCost:    8,
+			wantAllow:   false,
+			wantRetry:   40 * time.Second,
+		},
+		{
+			name:        "already at limit rejects cost 1",
+			limit:       10,
+			initialCost: 10,
+			nextCost:    1,
+			wantAllow:   false,
+			wantRetry:   40 * time.Second,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
+			m := NewMemory(tc.limit, time.Minute, clk)
+			if ok, _ := m.AllowN("x", tc.initialCost); !ok {
+				t.Fatalf("initial AllowN(%d) must succeed", tc.initialCost)
+			}
+			clk.Advance(20 * time.Second)
+			ok, retry := m.AllowN("x", tc.nextCost)
+			if ok != tc.wantAllow || retry != tc.wantRetry {
+				t.Fatalf("AllowN(%d) = (%v, %v), want (%v, %v)", tc.nextCost, ok, retry, tc.wantAllow, tc.wantRetry)
+			}
+			if !tc.wantAllow && tc.initialCost < tc.limit {
+				if ok2, _ := m.AllowN("x", 1); !ok2 {
+					t.Fatal("denied overflow request must not corrupt existing window count")
+				}
+			}
+		})
+	}
+}

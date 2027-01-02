@@ -15,13 +15,6 @@ import (
 
 const gzipMinBytes = 2048
 
-var gzipWriterPool = sync.Pool{
-	New: func() any {
-		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
-		return w
-	},
-}
-
 var thresholdGzipWriterPool = sync.Pool{
 	New: func() any {
 		return &thresholdGzipWriter{}
@@ -123,6 +116,7 @@ type thresholdGzipWriter struct {
 	size    int
 	decided bool
 	useGzip bool
+	aborted bool
 	bufLen  int
 	gz      *gzip.Writer
 	buf     [gzipMinBytes]byte
@@ -139,19 +133,26 @@ func (w *thresholdGzipWriter) reset() {
 	w.size = 0
 	w.decided = false
 	w.useGzip = false
+	w.aborted = false
 	w.gz = nil
 }
 
 func (w *thresholdGzipWriter) Status() int {
+	if w.aborted {
+		return w.ResponseWriter.Status()
+	}
 	return w.status
 }
 
 func (w *thresholdGzipWriter) Written() bool {
+	if w.aborted {
+		return w.ResponseWriter.Written()
+	}
 	return w.wrote || w.ResponseWriter.Written()
 }
 
 func (w *thresholdGzipWriter) Size() int {
-	if w.decided && !w.useGzip {
+	if w.aborted || (w.decided && !w.useGzip) {
 		return w.ResponseWriter.Size()
 	}
 	return w.size
@@ -174,6 +175,10 @@ func (w *thresholdGzipWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func (w *thresholdGzipWriter) WriteHeader(code int) {
+	if w.aborted {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if w.decided {
 		if !w.useGzip {
 			w.ResponseWriter.WriteHeader(code)
@@ -188,6 +193,10 @@ func (w *thresholdGzipWriter) WriteHeader(code int) {
 }
 
 func (w *thresholdGzipWriter) WriteHeaderNow() {
+	if w.aborted {
+		w.ResponseWriter.WriteHeaderNow()
+		return
+	}
 	if !w.decided {
 		w.decide(false)
 	}
@@ -217,8 +226,7 @@ func (w *thresholdGzipWriter) decide(compress bool) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Add("Vary", "Accept-Encoding")
 		w.ResponseWriter.WriteHeader(w.status)
-		gz := gzipWriterPool.Get().(*gzip.Writer)
-		gz.Reset(w.ResponseWriter)
+		gz, _ := gzip.NewWriterLevel(w.ResponseWriter, gzip.BestSpeed)
 		w.gz = gz
 		if w.bufLen > 0 {
 			_, _ = w.gz.Write(w.buf[:w.bufLen])
@@ -238,6 +246,9 @@ func (w *thresholdGzipWriter) decide(compress bool) {
 }
 
 func (w *thresholdGzipWriter) Write(p []byte) (int, error) {
+	if w.aborted {
+		return w.ResponseWriter.Write(p)
+	}
 	if !w.wrote {
 		w.wrote = true
 	}
@@ -257,6 +268,9 @@ func (w *thresholdGzipWriter) Write(p []byte) (int, error) {
 		w.decide(true)
 	}
 	if w.useGzip {
+		if w.gz == nil {
+			return 0, io.ErrClosedPipe
+		}
 		n, err := w.gz.Write(p)
 		w.size += n
 		return n, err
@@ -267,6 +281,9 @@ func (w *thresholdGzipWriter) Write(p []byte) (int, error) {
 }
 
 func (w *thresholdGzipWriter) WriteString(s string) (int, error) {
+	if w.aborted {
+		return w.ResponseWriter.WriteString(s)
+	}
 	if !w.wrote {
 		w.wrote = true
 	}
@@ -286,6 +303,9 @@ func (w *thresholdGzipWriter) WriteString(s string) (int, error) {
 		w.decide(true)
 	}
 	if w.useGzip {
+		if w.gz == nil {
+			return 0, io.ErrClosedPipe
+		}
 		n, err := io.WriteString(w.gz, s)
 		w.size += n
 		return n, err
@@ -296,6 +316,10 @@ func (w *thresholdGzipWriter) WriteString(s string) (int, error) {
 }
 
 func (w *thresholdGzipWriter) Flush() {
+	if w.aborted {
+		w.ResponseWriter.Flush()
+		return
+	}
 	if !w.decided {
 		w.decide(false)
 	}
@@ -311,8 +335,6 @@ func (w *thresholdGzipWriter) finish() {
 	}
 	if w.gz != nil {
 		_ = w.gz.Close()
-		w.gz.Reset(io.Discard)
-		gzipWriterPool.Put(w.gz)
 		w.gz = nil
 	}
 }
@@ -322,9 +344,13 @@ func (w *thresholdGzipWriter) abort() {
 		clear(w.buf[:w.bufLen])
 		w.bufLen = 0
 	}
-	if w.gz != nil {
-		w.gz.Reset(io.Discard)
-		gzipWriterPool.Put(w.gz)
-		w.gz = nil
+	w.gz = nil
+	w.aborted = true
+	w.useGzip = false
+	if !w.decided {
+		w.decided = true
+		w.wrote = false
+		w.status = 0
+		w.size = -1
 	}
 }

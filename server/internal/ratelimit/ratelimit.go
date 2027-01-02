@@ -115,7 +115,8 @@ func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 	if s.windows == nil {
 		s.windows = make(map[string]window)
 		s.emergencySweep = shardEmergencySweepThreshold
-	} else if len(s.windows) >= shardSweepThreshold {
+	} else if len(s.windows) >= shardSweepThreshold ||
+		(len(s.windows) > 0 && m.nonEmptyShards.v.Load() <= 1 && isShardSweepDue(now.UnixNano(), s.nextSweepNano.Load(), int64(effectiveSweepInterval(m.period)))) {
 		s.maybeSweepLocked(now, m.period)
 	}
 	var (
@@ -130,7 +131,7 @@ func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 			s.windows[key] = window{start: now, count: cost}
 			allowed = true
 		}
-	} else if w.count+cost > m.limit {
+	} else if w.count >= m.limit || cost > m.limit-w.count {
 		retry = w.start.Add(m.period).Sub(now)
 	} else {
 		w.count += cost
