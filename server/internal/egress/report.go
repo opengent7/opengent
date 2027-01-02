@@ -42,14 +42,15 @@ type asyncBlockLogger struct {
 	shutdownBudget time.Duration
 	dropLogPeriod  time.Duration
 
-	mu      sync.RWMutex
-	closed  bool
-	ch      chan BlockEvent
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	stop    sync.Once
-	logged  atomic.Uint64
-	dropped atomic.Uint64
+	mu               sync.RWMutex
+	closed           bool
+	ch               chan BlockEvent
+	stopCh           chan struct{}
+	doneCh           chan struct{}
+	stop             sync.Once
+	shutdownDeadline atomic.Int64
+	logged           atomic.Uint64
+	dropped          atomic.Uint64
 }
 
 func newAsyncBlockLogger(
@@ -88,6 +89,7 @@ func (a *asyncBlockLogger) beginClose() {
 	a.stop.Do(func() {
 		a.mu.Lock()
 		a.closed = true
+		a.shutdownDeadline.Store(time.Now().Add(a.shutdownBudget).UnixNano())
 		close(a.ch)
 		close(a.stopCh)
 		a.mu.Unlock()
@@ -122,13 +124,51 @@ func (a *asyncBlockLogger) run(stopCtx func() bool) {
 	defer close(a.doneCh)
 	defer stopCtx()
 
-	var reportedDropped uint64
-	lastDropLog := time.Now()
+	var (
+		reportedDropped uint64
+		lastDropLog     = time.Now()
+		warnTimer       *time.Timer
+		warnCh          <-chan time.Time
+	)
+	stopWarnTimer := func() {
+		if warnTimer != nil {
+			warnTimer.Stop()
+		}
+		warnCh = nil
+	}
+	defer stopWarnTimer()
+
+	maybeReportOrArm := func() {
+		curDropped := a.dropped.Load()
+		if curDropped <= reportedDropped {
+			stopWarnTimer()
+			return
+		}
+		now := time.Now()
+		elapsed := now.Sub(lastDropLog)
+		if elapsed >= a.dropLogPeriod {
+			a.logger.Warn("egress block logs dropped", "dropped", curDropped-reportedDropped, "total_dropped", curDropped)
+			reportedDropped = curDropped
+			lastDropLog = now
+			stopWarnTimer()
+			return
+		}
+		if warnCh == nil {
+			wait := a.dropLogPeriod - elapsed
+			if warnTimer == nil {
+				warnTimer = time.NewTimer(wait)
+			} else {
+				warnTimer.Reset(wait)
+			}
+			warnCh = warnTimer.C
+		}
+	}
+
 	for {
 		select {
 		case e, ok := <-a.ch:
 			if !ok {
-				a.logRemainingDropped(reportedDropped)
+				a.logRemainingDropped(reportedDropped, time.Unix(0, a.shutdownDeadline.Load()))
 				return
 			}
 			if a.isClosing() {
@@ -137,12 +177,14 @@ func (a *asyncBlockLogger) run(stopCtx func() bool) {
 			}
 			logBlockedEvent(a.logger, e)
 			a.logged.Add(1)
-			if curDropped := a.dropped.Load(); curDropped > reportedDropped && time.Since(lastDropLog) >= a.dropLogPeriod {
-				delta := curDropped - reportedDropped
-				a.logger.Warn("egress block logs dropped", "dropped", delta, "total_dropped", curDropped)
-				reportedDropped = curDropped
-				lastDropLog = time.Now()
+			maybeReportOrArm()
+		case <-warnCh:
+			warnCh = nil
+			if a.isClosing() {
+				a.drainOnShutdown(nil, reportedDropped)
+				return
 			}
+			maybeReportOrArm()
 		case <-a.stopCh:
 			a.drainOnShutdown(nil, reportedDropped)
 			return
@@ -151,7 +193,7 @@ func (a *asyncBlockLogger) run(stopCtx func() bool) {
 }
 
 func (a *asyncBlockLogger) drainOnShutdown(first *BlockEvent, reportedDropped uint64) {
-	deadline := time.Now().Add(a.shutdownBudget)
+	deadline := time.Unix(0, a.shutdownDeadline.Load())
 	handle := func(e BlockEvent) {
 		if a.shutdownBudget > 0 && time.Now().Before(deadline) {
 			logBlockedEvent(a.logger, e)
@@ -166,18 +208,35 @@ func (a *asyncBlockLogger) drainOnShutdown(first *BlockEvent, reportedDropped ui
 	for e := range a.ch {
 		handle(e)
 	}
-	a.logRemainingDropped(reportedDropped)
+	a.logRemainingDropped(reportedDropped, deadline)
 }
 
-func (a *asyncBlockLogger) logRemainingDropped(reportedDropped uint64) {
-	if curDropped := a.dropped.Load(); curDropped > reportedDropped {
-		a.logger.Warn("egress block logs dropped", "dropped", curDropped-reportedDropped, "total_dropped", curDropped)
+func (a *asyncBlockLogger) logRemainingDropped(reportedDropped uint64, deadline time.Time) {
+	curDropped := a.dropped.Load()
+	if curDropped <= reportedDropped || a.shutdownBudget <= 0 || !time.Now().Before(deadline) {
+		return
 	}
+	wctx, cancel := context.WithDeadline(context.Background(), deadline)
+	a.logger.WarnContext(wctx, "egress block logs dropped", "dropped", curDropped-reportedDropped, "total_dropped", curDropped)
+	cancel()
 }
 
 func (a *asyncBlockLogger) close() {
 	a.beginClose()
-	<-a.doneCh
+	rem := time.Until(time.Unix(0, a.shutdownDeadline.Load()))
+	if rem <= 0 {
+		select {
+		case <-a.doneCh:
+		default:
+		}
+		return
+	}
+	timer := time.NewTimer(rem)
+	defer timer.Stop()
+	select {
+	case <-a.doneCh:
+	case <-timer.C:
+	}
 }
 
 type LogReporter struct {

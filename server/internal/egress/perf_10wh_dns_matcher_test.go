@@ -369,7 +369,7 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 				<-releaseFirst
 			},
 		}
-		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 16, 20*time.Millisecond, 50*time.Millisecond)
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 16, 150*time.Millisecond, 5*time.Second)
 
 		const total = 64
 		for i := range total {
@@ -382,7 +382,7 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 			r.Close()
 			close(closeDone)
 		}()
-		time.Sleep(35 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond)
 		close(releaseFirst)
 
 		select {
@@ -400,13 +400,94 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 			t.Fatalf("accounting mismatch: logged(%d) + dropped(%d) = %d, want %d", logged, dropped, logged+dropped, total)
 		}
 		if dropped == 0 {
-			t.Fatal("expected dropped > 0 for blocked handler overflow and undrained shutdown buffer")
+			t.Fatal("expected dropped > 0 for blocked handler overflow")
 		}
 		if h.warnLogs.Load() == 0 {
 			t.Fatal("expected warning log reporting dropped egress block events")
 		}
 		if got := h.warnTotal.Load(); got != dropped {
 			t.Fatalf("warn log total_dropped = %d, want %d", got, dropped)
+		}
+	})
+
+	t.Run("hung_handler_beyond_drain_budget_bounds_close_and_drops_remaining", func(t *testing.T) {
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		h := &accountingSlogHandler{
+			onFirst: func() {
+				close(firstStarted)
+				<-releaseFirst
+			},
+		}
+		const budget = 20 * time.Millisecond
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 16, budget, 5*time.Second)
+
+		const total = 64
+		for i := range total {
+			r.Blocked(BlockEvent{Host: fmt.Sprintf("hung-%d.example.com", i), Reason: ReasonDNSNotAllowed})
+		}
+		<-firstStarted
+
+		closeStart := time.Now()
+		r.Close()
+		closeElapsed := time.Since(closeStart)
+		if closeElapsed > 65*time.Millisecond {
+			t.Fatalf("Close() waited %v with %v drain budget while handler hung", closeElapsed, budget)
+		}
+
+		time.Sleep(60 * time.Millisecond)
+		close(releaseFirst)
+		select {
+		case <-r.async.doneCh:
+		case <-time.After(time.Second):
+			t.Fatal("worker did not exit after hung handler unblocked")
+		}
+
+		if got := r.Logged(); got != 1 {
+			t.Fatalf("Logged() = %d, want 1 (queued events after expired deadline must not get an extra budget)", got)
+		}
+		if got := r.Dropped(); got != total-1 {
+			t.Fatalf("Dropped() = %d, want %d", got, total-1)
+		}
+		if h.blockLogs.Load() != 1 {
+			t.Fatalf("handler blockLogs = %d, want 1", h.blockLogs.Load())
+		}
+		if h.warnLogs.Load() != 0 {
+			t.Fatalf("warnLogs = %d, want 0 (must not call hung handler after deadline expired)", h.warnLogs.Load())
+		}
+	})
+
+	t.Run("burst_then_idle_fires_periodic_drop_warning_before_close", func(t *testing.T) {
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		h := &accountingSlogHandler{
+			onFirst: func() {
+				close(firstStarted)
+				<-releaseFirst
+			},
+		}
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 8, 100*time.Millisecond, 25*time.Millisecond)
+		defer r.Close()
+
+		const total = 40
+		for i := range total {
+			r.Blocked(BlockEvent{Host: fmt.Sprintf("burst-%d.example.com", i), Reason: ReasonDNSNotAllowed})
+		}
+		<-firstStarted
+		close(releaseFirst)
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if h.warnLogs.Load() > 0 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if h.warnLogs.Load() == 0 {
+			t.Fatal("expected periodic drop warning to fire while idle after burst before Close()")
+		}
+		if got, want := h.warnTotal.Load(), r.Dropped(); got != want || want == 0 {
+			t.Fatalf("idle warn total_dropped = %d, r.Dropped() = %d (want equal and > 0)", got, want)
 		}
 	})
 
@@ -1163,6 +1244,7 @@ func TestProxyConnectTargetHappyEyeballs(t *testing.T) {
 		bothDialing := make(chan struct{})
 		releaseIP1 := make(chan struct{})
 		releaseIP2 := make(chan struct{})
+		staleClosed := make(chan struct{})
 		fp := newFlowPolicy(Client{InstanceID: "ins_9"}, pol.Compile(), time.Time{})
 		p := &Proxy{
 			Resolve: func(context.Context, string) ([]netip.Addr, error) {
@@ -1174,9 +1256,13 @@ func TestProxyConnectTargetHappyEyeballs(t *testing.T) {
 				}
 				if addr == "198.51.100.1:443" {
 					<-releaseIP1
-				} else {
-					<-releaseIP2
+					openConns.Add(1)
+					return &trackingCloseConn{onClose: func() {
+						openConns.Add(-1)
+						close(staleClosed)
+					}}, nil
 				}
+				<-releaseIP2
 				openConns.Add(1)
 				return &trackingCloseConn{onClose: func() { openConns.Add(-1) }}, nil
 			},
@@ -1213,7 +1299,11 @@ func TestProxyConnectTargetHappyEyeballs(t *testing.T) {
 		closeRevokedFlows(revoked)
 
 		close(releaseIP1)
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-staleClosed:
+		case <-time.After(time.Second):
+			t.Fatal("stale IP #1 connection was not closed")
+		}
 		close(releaseIP2)
 
 		select {
