@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +46,43 @@ type Reconciler struct {
 	Reader                  client.Reader
 	ScheduleTimeout         time.Duration
 	MaxConcurrentReconciles int
+
+	secretMu        sync.Mutex
+	attachedSecrets map[types.UID]string
+}
+
+func (r *Reconciler) isSecretOwnerAttached(ai *v1alpha1.AgentInstance) bool {
+	if ai == nil || ai.UID == "" || ai.Spec.AttemptID == "" {
+		return false
+	}
+	r.secretMu.Lock()
+	ok := r.attachedSecrets[ai.UID] == ai.Spec.AttemptID
+	r.secretMu.Unlock()
+	return ok
+}
+
+func (r *Reconciler) markSecretOwnerAttached(ai *v1alpha1.AgentInstance) {
+	if ai == nil || ai.UID == "" || ai.Spec.AttemptID == "" {
+		return
+	}
+	r.secretMu.Lock()
+	if r.attachedSecrets == nil {
+		r.attachedSecrets = make(map[types.UID]string)
+	}
+	if len(r.attachedSecrets) >= maxCachedInstanceKeys {
+		clear(r.attachedSecrets)
+	}
+	r.attachedSecrets[ai.UID] = ai.Spec.AttemptID
+	r.secretMu.Unlock()
+}
+
+func (r *Reconciler) forgetSecretOwnerAttached(uid types.UID) {
+	if uid == "" {
+		return
+	}
+	r.secretMu.Lock()
+	delete(r.attachedSecrets, uid)
+	r.secretMu.Unlock()
 }
 
 func (r *Reconciler) maxConcurrentReconciles() int {
@@ -177,7 +218,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if !ai.DeletionTimestamp.IsZero() {
+		r.forgetSecretOwnerAttached(ai.UID)
 		return reconcile.Result{}, nil
+	}
+	if !ai.Spec.Running {
+		r.forgetSecretOwnerAttached(ai.UID)
 	}
 	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseFailed &&
 		ai.Status.ObservedAttemptID == ai.Spec.AttemptID && strings.HasPrefix(ai.Status.Message, MessageUnschedulable) {
@@ -285,11 +330,13 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 			return reconcile.Result{}, err
 		}
 	}
-	if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
-		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
-			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err).Error())
+	if !r.cachedNetworkPolicyMatches(ctx, res.NetworkPolicy, nil) {
+		if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
+			if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
+				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err).Error())
+			}
+			return reconcile.Result{}, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err)
 		}
-		return reconcile.Result{}, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err)
 	}
 
 	pod, err := r.getEphemeralPod(ctx, podKey, false)
@@ -441,6 +488,240 @@ func podDeletePreconditions(pod *corev1.Pod) []client.DeleteOption {
 	return []client.DeleteOption{precond}
 }
 
+func ptrEqual[T comparable](a, b *T) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func hasExactControllerOwner(obj client.Object, want metav1.OwnerReference) bool {
+	if obj == nil {
+		return false
+	}
+	for _, ref := range obj.GetOwnerReferences() {
+		if ref.Controller != nil && *ref.Controller {
+			if ref.APIVersion != want.APIVersion || ref.Kind != want.Kind ||
+				ref.Name != want.Name || ref.UID != want.UID {
+				return false
+			}
+			return ptrEqual(ref.BlockOwnerDeletion, want.BlockOwnerDeletion)
+		}
+	}
+	return false
+}
+
+func servicePortsEqual(got, want []corev1.ServicePort) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		g, w := got[i], want[i]
+		if g.Name != w.Name || g.Port != w.Port || g.TargetPort != w.TargetPort ||
+			g.Protocol != w.Protocol || g.NodePort != w.NodePort || !ptrEqual(g.AppProtocol, w.AppProtocol) {
+			return false
+		}
+	}
+	return true
+}
+
+func serviceMatches(got, want *corev1.Service, owner metav1.OwnerReference) bool {
+	if got == nil || want == nil || got.DeletionTimestamp != nil {
+		return false
+	}
+	if !hasMatchingLabels(got.Labels, want.Labels) || !hasExactControllerOwner(got, owner) {
+		return false
+	}
+	if got.Spec.ClusterIP != want.Spec.ClusterIP {
+		return false
+	}
+	if got.Spec.Type != "" && got.Spec.Type != corev1.ServiceTypeClusterIP {
+		return false
+	}
+	if !maps.Equal(got.Spec.Selector, want.Spec.Selector) {
+		return false
+	}
+	return servicePortsEqual(got.Spec.Ports, want.Spec.Ports)
+}
+
+func networkPolicyMatches(got, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
+	if got == nil || want == nil || got.DeletionTimestamp != nil {
+		return false
+	}
+	if !hasMatchingLabels(got.Labels, want.Labels) {
+		return false
+	}
+	if owner != nil {
+		if !hasExactControllerOwner(got, *owner) {
+			return false
+		}
+	} else if len(got.OwnerReferences) != 0 {
+		return false
+	}
+	return apiequality.Semantic.DeepEqual(got.Spec, want.Spec)
+}
+
+func containerMatches(got, want *corev1.Container) bool {
+	if got.Name != want.Name || got.Image != want.Image || got.ImagePullPolicy != want.ImagePullPolicy ||
+		got.WorkingDir != want.WorkingDir || got.Stdin != want.Stdin || got.TTY != want.TTY {
+		return false
+	}
+	if !slices.Equal(got.Command, want.Command) || !slices.Equal(got.Args, want.Args) {
+		return false
+	}
+	if !apiequality.Semantic.DeepEqual(got.Ports, want.Ports) ||
+		!apiequality.Semantic.DeepEqual(got.Env, want.Env) ||
+		!apiequality.Semantic.DeepEqual(got.EnvFrom, want.EnvFrom) ||
+		!apiequality.Semantic.DeepEqual(got.Resources, want.Resources) ||
+		!apiequality.Semantic.DeepEqual(got.SecurityContext, want.SecurityContext) ||
+		!apiequality.Semantic.DeepEqual(got.VolumeMounts, want.VolumeMounts) ||
+		!apiequality.Semantic.DeepEqual(got.LivenessProbe, want.LivenessProbe) ||
+		!apiequality.Semantic.DeepEqual(got.ReadinessProbe, want.ReadinessProbe) ||
+		!apiequality.Semantic.DeepEqual(got.StartupProbe, want.StartupProbe) ||
+		!apiequality.Semantic.DeepEqual(got.Lifecycle, want.Lifecycle) {
+		return false
+	}
+	return true
+}
+
+func containersMatch(got, want []corev1.Container) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if !containerMatches(&got[i], &want[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func dnsPolicyMatches(got, want corev1.DNSPolicy) bool {
+	if want == "" {
+		return got == "" || got == corev1.DNSClusterFirst
+	}
+	return got == want
+}
+
+func podSpecMatches(got, want *corev1.PodSpec) bool {
+	if !containersMatch(got.InitContainers, want.InitContainers) ||
+		!containersMatch(got.Containers, want.Containers) {
+		return false
+	}
+	if !ptrEqual(got.AutomountServiceAccountToken, want.AutomountServiceAccountToken) ||
+		!ptrEqual(got.EnableServiceLinks, want.EnableServiceLinks) ||
+		!ptrEqual(got.TerminationGracePeriodSeconds, want.TerminationGracePeriodSeconds) ||
+		got.Hostname != want.Hostname ||
+		got.HostNetwork != want.HostNetwork ||
+		got.HostPID != want.HostPID ||
+		got.HostIPC != want.HostIPC ||
+		got.ServiceAccountName != want.ServiceAccountName ||
+		!ptrEqual(got.RuntimeClassName, want.RuntimeClassName) ||
+		!ptrEqual(got.HostUsers, want.HostUsers) ||
+		!dnsPolicyMatches(got.DNSPolicy, want.DNSPolicy) {
+		return false
+	}
+	if !maps.Equal(got.NodeSelector, want.NodeSelector) {
+		return false
+	}
+	return apiequality.Semantic.DeepEqual(got.SecurityContext, want.SecurityContext) &&
+		apiequality.Semantic.DeepEqual(got.Volumes, want.Volumes) &&
+		apiequality.Semantic.DeepEqual(got.ImagePullSecrets, want.ImagePullSecrets) &&
+		apiequality.Semantic.DeepEqual(got.DNSConfig, want.DNSConfig)
+}
+
+func statefulSetMatches(got, want *appsv1.StatefulSet, owner metav1.OwnerReference) bool {
+	if got == nil || want == nil || got.DeletionTimestamp != nil {
+		return false
+	}
+	if !hasMatchingLabels(got.Labels, want.Labels) || !hasExactControllerOwner(got, owner) {
+		return false
+	}
+	if !ptrEqual(got.Spec.Replicas, want.Spec.Replicas) ||
+		got.Spec.ServiceName != want.Spec.ServiceName ||
+		got.Spec.PodManagementPolicy != want.Spec.PodManagementPolicy ||
+		len(got.Spec.VolumeClaimTemplates) != len(want.Spec.VolumeClaimTemplates) {
+		return false
+	}
+	if !apiequality.Semantic.DeepEqual(got.Spec.Selector, want.Spec.Selector) {
+		return false
+	}
+	if !maps.Equal(got.Spec.Template.Labels, want.Spec.Template.Labels) ||
+		!maps.Equal(got.Spec.Template.Annotations, want.Spec.Template.Annotations) {
+		return false
+	}
+	return podSpecMatches(&got.Spec.Template.Spec, &want.Spec.Template.Spec)
+}
+
+func cachedHomeReady(ctx context.Context, reader client.Reader, ai *v1alpha1.AgentInstance, want *corev1.PersistentVolumeClaim) bool {
+	if !isCanonicalObjectKey(ai) || ai.UID == "" {
+		return false
+	}
+	s, st := ai.Spec, ai.Status
+	if len(s.BootstrapEnv) > 0 || st.HomePVCUID == "" || !st.DataCreationConsumed {
+		return false
+	}
+	if s.AllowCreateData == nil && (ai.Annotations[protectedData] != "" || s.DataOwnerOpID != "" || s.DataGeneration != 0) {
+		return false
+	}
+	if st.DataOwnerOpID != s.DataOwnerOpID || st.DataGeneration != s.DataGeneration {
+		return false
+	}
+	if s.AllowCreateData != nil && s.Running {
+		if err := validateDataRequest(EnsureSpec{
+			AttemptID:       s.AttemptID,
+			AllowCreateData: s.AllowCreateData,
+			DataGeneration:  s.DataGeneration,
+			DataOwnerOpID:   s.DataOwnerOpID,
+		}); err != nil {
+			return false
+		}
+	}
+	pvc, err := readHome(ctx, reader, ai)
+	if err != nil {
+		return false
+	}
+	if s.AllowCreateData != nil {
+		if _, marked := pvc.Annotations[dataGeneration]; !marked {
+			return false
+		}
+	}
+	if s.Running && want != nil && want.Spec.Resources.Requests.Storage().Cmp(*pvc.Spec.Resources.Requests.Storage()) > 0 {
+		return false
+	}
+	return true
+}
+
+func (r *Reconciler) cachedServiceMatches(ctx context.Context, want *corev1.Service, owner metav1.OwnerReference) bool {
+	got := &corev1.Service{}
+	if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), got); err != nil {
+		return false
+	}
+	return serviceMatches(got, want, owner)
+}
+
+func (r *Reconciler) cachedNetworkPolicyMatches(ctx context.Context, want *networkingv1.NetworkPolicy, owner *metav1.OwnerReference) bool {
+	got := &networkingv1.NetworkPolicy{}
+	if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), got); err != nil {
+		return false
+	}
+	return networkPolicyMatches(got, want, owner)
+}
+
+func (r *Reconciler) cachedStatefulSetMatches(ctx context.Context, want *appsv1.StatefulSet, owner metav1.OwnerReference) (*appsv1.StatefulSet, bool) {
+	got := &appsv1.StatefulSet{}
+	if err := r.Client.Get(ctx, client.ObjectKeyFromObject(want), got); err != nil {
+		return nil, false
+	}
+	if !statefulSetMatches(got, want, owner) {
+		return nil, false
+	}
+	return got, true
+}
+
 func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInstance) (*appsv1.StatefulSet, error) {
 	res, err := RenderInstance(ai)
 	if err != nil {
@@ -448,6 +729,21 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	}
 	owner := *metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
 	res.PVC.OwnerReferences = []metav1.OwnerReference{owner}
+
+	svcMatched := r.cachedServiceMatches(ctx, res.Service, owner)
+	npMatched := r.cachedNetworkPolicyMatches(ctx, res.NetworkPolicy, &owner)
+	cachedSTS, stsMatched := r.cachedStatefulSetMatches(ctx, res.StatefulSet, owner)
+
+	if svcMatched && npMatched && stsMatched && cachedHomeReady(ctx, r.Client, ai, res.PVC) {
+		settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+		if !settledRunning {
+			if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+				return nil, err
+			}
+		}
+		return cachedSTS, nil
+	}
+
 	if err := r.ensureHome(ctx, ai, res.PVC); err != nil {
 		return nil, err
 	}
@@ -458,22 +754,32 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 			return nil, err
 		}
 	}
-	objs := []client.Object{res.Service, res.NetworkPolicy, res.StatefulSet}
-	for _, o := range objs {
-		if o == res.StatefulSet {
-			if err := r.checkCurrent(ctx, ai); err != nil {
-				return nil, err
-			}
-			if _, err := readHome(ctx, r.reader(), ai); err != nil {
-				return nil, err
-			}
-		}
-		o.SetOwnerReferences([]metav1.OwnerReference{owner})
-		if err := Apply(ctx, r.Client, o); err != nil {
-			return nil, fmt.Errorf("apply %T %s: %w", o, o.GetName(), err)
+	if !svcMatched {
+		res.Service.SetOwnerReferences([]metav1.OwnerReference{owner})
+		if err := Apply(ctx, r.Client, res.Service); err != nil {
+			return nil, fmt.Errorf("apply %T %s: %w", res.Service, res.Service.GetName(), err)
 		}
 	}
-	return res.StatefulSet, nil
+	if !npMatched {
+		res.NetworkPolicy.SetOwnerReferences([]metav1.OwnerReference{owner})
+		if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
+			return nil, fmt.Errorf("apply %T %s: %w", res.NetworkPolicy, res.NetworkPolicy.GetName(), err)
+		}
+	}
+	if !stsMatched {
+		if err := r.checkCurrent(ctx, ai); err != nil {
+			return nil, err
+		}
+		if _, err := readHome(ctx, r.reader(), ai); err != nil {
+			return nil, err
+		}
+		res.StatefulSet.SetOwnerReferences([]metav1.OwnerReference{owner})
+		if err := Apply(ctx, r.Client, res.StatefulSet); err != nil {
+			return nil, fmt.Errorf("apply %T %s: %w", res.StatefulSet, res.StatefulSet.GetName(), err)
+		}
+		return res.StatefulSet, nil
+	}
+	return cachedSTS, nil
 }
 
 func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference) error {
@@ -528,7 +834,40 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 		}
 		return nil
 	}
-	return attachBootstrapSecretOwner(ctx, r.Client, r.reader(), ai, owner, false)
+	if r.isSecretOwnerAttached(ai) {
+		return nil
+	}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: name}}
+	if err := r.Client.Patch(ctx, sec, client.RawPatch(types.MergePatchType, []byte("{}"))); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("probe bootstrap secret %s: %w", name, err)
+	}
+	if !matchesBootstrapSecret(sec, ai.Namespace, ai.Spec.InstanceID) || sec.ResourceVersion == "" || sec.DeletionTimestamp != nil {
+		return fmt.Errorf("cannot verify ownership of bootstrap secret %s", name)
+	}
+	if len(sec.OwnerReferences) > 0 {
+		if len(sec.OwnerReferences) == 1 && hasInstanceController(sec, ai) {
+			r.markSecretOwnerAttached(ai)
+			return nil
+		}
+		return fmt.Errorf("bootstrap secret %s has a different owner", name)
+	}
+	live := &v1alpha1.AgentInstance{}
+	if err := r.reader().Get(ctx, client.ObjectKeyFromObject(ai), live); err != nil {
+		return err
+	}
+	if live.UID != owner.UID || live.Spec.AttemptID != ai.Spec.AttemptID || live.DeletionTimestamp != nil {
+		return ErrAttemptSuperseded
+	}
+	base := sec.DeepCopy()
+	sec.OwnerReferences = []metav1.OwnerReference{owner}
+	if err := r.Client.Patch(ctx, sec, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}), client.FieldOwner(BootstrapFieldOwner)); err != nil {
+		return err
+	}
+	r.markSecretOwnerAttached(ai)
+	return nil
 }
 
 func (r *Reconciler) setStatus(ctx context.Context, ai *v1alpha1.AgentInstance, phase, msg string) error {

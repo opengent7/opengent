@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -46,8 +47,10 @@ const DefaultStopGrace = 120
 const WithdrawSuffix = "-withdraw"
 
 const (
-	pollInterval          = 250 * time.Millisecond
-	maxCachedInstanceKeys = 16384
+	pollInterval            = 250 * time.Millisecond
+	waitPollMaxInterval     = 1 * time.Second
+	waitDirectFallbackDelay = 5 * time.Second
+	maxCachedInstanceKeys   = 16384
 )
 
 type cachedInstanceKey struct {
@@ -63,10 +66,71 @@ type Cluster struct {
 	tunnelOnly bool
 	logger     *slog.Logger
 
+	waitPollInitial time.Duration
+	waitPollMax     time.Duration
+	waitDirectMax   time.Duration
+
+	crdSupportsData      atomic.Bool
+	crdSupportsHostUsers atomic.Bool
+
 	keysMu  sync.RWMutex
 	keys    map[string]cachedInstanceKey
 	keysLRU *list.List
 	keyGen  uint64
+}
+
+func (k *Cluster) pollInitial() time.Duration {
+	if k.waitPollInitial > 0 {
+		return k.waitPollInitial
+	}
+	return pollInterval
+}
+
+func (k *Cluster) pollMax() time.Duration {
+	if k.waitPollMax > 0 {
+		return k.waitPollMax
+	}
+	return waitPollMaxInterval
+}
+
+func (k *Cluster) directFallback() time.Duration {
+	if k.waitDirectMax > 0 {
+		return k.waitDirectMax
+	}
+	return waitDirectFallbackDelay
+}
+
+func nextWaitBackoff(cur, maxD time.Duration) time.Duration {
+	if maxD < cur {
+		return cur
+	}
+	next := cur * 2
+	if next <= 0 || next > maxD {
+		return maxD
+	}
+	return next
+}
+
+func hasMatchingLabels(got, want map[string]string) bool {
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func (k *Cluster) ensureNamespace(ctx context.Context, want *corev1.Namespace) error {
+	if !k.tunnelOnly {
+		existing := &corev1.Namespace{}
+		if err := k.c.Get(ctx, client.ObjectKey{Name: want.Name}, existing); err == nil &&
+			existing.DeletionTimestamp == nil &&
+			existing.Status.Phase != corev1.NamespaceTerminating &&
+			hasMatchingLabels(existing.Labels, want.Labels) {
+			return nil
+		}
+	}
+	return Apply(ctx, k.c, want)
 }
 
 func NewCluster(c client.Client) *Cluster {
@@ -273,7 +337,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	if preErr != nil && s.AllowCreateData != nil && !*s.AllowCreateData {
 		return nil, errHomeMissing
 	}
-	if err := Apply(ctx, k.c, ns.Namespace); err != nil {
+	if err := k.ensureNamespace(ctx, ns.Namespace); err != nil {
 		return nil, fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
 	}
 	rc, err := k.runtimeClassFor(ctx, s.SandboxRuntime)
@@ -424,7 +488,9 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 	wantProtectedData := ai.Spec.AllowCreateData != nil
 	wantSpec := ai.Spec
 	for range 4 {
-		if wantHostUsersDisabled || wantProtectedData {
+		needDryRun := (wantProtectedData && !k.crdSupportsData.Load()) ||
+			(wantHostUsersDisabled && !k.crdSupportsHostUsers.Load())
+		if needDryRun {
 			dry := ai.DeepCopy()
 			if derr := k.c.Create(ctx, dry, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
 				if wantProtectedData && unknownDataField(derr) {
@@ -444,13 +510,21 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 			if wantHostUsersDisabled && (dry.Spec.HostUsers == nil || *dry.Spec.HostUsers) {
 				return ErrUserNamespacesUnsupported
 			}
+			if wantProtectedData {
+				k.crdSupportsData.Store(true)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(true)
+			}
 		}
 		err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
 		if err == nil {
 			if wantProtectedData && !sameDataSpec(ai.Spec, wantSpec) {
+				k.crdSupportsData.Store(false)
 				return errUpgradeDataCRD
 			}
 			if wantHostUsersDisabled && (ai.Spec.HostUsers == nil || *ai.Spec.HostUsers) {
+				k.crdSupportsHostUsers.Store(false)
 				var delOpts []client.DeleteOption
 				if ai.UID != "" || ai.ResourceVersion != "" {
 					precond := client.Preconditions{}
@@ -468,6 +542,12 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 					return fmt.Errorf("%w (cleanup failed: %v)", ErrUserNamespacesUnsupported, delErr)
 				}
 				return ErrUserNamespacesUnsupported
+			}
+			if wantProtectedData {
+				k.crdSupportsData.Store(true)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(true)
 			}
 			if wantEphemeral && !ai.Spec.Ephemeral && ai.Annotations[AnnotationEphemeralFallback] != "true" {
 				k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster pruned spec.ephemeral; "+
@@ -487,6 +567,17 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 				}
 			}
 			return nil
+		}
+		if !apierrors.IsAlreadyExists(err) && !apierrors.IsConflict(err) {
+			if wantProtectedData {
+				k.crdSupportsData.Store(false)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(false)
+			}
+		}
+		if wantProtectedData && unknownDataField(err) {
+			return errUpgradeDataCRD
 		}
 		if wantHostUsersDisabled && unknownSpecField(err, "hostUsers") {
 			return fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, err)
@@ -551,7 +642,9 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		err     error
 	)
 	for range 4 {
-		if wantHostUsersDisabled || wantProtectedData {
+		needDryRun := (wantProtectedData && !k.crdSupportsData.Load()) ||
+			(wantHostUsersDisabled && !k.crdSupportsHostUsers.Load())
+		if needDryRun {
 			dryUpdated, dryPatch := buildTarget(spec)
 			if derr := k.c.Patch(ctx, dryUpdated, dryPatch, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
 				if wantProtectedData && unknownDataField(derr) {
@@ -571,15 +664,23 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 			if wantHostUsersDisabled && (dryUpdated.Spec.HostUsers == nil || *dryUpdated.Spec.HostUsers) {
 				return nil, ErrUserNamespacesUnsupported
 			}
+			if wantProtectedData {
+				k.crdSupportsData.Store(true)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(true)
+			}
 		}
 		var patch client.Patch
 		updated, patch = buildTarget(spec)
 		err = k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
 		if err == nil {
 			if wantProtectedData && !sameDataSpec(updated.Spec, spec) {
+				k.crdSupportsData.Store(false)
 				return nil, errUpgradeDataCRD
 			}
 			if wantHostUsersDisabled && (updated.Spec.HostUsers == nil || *updated.Spec.HostUsers) {
+				k.crdSupportsHostUsers.Store(false)
 				revertBase := updated.DeepCopy()
 				reverted := existing.DeepCopy()
 				reverted.ResourceVersion = updated.ResourceVersion
@@ -588,7 +689,24 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 				}
 				return nil, ErrUserNamespacesUnsupported
 			}
+			if wantProtectedData {
+				k.crdSupportsData.Store(true)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(true)
+			}
 			return updated, nil
+		}
+		if !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
+			if wantProtectedData {
+				k.crdSupportsData.Store(false)
+			}
+			if wantHostUsersDisabled {
+				k.crdSupportsHostUsers.Store(false)
+			}
+		}
+		if wantProtectedData && unknownDataField(err) {
+			return nil, errUpgradeDataCRD
 		}
 		if wantHostUsersDisabled && unknownSpecField(err, "hostUsers") {
 			return nil, fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, err)
@@ -1066,28 +1184,91 @@ func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string, 
 	}
 }
 
-func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string) (Result, error) {
-	t := time.NewTicker(pollInterval)
-	defer t.Stop()
-	for {
-		ai, err := k.findDirect(ctx, instanceID)
-		if errors.Is(err, ErrNotFound) {
-			return Result{Phase: v1alpha1.PhaseStopped}, nil
+func waitStoppedSettled(ai *v1alpha1.AgentInstance, attemptID string) bool {
+	if ai == nil {
+		return false
+	}
+	matchesAttempt := ai.Spec.AttemptID == attemptID && ai.Status.ObservedAttemptID == attemptID
+	if attemptID == "" {
+		matchesAttempt = ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+	}
+	return matchesAttempt && settled(ai.Spec, ai.Status.Phase)
+}
+
+func (k *Cluster) findCachedNoForget(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
+	if entry, ok := k.cachedKey(instanceID); ok {
+		ai := &v1alpha1.AgentInstance{}
+		err := k.c.Get(ctx, entry.key, ai)
+		if err == nil {
+			if matchesInstanceIdentity(instanceID, ai) {
+				return ai, nil
+			}
+		} else if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
+		} else {
+			return nil, fmt.Errorf("find %s: %w", instanceID, err)
 		}
-		if err != nil {
+	}
+	ai, err := findByLabel(ctx, k.c, instanceID)
+	if err == nil {
+		k.rememberObject(ai, false)
+	}
+	return ai, err
+}
+
+func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	delay := k.pollInitial()
+	maxDelay := k.pollMax()
+	directInterval := k.directFallback()
+	lastDirect := time.Now()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		matchesAttempt := ai.Spec.AttemptID == attemptID && ai.Status.ObservedAttemptID == attemptID
-		if attemptID == "" {
-			matchesAttempt = ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+		needDirect := k.apiReader == nil || time.Since(lastDirect) >= directInterval
+		if !needDirect {
+			cached, err := k.findCachedNoForget(ctx, instanceID)
+			switch {
+			case errors.Is(err, ErrNotFound):
+				needDirect = true
+			case err != nil:
+				return Result{}, err
+			case waitStoppedSettled(cached, attemptID):
+				needDirect = true
+			}
 		}
-		if matchesAttempt && settled(ai.Spec, ai.Status.Phase) {
-			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
+		if needDirect {
+			lastDirect = time.Now()
+			ai, err := k.findDirect(ctx, instanceID)
+			if errors.Is(err, ErrNotFound) {
+				return Result{Phase: v1alpha1.PhaseStopped}, nil
+			}
+			if err != nil {
+				return Result{}, err
+			}
+			if waitStoppedSettled(ai, attemptID) {
+				return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
+			}
 		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
+		delay = nextWaitBackoff(delay, maxDelay)
 		select {
 		case <-ctx.Done():
 			return Result{}, ctx.Err()
-		case <-t.C:
+		case <-timer.C:
 		}
 	}
 }
@@ -1106,6 +1287,75 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	return err
 }
 
+func (k *Cluster) cachedResourcesPresent(ctx context.Context, instanceID string, lastKey *types.NamespacedName) (bool, error) {
+	if lastKey.Namespace != "" && lastKey.Name != "" {
+		ai := &v1alpha1.AgentInstance{}
+		if err := k.c.Get(ctx, *lastKey, ai); err == nil {
+			return true, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("get %s: %w", instanceID, err)
+		}
+	} else {
+		ai, err := k.findCachedNoForget(ctx, instanceID)
+		if err == nil && ai != nil {
+			if isCanonicalObjectKey(ai) {
+				*lastKey = client.ObjectKeyFromObject(ai)
+			}
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return false, err
+		}
+	}
+	listOpts := []client.ListOption{client.MatchingLabels{LabelInstance: instanceID}}
+	if lastKey.Namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(lastKey.Namespace))
+	}
+	if lastKey.Namespace != "" && lastKey.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: lastKey.Namespace, Name: lastKey.Name + "-0"}, &corev1.Pod{}); err == nil {
+			return true, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("check cached pod %s-0 gone: %w", lastKey.Name, err)
+		}
+	}
+	pods := &corev1.PodList{}
+	if err := k.c.List(ctx, pods, listOpts...); err != nil {
+		return false, fmt.Errorf("check cached pods gone for %s: %w", instanceID, err)
+	}
+	if len(pods.Items) > 0 {
+		return true, nil
+	}
+	if k.tunnelOnly {
+		return false, nil
+	}
+	if lastKey.Namespace != "" && lastKey.Name != "" {
+		if err := k.c.Get(ctx, *lastKey, &appsv1.StatefulSet{}); err == nil {
+			return true, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("check cached statefulset %s gone: %w", *lastKey, err)
+		}
+	}
+	sets := &appsv1.StatefulSetList{}
+	if err := k.c.List(ctx, sets, listOpts...); err != nil {
+		return false, fmt.Errorf("check cached statefulsets gone for %s: %w", instanceID, err)
+	}
+	if len(sets.Items) > 0 {
+		return true, nil
+	}
+	if lastKey.Namespace != "" && lastKey.Name != "" {
+		if err := k.c.Get(ctx, client.ObjectKey{Namespace: lastKey.Namespace, Name: lastKey.Name + "-home"}, &corev1.PersistentVolumeClaim{}); err == nil {
+			return true, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("check cached pvc %s-home gone: %w", lastKey.Name, err)
+		}
+	}
+	pvcs := &corev1.PersistentVolumeClaimList{}
+	if err := k.c.List(ctx, pvcs, listOpts...); err != nil {
+		return false, fmt.Errorf("check cached pvcs gone for %s: %w", instanceID, err)
+	}
+	return len(pvcs.Items) > 0, nil
+}
+
 func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instanceID string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -1120,58 +1370,85 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 	} else if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
 		lastKey = entry.key
 	}
-	t := time.NewTicker(pollInterval)
-	defer t.Stop()
+	delay := k.pollInitial()
+	maxDelay := k.pollMax()
+	directInterval := k.directFallback()
+	lastDirect := time.Now()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		var (
-			ai            *v1alpha1.AgentInstance
-			err           error
-			crAlreadyGone bool
-		)
-		if lastKey.Namespace != "" && lastKey.Name != "" {
-			got := &v1alpha1.AgentInstance{}
-			gerr := k.reader().Get(ctx, lastKey, got)
+		needDirect := k.apiReader == nil || time.Since(lastDirect) >= directInterval
+		if !needDirect {
+			present, cerr := k.cachedResourcesPresent(ctx, instanceID, &lastKey)
+			if cerr != nil {
+				return false, cerr
+			}
+			if !present {
+				needDirect = true
+			}
+		}
+		if needDirect {
+			lastDirect = time.Now()
+			var (
+				ai            *v1alpha1.AgentInstance
+				err           error
+				crAlreadyGone bool
+			)
+			if lastKey.Namespace != "" && lastKey.Name != "" {
+				got := &v1alpha1.AgentInstance{}
+				gerr := k.reader().Get(ctx, lastKey, got)
+				switch {
+				case gerr == nil:
+					ai = got
+				case apierrors.IsNotFound(gerr):
+					if entry, ok := k.cachedKey(instanceID); ok {
+						k.forgetKeyIf(instanceID, entry)
+					}
+					err = ErrNotFound
+					crAlreadyGone = true
+				default:
+					err = fmt.Errorf("get %s: %w", instanceID, gerr)
+				}
+			} else {
+				ai, err = k.findDirect(ctx, instanceID)
+			}
 			switch {
-			case gerr == nil:
-				ai = got
-			case apierrors.IsNotFound(gerr):
-				if entry, ok := k.cachedKey(instanceID); ok {
-					k.forgetKeyIf(instanceID, entry)
+			case err == nil && ai != nil:
+				if lastKey.Namespace == "" && isCanonicalObjectKey(ai) {
+					lastKey = client.ObjectKeyFromObject(ai)
 				}
-				err = ErrNotFound
-				crAlreadyGone = true
-			default:
-				err = fmt.Errorf("get %s: %w", instanceID, gerr)
+			case errors.Is(err, ErrNotFound):
+				gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true, crAlreadyGone)
+				if depErr != nil {
+					return false, depErr
+				}
+				if gone {
+					if k.tunnelOnly {
+						return false, nil
+					}
+					return verified, nil
+				}
+			case err != nil:
+				return false, err
 			}
+		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
 		} else {
-			ai, err = k.findDirect(ctx, instanceID)
+			timer.Reset(delay)
 		}
-		switch {
-		case err == nil && ai != nil:
-			if lastKey.Namespace == "" && isCanonicalObjectKey(ai) {
-				lastKey = client.ObjectKeyFromObject(ai)
-			}
-		case errors.Is(err, ErrNotFound):
-			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true, crAlreadyGone)
-			if depErr != nil {
-				return false, depErr
-			}
-			if gone {
-				if k.tunnelOnly {
-					return false, nil
-				}
-				return verified, nil
-			}
-		case err != nil:
-			return false, err
-		}
+		delay = nextWaitBackoff(delay, maxDelay)
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
-		case <-t.C:
+		case <-timer.C:
 		}
 	}
 }

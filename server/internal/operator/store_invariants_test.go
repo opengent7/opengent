@@ -14,6 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -45,7 +46,7 @@ func newUIDAssigningClient(t *testing.T) *uidAssigningClient {
 	if sharedTestSchemeErr != nil {
 		t.Fatal(sharedTestSchemeErr)
 	}
-	return &uidAssigningClient{Client: fake.NewClientBuilder().WithScheme(sharedTestScheme).Build()}
+	return &uidAssigningClient{Client: fake.NewClientBuilder().WithScheme(sharedTestScheme).WithGlobalResourceVersionCounter().Build()}
 }
 
 func (c *uidAssigningClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
@@ -55,6 +56,16 @@ func (c *uidAssigningClient) Create(ctx context.Context, obj client.Object, opts
 	c.mu.Unlock()
 	obj.SetUID(uid)
 	return c.Client.Create(ctx, obj, opts...)
+}
+
+func (c *uidAssigningClient) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if uid := obj.GetUID(); uid != "" {
+		cur := obj.DeepCopyObject().(client.Object)
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), cur); err == nil && cur.GetUID() != "" && cur.GetUID() != uid {
+			return apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, obj.GetName(), fmt.Errorf("uid mismatch (%s != %s)", uid, cur.GetUID()))
+		}
+	}
+	return c.Client.Update(ctx, obj, opts...)
 }
 
 func readConfigMapPayload(ctx context.Context, c client.Client) (persistedOperatorResults, types.UID, bool, error) {

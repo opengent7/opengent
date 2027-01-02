@@ -198,8 +198,9 @@ type Agent struct {
 	logger    *slog.Logger
 	opTimeout time.Duration
 
-	storeMu     sync.Mutex
-	resultStore ResultStore
+	storeMu               sync.Mutex
+	resultStore           ResultStore
+	resultStoreConfigured atomic.Bool
 
 	mu                       sync.Mutex
 	leaderCtx                context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
@@ -292,6 +293,7 @@ func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
 	a.storeMu.Lock()
 	defer a.storeMu.Unlock()
 	a.resultStore = store
+	a.resultStoreConfigured.Store(store != nil)
 	if store == nil {
 		return nil
 	}
@@ -438,8 +440,9 @@ func (a *Agent) MigrationRejectDrops() int64 {
 
 func (a *Agent) Wait() {
 	a.wgMu.Lock()
-	defer a.wgMu.Unlock()
 	a.wg.Wait()
+	a.wgMu.Unlock()
+	a.FlushDeliveredResults(a.leaderContext())
 }
 
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
