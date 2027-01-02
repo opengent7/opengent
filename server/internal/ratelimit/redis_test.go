@@ -682,7 +682,7 @@ func TestSharedConcurrentFlushPendingResetSerializesPerKey(t *testing.T) {
 	}
 
 	lim.cbMu.Lock()
-	lim.openUntil = clk.Now().Add(redisCircuitCooldown)
+	lim.setOpenUntilLocked(clk.Now(), clk.Now().Add(redisCircuitCooldown))
 	lim.cbMu.Unlock()
 	lim.Reset("k")
 	clk.Advance(redisCircuitCooldown)
@@ -831,7 +831,7 @@ func TestSharedPendingResetsOverflowProtectionExpiryAndRetry(t *testing.T) {
 		store := &toggleWindowStore{mem: NewMemory(2, time.Minute, clk)}
 		lim := NewShared(store, "og:rl:exp", 2, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		lim.cbMu.Lock()
-		lim.openUntil = clk.Now().Add(10 * time.Minute)
+		lim.setOpenUntilLocked(clk.Now(), clk.Now().Add(10*time.Minute))
 		lim.cbMu.Unlock()
 
 		for i := range maxPendingResets {
@@ -879,5 +879,165 @@ func TestSharedPendingResetsOverflowProtectionExpiryAndRetry(t *testing.T) {
 		if ok, _ := lim.Allow("u1"); ok {
 			t.Fatal("third post-reset Allow at limit=2 must be denied")
 		}
+	})
+}
+
+func TestSharedCircuitBreakerStateMachineTable(t *testing.T) {
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("closed_transient_error_reset_on_success", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &gatedWindowStore{mem: NewMemory(10, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:sm:transient", 10, time.Minute, clk, discard)
+
+		for i := range redisCircuitFailThreshold - 1 {
+			k := "err_" + strconv.Itoa(i)
+			sc := store.arm("og:rl:sm:transient:" + k)
+			sc.release <- errors.New("blip")
+			lim.Allow(k)
+		}
+		if got := lim.consecutiveAtomic.Load(); got != redisCircuitFailThreshold-1 {
+			t.Fatalf("consecutiveAtomic = %d, want %d", got, redisCircuitFailThreshold-1)
+		}
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateClosed {
+			t.Fatalf("state = %d, want closed", got)
+		}
+
+		lim.Allow("ok_resets_counter")
+		if got := lim.consecutiveAtomic.Load(); got != 0 {
+			t.Fatalf("consecutiveAtomic after success = %d, want 0", got)
+		}
+		if got := lim.openUntilNano.Load(); got != cbClosedNano {
+			t.Fatalf("openUntilNano = %d, want cbClosedNano", got)
+		}
+
+		for i := range redisCircuitFailThreshold - 1 {
+			k := "err2_" + strconv.Itoa(i)
+			sc := store.arm("og:rl:sm:transient:" + k)
+			sc.release <- errors.New("blip2")
+			lim.Allow(k)
+		}
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateClosed {
+			t.Fatalf("state after reset + threshold-1 errors = %d, want closed", got)
+		}
+	})
+
+	t.Run("probe_release_allows_immediate_reprobe", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &gatedWindowStore{mem: NewMemory(10, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:sm:release", 10, time.Minute, clk, discard)
+
+		for i := range redisCircuitFailThreshold {
+			k := "trip_" + strconv.Itoa(i)
+			sc := store.arm("og:rl:sm:release:" + k)
+			sc.release <- errors.New("down")
+			lim.Allow(k)
+		}
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateOpen {
+			t.Fatalf("state = %d, want open", got)
+		}
+
+		clk.Advance(redisCircuitCooldown)
+		gen, useRedis, isProbe := lim.beginRedisCall()
+		if !useRedis || !isProbe {
+			t.Fatalf("expected probe claim, got useRedis=%v isProbe=%v", useRedis, isProbe)
+		}
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateProbing {
+			t.Fatalf("state during probe = %d, want probing", got)
+		}
+		if _, use2, isProbe2 := lim.beginRedisCall(); use2 || isProbe2 {
+			t.Fatalf("concurrent caller during probe must fast-path fallback: use=%v probe=%v", use2, isProbe2)
+		}
+
+		lim.releaseProbe(gen)
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateOpen {
+			t.Fatalf("state after releaseProbe = %d, want open", got)
+		}
+		gen2, useRedis2, isProbe2 := lim.beginRedisCall()
+		if !useRedis2 || !isProbe2 || gen2 == gen {
+			t.Fatalf("expected fresh probe claim after releaseProbe: gen=%d prev=%d use=%v probe=%v", gen2, gen, useRedis2, isProbe2)
+		}
+		lim.endRedisCall(gen2, true, true)
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateClosed {
+			t.Fatalf("state after probe success = %d, want closed", got)
+		}
+	})
+
+	t.Run("backward_clock_jump_during_open_clamps_cooldown", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		store := &toggleWindowStore{mem: NewMemory(10, time.Minute, clk)}
+		store.blackhole.Store(true)
+		lim := NewShared(store, "og:rl:sm:clock", 10, time.Minute, clk, discard)
+		lim.opTimeout = 10 * time.Millisecond
+
+		for i := range redisCircuitFailThreshold {
+			lim.Allow("trip_" + strconv.Itoa(i))
+		}
+		callsAfterTrip := store.calls.Load()
+
+		clk.Advance(-time.Hour)
+		store.blackhole.Store(false)
+
+		lim.Allow("during_backward_jump")
+		if store.calls.Load() != callsAfterTrip {
+			t.Fatal("backward clock jump must clamp cooldown rather than immediately stampeding Redis")
+		}
+
+		clk.Advance(redisCircuitCooldown - time.Millisecond)
+		lim.Allow("just_before_clamped_cooldown")
+		if store.calls.Load() != callsAfterTrip {
+			t.Fatal("must remain open until clamped cooldown elapses")
+		}
+
+		clk.Advance(time.Millisecond)
+		lim.Allow("after_clamped_cooldown")
+		if store.calls.Load() != callsAfterTrip+1 {
+			t.Fatalf("expected probe right after clamped cooldown (not 1h wedge), calls=%d want %d", store.calls.Load(), callsAfterTrip+1)
+		}
+		if got := lim.stateGen.Load() & cbStateMask; got != cbStateClosed {
+			t.Fatalf("state after recovery = %d, want closed", got)
+		}
+	})
+
+	t.Run("concurrent_state_transitions_race_free", func(_ *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &toggleWindowStore{mem: NewMemory(1_000_000, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:sm:race", 1_000_000, time.Minute, clk, discard)
+		lim.opTimeout = 5 * time.Millisecond
+
+		var wg sync.WaitGroup
+		stop := make(chan struct{})
+		for w := range 16 {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := 0; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					k := "rk_" + strconv.Itoa((id*31+i)%64)
+					switch i % 8 {
+					case 0:
+						lim.Blocked(k)
+					case 1:
+						lim.Reset(k)
+					default:
+						lim.Allow(k)
+					}
+				}
+			}(w)
+		}
+
+		for cycle := range 6 {
+			store.blackhole.Store(cycle%2 == 0)
+			time.Sleep(15 * time.Millisecond)
+			clk.Advance(redisCircuitCooldown + time.Second)
+		}
+		store.blackhole.Store(false)
+		time.Sleep(15 * time.Millisecond)
+		close(stop)
+		wg.Wait()
 	})
 }
