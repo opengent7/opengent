@@ -234,16 +234,20 @@ func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 }
 
 func (a *Agent) replayItems(ctx context.Context, items []replayItem) {
-	if a.ops == nil {
+	if a.ops == nil || len(items) == 0 {
 		return
 	}
+	delivered := make([]replayItem, 0, len(items))
 	for _, item := range items {
 		if ctx.Err() != nil {
-			return
+			break
 		}
 		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
-			a.ops.markDelivered(item.instanceID, item.res)
+			delivered = append(delivered, item)
 		}
+	}
+	if len(delivered) > 0 {
+		a.ops.markDeliveredBatch(delivered)
 	}
 }
 
@@ -334,6 +338,13 @@ func (a *Agent) Wait() {
 	a.wgMu.Lock()
 	defer a.wgMu.Unlock()
 	a.wg.Wait()
+}
+
+func (a *Agent) Close() error {
+	if a == nil || a.ops == nil {
+		return nil
+	}
+	return a.ops.Close()
 }
 
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
@@ -1528,15 +1539,16 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				err = nil
 			}
 		}
+		var runtimeToken string
 		if err == nil && msg.GetEnsure() != nil {
 			a.applyEgress(ctx, nil)
 			if a.ops != nil && opID != "" {
 				if ensuredContainerID != "" {
-					a.ops.recordRuntimeToken(instanceID, opID, ensuredContainerID)
+					runtimeToken = ensuredContainerID
 				} else {
 					tokCtx, tokCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 					if st, serr := a.prov.Status(tokCtx, instanceID); serr == nil && st.RuntimeToken != "" {
-						a.ops.recordRuntimeToken(instanceID, opID, st.RuntimeToken)
+						runtimeToken = st.RuntimeToken
 					}
 					tokCancel()
 				}
@@ -1566,7 +1578,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		if a.ops != nil {
-			if perr := a.ops.record(instanceID, kind, opID, fenceSeq, res); perr != nil {
+			if perr := a.ops.recordWithToken(instanceID, kind, opID, fenceSeq, res, runtimeToken); perr != nil {
 				a.logger.Error("persist node op state after operation failed",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
 				if res.GetOk() {
@@ -1704,14 +1716,18 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	}
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	seen := make(map[string]struct{}, len(list))
-	for _, s := range list {
+	var tags []string
+	if a.ops != nil && len(list) > 0 {
+		var promoted map[string]*tunnelv1.OperationResult
+		tags, promoted = a.ops.reconcileStoppedBatch(list)
+		for id, res := range promoted {
+			replayByInst[id] = res
+		}
+	}
+	for i, s := range list {
 		seen[s.InstanceID] = struct{}{}
-		if a.ops != nil {
-			tagOpID, promoted := a.ops.reconcileStopped(s.InstanceID, s.State, s.Detail, s.RuntimeToken)
-			if promoted != nil {
-				replayByInst[s.InstanceID] = promoted
-			}
-			s.Detail = annotateStoppedDetail(s.State, s.Detail, tagOpID)
+		if i < len(tags) {
+			s.Detail = annotateStoppedDetail(s.State, s.Detail, tags[i])
 		}
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
@@ -1753,6 +1769,7 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 		}
 	}
 	lastCursor := cursor
+	var probed []guardedStopObservation
 	for i := 0; i < len(ids); i++ {
 		instID := ids[(startIdx+i)%len(ids)]
 		if _, ok := seen[instID]; ok {
@@ -1763,6 +1780,10 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 		}
 		lastCursor = instID
 		seen[instID] = struct{}{}
+		guard, ok := a.ops.stopProbeGuard(instID)
+		if !ok {
+			continue
+		}
 		stCtx, stCancel := context.WithTimeout(recCtx, statusTimeout)
 		st, serr := a.prov.Status(stCtx, instID)
 		stCancel()
@@ -1770,11 +1791,24 @@ func (a *Agent) probeMissingStops(recCtx context.Context, seen map[string]struct
 			continue
 		}
 		if st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail) {
-			tagOpID, promoted := a.ops.reconcileStopped(instID, st.State, st.Detail, st.RuntimeToken)
-			if promoted != nil {
-				replayByInst[instID] = promoted
+			probed = append(probed, guardedStopObservation{
+				status:   st,
+				hasGuard: true,
+				guard:    guard,
+			})
+		}
+	}
+	if len(probed) > 0 {
+		tags, promoted, stale := a.ops.reconcileStoppedBatchGuarded(probed)
+		for id, res := range promoted {
+			replayByInst[id] = res
+		}
+		for i, ob := range probed {
+			if stale[i] {
+				continue
 			}
-			st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
+			st := ob.status
+			st.Detail = annotateStoppedDetail(st.State, st.Detail, tags[i])
 			r.Instances = append(r.Instances, statusMsg(st))
 		}
 	}

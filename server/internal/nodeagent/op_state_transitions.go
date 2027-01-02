@@ -142,6 +142,9 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
+	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
@@ -169,12 +172,15 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	pendCopy := sr
 	rec.LastResult = &lastCopy
 	rec.PendingResult = &pendCopy
-	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
+	if pathRestored, err := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{t.buildRecordDeltaOpLocked(instanceID, rec, mut)},
+	}, true); err != nil {
 		if pathRestored {
 			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -271,6 +277,9 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 			return nil
 		}
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
+	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
@@ -297,12 +306,15 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		lastCopy := sr
 		rec.LastResult = &lastCopy
 	}
-	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
+	if pathRestored, err := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{t.buildRecordDeltaOpLocked(instanceID, rec, mut)},
+	}, true); err != nil {
 		if pathRestored {
 			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -393,6 +405,7 @@ func (t *opTracker) clearFailedEnsureRun(instanceID, opID string) {
 		return
 	}
 	rec.LastEnsureOpBase = ""
+	t.bumpInstanceMutGenLocked(instanceID)
 }
 
 func (t *opTracker) hasRuntimeToken(instanceID string) bool {
@@ -490,17 +503,28 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	if rec.LastContainerToken == token && rec.LastContainerTokenOp == base {
 		return
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return
+	}
 	prevTok, prevTokOp := rec.LastContainerToken, rec.LastContainerTokenOp
 	rec.LastContainerToken = token
 	rec.LastContainerTokenOp = base
-	if perr := t.persistLocked(); perr != nil {
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{{
+			InstanceID:        instanceID,
+			SetRuntimeToken:   token,
+			SetRuntimeTokenOp: base,
+		}},
+	}, false); perr != nil {
 		rec.LastContainerToken = prevTok
 		rec.LastContainerTokenOp = prevTokOp
 		if errors.Is(perr, errUncertainPersist) {
 			t.corrupted = true
 			t.corruptErr = perr
 		}
+		return
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 }
 
 func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
@@ -517,6 +541,9 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 		rec.LastContainerTokenOp != rec.LastEnsureOpBase || rec.LastContainerToken == liveToken {
 		return false
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return false
+	}
 	prevRec := rec.clone()
 	if rec.LastEnsureOpBase != "" {
 		retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
@@ -529,7 +556,12 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	rec.PendingStopTokens = nil
 	rec.PendingStopFences = nil
 	rec.PendingStopMeta = nil
-	if perr := t.persistLocked(); perr != nil {
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{{
+			InstanceID: instanceID,
+			Record:     rec,
+		}},
+	}, false); perr != nil {
 		t.instances[instanceID] = prevRec
 		if errors.Is(perr, errUncertainPersist) {
 			t.corrupted = true
@@ -537,6 +569,7 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 		}
 		return false
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return true
 }
 
@@ -682,6 +715,9 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted (corrupt file preserved): %w", t.corruptErr)
 	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
+	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
@@ -741,12 +777,15 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 		rec.PendingStopFences = nil
 		rec.PendingStopMeta = nil
 	}
-	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
+	if pathRestored, err := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{t.buildRecordDeltaOpLocked(instanceID, rec, mut)},
+	}, true); err != nil {
 		if pathRestored {
 			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	if markInFlight {
 		if t.inFlightStops == nil {
 			t.inFlightStops = map[string]string{}
@@ -757,6 +796,10 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 }
 
 func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *tunnelv1.OperationResult) error {
+	return t.recordWithToken(instanceID, kind, opID, fenceSeq, res, "")
+}
+
+func (t *opTracker) recordWithToken(instanceID, kind, opID string, fenceSeq uint64, res *tunnelv1.OperationResult, runtimeToken string) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -767,6 +810,9 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	}
 	if t.corrupted {
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return err
 	}
 	prevRec := t.instances[instanceID].clone()
 	rec, mut, err := t.ensureRecordLocked(instanceID)
@@ -816,6 +862,10 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			rec.PendingStopMeta = nil
 			if base := opBaseOf(opID); base != "" {
 				rec.LastEnsureOpBase = base
+				if runtimeToken != "" {
+					rec.LastContainerToken = runtimeToken
+					rec.LastContainerTokenOp = base
+				}
 			}
 		case "delete":
 			rec.Deleted = true
@@ -847,7 +897,9 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			MigrationFenceSeq:  sr.MigrationFenceSeq,
 		}
 	}
-	if err := t.persistLocked(); err != nil {
+	if _, err := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{t.buildRecordDeltaOpLocked(instanceID, rec, mut)},
+	}, false); err != nil {
 		t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		if isDefRejection {
 			t.corrupted = true
@@ -858,6 +910,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		}
 		return err
 	}
+	t.bumpInstanceMutGenLocked(instanceID)
 	return nil
 }
 
@@ -881,35 +934,22 @@ func isConfirmedStoppedStatus(state, detail string) bool {
 	}
 }
 
-func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string) (tagOpID string, promoted *tunnelv1.OperationResult) {
+func (t *opTracker) reconcileStoppedEntryLocked(instanceID, state, detail, liveToken string) (tagOpID string, promoted *tunnelv1.OperationResult, mutated bool, touchUndo opOrderTouchUndo) {
 	if instanceID == "" || (state != docker.StateMissing && !isConfirmedStoppedStatus(state, detail)) {
-		return "", nil
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.corrupted {
-		return "", nil
+		return "", nil, false, opOrderTouchUndo{}
 	}
 	rec := t.instances[instanceID]
 	if rec == nil {
-		return "", nil
+		return "", nil, false, opOrderTouchUndo{}
 	}
 	for rec.PendingStopOpID != "" {
 		opID := rec.PendingStopOpID
 		if t.inFlightStops[instanceID] == opID {
-			return "", nil
+			return "", nil, mutated, touchUndo
 		}
 		if isRecordedDefinitiveRejectionLocked(rec, opID) {
-			prevRec := rec.clone()
 			retirePendingStopLocked(rec, opID)
-			if perr := t.persistLocked(); perr != nil {
-				t.instances[instanceID] = prevRec
-				if errors.Is(perr, errUncertainPersist) {
-					t.corrupted = true
-					t.corruptErr = perr
-				}
-				return "", nil
-			}
+			mutated = true
 			continue
 		}
 		expectedToken := rec.PendingStopTokens[opID]
@@ -917,10 +957,9 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 			expectedToken = rec.LastContainerToken
 		}
 		if state != docker.StateMissing && expectedToken != "" && liveToken != expectedToken {
-			return "", nil
+			return "", nil, mutated, touchUndo
 		}
-		prevRec := rec.clone()
-		touchUndo := t.touchOrderWithUndoLocked(instanceID)
+		touchUndo = t.touchOrderWithUndoLocked(instanceID)
 		recFence := rec.PendingStopFences[opID]
 		if recFence == 0 {
 			recFence = rec.MaxFenceSeq
@@ -954,24 +993,211 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		pendCopy := sr
 		rec.LastResult = &lastCopy
 		rec.PendingResult = &pendCopy
-		if perr := t.persistLocked(); perr != nil {
-			t.instances[instanceID] = prevRec
-			t.orderList.rollbackTouch(&t.order, touchUndo)
-			if errors.Is(perr, errUncertainPersist) {
-				t.corrupted = true
-				t.corruptErr = perr
-			}
-			return "", nil
-		}
-		return opID, sr.toProto()
+		return opID, sr.toProto(), true, touchUndo
 	}
 	if rec.LastStoppedOpID != "" {
 		if state != docker.StateMissing && rec.LastStoppedToken != "" && liveToken != rec.LastStoppedToken {
+			return "", nil, mutated, touchUndo
+		}
+		return rec.LastStoppedOpID, nil, mutated, touchUndo
+	}
+	return "", nil, mutated, touchUndo
+}
+
+type stopProbeGuardSnapshot struct {
+	pendingStopOpID string
+	lastStoppedOpID string
+	mutationGen     uint64
+}
+
+type guardedStopObservation struct {
+	status   docker.Status
+	hasGuard bool
+	guard    stopProbeGuardSnapshot
+}
+
+func (t *opTracker) stopProbeGuard(instanceID string) (stopProbeGuardSnapshot, bool) {
+	if instanceID == "" {
+		return stopProbeGuardSnapshot{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return stopProbeGuardSnapshot{}, false
+	}
+	rec := t.instances[instanceID]
+	if rec == nil || (rec.PendingStopOpID == "" && rec.LastStoppedOpID == "") {
+		return stopProbeGuardSnapshot{}, false
+	}
+	return stopProbeGuardSnapshot{
+		pendingStopOpID: rec.PendingStopOpID,
+		lastStoppedOpID: rec.LastStoppedOpID,
+		mutationGen:     t.instanceMutGen[instanceID],
+	}, true
+}
+
+func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string) (tagOpID string, promoted *tunnelv1.OperationResult) {
+	if instanceID == "" || (state != docker.StateMissing && !isConfirmedStoppedStatus(state, detail)) {
+		return "", nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return "", nil
+	}
+	rec := t.instances[instanceID]
+	if rec == nil {
+		return "", nil
+	}
+	var prevRec *instanceOpRecord
+	if rec.PendingStopOpID != "" {
+		if err := t.ensureV2BootstrappedLocked(); err != nil {
 			return "", nil
 		}
-		return rec.LastStoppedOpID, nil
+		prevRec = rec.clone()
 	}
-	return "", nil
+	tag, prom, mutated, touchUndo := t.reconcileStoppedEntryLocked(instanceID, state, detail, liveToken)
+	if !mutated {
+		return tag, prom
+	}
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{
+		Ops: []walDeltaOp{{
+			InstanceID: instanceID,
+			Record:     t.instances[instanceID],
+			TouchOrder: touchUndo.moved,
+		}},
+	}, false); perr != nil {
+		t.instances[instanceID] = prevRec
+		t.orderList.rollbackTouch(&t.order, touchUndo)
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+		return "", nil
+	}
+	t.bumpInstanceMutGenLocked(instanceID)
+	return tag, prom
+}
+
+func (t *opTracker) reconcileStoppedBatch(statuses []docker.Status) ([]string, map[string]*tunnelv1.OperationResult) {
+	obs := make([]guardedStopObservation, len(statuses))
+	for i, st := range statuses {
+		obs[i] = guardedStopObservation{status: st}
+	}
+	tags, promoted, _ := t.reconcileStoppedBatchGuarded(obs)
+	return tags, promoted
+}
+
+func (t *opTracker) reconcileStoppedBatchGuarded(obs []guardedStopObservation) ([]string, map[string]*tunnelv1.OperationResult, []bool) {
+	tags := make([]string, len(obs))
+	stale := make([]bool, len(obs))
+	if len(obs) == 0 {
+		return tags, nil, stale
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return tags, nil, stale
+	}
+	var (
+		prevRecs   map[string]*instanceOpRecord
+		mutatedIDs []string
+		mutatedSet map[string]bool
+		touchedSet map[string]bool
+		touchUndos []opOrderTouchUndo
+		promoted   map[string]*tunnelv1.OperationResult
+	)
+	for i, ob := range obs {
+		st := ob.status
+		if st.InstanceID == "" || (st.State != docker.StateMissing && !isConfirmedStoppedStatus(st.State, st.Detail)) {
+			continue
+		}
+		rec := t.instances[st.InstanceID]
+		if rec == nil {
+			if ob.hasGuard {
+				stale[i] = true
+			}
+			continue
+		}
+		if ob.hasGuard {
+			if rec.PendingStopOpID != ob.guard.pendingStopOpID ||
+				rec.LastStoppedOpID != ob.guard.lastStoppedOpID ||
+				t.instanceMutGen[st.InstanceID] != ob.guard.mutationGen {
+				stale[i] = true
+				continue
+			}
+		}
+		var saved *instanceOpRecord
+		if rec.PendingStopOpID != "" {
+			if len(mutatedIDs) == 0 {
+				if err := t.ensureV2BootstrappedLocked(); err != nil {
+					return tags, nil, stale
+				}
+			}
+			if _, alreadySaved := prevRecs[st.InstanceID]; !alreadySaved {
+				saved = rec.clone()
+			}
+		}
+		tag, prom, mutated, touchUndo := t.reconcileStoppedEntryLocked(st.InstanceID, st.State, st.Detail, st.RuntimeToken)
+		tags[i] = tag
+		if mutated {
+			if prevRecs == nil {
+				prevRecs = map[string]*instanceOpRecord{}
+				mutatedSet = map[string]bool{}
+				touchedSet = map[string]bool{}
+			}
+			if _, alreadySaved := prevRecs[st.InstanceID]; !alreadySaved {
+				prevRecs[st.InstanceID] = saved
+			}
+			if !mutatedSet[st.InstanceID] {
+				mutatedSet[st.InstanceID] = true
+				mutatedIDs = append(mutatedIDs, st.InstanceID)
+			}
+			if touchUndo.moved {
+				touchedSet[st.InstanceID] = true
+				touchUndos = append(touchUndos, touchUndo)
+			}
+		}
+		if prom != nil {
+			if promoted == nil {
+				promoted = map[string]*tunnelv1.OperationResult{}
+			}
+			promoted[st.InstanceID] = prom
+		}
+	}
+	if len(mutatedIDs) == 0 {
+		return tags, promoted, stale
+	}
+	ops := make([]walDeltaOp, 0, len(mutatedIDs))
+	for _, id := range mutatedIDs {
+		ops = append(ops, walDeltaOp{
+			InstanceID: id,
+			Record:     t.instances[id],
+			TouchOrder: touchedSet[id],
+		})
+	}
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{Ops: ops}, false); perr != nil {
+		for id, prev := range prevRecs {
+			t.instances[id] = prev
+		}
+		for i := len(touchUndos) - 1; i >= 0; i-- {
+			t.orderList.rollbackTouch(&t.order, touchUndos[i])
+		}
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+		for i, ob := range obs {
+			if t.corrupted || mutatedSet[ob.status.InstanceID] {
+				tags[i] = ""
+			}
+		}
+		return tags, nil, stale
+	}
+	for _, id := range mutatedIDs {
+		t.bumpInstanceMutGenLocked(id)
+	}
+	return tags, promoted, stale
 }
 
 func isRecordedDefinitiveRejectionLocked(rec *instanceOpRecord, opID string) bool {
@@ -990,6 +1216,22 @@ func isRecordedDefinitiveRejectionLocked(rec *instanceOpRecord, opID string) boo
 	return false
 }
 
+func pendingResultMatches(pr *storedResult, res *tunnelv1.OperationResult) bool {
+	if pr == nil || res == nil || res.GetOperationId() == "" {
+		return false
+	}
+	return pr.OperationID == res.GetOperationId() &&
+		pr.Ok == res.GetOk() &&
+		pr.ErrorCode == res.GetErrorCode() &&
+		pr.StorageAbsentVerified == res.GetStorageAbsentVerified() &&
+		pr.DataGeneration == res.GetDataGeneration() &&
+		pr.DataVerified == res.GetDataVerified() &&
+		pr.DataOwnerOpID == res.GetDataOwnerOpId() &&
+		pr.MigrationID == res.GetMigrationId() &&
+		pr.MigrationLeaseRole == int32(res.GetMigrationLeaseRole()) &&
+		pr.MigrationFenceSeq == res.GetMigrationFenceSeq()
+}
+
 func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResult) {
 	if instanceID == "" || res == nil || res.GetOperationId() == "" {
 		return
@@ -1000,25 +1242,72 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 		return
 	}
 	rec := t.instances[instanceID]
-	if rec == nil || rec.PendingResult == nil {
+	if rec == nil || !pendingResultMatches(rec.PendingResult, res) {
 		return
 	}
-	if rec.PendingResult.OperationID != res.GetOperationId() ||
-		rec.PendingResult.Ok != res.GetOk() ||
-		rec.PendingResult.ErrorCode != res.GetErrorCode() ||
-		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() ||
-		rec.PendingResult.DataGeneration != res.GetDataGeneration() ||
-		rec.PendingResult.DataVerified != res.GetDataVerified() ||
-		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() ||
-		rec.PendingResult.MigrationID != res.GetMigrationId() ||
-		rec.PendingResult.MigrationLeaseRole != int32(res.GetMigrationLeaseRole()) ||
-		rec.PendingResult.MigrationFenceSeq != res.GetMigrationFenceSeq() {
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
 		return
 	}
 	prevPending := rec.PendingResult
 	rec.PendingResult = nil
-	if perr := t.persistLocked(); perr != nil {
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{
+		ClearPendingIDs: []string{instanceID},
+	}, false); perr != nil {
 		rec.PendingResult = prevPending
+		if errors.Is(perr, errUncertainPersist) {
+			t.corrupted = true
+			t.corruptErr = perr
+		}
+	}
+}
+
+func (t *opTracker) markDeliveredBatch(items []replayItem) {
+	if len(items) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return
+	}
+	var (
+		clearedIDs  []string
+		prevPending map[string]*storedResult
+	)
+	for _, it := range items {
+		if it.instanceID == "" || it.res == nil || it.res.GetOperationId() == "" {
+			continue
+		}
+		rec := t.instances[it.instanceID]
+		if rec == nil || !pendingResultMatches(rec.PendingResult, it.res) {
+			continue
+		}
+		if prevPending == nil {
+			prevPending = make(map[string]*storedResult, len(items))
+		}
+		if _, seen := prevPending[it.instanceID]; seen {
+			continue
+		}
+		prevPending[it.instanceID] = rec.PendingResult
+		clearedIDs = append(clearedIDs, it.instanceID)
+	}
+	if len(clearedIDs) == 0 {
+		return
+	}
+	if err := t.ensureV2BootstrappedLocked(); err != nil {
+		return
+	}
+	for _, id := range clearedIDs {
+		t.instances[id].PendingResult = nil
+	}
+	if _, perr := t.persistDeltaLocked(walDeltaFrame{
+		ClearPendingIDs: clearedIDs,
+	}, false); perr != nil {
+		for id, prev := range prevPending {
+			if rec := t.instances[id]; rec != nil {
+				rec.PendingResult = prev
+			}
+		}
 		if errors.Is(perr, errUncertainPersist) {
 			t.corrupted = true
 			t.corruptErr = perr
