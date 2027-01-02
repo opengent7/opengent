@@ -7,6 +7,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig, type PluginOption } from "vite-plus";
 
 import { parallelReactCompilerPlugins } from "./scripts/parallel-react-compiler";
+import { resolveVitestMaxWorkers } from "./scripts/worker-budget";
 
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
 const isVitest = Boolean(process.env.VITEST);
@@ -404,6 +405,7 @@ export default defineConfig({
   test: {
     pool: "vmThreads",
     vmMemoryLimit: "384Mb",
+    maxWorkers: resolveVitestMaxWorkers(),
     // external: i18next-icu ESM entry imports intl-messageformat CJS default export and needs Vite transform in Vitest.
     server: { deps: { inline: ["i18next-icu"] } },
     projects: [

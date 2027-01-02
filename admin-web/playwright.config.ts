@@ -1,5 +1,6 @@
-import os from "node:os";
 import { defineConfig, devices } from "@playwright/test";
+
+import { resolvePlaywrightWorkers } from "./scripts/worker-budget";
 
 const port = Number(process.env.E2E_PORT ?? 5181);
 
@@ -8,8 +9,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // external: GitHub Actions runners provide 2-4 vCPUs, so Playwright's default half-CPU worker count under-utilizes consolidated CI shards.
-  workers: process.env.CI ? Math.min(4, os.availableParallelism()) : undefined,
+  // external: GitHub Actions runners provide 2-4 vCPUs, so Playwright's default half-CPU worker count under-utilizes consolidated CI shards, while high-core local machines oversubscribe RAM across concurrent agent runs.
+  workers: resolvePlaywrightWorkers(),
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${port}/admin/`,

@@ -1,4 +1,7 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { IntlMessageFormat } from "intl-messageformat";
 import ts from "typescript";
@@ -8,15 +11,99 @@ import pkg from "../package.json";
 import { LOCALES, LOCALE_STORAGE_KEY } from "./i18n/index";
 import { COLOR_THEMES, THEME_MODES, THEME_STORAGE_KEY } from "./theme/theme";
 
-const appSources = import.meta.glob<string>(
-  ["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./routeTree.gen.ts", "!./components/ui/**"],
-  { query: "?raw", import: "default", eager: true },
-);
+const SRC_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
-const allSources = import.meta.glob<string>(
-  ["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./routeTree.gen.ts"],
-  { query: "?raw", import: "default", eager: true },
-);
+function loadSourcesAndLocales(rootDir = SRC_ROOT): {
+  allSources: Record<string, string>;
+  appSources: Record<string, string>;
+  localeSources: Record<string, Record<string, unknown>>;
+} {
+  const allEntries: [string, string][] = [];
+  const localeEntries: [string, Record<string, unknown>][] = [];
+  const activeAncestors = new Set<string>();
+  try {
+    activeAncestors.add(fs.realpathSync(rootDir));
+  } catch {
+    return { allSources: {}, appSources: {}, localeSources: {} };
+  }
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink()) {
+        try {
+          const st = fs.statSync(full);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        let realDir: string;
+        try {
+          realDir = fs.realpathSync(full);
+        } catch {
+          continue;
+        }
+        if (activeAncestors.has(realDir)) {
+          continue;
+        }
+        activeAncestors.add(realDir);
+        try {
+          walk(full);
+        } finally {
+          activeAncestors.delete(realDir);
+        }
+        continue;
+      }
+      if (!isFile) {
+        continue;
+      }
+      const rel = `./${path.relative(rootDir, full).split(path.sep).join("/")}`;
+      if (
+        (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
+        !entry.name.endsWith(".test.ts") &&
+        !entry.name.endsWith(".test.tsx") &&
+        rel !== "./routeTree.gen.ts"
+      ) {
+        allEntries.push([rel, fs.readFileSync(full, "utf8")]);
+      } else if (rel.startsWith("./i18n/locales/") && entry.name.endsWith(".json")) {
+        localeEntries.push([
+          rel,
+          JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>,
+        ]);
+      }
+    }
+  };
+  walk(rootDir);
+
+  allEntries.sort((a, b) => a[0].localeCompare(b[0]));
+  localeEntries.sort((a, b) => a[0].localeCompare(b[0]));
+
+  const allSources: Record<string, string> = {};
+  const appSources: Record<string, string> = {};
+  for (const [rel, content] of allEntries) {
+    allSources[rel] = content;
+    if (!rel.startsWith("./components/ui/")) {
+      appSources[rel] = content;
+    }
+  }
+
+  const localeSources: Record<string, Record<string, unknown>> = {};
+  for (const [rel, parsed] of localeEntries) {
+    localeSources[rel] = parsed;
+  }
+
+  return { allSources, appSources, localeSources };
+}
+
+const { allSources, appSources, localeSources } = loadSourcesAndLocales();
 
 const FORBIDDEN_PACKAGES = [
   "lucide-react",
@@ -31,11 +118,6 @@ const FORBIDDEN_PACKAGES = [
   "@reduxjs/toolkit",
   "axios",
 ];
-
-const localeSources = import.meta.glob<Record<string, unknown>>("./i18n/locales/**/*.json", {
-  import: "default",
-  eager: true,
-});
 
 function readCssSources(): Record<string, string> {
   return {
@@ -64,16 +146,19 @@ function getSourceFile(file: string, source: string): ts.SourceFile {
 function stripComments(source: string): string {
   const cached = strippedCommentsCache.get(source);
   if (cached !== undefined) return cached;
-  let out = "";
+  if (!source.includes("//") && !source.includes("/*")) {
+    strippedCommentsCache.set(source, source);
+    return source;
+  }
+  const parts: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   let quote: string | null = null;
   while (i < source.length) {
     const ch = source[i]!;
     const next = source[i + 1];
     if (quote) {
-      out += ch;
       if (ch === "\\" && i + 1 < source.length) {
-        out += next!;
         i += 2;
         continue;
       }
@@ -83,25 +168,29 @@ function stripComments(source: string): string {
     }
     if (ch === "'" || ch === '"' || ch === "`") {
       quote = ch;
-      out += ch;
       i++;
       continue;
     }
     if (ch === "/" && next === "/") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
       i += 2;
       while (i < source.length && source[i] !== "\n") i++;
+      chunkStart = i;
       continue;
     }
     if (ch === "/" && next === "*") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
       i += 2;
       while (i + 1 < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
       i += 2;
-      out += " ";
+      parts.push(" ");
+      chunkStart = i;
       continue;
     }
-    out += ch;
     i++;
   }
+  if (chunkStart < source.length) parts.push(source.slice(chunkStart));
+  const out = parts.join("");
   strippedCommentsCache.set(source, out);
   return out;
 }
@@ -1542,5 +1631,53 @@ describe("admin-web conventions", () => {
     }
 
     expect(bad).toEqual([]);
+  });
+
+  it("loadSourcesAndLocales mirrors Vite glob rules for hidden dirs, node_modules, symlinks, and cycles", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "og-conv-walk-"));
+    try {
+      const srcDir = path.join(tmp, "src");
+      const extDir = path.join(tmp, "linked-feature");
+      fs.mkdirSync(path.join(srcDir, ".hidden"), { recursive: true });
+      fs.mkdirSync(path.join(srcDir, "node_modules/pkg"), { recursive: true });
+      fs.mkdirSync(path.join(srcDir, "components/ui"), { recursive: true });
+      fs.mkdirSync(path.join(srcDir, "i18n/locales/en-US"), { recursive: true });
+      fs.mkdirSync(extDir, { recursive: true });
+
+      fs.writeFileSync(path.join(srcDir, "main.tsx"), "export const Main = () => <div />;\n");
+      fs.writeFileSync(path.join(srcDir, "main.test.tsx"), "export {};\n");
+      fs.writeFileSync(path.join(srcDir, "routeTree.gen.ts"), "export {};\n");
+      fs.writeFileSync(path.join(srcDir, ".dotfile.ts"), "export const hidden = 1;\n");
+      fs.writeFileSync(path.join(srcDir, ".hidden/secret.ts"), "export const hidden = 2;\n");
+      fs.writeFileSync(path.join(srcDir, "node_modules/pkg/vendored.ts"), "export const v = 1;\n");
+      fs.writeFileSync(
+        path.join(srcDir, "components/ui/button.tsx"),
+        "export const B = () => null;\n",
+      );
+      fs.writeFileSync(path.join(srcDir, "i18n/locales/en-US/common.json"), '{"ok":"OK"}\n');
+      fs.writeFileSync(path.join(extDir, "LinkedPage.tsx"), "export const L = () => <span />;\n");
+
+      fs.symlinkSync(extDir, path.join(srcDir, "linked"));
+      fs.symlinkSync(extDir, path.join(srcDir, "components/ui/linked-alias"));
+      fs.symlinkSync(srcDir, path.join(srcDir, "cycle-to-root"));
+      fs.symlinkSync(path.join(tmp, "does-not-exist.ts"), path.join(srcDir, "dangling.ts"));
+
+      const loaded = loadSourcesAndLocales(srcDir);
+      expect(Object.keys(loaded.allSources).sort()).toEqual([
+        "./components/ui/button.tsx",
+        "./components/ui/linked-alias/LinkedPage.tsx",
+        "./linked/LinkedPage.tsx",
+        "./main.tsx",
+      ]);
+      expect(Object.keys(loaded.appSources).sort()).toEqual([
+        "./linked/LinkedPage.tsx",
+        "./main.tsx",
+      ]);
+      expect(loaded.localeSources).toEqual({
+        "./i18n/locales/en-US/common.json": { ok: "OK" },
+      });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
