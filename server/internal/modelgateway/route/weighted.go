@@ -24,27 +24,51 @@ func memberKey(c Candidate) string {
 	return strconv.Itoa(c.stableMemberIndex()) + "|" + c.ProviderID + "|" + c.BackendModel
 }
 
+func appendMemberKey(dst []byte, c Candidate) []byte {
+	dst = strconv.AppendInt(dst, int64(c.stableMemberIndex()), 10)
+	dst = append(dst, '|')
+	dst = append(dst, c.ProviderID...)
+	dst = append(dst, '|')
+	return append(dst, c.BackendModel...)
+}
+
 func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
 	}
+	var restBuf [64]bool
+	isRest, restCount, _ := s.restingMask(cs, s.now(), restBuf[:])
 	type memberBucket struct {
-		key      string
-		weight   int
-		awakeIdx []int
+		key        string
+		weight     int
+		awakeCount int
+		firstAwake int
 	}
-	var buckets []*memberBucket
-	byKey := make(map[string]*memberBucket, len(cs))
-	for i, c := range cs {
-		mk := memberKey(c)
-		b := byKey[mk]
-		if b == nil {
-			b = &memberBucket{key: mk, weight: weightOf(c)}
-			byKey[mk] = b
-			buckets = append(buckets, b)
+	var buckets []memberBucket
+	byKey := make(map[string]int, min(len(cs), 64))
+	var bucketBuf [64]int
+	var bucketOf []int
+	if len(cs) <= len(bucketBuf) {
+		bucketOf = bucketBuf[:len(cs)]
+	} else {
+		bucketOf = make([]int, len(cs))
+	}
+	var keyBuf [192]byte
+	for i := range cs {
+		mk := appendMemberKey(keyBuf[:0], cs[i])
+		bIdx, ok := byKey[string(mk)]
+		if !ok {
+			k := string(mk)
+			bIdx = len(buckets)
+			buckets = append(buckets, memberBucket{key: k, weight: weightOf(cs[i]), firstAwake: -1})
+			byKey[k] = bIdx
 		}
-		if _, resting := s.RestOf(c); !resting {
-			b.awakeIdx = append(b.awakeIdx, i)
+		bucketOf[i] = bIdx
+		if restCount == 0 || !isRest[i] {
+			if buckets[bIdx].awakeCount == 0 {
+				buckets[bIdx].firstAwake = i
+			}
+			buckets[bIdx].awakeCount++
 		}
 	}
 
@@ -68,34 +92,47 @@ func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 		}
 	}
 
-	var bestBucket *memberBucket
+	bestBucketIdx := -1
 	total := 0
-	for _, b := range buckets {
-		if len(b.awakeIdx) == 0 {
+	for i := range buckets {
+		if buckets[i].awakeCount == 0 {
 			continue
 		}
-		r.cur[b.key] += b.weight
-		total += b.weight
-		if bestBucket == nil || r.cur[b.key] > r.cur[bestBucket.key] {
-			bestBucket = b
+		r.cur[buckets[i].key] += buckets[i].weight
+		total += buckets[i].weight
+		if bestBucketIdx < 0 || r.cur[buckets[i].key] > r.cur[buckets[bestBucketIdx].key] {
+			bestBucketIdx = i
 		}
 	}
-	if bestBucket == nil {
+	if bestBucketIdx < 0 {
 		return cs
 	}
+	bestBucket := &buckets[bestBucketIdx]
 	r.cur[bestBucket.key] -= total
 	r.total = total
 
-	acctIdx := r.acctCursor[bestBucket.key] % len(bestBucket.awakeIdx)
+	acctIdx := r.acctCursor[bestBucket.key] % bestBucket.awakeCount
 	r.acctCursor[bestBucket.key] = acctIdx + 1
-	best := bestBucket.awakeIdx[acctIdx]
+	best := bestBucket.firstAwake
+	if acctIdx > 0 {
+		seen := 0
+		for i := bestBucket.firstAwake; i < len(cs); i++ {
+			if bucketOf[i] == bestBucketIdx && (restCount == 0 || !isRest[i]) {
+				if seen == acctIdx {
+					best = i
+					break
+				}
+				seen++
+			}
+		}
+	}
 	if best == 0 {
 		return cs
 	}
-	out := make([]Candidate, 0, len(cs))
-	out = append(out, cs[best])
-	out = append(out, cs[:best]...)
-	return append(out, cs[best+1:]...)
+	picked := cs[best]
+	copy(cs[1:best+1], cs[:best])
+	cs[0] = picked
+	return cs
 }
 
 const weightSlack = 20
