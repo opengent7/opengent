@@ -54,6 +54,21 @@ func (r *Redis) Set(ctx context.Context, key, value string, ttl time.Duration) e
 	return nil
 }
 
+func (r *Redis) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return false, ErrInvalidTTL
+	}
+	// external: Redis minimum expiration precision is 1ms; sub-millisecond positive TTLs would truncate to 0.
+	if ttl < time.Millisecond {
+		ttl = time.Millisecond
+	}
+	ok, err := r.cli.SetNX(ctx, key, value, ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("cache setnx: %w", err)
+	}
+	return ok, nil
+}
+
 func (r *Redis) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
 	if ttl <= 0 {
 		return false, ErrInvalidTTL

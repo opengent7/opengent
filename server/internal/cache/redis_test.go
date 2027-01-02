@@ -603,3 +603,96 @@ func TestRedisCompareAndExpireBatch(t *testing.T) {
 		}
 	})
 }
+
+type fakeSetNXHook struct {
+	mu      sync.Mutex
+	entries map[string]string
+	err     error
+	cmds    [][]any
+}
+
+func (*fakeSetNXHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *fakeSetNXHook) ProcessHook(_ redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		args := slices.Clone(cmd.Args())
+		h.cmds = append(h.cmds, args)
+		if h.err != nil {
+			cmd.SetErr(h.err)
+			return h.err
+		}
+		if len(args) < 3 {
+			return fmt.Errorf("unexpected setnx args: %v", args)
+		}
+		key, _ := args[1].(string)
+		val, _ := args[2].(string)
+		bc, ok := cmd.(*redis.BoolCmd)
+		if !ok {
+			return fmt.Errorf("unexpected cmd type %T", cmd)
+		}
+		if _, exists := h.entries[key]; exists {
+			bc.SetVal(false)
+			return nil
+		}
+		h.entries[key] = val
+		bc.SetVal(true)
+		return nil
+	}
+}
+
+func (*fakeSetNXHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func TestRedisSetNX(t *testing.T) {
+	hook := &fakeSetNXHook{entries: make(map[string]string)}
+	cli := redis.NewClient(&redis.Options{
+		Dialer: func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("fakeSetNXHook must not dial redis")
+			return nil, nil
+		},
+	})
+	t.Cleanup(func() { _ = cli.Close() })
+	cli.AddHook(hook)
+	r := &Redis{cli: cli}
+
+	for _, ttl := range []time.Duration{0, -time.Second} {
+		if ok, err := r.SetNX(t.Context(), "k", "v", ttl); !errors.Is(err, ErrInvalidTTL) || ok {
+			t.Fatalf("SetNX(ttl=%v) = (%v, %v), want (false, ErrInvalidTTL)", ttl, ok, err)
+		}
+	}
+
+	ok, err := r.SetNX(t.Context(), "owner:1", "hub-a", time.Nanosecond)
+	if err != nil || !ok {
+		t.Fatalf("SetNX absent sub-ms = (%v, %v), want (true, nil)", ok, err)
+	}
+	hook.mu.Lock()
+	if len(hook.cmds) != 1 || hook.cmds[0][0] != "set" {
+		hook.mu.Unlock()
+		t.Fatalf("unexpected setnx command: %v", hook.cmds)
+	}
+	gotArgs := slices.Clone(hook.cmds[0])
+	hook.mu.Unlock()
+	if !slices.Contains(gotArgs, any("nx")) || !slices.Contains(gotArgs, any("px")) || !slices.Contains(gotArgs, any(int64(1))) {
+		t.Fatalf("sub-ms SetNX args = %v, want set with px 1 nx", gotArgs)
+	}
+
+	ok, err = r.SetNX(t.Context(), "owner:1", "hub-b", 30*time.Second)
+	if err != nil || ok {
+		t.Fatalf("SetNX existing = (%v, %v), want (false, nil)", ok, err)
+	}
+	hook.mu.Lock()
+	if hook.entries["owner:1"] != "hub-a" {
+		hook.mu.Unlock()
+		t.Fatalf("existing entry overwritten: %q", hook.entries["owner:1"])
+	}
+	boom := errors.New("redis unavailable")
+	hook.err = boom
+	hook.mu.Unlock()
+
+	if ok, err := r.SetNX(t.Context(), "owner:2", "hub-a", time.Second); !errors.Is(err, boom) || ok {
+		t.Fatalf("SetNX error = (%v, %v), want (false, %v)", ok, err, boom)
+	}
+}

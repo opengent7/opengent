@@ -171,6 +171,10 @@ func (o *benchSerialOwnerStore) Set(context.Context, string, string, time.Durati
 	return nil
 }
 
+func (o *benchSerialOwnerStore) SetNX(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
 func (o *benchSerialOwnerStore) CompareAndDelete(context.Context, string, string) (bool, error) {
 	return true, nil
 }

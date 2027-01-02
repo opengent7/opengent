@@ -99,6 +99,10 @@ type staticOwners struct {
 
 func (s staticOwners) Get(context.Context, string) (string, bool, error)        { return s.owner, true, nil }
 func (s staticOwners) Set(context.Context, string, string, time.Duration) error { return nil }
+func (s staticOwners) SetNX(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+
 func (s staticOwners) CompareAndExpire(context.Context, string, string, time.Duration) (bool, error) {
 	return true, nil
 }
