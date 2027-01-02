@@ -20,6 +20,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -975,6 +976,7 @@ type fakeEventAuthStore struct {
 	mu             sync.Mutex
 	withScopeCalls int
 	txDelay        time.Duration
+	onQueryRow     func(query string)
 	sessionActive  map[string]bool
 	sessionExpiry  map[string]time.Time
 	apiTokens      map[string]reauthTokenRecord
@@ -1028,6 +1030,12 @@ func (s *fakeEventAuthStore) WithScope(ctx context.Context, _ store.Scope, fn fu
 
 	db := mockQueryDB{
 		queryRow: func(query string, args ...any) pgx.Row {
+			s.mu.Lock()
+			hook := s.onQueryRow
+			s.mu.Unlock()
+			if hook != nil {
+				hook(query)
+			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			switch {
@@ -2595,6 +2603,115 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 		}
 		require.NoError(t, ctx.Err())
 	})
+
+	t.Run("session expiring during remaining refreshAuthorization batch queries fails closed without emitting event", func(t *testing.T) {
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		exp := t0.Add(5 * time.Second)
+		var clockNano atomic.Int64
+		clockNano.Store(t0.UnixNano())
+
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionExpiry["ses_1"] = exp
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		require.Equal(t, exp, st.identityExpiresAt)
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 10)
+		st.last = 10
+
+		authStore.mu.Lock()
+		authStore.onQueryRow = func(query string) {
+			if strings.Contains(query, "-- name: GetEnvironmentIDRolloutState") {
+				clockNano.Store(exp.UnixNano())
+			}
+		}
+		authStore.mu.Unlock()
+
+		ev, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "session expiring during remaining refreshAuthorization queries must fail closed without emitting event")
+		require.Equal(t, Event{}, ev)
+		require.Empty(t, st.backlog)
+		require.Equal(t, t0, st.lastAuthCheck, "rejected refresh must not advance lastAuthCheck")
+	})
+
+	t.Run("API token expiring during remaining refreshAuthorization batch queries fails closed without emitting event", func(t *testing.T) {
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		tokExp := t0.Add(5 * time.Second)
+		var clockNano atomic.Int64
+		clockNano.Store(t0.UnixNano())
+
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.apiTokens["tok_1"] = reauthTokenRecord{
+			ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead}, ExpiresAt: &tokExp,
+		}
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		openCtx := tenant.With(ctx, tenant.Scope{
+			TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+		})
+		openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{ScopeRead}})
+		st, err := svc.Open(openCtx, "mine", "")
+		require.NoError(t, err)
+		defer st.closeSubscription()
+		require.Equal(t, tokExp, st.identityExpiresAt)
+		st.backlog = makeBenchmarkWireBacklog("tnt_1", 10)
+		st.last = 10
+
+		authStore.mu.Lock()
+		authStore.onQueryRow = func(query string) {
+			if strings.Contains(query, "-- name: GetEnvironmentIDRolloutState") {
+				clockNano.Store(tokExp.UnixNano())
+			}
+		}
+		authStore.mu.Unlock()
+
+		ev, ok := st.Next(ctx, nil, nil)
+		require.False(t, ok, "API token expiring during remaining refreshAuthorization queries must fail closed without emitting event")
+		require.Equal(t, Event{}, ev)
+		require.Empty(t, st.backlog)
+		require.Equal(t, t0, st.lastAuthCheck, "rejected refresh must not advance lastAuthCheck")
+	})
+
+	t.Run("session expiring during remaining Open queries fails closed and releases hub subscription", func(t *testing.T) {
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		exp := t0.Add(5 * time.Second)
+		var clockNano atomic.Int64
+		clockNano.Store(t0.UnixNano())
+
+		bus := newFakeEventBus(256)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionExpiry["ses_1"] = exp
+		authStore.onQueryRow = func(query string) {
+			if strings.Contains(query, "-- name: GetEnvironmentIDRolloutState") {
+				clockNano.Store(exp.UnixNano())
+			}
+		}
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		svc.now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		openCtx := tenant.With(ctx, tenant.Scope{
+			TenantID: "tnt_1", Slug: "tnt_1", Status: domain.TenantActive, Role: "member",
+		})
+		openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
+		_, err := svc.Open(openCtx, "mine", "")
+		require.Error(t, err)
+		require.Equal(t, errs.CodeUnauthenticated, errs.From(err).Code)
+		require.Eventually(t, func() bool {
+			_, active := bus.stats()
+			return active == 0
+		}, time.Second, 5*time.Millisecond)
+	})
 }
 
 func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
@@ -2624,6 +2741,10 @@ func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
 			seq4Once.Do(func() { close(dispatchedSeq4) })
 			<-releaseSeq4
 		}
+	}
+	registered := make(chan chan struct{}, 64)
+	hub.testOnFlushRegister = func(wait chan struct{}) {
+		registered <- wait
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -2678,19 +2799,16 @@ func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
 		}(i, sub)
 	}
 
-	hub.mu.RLock()
-	gen := hub.gen
-	hub.mu.RUnlock()
-	require.Eventually(t, func() bool {
-		gen.flushMu.Lock()
-		defer gen.flushMu.Unlock()
-		return gen.flushWait != nil
-	}, time.Second, time.Millisecond)
+	batch1Wait := recvWithTimeout(t, registered, "group 1 waiter 0 registration")
+	for i := 1; i < groupSize; i++ {
+		gotWait := recvWithTimeout(t, registered, fmt.Sprintf("group 1 waiter %d registration", i))
+		require.Equal(t, batch1Wait, gotWait, "all %d group 1 waiters must coalesce onto the same barrier", groupSize)
+	}
 
 	select {
 	case idx := <-group1Done:
 		t.Fatalf("group 1 waiter %d returned before seq 1..3 barrier completed", idx)
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 
 	release1()
@@ -2713,11 +2831,12 @@ func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
 			group1Batch2Done <- idx
 		}(i, sub)
 	}
-	require.Eventually(t, func() bool {
-		gen.flushMu.Lock()
-		defer gen.flushMu.Unlock()
-		return gen.flushWait != nil
-	}, time.Second, time.Millisecond)
+	batch2Wait := recvWithTimeout(t, registered, "group 1 batch 2 waiter 0 registration")
+	require.NotEqual(t, batch1Wait, batch2Wait, "batch 2 must allocate a fresh barrier distinct from completed batch 1")
+	for i := 1; i < groupSize; i++ {
+		gotWait := recvWithTimeout(t, registered, fmt.Sprintf("group 1 batch 2 waiter %d registration", i))
+		require.Equal(t, batch2Wait, gotWait, "all group 1 batch 2 waiters must coalesce onto batch 2 barrier")
+	}
 
 	emitSeq(7)
 	group2Done := make(chan int, groupSize)
@@ -2727,13 +2846,17 @@ func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
 			group2Done <- idx
 		}(i, sub)
 	}
+	for i := range groupSize {
+		gotWait := recvWithTimeout(t, registered, fmt.Sprintf("group 2 waiter %d registration", i))
+		require.Equal(t, batch2Wait, gotWait, "all group 2 waiters arriving before detach must share batch 2 barrier")
+	}
 
 	select {
 	case idx := <-group1Batch2Done:
 		t.Fatalf("group 1 batch 2 waiter %d returned before seq 4..7 barrier completed", idx)
 	case idx := <-group2Done:
 		t.Fatalf("group 2 waiter %d returned before seq 4..7 barrier completed", idx)
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 
 	release4()

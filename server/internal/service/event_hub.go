@@ -29,9 +29,10 @@ func shouldBroadcastRouted(ev routedEvent) bool {
 }
 
 type eventHub struct {
-	bus               pubsub.Bus
-	logger            *slog.Logger
-	testAfterDispatch func(routedEvent)
+	bus                 pubsub.Bus
+	logger              *slog.Logger
+	testAfterDispatch   func(routedEvent)
+	testOnFlushRegister func(chan struct{})
 
 	mu  sync.RWMutex
 	gen *hubGeneration
@@ -57,13 +58,14 @@ func (s *hubSubscription) close() {
 }
 
 type hubGeneration struct {
-	cancel      context.CancelFunc
-	ready       chan struct{}
-	done        chan struct{}
-	flushMu     sync.Mutex
-	flushWait   chan struct{}
-	flushSignal chan struct{}
-	err         error
+	cancel          context.CancelFunc
+	ready           chan struct{}
+	done            chan struct{}
+	flushMu         sync.Mutex
+	flushWait       chan struct{}
+	flushSignal     chan struct{}
+	onFlushRegister func(chan struct{})
+	err             error
 
 	mu      sync.RWMutex
 	closed  bool
@@ -91,7 +93,11 @@ func (gen *hubGeneration) flush(ctx context.Context) {
 		default:
 		}
 	}
+	onRegister := gen.onFlushRegister
 	gen.flushMu.Unlock()
+	if onRegister != nil {
+		onRegister(wait)
+	}
 
 	select {
 	case <-wait:
@@ -149,11 +155,12 @@ func (h *eventHub) subscribe(ctx context.Context, tenantID string) (*hubSubscrip
 			var cancel context.CancelFunc
 			startCtx, cancel = context.WithCancel(context.Background())
 			gen = &hubGeneration{
-				cancel:      cancel,
-				ready:       make(chan struct{}),
-				done:        make(chan struct{}),
-				flushSignal: make(chan struct{}, 1),
-				tenants:     make(map[string]*tenantBucket),
+				cancel:          cancel,
+				ready:           make(chan struct{}),
+				done:            make(chan struct{}),
+				flushSignal:     make(chan struct{}, 1),
+				onFlushRegister: h.testOnFlushRegister,
+				tenants:         make(map[string]*tenantBucket),
 			}
 			h.gen = gen
 			h.addSubscriber(ctx, gen, sub)

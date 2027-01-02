@@ -67,6 +67,7 @@ type EventService struct {
 	bus    pubsub.Bus
 	hub    *eventHub
 	logger *slog.Logger
+	now    func() time.Time
 }
 
 func NewEventService(s Store, bus pubsub.Bus, logger *slog.Logger) *EventService {
@@ -180,7 +181,7 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	st := &EventStream{
 		routed: sub.ch, flushRouted: sub.flush, unsubscribe: sub.close,
 		filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
-		logger: s.logger, store: s.store, scope: scope,
+		logger: s.logger, store: s.store, scope: scope, now: s.now,
 	}
 	st.identity, st.hasIdentity = identity, true
 	openNow := st.currentTime()
@@ -311,6 +312,12 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		sub.close()
 		return nil, fmt.Errorf("open event stream in %s: %w", sc.TenantID, err)
 	}
+	doneNow := st.currentTime()
+	if !st.identityExpiresAt.IsZero() && !st.identityExpiresAt.After(doneNow) {
+		sub.close()
+		return nil, fmt.Errorf("open event stream in %s: %w", sc.TenantID, errs.New(errs.CodeUnauthenticated, "event stream session is no longer active"))
+	}
+	st.lastAuthCheck = doneNow
 	return st, nil
 }
 
@@ -808,10 +815,17 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	if err != nil {
 		return false, false, err
 	}
+	doneNow := st.currentTime()
+	if !expiresAt.IsZero() && !expiresAt.After(doneNow) {
+		if st.identity.TokenID != "" {
+			return false, false, errStreamAPITokenInactive
+		}
+		return false, false, pgx.ErrNoRows
+	}
 	next := buildEventFilter(st.filter.tenantID, st.filter.userID, st.scope, user, tenantRow, tenantFound, memberRow, memberFound, projectRoles)
 	st.identityExpiresAt = expiresAt
 	st.backlogVerified = true
-	st.lastAuthCheck = st.currentTime()
+	st.lastAuthCheck = doneNow
 	filterChanged = !st.filter.equal(next)
 	rolloutChanged = st.rollout != rolloutState.EnvironmentIDRollout || st.resyncSeq != rolloutState.EnvironmentIDResyncSeq
 	st.filter, st.rollout, st.resyncSeq = next, rolloutState.EnvironmentIDRollout, rolloutState.EnvironmentIDResyncSeq
