@@ -56,6 +56,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
     const full = buildGenTasks(
       "/repo",
       {
+        OAPI_CODEGEN: '"/opt/my tools/oapi-codegen"',
         SQLC: '"/opt/my tools/sqlc"',
         BUF: "'/opt/my tools/buf'",
         CONTROLLER_GEN: "/bin/cgen",
@@ -79,6 +80,8 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       ],
     );
     assert.deepEqual(full.tasks.find((t) => t.id === "mgdigest").dependsOn, ["sqlc", "proto"]);
+    assert.equal(full.tasks.find((t) => t.id === "openapi-server").steps[1].cmd, "/opt/my tools/oapi-codegen");
+    assert.equal(full.tasks.find((t) => t.id === "openapi-sdk-go").steps[0].cmd, "/opt/my tools/oapi-codegen");
     assert.equal(full.tasks.find((t) => t.id === "sqlc").steps[0].cmd, "/opt/my tools/sqlc");
     assert.equal(full.tasks.find((t) => t.id === "proto").steps[0].cmd, "/opt/my tools/buf");
     assert.equal(full.tasks.find((t) => t.id === "k8s-crd").steps[0].cmd, "/bin/cgen");

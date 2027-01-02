@@ -33,7 +33,7 @@ if ! [[ "$cpu_count" =~ ^[1-9][0-9]*$ ]]; then
 fi
 default_sub_batches=3
 if [ "$cpu_count" -ge 8 ]; then
-  default_sub_batches=6
+  default_sub_batches=8
 fi
 test_sub_batches="${GO_TEST_SUB_BATCHES:-$default_sub_batches}"
 if ! [[ "$test_sub_batches" =~ ^[1-9][0-9]*$ ]]; then
@@ -71,10 +71,25 @@ run_pg_admin_sql() {
   shift
   [ "$#" -gt 0 ] || return 0
   if command -v psql >/dev/null 2>&1; then
-    psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+    psql -X "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
   elif command -v docker >/dev/null 2>&1; then
     docker run --rm --network host "${OPENGENT_TEST_PG_IMAGE:-postgres:18-alpine}" \
-      psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+      psql -X "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+  else
+    echo "go-test-shard.sh: psql or docker is required to manage isolated phase databases when OPENGENT_TEST_DATABASE_URL is set" >&2
+    return 1
+  fi
+}
+
+run_pg_admin_sql_capture() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  if command -v psql >/dev/null 2>&1; then
+    psql -X "$base_url" -v ON_ERROR_STOP=1 -qAt "$@"
+  elif command -v docker >/dev/null 2>&1; then
+    docker run --rm --network host "${OPENGENT_TEST_PG_IMAGE:-postgres:18-alpine}" \
+      psql -X "$base_url" -v ON_ERROR_STOP=1 -qAt "$@"
   else
     echo "go-test-shard.sh: psql or docker is required to manage isolated phase databases when OPENGENT_TEST_DATABASE_URL is set" >&2
     return 1
@@ -447,13 +462,44 @@ END
   run_pg_admin_sql "$base_url" -c "$ensure_role_sql"
 }
 
-create_single_db() {
-  local base_url=$1 db=$2
+create_phase_dbs() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
   if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
-    "$PG_CREATE_DB_CMD" "$base_url" "$db"
-    return $?
+    local db
+    for db in "$@"; do
+      "$PG_CREATE_DB_CMD" "$base_url" "$db"
+      created_dbs+=("$db")
+    done
+    return 0
   fi
-  run_pg_admin_sql "$base_url" -c "CREATE DATABASE \"$db\""
+  local expected_dbs=("$@")
+  local sql_args=() db out_file rc=0 line marker_db next_idx=0
+  for db in "${expected_dbs[@]}"; do
+    sql_args+=(-c "CREATE DATABASE \"$db\"" -c "SELECT '__OG_CREATED_DB__:$db'")
+  done
+  out_file="$tmpdir/create_dbs.out"
+  run_pg_admin_sql_capture "$base_url" "${sql_args[@]}" >"$out_file" || rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      __OG_CREATED_DB__:*)
+        marker_db="${line#__OG_CREATED_DB__:}"
+        if [ "$next_idx" -ge "${#expected_dbs[@]}" ] || [ "$marker_db" != "${expected_dbs[$next_idx]}" ]; then
+          echo "go-test-shard.sh: unexpected CREATE DATABASE acknowledgment '$marker_db' (expected '${expected_dbs[$next_idx]:-<none>}')" >&2
+          [ "$rc" -eq 0 ] && rc=1
+          break
+        fi
+        created_dbs+=("${expected_dbs[$next_idx]}")
+        next_idx=$((next_idx + 1))
+        ;;
+    esac
+  done <"$out_file"
+  if [ "$rc" -eq 0 ] && [ "$next_idx" -ne "${#expected_dbs[@]}" ]; then
+    echo "go-test-shard.sh: incomplete CREATE DATABASE acknowledgments ($next_idx/${#expected_dbs[@]})" >&2
+    return 1
+  fi
+  return "$rc"
 }
 
 base_db_url="${OPENGENT_TEST_DATABASE_URL:-}"
@@ -595,10 +641,7 @@ if [ -n "$base_db_url" ]; then
   if [ "${#dbs_to_create[@]}" -gt 0 ]; then
     ensure_app_role "$base_db_url"
     created_dbs=()
-    for db in "${dbs_to_create[@]}"; do
-      create_single_db "$base_db_url" "$db"
-      created_dbs+=("$db")
-    done
+    create_phase_dbs "$base_db_url" "${dbs_to_create[@]}"
   fi
 fi
 

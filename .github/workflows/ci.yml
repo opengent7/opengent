@@ -36,8 +36,8 @@ jobs:
       scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
       e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || (github.event_name == 'push' && (steps.filter.outputs.e2e == 'true' || steps.filter.outputs.e2e-fixtures == 'true')) || (github.event_name == 'pull_request' && (steps.filter.outputs.e2e-pr == 'true' || steps.filter.outputs.e2e-fixtures == 'true')) }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
-      race-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '[0]' || '[0, 1]' }}
-      race-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '1' || '2' }}
+      race-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.race-full != 'true') && '[0]' || '[0, 1]' }}
+      race-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.race-full != 'true') && '1' || '2' }}
       web-test-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '[1]' || '[1, 2, 3, 4, 5, 6]' }}
       web-test-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '1' || '6' }}
       cache-week: ${{ steps.cache-bucket.outputs.week }}
@@ -60,7 +60,7 @@ jobs:
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
             go: [*ci, "server/**", "sdk/go/**", "runtime/bin/**", "deploy/helm/opengent/files/required-migration-version"]
-            go-heavy:
+            go-heavy: &go-heavy
               - *ci
               - "server/go.mod"
               - "server/go.sum"
@@ -83,6 +83,13 @@ jobs:
               - "server/test/*runtime*"
               - "server/test/*conformance*"
               - "server/test/*vercel*"
+            race-full:
+              - *go-heavy
+              - "sdk/go/go.mod"
+              - "sdk/go/go.sum"
+              - "server/api/openapi.yaml"
+              - "server/proto/**"
+              - "server/internal/domain/**"
             go-contracts: [".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             web-full: [*ci, *js, "admin-web/package.json", "admin-web/vite.config.ts", "admin-web/tsconfig*", "admin-web/src/i18n/locales/**", "sdk/typescript/**"]
@@ -144,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - run: node scripts/check-doc-links.mjs
       - name: doc impact hint (non-blocking)
         if: github.event_name == 'pull_request'
@@ -218,17 +225,18 @@ jobs:
       - name: resolve prebuilt generator tool versions
         id: gen-tools-ver
         run: |
+          oapi_v=$(awk '$1 == "github.com/oapi-codegen/oapi-codegen/v2" { print $2; exit }' server/go.mod)
           sqlc_v=$(awk '$1 == "github.com/sqlc-dev/sqlc" { print $2; exit }' server/go.mod)
           buf_v=$(awk '$1 == "github.com/bufbuild/buf" { print $2; exit }' server/go.mod)
           cg_v=$(awk '$1 == "sigs.k8s.io/controller-tools" { print $2; exit }' server/go.mod)
-          echo "key=${sqlc_v}-${buf_v}-${cg_v}" >> "$GITHUB_OUTPUT"
-      - name: cache prebuilt sqlc, buf and controller-gen
+          echo "key=${oapi_v}-${sqlc_v}-${buf_v}-${cg_v}" >> "$GITHUB_OUTPUT"
+      - name: cache prebuilt oapi-codegen, sqlc, buf and controller-gen
         id: gen-tools-cache
         uses: actions/cache@v6
         with:
           path: ~/.local/bin
-          key: go-gen-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.gen-tools-ver.outputs.key }}-${{ hashFiles('scripts/ci/install-go-tools.sh') }}
-      - name: prebuilt sqlc, buf and controller-gen (versions from server/go.mod)
+          key: go-gen-tools-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.gen-tools-ver.outputs.key }}-${{ hashFiles('server/go.mod', 'server/go.sum', 'scripts/ci/install-go-tools.sh') }}
+      - name: prebuilt oapi-codegen, sqlc, buf and controller-gen (versions from server/go.mod)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -238,7 +246,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: generated code is up to date
         run: |
-          make gen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
+          make gen OAPI_CODEGEN=oapi-codegen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
           git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk deploy)"
       # 已发布的 operationId 不删除、不改名、不改方法与路径（AGENTS.md「Workflow & Hygiene」）；基线是版本号最高的 v* 标签，浅拉取即可。
       - name: published operations unchanged
@@ -301,17 +309,25 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: restore rolling Go build and lint cache
-        id: go-lint-cache
+      - name: restore rolling Go build cache (non-Blacksmith only)
+        id: go-lint-build-cache
+        if: ${{ !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
         uses: actions/cache/restore@v6
         with:
-          path: |
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
+          path: ~/.cache/go-build
           key: go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-${{ needs.changes.outputs.cache-week }}
           restore-keys: |
             go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-
             go-build-lint-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling golangci-lint analysis cache
+        id: go-lint-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-${{ needs.changes.outputs.cache-week }}
+          restore-keys: |
+            golangci-lint-cache-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum', 'server/.golangci.yml') }}-
+            golangci-lint-cache-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: configure golangci-lint cache and PR scope
         id: lint-scope
         env:
@@ -360,35 +376,89 @@ jobs:
             echo "server_pkgs=$joined" >> "$GITHUB_OUTPUT"
           fi
           echo "run_sdk=$run_sdk" >> "$GITHUB_OUTPUT"
-      - name: lint server
-        if: steps.lint-scope.outputs.run_server == 'true'
-        uses: golangci/golangci-lint-action@v9
+      - name: cache prebuilt golangci-lint binary
+        id: golangci-bin-cache
+        if: steps.lint-scope.outputs.run_server == 'true' || steps.lint-scope.outputs.run_sdk == 'true'
+        uses: actions/cache@v6
         with:
-          version: ${{ steps.lint-scope.outputs.golangci }}
-          working-directory: server
-          skip-cache: true
-          # 冷缓存（go.sum 变化后第一次）需要编译全部依赖的类型信息，低配 runner 上可能超过默认的 5 分钟。
-          args: --timeout=15m ${{ steps.lint-scope.outputs.server_pkgs }}
-      - name: lint sdk/go
-        if: steps.lint-scope.outputs.run_sdk == 'true'
-        uses: golangci/golangci-lint-action@v9
+          path: ~/.local/bin/golangci-lint
+          key: golangci-lint-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.lint-scope.outputs.golangci }}-${{ hashFiles('scripts/ci/install-go-tools.sh') }}
+      - name: install golangci-lint binary (version from server/go.mod)
+        if: steps.lint-scope.outputs.run_server == 'true' || steps.lint-scope.outputs.run_sdk == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ steps.golangci-bin-cache.outputs.cache-hit }}" != "true" ]; then
+            scripts/ci/install-go-tools.sh --golangci-lint "$HOME/.local/bin"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: lint server and sdk/go (parallel)
+        if: steps.lint-scope.outputs.run_server == 'true' || steps.lint-scope.outputs.run_sdk == 'true'
+        env:
+          RUN_SERVER: ${{ steps.lint-scope.outputs.run_server }}
+          SERVER_PKGS: ${{ steps.lint-scope.outputs.server_pkgs }}
+          RUN_SDK: ${{ steps.lint-scope.outputs.run_sdk }}
+        run: |
+          set -euo pipefail
+          golangci-lint config verify --config server/.golangci.yml
+          log_dir="$RUNNER_TEMP/go-lint-logs"
+          mkdir -p "$log_dir" "$HOME/.cache/golangci-lint/server" "$HOME/.cache/golangci-lint/sdk"
+          names=()
+          pids=()
+          if [ "$RUN_SERVER" = "true" ]; then
+            names+=("server")
+            (
+              cd server
+              server_args=(run --allow-parallel-runners --timeout=15m)
+              if [ -n "$SERVER_PKGS" ]; then
+                read -r -a pkg_arr <<< "$SERVER_PKGS"
+                server_args+=("${pkg_arr[@]}")
+              fi
+              GOLANGCI_LINT_CACHE="$HOME/.cache/golangci-lint/server" golangci-lint "${server_args[@]}"
+            ) >"$log_dir/server.log" 2>&1 &
+            pids+=("$!")
+          fi
+          if [ "$RUN_SDK" = "true" ]; then
+            names+=("sdk/go")
+            (
+              cd sdk/go
+              GOLANGCI_LINT_CACHE="$HOME/.cache/golangci-lint/sdk" golangci-lint run --allow-parallel-runners --config ../../server/.golangci.yml --timeout=15m
+            ) >"$log_dir/sdk_go.log" 2>&1 &
+            pids+=("$!")
+          fi
+          status=0
+          for i in "${!pids[@]}"; do
+            name="${names[$i]}"
+            log_file="$log_dir/${name//\//_}.log"
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::[PASS] go-lint $name"
+              cat "$log_file"
+              echo "::endgroup::"
+            else
+              echo "::error::go-lint '$name' failed (exit $rc)"
+              cat "$log_file"
+              [ "$status" -eq 0 ] && status=$rc
+            fi
+          done
+          exit "$status"
+      - name: save rolling Go build cache (non-Blacksmith only)
+        if: github.event_name == 'push' && steps.go-lint-build-cache.outputs.cache-hit != 'true' && !startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')
+        uses: actions/cache/save@v6
         with:
-          version: ${{ steps.lint-scope.outputs.golangci }}
-          working-directory: sdk/go
-          skip-cache: true
-          args: --config ../../server/.golangci.yml --timeout=15m
-      - name: save rolling Go build and lint cache
+          path: ~/.cache/go-build
+          key: ${{ steps.go-lint-build-cache.outputs.cache-primary-key }}
+      - name: save rolling golangci-lint analysis cache
         if: github.event_name == 'push' && steps.go-lint-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: |
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
+          path: ~/.cache/golangci-lint
           key: ${{ steps.go-lint-cache.outputs.cache-primary-key }}
 
   # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
   # 常规业务 PR 走 pr-fast（按依赖图增量包 + 跳过 15 个重型容器/K8s/MinIO 测试），改动重型路径或推送 main 走 full 全量；
-  # 8 vCPU runner 上自动按 6 子批并发执行 server/test，4 vCPU 上按 3 子批并发执行。
+  # 8 vCPU runner 上自动按 8 子批并发执行 server/test，4 vCPU 上按 3 子批并发执行。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -519,14 +589,6 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: restore Go build cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
-          restore-keys: |
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-            go-build-int-${{ runner.os }}-${{ runner.arch }}-
       - name: resolve govulncheck version
         id: govulncheck-ver
         run: |
@@ -1069,16 +1131,60 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-      - name: validate .factory spec and factoryctl tests
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache (non-race)
+        if: needs.changes.outputs.go == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
+          restore-keys: |
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore Go build cache (race)
+        if: needs.changes.outputs.go != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.changes.outputs.cache-week }}
+          restore-keys: |
+            go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-race-s0-${{ runner.os }}-${{ runner.arch }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+      - name: validate .factory spec and factoryctl tests (parallel)
+        env:
+          GO_CHANGED: ${{ needs.changes.outputs.go }}
         run: |
-          make factory-check
-          if [ "${{ needs.changes.outputs.go }}" != "true" ]; then
-            make test-factory-race
+          set -euo pipefail
+          log_dir="$RUNNER_TEMP/factory-check-logs"
+          mkdir -p "$log_dir"
+          (make factory-check) >"$log_dir/check.log" 2>&1 &
+          p_check=$!
+          if [ "$GO_CHANGED" != "true" ]; then
+            (make test-factory-race) >"$log_dir/test.log" 2>&1 &
           else
-            (cd server && go test ./internal/tools/factoryctl/...)
+            (cd server && go test ./internal/tools/factoryctl/...) >"$log_dir/test.log" 2>&1 &
           fi
+          p_test=$!
+          rc_check=0
+          rc_test=0
+          wait "$p_check" || rc_check=$?
+          wait "$p_test" || rc_test=$?
+          echo "::group::factory-check (exit $rc_check)"
+          cat "$log_dir/check.log"
+          echo "::endgroup::"
+          echo "::group::factoryctl tests (exit $rc_test)"
+          cat "$log_dir/test.log"
+          echo "::endgroup::"
+          if [ "$rc_check" -ne 0 ]; then exit "$rc_check"; fi
+          exit "$rc_test"
 
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:

@@ -29,6 +29,7 @@ LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VE
 HAS_NODE := $(shell command -v node 2>/dev/null)
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
+OAPI_CODEGEN ?= go tool oapi-codegen
 SQLC ?= go tool sqlc
 BUF ?= go tool buf
 CONTROLLER_GEN ?= go tool controller-gen
@@ -113,14 +114,14 @@ publish-changed: ## 按改动范围增量构建/发布受影响组件（默认�
 ifneq ($(HAS_NODE),)
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）并行 DAG 生成；有 pnpm/uv 时同时生成 TypeScript/Python SDK（传 SERIAL=1 退回串行，无 Node 时自动退回串行）
 	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
-		SQLC='$(subst ','\'',$(SQLC))' BUF='$(subst ','\'',$(BUF))' CONTROLLER_GEN='$(subst ','\'',$(CONTROLLER_GEN))' \
+		OAPI_CODEGEN='$(subst ','\'',$(OAPI_CODEGEN))' SQLC='$(subst ','\'',$(SQLC))' BUF='$(subst ','\'',$(BUF))' CONTROLLER_GEN='$(subst ','\'',$(CONTROLLER_GEN))' \
 		node scripts/run-parallel-tasks.mjs gen
 else
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm/uv 时同时生成 TypeScript/Python SDK
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
-	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
+	cd $(SERVER_DIR) && $(OAPI_CODEGEN) -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/httpopsgen api/openapi.yaml internal/http/operations_gen.go
-	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
+	cd $(SERVER_DIR) && $(OAPI_CODEGEN) -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && $(SQLC) generate
 	cd $(SERVER_DIR)/proto && $(BUF) lint && $(BUF) generate

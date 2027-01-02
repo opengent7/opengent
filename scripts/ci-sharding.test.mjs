@@ -1019,6 +1019,115 @@ exit 99
       encoding: "utf8",
     });
     assert.equal(rFcFail.status, 9, `go-race-shard.sh must propagate factoryctl phase exit code 9, got ${rFcFail.status}: ${rFcFail.stderr}`);
+
+    // internal/service function-level sharding: partitions zero-drop/zero-dup, handles fallback, and propagates phase exit codes.
+    const svcDir = join(work, "pkg-svc");
+    mkdirSync(svcDir, { recursive: true });
+    writeFileSync(
+      join(svcDir, "service_test.go"),
+      `package service
+import "testing"
+func TestMain(m *testing.M) {}
+func TestSvcAlpha(t *testing.T) {}
+func TestSvcBeta(t *testing.T) {}
+func TestSvcGamma(t *testing.T) {}
+func FuzzSvcParse(f *testing.F) {}
+`,
+    );
+    writeFileSync(
+      join(svcDir, "service_x_test.go"),
+      `package service_test
+import "testing"
+func TestSvcAlpha(t *testing.T) {}
+`,
+    );
+    const svcRaceGo = makeFakeGo(
+      work,
+      "fake-go-race-svc",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-race" ] && [ "$3" = "-f" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\tservice_test.go\\tservice_x_test.go\\n' ${JSON.stringify(svcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/tools/factoryctl\\t%s\\tfactoryctl_test.go\\t\\n' ${JSON.stringify(fcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-race" ]; then
+  if [[ "$*" == *" -list "* ]]; then
+    echo "unexpected compile-heavy go test -race -list: $*" >&2
+    exit 98
+  fi
+  if [[ "$*" == *"./internal/service"* ]] && [ "\${FAIL_SVC:-0}" = "1" ]; then
+    echo "--- FAIL: TestSvcBeta (0.01s)"
+    exit 12
+  fi
+  exit 0
+fi
+exit 99
+`,
+    );
+    for (const totalShards of [1, 2, 3, 10]) {
+      const seenSvc = [];
+      const seenSvcPkgs = [];
+      for (let i = 0; i < totalShards; i++) {
+        const rSvc = await spawnAsync("bash", [raceShardScript, String(totalShards), String(i)], {
+          cwd: repoRoot,
+          env: { ...process.env, GO_BIN: svcRaceGo, GO_SHARD_DRY_RUN: "1" },
+          encoding: "utf8",
+        });
+        assert.equal(rSvc.status, 0, `service race shard ${i}/${totalShards} failed: ${rSvc.stderr}`);
+        for (const line of rSvc.stdout.split(/\r?\n/)) {
+          if (line.startsWith("SVC ")) seenSvc.push(line.slice(4));
+          else if (line.startsWith("PKG ")) seenSvcPkgs.push(line.slice(4));
+        }
+      }
+      assert.deepEqual(
+        seenSvc.sort(),
+        ["FuzzSvcParse", "TestSvcAlpha", "TestSvcBeta", "TestSvcGamma"],
+        `shard count ${totalShards} must deduplicate matching TestGoFiles/XTestGoFiles names and partition with zero drops/dups`,
+      );
+      assert.deepEqual(seenSvcPkgs, ["github.com/opengent7/opengent/server/internal/domain"]);
+    }
+
+    const rSvcFail = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: svcRaceGo, FAIL_SVC: "1" },
+      encoding: "utf8",
+    });
+    assert.equal(rSvcFail.status, 12, `go-race-shard.sh must propagate service phase exit code 12, got ${rSvcFail.status}: ${rSvcFail.stderr}`);
+
+    // Example* in internal/service falls back cleanly to go test -race -list ./internal/service
+    const exSvcDir = join(work, "pkg-svc-ex");
+    mkdirSync(exSvcDir, { recursive: true });
+    writeFileSync(join(exSvcDir, "ex_test.go"), "package service\nfunc ExampleService() {\n\t// Output: ok\n}\n");
+    const exSvcGo = makeFakeGo(
+      work,
+      "fake-go-race-svc-example",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-race" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\tex_test.go\\t\\n' ${JSON.stringify(exSvcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-race" ] && [ "$3" = "-list" ] && [ "$5" = "./internal/service" ]; then
+  printf '%s\\n' ExampleService
+  exit 0
+fi
+exit 99
+`,
+    );
+    const seenFallbackSvc = [];
+    for (let i = 0; i < 2; i++) {
+      const rExSvc = await spawnAsync("bash", [raceShardScript, "2", String(i)], {
+        cwd: repoRoot,
+        env: { ...process.env, GO_BIN: exSvcGo, GO_SHARD_DRY_RUN: "1" },
+        encoding: "utf8",
+      });
+      assert.equal(rExSvc.status, 0, `service Example* fallback shard ${i} failed: ${rExSvc.stderr}`);
+      for (const line of rExSvc.stdout.split(/\r?\n/)) {
+        if (line.startsWith("SVC ")) seenFallbackSvc.push(line.slice(4));
+      }
+    }
+    assert.deepEqual(seenFallbackSvc, ["ExampleService"]);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -1369,6 +1478,133 @@ echo "$2" >> ${JSON.stringify(cCreateLog)}
       rFailSecond.createdTokens,
       "EXIT trap must drop ONLY the first successfully created DB and never the colliding 2nd or unattempted DBs",
     );
+
+    // 6) Batched real-psql create_phase_dbs: single psql call, and on partial failure (2nd CREATE fails),
+    //    only the 1st successfully created DB is passed to DROP DATABASE on EXIT.
+    const psqlCaseDir = join(work, "case-psql-batch");
+    mkdirSync(psqlCaseDir, { recursive: true });
+    const psqlLog = join(psqlCaseDir, "psql-calls.log");
+    writeFileSync(psqlLog, "");
+    const fakePsqlDir = join(psqlCaseDir, "bin");
+    mkdirSync(fakePsqlDir, { recursive: true });
+    const fakePsql = join(fakePsqlDir, "psql");
+    writeFileSync(
+      fakePsql,
+      `#!/usr/bin/env bash
+set -euo pipefail
+printf 'CALL: %s\\n' "$*" >> ${JSON.stringify(psqlLog)}
+if [ "\${1:-}" != "-X" ]; then
+  echo "expected -X as first psql flag to disable startup files" >&2
+  exit 91
+fi
+create_idx=0
+prev_was_c=0
+for arg in "$@"; do
+  if [ "$prev_was_c" -eq 1 ]; then
+    prev_was_c=0
+    case "$arg" in
+      CREATE\\ DATABASE\\ *)
+        create_idx=$((create_idx + 1))
+        if [ "\${FAKE_PSQL_FAIL_CREATE_IDX:-0}" -eq "$create_idx" ]; then
+          echo "ERROR: database already exists" >&2
+          exit 3
+        fi
+        ;;
+      SELECT\\ \\'__OG_CREATED_DB__:*)
+        token="\${arg#SELECT \\'}"
+        token="\${token%\\'}"
+        if [ "\${FAKE_PSQL_INJECT_UNRELATED:-0}" = "1" ] && [ "$create_idx" -eq 2 ]; then
+          echo "__OG_CREATED_DB__:unrelated_db"
+          continue
+        fi
+        if [ "\${FAKE_PSQL_OMIT_LAST:-0}" = "1" ] && [ "$create_idx" -eq 2 ]; then
+          continue
+        fi
+        echo "$token"
+        if [ "\${FAKE_PSQL_DUP_FIRST:-0}" = "1" ] && [ "$create_idx" -eq 1 ]; then
+          echo "$token"
+        fi
+        ;;
+    esac
+  elif [ "$arg" = "-c" ]; then
+    prev_was_c=1
+  fi
+done
+`,
+      { mode: 0o755 },
+    );
+    const psqlEnvLog = join(psqlCaseDir, "env.log");
+    writeFileSync(psqlEnvLog, "");
+    const psqlGo = makeShardGo(psqlCaseDir, "fake-go-psql", psqlEnvLog, []);
+
+    const rPsqlOk = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: psqlGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PATH: `${fakePsqlDir}:${process.env.PATH}`,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rPsqlOk.status, 0, `batched psql ok run failed: ${rPsqlOk.stderr}`);
+    const okCalls = readFileSync(psqlLog, "utf8").trim().split(/\r?\n/).filter((l) => l.startsWith("CALL: "));
+    assert.ok(okCalls.length >= 3, `expected >= 3 psql CALL records, got ${JSON.stringify(okCalls)}`);
+    assert.ok(okCalls.every((l) => l.startsWith("CALL: -X ")), `every psql call must pass -X: ${JSON.stringify(okCalls)}`);
+    const createCallsOk = okCalls.filter((l) => l.includes("CREATE DATABASE"));
+    const dropCallsOk = okCalls.filter((l) => l.includes("DROP DATABASE"));
+    assert.equal(createCallsOk.length, 1, `expected single batched CREATE DATABASE psql call, got ${createCallsOk.length}`);
+    assert.equal(dropCallsOk.length, 1, `expected single batched DROP DATABASE psql call, got ${dropCallsOk.length}`);
+
+    writeFileSync(psqlLog, "");
+    const rPsqlFail2 = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: psqlGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        FAKE_PSQL_FAIL_CREATE_IDX: "2",
+        PATH: `${fakePsqlDir}:${process.env.PATH}`,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rPsqlFail2.status, 3, `expected exit 3 when 2nd batched CREATE DATABASE fails, got ${rPsqlFail2.status}`);
+    const failCalls = readFileSync(psqlLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    const dropCallsFail = failCalls.filter((l) => l.includes("DROP DATABASE"));
+    assert.equal(dropCallsFail.length, 1, `expected 1 DROP call for 1st DB only, got ${JSON.stringify(dropCallsFail)}`);
+    const droppedMatches = [...dropCallsFail[0].matchAll(/DROP DATABASE IF EXISTS "([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(droppedMatches.length, 1, `must drop ONLY the 1st created DB on 2nd CREATE failure, got ${JSON.stringify(droppedMatches)}`);
+    assert.ok(droppedMatches[0].endsWith("_pkgs"), `expected only first DB (_pkgs) to be dropped, got ${droppedMatches[0]}`);
+
+    // 6b) Unexpected marker, duplicate marker, and missing marker must all fail closed and never drop an unrelated DB.
+    for (const tc of [
+      { label: "unrelated marker", envKey: "FAKE_PSQL_INJECT_UNRELATED" },
+      { label: "duplicate marker", envKey: "FAKE_PSQL_DUP_FIRST" },
+      { label: "missing marker", envKey: "FAKE_PSQL_OMIT_LAST" },
+    ]) {
+      writeFileSync(psqlLog, "");
+      const rBad = await spawnAsync("bash", [testShardScript, "1", "0"], {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          GO_BIN: psqlGo,
+          OPENGENT_TEST_DATABASE_URL: baseURL,
+          [tc.envKey]: "1",
+          PATH: `${fakePsqlDir}:${process.env.PATH}`,
+        },
+        encoding: "utf8",
+      });
+      assert.notEqual(rBad.status, 0, `${tc.label} must fail closed`);
+      const badDrops = readFileSync(psqlLog, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .filter((l) => l.includes("DROP DATABASE"))
+        .join("\n");
+      assert.ok(!badDrops.includes("unrelated_db"), `${tc.label} must NEVER drop unrelated_db: ${badDrops}`);
+      const dropped = [...badDrops.matchAll(/DROP DATABASE IF EXISTS "([^"]+)"/g)].map((m) => m[1]);
+      assert.equal(dropped.length, 1, `${tc.label} must drop ONLY the verified 1st DB prefix, got ${JSON.stringify(dropped)}`);
+      assert.ok(dropped[0].endsWith("_pkgs"), `${tc.label} dropped unexpected DB: ${dropped[0]}`);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -1986,7 +2222,7 @@ exit 0
     });
     assert.equal(badCpus.status, 2);
 
-    // 2) go-race-shard.sh with GO_RACE_CHANGED_FILES_FILE scopes strictly to affected pkgs & skips untouched sdk/go.
+    // 2) go-race-shard.sh with GO_RACE_CHANGED_FILES_FILE scopes strictly to affected pkgs & skips untouched sdk/go and service.
     const changedLeaf = join(work, "changed-leaf.txt");
     writeFileSync(changedLeaf, "server/internal/leaf/l_test.go\n");
     const rLeaf = await spawnAsync("bash", [raceShardScript, "1", "0"], {
@@ -1996,8 +2232,42 @@ exit 0
     });
     assert.equal(rLeaf.status, 0, `race leaf failed: ${rLeaf.stderr}`);
     assert.ok(rLeaf.stdout.includes("PKG github.com/opengent7/opengent/server/internal/leaf"));
-    assert.ok(!rLeaf.stdout.includes("internal/service"));
+    assert.ok(!rLeaf.stdout.includes("PKG github.com/opengent7/opengent/server/internal/service"));
+    assert.ok(!rLeaf.stdout.includes("\nSVC "), `unaffected service must not emit SVC records: ${rLeaf.stdout}`);
     assert.ok(!rLeaf.stdout.includes("SDK sdk/go"));
+
+    // 2b) Affected internal/service emits SVC records partitioned across shards with zero drops/dups.
+    const changedSvc = join(work, "changed-svc.txt");
+    writeFileSync(changedSvc, "server/internal/service/s_test.go\n");
+    const fakeSvcAffectedGo = makeFakeGo(
+      work,
+      "fake-svc-affected-go",
+      `
+if [ "$1" = "list" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(svcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/leaf\\t%s\\tl_test.go\\t\\t\\t\\t\\n' ${JSON.stringify(leafDir)}
+  exit 0
+fi
+exit 0
+`,
+    );
+    const svcAffectedRun = await spawnAsync("bash", [raceShardScript, "2", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: fakeSvcAffectedGo, GO_SHARD_DRY_RUN: "1", GO_RACE_CHANGED_FILES_FILE: changedSvc },
+      encoding: "utf8",
+    });
+    const svcAffectedRun1 = await spawnAsync("bash", [raceShardScript, "2", "1"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: fakeSvcAffectedGo, GO_SHARD_DRY_RUN: "1", GO_RACE_CHANGED_FILES_FILE: changedSvc },
+      encoding: "utf8",
+    });
+    assert.equal(svcAffectedRun.status, 0, svcAffectedRun.stderr);
+    assert.equal(svcAffectedRun1.status, 0, svcAffectedRun1.stderr);
+    const combinedSvc = `${svcAffectedRun.stdout}\n${svcAffectedRun1.stdout}`
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("SVC "))
+      .map((l) => l.slice(4));
+    assert.deepEqual(combinedSvc, ["TestSvcFast"]);
 
     // 3) go-race-shard.sh with 0 affected Go pkgs exits 0 cleanly.
     const changedDocs = join(work, "changed-docs.txt");
