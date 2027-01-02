@@ -188,7 +188,8 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 	if pending.FlowVersion == 2 && !bindingMatches(bindingCookie, pending.BrowserBindingHash) {
 		return nil, invalidOIDCVerification()
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: pending.TenantID}, func(q *sqlc.Queries) error {
+	err = s.withSSOMembershipRetry(ctx, store.Scope{TenantID: pending.TenantID}, func(q *sqlc.Queries, useSlowPath bool) error {
+		tokens, returnTo, verificationErr = nil, "", nil
 		prov, err := lockSSOProvider(ctx, q, pending.TenantID, pending.Issuer, pending.IdentityRevision)
 		var failure *SSOError
 		if errors.As(err, &failure) {
@@ -252,7 +253,7 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 			return err
 		}
 		if err == nil && domain.NormalizeEmail(user.Email) == v.Email {
-			role, err = s.syncMembershipWithQueries(ctx, q, v.TenantID, user, role, unbound)
+			role, err = s.syncMembershipWithQueries(ctx, q, v.TenantID, user, role, unbound, useSlowPath)
 			if err != nil && !errors.As(err, &failure) {
 				return err
 			}
@@ -334,7 +335,7 @@ func ssoEmailUser(ctx context.Context, q *sqlc.Queries, email, displayName strin
 	return q.CreateUser(ctx, sqlc.CreateUserParams{ID: ids.New(ids.User), Email: email, Name: name})
 }
 
-func (s *SSOService) loginWithQueries(ctx context.Context, q *sqlc.Queries, tenantID, issuer string, who ssoIdentity, boundID, role string, expiresAt time.Time) (*Tokens, error) {
+func (s *SSOService) loginWithQueries(ctx context.Context, q *sqlc.Queries, tenantID, issuer string, who ssoIdentity, boundID, role string, expiresAt time.Time, useSlowPath bool) (*Tokens, error) {
 	if err := q.LockOIDCSubject(ctx, sqlc.LockOIDCSubjectParams{TenantID: tenantID, Issuer: issuer, Subject: who.subject}); err != nil {
 		return nil, err
 	}
@@ -370,7 +371,7 @@ func (s *SSOService) loginWithQueries(ctx context.Context, q *sqlc.Queries, tena
 	if err != nil {
 		return nil, err
 	}
-	role, err = s.syncMembershipWithQueries(ctx, q, tenantID, user, role, boundID == "")
+	role, err = s.syncMembershipWithQueries(ctx, q, tenantID, user, role, boundID == "", useSlowPath || boundID == "")
 	if err != nil {
 		return nil, err
 	}
