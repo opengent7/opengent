@@ -807,7 +807,7 @@ exit "$(tr -d '\\n' < "${vpExitFile}")"
     const dashOnlyLog = readFileSyncSafe(vpLog);
     assert.match(dashOnlyLog, /^vp \[fmt\] \[--check\] \[\.\/--config=custom\.ts\]$/m);
     assert.match(dashOnlyLog, /^vp \[lint\] \[\.\/--config=custom\.ts\]$/m);
-    assert.match(dashOnlyLog, /^vp \[test\] \[run\] \[\.\/--config=custom\.test\.ts\]$/m);
+    assert.match(dashOnlyLog, /^vp \[test\] \[run\] (?:\[--maxWorkers=\d+\] )?\[\.\/--config=custom\.test\.ts\]$/m);
     writeFileSync(vpLog, "");
 
     const mixedCheck = buildPreflightPlan(outerRepo, ["t3code"], { baseRef: outerBaseSha }).find(
@@ -874,7 +874,7 @@ exec ${JSON.stringify(process.execPath)} "$@"
     assert.deepEqual(tsgoEntry.argv, ["vp", "lint", "--no-error-on-unmatched-pattern", "./--config=custom.ts"]);
     const tsgoVpLog = readFileSyncSafe(vpLog);
     assert.equal(tsgoVpLog.includes("vp [lint]"), false, "plain vp lint must not run when effect-tsgo is present");
-    assert.match(tsgoVpLog, /^vp \[test\] \[run\] \[\.\/--config=custom\.test\.ts\]$/m, "colocated test must execute");
+    assert.match(tsgoVpLog, /^vp \[test\] \[run\] (?:--maxWorkers=\d+ |\[--maxWorkers=\d+\] )?\[\.\/--config=custom\.test\.ts\]$/m, "colocated test must execute");
     assert.equal(readFileSyncSafe(vpTestEnvLog).trim(), "unset", "OPENGENT_REMOTE must be unset during vp test run");
 
     writeFileSync(vpLog, "");
@@ -1240,7 +1240,7 @@ exit 0
     const divergedLogged = readFileSyncSafe(divergedVpLog);
     assert.match(divergedLogged, /^vp \[fmt\] \[--check\] \[\.\/apps\/server\/src\/dev_only\.ts\]$/m);
     assert.match(divergedLogged, /^vp \[lint\] \[\.\/apps\/server\/src\/dev_only\.ts\]$/m);
-    assert.match(divergedLogged, /^vp \[test\] \[run\] \[\.\/apps\/server\/src\/dev_only\.test\.ts\]$/m);
+    assert.match(divergedLogged, /^vp \[test\] \[run\] (?:\[--maxWorkers=\d+\] )?\[\.\/apps\/server\/src\/dev_only\.test\.ts\]$/m);
     assert.equal(divergedLogged.includes("upstream_"), false, `three-dot diff must exclude base-only files:\n${divergedLogged}`);
 
     // Unrelated orphan history without a merge-base must fail closed as BLOCKED (exit 2).
@@ -1640,7 +1640,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
     ]);
     assert.equal(directTestRun.status, 0, `fixture tests failed under caller GIT_INDEX_FILE:\n${directTestRun.stdout}\n${directTestRun.stderr}`);
     assert.equal(/Skipping running files|recursive/i.test(`${directTestRun.stdout}\n${directTestRun.stderr}`), false);
-    assert.match(directTestRun.stdout, /pass 6\b/);
+    assert.match(directTestRun.stdout, /pass 7\b/);
 
     assert.equal(
       offlinePopulatedRun.status,
@@ -1851,7 +1851,7 @@ exit 0
     assert.equal(fixLogged.includes("[id].browser.test.tsx"), false, "browser tests stay excluded unless --browser is passed");
     assert.match(
       fixLogged,
-      /^vp \[test\] \[run\] \[\.\/apps\/web\/src\/reactCompilerCoverage\.test\.ts\] \[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[compiles apps\/web\/src\/routes\/\\\[id\\\]\\\.tsx\$\|compiles apps\/web\/src\/routes\/\\\$threadId\\\.tsx\$\|compiles src\/state\/threadOutbox\\\.ts\$\|compiles src\/state\/\\\.hidden\\\.ts\$\|\^\(\?!\.\*compiles \)\]$/m,
+      /^vp \[test\] \[run\] (?:\[--maxWorkers=\d+\] )?\[\.\/apps\/web\/src\/reactCompilerCoverage\.test\.ts\] \[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[compiles apps\/web\/src\/routes\/\\\[id\\\]\\\.tsx\$\|compiles apps\/web\/src\/routes\/\\\$threadId\\\.tsx\$\|compiles src\/state\/threadOutbox\\\.ts\$\|compiles src\/state\/\\\.hidden\\\.ts\$\|\^\(\?!\.\*compiles \)\]$/m,
     );
 
     // 3) --browser includes sibling *.browser.test.tsx and --no-react-compiler skips compiler step.
@@ -1927,7 +1927,7 @@ exit 0
     const mobileDeleteLogged = readFileSyncSafe(vpLog);
     assert.match(
       mobileDeleteLogged,
-      /^vp \[test\] \[run\] \[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[\^\(\?!\.\*compiles \)\]$/m,
+      /^vp \[test\] \[run\] (?:\[--maxWorkers=\d+\] )?\[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[\^\(\?!\.\*compiles \)\]$/m,
     );
     assert.deepEqual(readFileSyncSafe(vpEnvLog).trim().split("\n"), ["unset"]);
 
@@ -1958,7 +1958,7 @@ exit 0
     );
     assert.match(
       mixedMoveLogged,
-      /^vp \[test\] \[run\] \[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[\^\(\?!\.\*compiles \)\]$/m,
+      /^vp \[test\] \[run\] (?:\[--maxWorkers=\d+\] )?\[\.\/apps\/mobile\/src\/reactCompilerCoverage\.test\.ts\] \[-t\] \[\^\(\?!\.\*compiles \)\]$/m,
     );
 
     // 6) Symlink escape on sibling .browser.test.tsx (even without --browser!) or on reactCompilerCoverage.test.ts -> BLOCKED (2) with zero vp calls.
@@ -4419,6 +4419,156 @@ test("admin-web-preflight prefers direct node_modules/.bin/tsgo with tsc and pnp
     });
     assert.equal(asyncMissingRes.status, "FAIL", `async mixed PR must FAIL when check-audit-labels.mjs is deleted: ${JSON.stringify(asyncMissingRes)}`);
     assert.match(asyncMissingRes.reason, /check-audit-labels\.mjs/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("t3code-fast-check.sh enforces bounded NODE_OPTIONS heap, --maxWorkers, and T3_FAST_CHECK_JOBS concurrency cap", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-fast-budget-"));
+  try {
+    const outerRepo = join(work, "outer");
+    const t3Dir = join(outerRepo, "t3code");
+    const binDir = join(work, "bin");
+    const vpLog = join(work, "vp.log");
+    const envLog = join(work, "env.log");
+    const activeDir = join(work, "active");
+    const maxActiveFile = join(work, "max-active.txt");
+    mkdirSync(join(outerRepo, "scripts"), { recursive: true });
+    mkdirSync(join(t3Dir, "node_modules/.bin"), { recursive: true });
+    mkdirSync(join(t3Dir, "apps/web/src"), { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(activeDir, { recursive: true });
+    writeFileSync(
+      join(outerRepo, "scripts/t3code-fast-check.sh"),
+      readFileSyncSafe(join(repoRoot, "scripts/t3code-fast-check.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(t3Dir, "apps/web/src/Foo.tsx"), "export const Foo = () => <div />;\n");
+    writeFileSync(join(t3Dir, "apps/web/src/Foo.test.tsx"), "export {};\n");
+    writeFileSync(join(t3Dir, "apps/web/src/reactCompilerCoverage.test.ts"), "export {};\n");
+    mkdirSync(join(t3Dir, "scripts"), { recursive: true });
+    mkdirSync(join(t3Dir, "packages/opengent-i18n/src"), { recursive: true });
+    writeFileSync(join(t3Dir, "scripts/i18n-check.ts"), "export {};\n");
+    writeFileSync(join(t3Dir, "packages/opengent-i18n/src/index.ts"), "export const x = 1;\n");
+
+    const gitEnv = sanitizedGitEnv(process.env);
+    const initGit = async (dir) => {
+      assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["config", "user.email", "test@example.com"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["config", "user.name", "Test"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["add", "-A"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "init"], { cwd: dir, env: gitEnv })).status, 0);
+    };
+    await initGit(t3Dir);
+    await initGit(outerRepo);
+
+    writeFileSync(
+      join(binDir, "node"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "-p" ]; then echo "26"; exit 0; fi
+if [ "\${1:-}" = "-v" ]; then echo "v26.15.1"; exit 0; fi
+exec ${JSON.stringify(process.execPath)} "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    writeFileSync(
+      join(t3Dir, "node_modules/.bin/vp"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+line="vp"
+for a in "$@"; do line+=" [$a]"; done
+printf '%s\\n' "$line" >> "${vpLog}"
+printf 'NODE_OPTIONS=%s\\n' "\${NODE_OPTIONS:-}" >> "${envLog}"
+if [ "\${TRACK_CONCURRENCY:-0}" = "1" ]; then
+  marker="${activeDir}/$$.$RANDOM"
+  : > "$marker"
+  cur=$(find "${activeDir}" -type f | wc -l | tr -d ' ')
+  prev=$(cat "${maxActiveFile}" 2>/dev/null || echo 0)
+  if [ "$cur" -gt "$prev" ]; then echo "$cur" > "${maxActiveFile}"; fi
+  sleep 0.25
+  rm -f "$marker"
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const baseEnv = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
+    delete baseEnv.NODE_OPTIONS;
+
+    // 1) Invalid env vars fail closed with exit 2 (BLOCKED).
+    for (const [k, v] of [
+      ["T3_FAST_CHECK_NODE_HEAP_MB", "abc"],
+      ["T3_FAST_CHECK_JOBS", "0"],
+      ["T3_FAST_CHECK_JOBS", "-1"],
+      ["T3_FAST_CHECK_MAX_WORKERS", "bad"],
+    ]) {
+      const bad = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--dry-run", "apps/web/src/Foo.tsx"], {
+        cwd: outerRepo,
+        env: { ...baseEnv, [k]: v },
+        encoding: "utf8",
+      });
+      assert.equal(bad.status, 2, `${k}=${v} must fail closed with exit 2, got ${bad.status}: ${bad.stderr}`);
+    }
+
+    // 2) Default injects --max-old-space-size=4096 and passes --maxWorkers to both tests and compiler steps.
+    writeFileSync(vpLog, "");
+    writeFileSync(envLog, "");
+    const defRun = await spawnAsync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+      { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_MAX_WORKERS: "3" }, encoding: "utf8" },
+    );
+    assert.equal(defRun.status, 0, defRun.stderr);
+    const vpOut = readFileSyncSafe(vpLog);
+    assert.match(vpOut, /^vp \[test\] \[run\] \[--maxWorkers=3\] \[\.\/apps\/web\/src\/Foo\.test\.tsx\]$/m);
+    assert.match(vpOut, /^vp \[test\] \[run\] \[--maxWorkers=3\] \[\.\/apps\/web\/src\/reactCompilerCoverage\.test\.ts\] \[-t\]/m);
+    assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--max-old-space-size=4096/);
+
+    // 3) Existing caller NODE_OPTIONS with --max-old-space-size is preserved without duplication; other flags are appended to.
+    writeFileSync(envLog, "");
+    const customHeap = await spawnAsync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+      { cwd: outerRepo, env: { ...baseEnv, NODE_OPTIONS: "--max-old-space-size=8192 --trace-warnings" }, encoding: "utf8" },
+    );
+    assert.equal(customHeap.status, 0, customHeap.stderr);
+    assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--max-old-space-size=8192 --trace-warnings/);
+    assert.equal(readFileSyncSafe(envLog).includes("4096"), false);
+
+    writeFileSync(envLog, "");
+    const appendHeap = await spawnAsync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+      { cwd: outerRepo, env: { ...baseEnv, NODE_OPTIONS: "--trace-warnings", T3_FAST_CHECK_NODE_HEAP_MB: "3072" }, encoding: "utf8" },
+    );
+    assert.equal(appendHeap.status, 0, appendHeap.stderr);
+    assert.match(readFileSyncSafe(envLog), /NODE_OPTIONS=--trace-warnings --max-old-space-size=3072/);
+
+    // 4) T3_FAST_CHECK_MAX_WORKERS=0 omits --maxWorkers; T3_FAST_CHECK_NODE_HEAP_MB=0 omits heap flag.
+    writeFileSync(vpLog, "");
+    writeFileSync(envLog, "");
+    const disabledRun = await spawnAsync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+      { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_MAX_WORKERS: "0", T3_FAST_CHECK_NODE_HEAP_MB: "0" }, encoding: "utf8" },
+    );
+    assert.equal(disabledRun.status, 0, disabledRun.stderr);
+    assert.equal(readFileSyncSafe(vpLog).includes("--maxWorkers"), false);
+    assert.equal(readFileSyncSafe(envLog).includes("--max-old-space-size"), false);
+
+    // 5) T3_FAST_CHECK_JOBS=2 caps 4 parallel read-only steps (fmt_check, lint, tests, compiler) to <= 2 concurrent processes.
+    writeFileSync(maxActiveFile, "0");
+    const boundedRun = await spawnAsync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "apps/web/src/Foo.tsx"],
+      { cwd: outerRepo, env: { ...baseEnv, T3_FAST_CHECK_JOBS: "2", TRACK_CONCURRENCY: "1" }, encoding: "utf8" },
+    );
+    assert.equal(boundedRun.status, 0, boundedRun.stderr);
+    const maxObserved = Number(readFileSyncSafe(maxActiveFile).trim());
+    assert.ok(maxObserved >= 1 && maxObserved <= 2, `expected max concurrent steps <= 2, observed ${maxObserved}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -17,6 +17,10 @@
 #     --no-react-compiler    跳过 apps/{web,mobile}/src 变更文件的单文件 React Compiler 快速检查
 #     --no-i18n-check        跳过 i18n / packages/opengent-i18n 变更时的单次校准 Node i18n-check.ts 校验
 #     --dry-run              当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
+#   资源护栏环境变量（防止多 Agent 并发下 V8 OOM 与双 Vitest 线程池过度抢占 CPU/RAM）：
+#     T3_FAST_CHECK_NODE_HEAP_MB  未显式设置 --max-old-space-size 时的默认 Node 堆上限 MB（默认 4096；设 0 禁用）
+#     T3_FAST_CHECK_MAX_WORKERS   传给 vp test run 的 --maxWorkers 上限（默认按 CPU 核数自适应 1..4；设 0 禁用）
+#     T3_FAST_CHECK_JOBS          只读步骤并发槽位上限（默认 2；T3_FAST_CHECK_SERIAL=1 时强制为 1）
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES
 
@@ -1008,6 +1012,79 @@ fi
 EFFECT_TSGO_CLI="$T3_DIR/node_modules/@effect/tsgo/dist/effect-tsgo.cjs"
 
 NODE_VER=$(node -v)
+
+detect_cpu_count() {
+  if command -v nproc >/dev/null 2>&1; then
+    nproc 2>/dev/null || echo 4
+  elif command -v sysctl >/dev/null 2>&1; then
+    sysctl -n hw.ncpu 2>/dev/null || echo 4
+  elif [ -x /usr/sbin/sysctl ]; then
+    /usr/sbin/sysctl -n hw.ncpu 2>/dev/null || echo 4
+  else
+    echo 4
+  fi
+}
+
+CPU_COUNT=$(detect_cpu_count)
+case "$CPU_COUNT" in
+  ''|*[!0-9]*|0) CPU_COUNT=4 ;;
+esac
+
+NODE_HEAP_MB="${T3_FAST_CHECK_NODE_HEAP_MB:-4096}"
+case "$NODE_HEAP_MB" in
+  ''|*[!0-9]*)
+    echo "t3code-fast-check: T3_FAST_CHECK_NODE_HEAP_MB must be a non-negative integer, got '$NODE_HEAP_MB'" >&2
+    exit "$EXIT_BLOCKED"
+    ;;
+esac
+
+if [ "${T3_FAST_CHECK_SERIAL:-0}" = "1" ]; then
+  STEP_JOBS=1
+else
+  STEP_JOBS="${T3_FAST_CHECK_JOBS:-2}"
+  case "$STEP_JOBS" in
+    ''|*[!0-9]*|0)
+      echo "t3code-fast-check: T3_FAST_CHECK_JOBS must be a positive integer, got '$STEP_JOBS'" >&2
+      exit "$EXIT_BLOCKED"
+      ;;
+  esac
+fi
+
+if [ -n "${T3_FAST_CHECK_MAX_WORKERS+x}" ] && [ -n "${T3_FAST_CHECK_MAX_WORKERS}" ]; then
+  TEST_MAX_WORKERS="$T3_FAST_CHECK_MAX_WORKERS"
+  case "$TEST_MAX_WORKERS" in
+    *[!0-9]*)
+      echo "t3code-fast-check: T3_FAST_CHECK_MAX_WORKERS must be a non-negative integer, got '$TEST_MAX_WORKERS'" >&2
+      exit "$EXIT_BLOCKED"
+      ;;
+  esac
+else
+  if [ "$STEP_JOBS" -gt 1 ]; then
+    TEST_MAX_WORKERS=$((CPU_COUNT / 4))
+    [ "$TEST_MAX_WORKERS" -lt 1 ] && TEST_MAX_WORKERS=1
+    [ "$TEST_MAX_WORKERS" -gt 4 ] && TEST_MAX_WORKERS=4
+  else
+    TEST_MAX_WORKERS=$((CPU_COUNT / 2))
+    [ "$TEST_MAX_WORKERS" -lt 2 ] && TEST_MAX_WORKERS=2
+    [ "$TEST_MAX_WORKERS" -gt 6 ] && TEST_MAX_WORKERS=6
+  fi
+fi
+
+VP_TEST_WORKER_ARGS=()
+if [ "$TEST_MAX_WORKERS" -gt 0 ]; then
+  VP_TEST_WORKER_ARGS=(--maxWorkers="$TEST_MAX_WORKERS")
+fi
+
+EFFECTIVE_NODE_OPTIONS="${NODE_OPTIONS:-}"
+if [ "$NODE_HEAP_MB" -gt 0 ]; then
+  case " ${EFFECTIVE_NODE_OPTIONS} " in
+    *" --max-old-space-size="*|*" --max-old-space-size "*) ;;
+    *)
+      EFFECTIVE_NODE_OPTIONS="${EFFECTIVE_NODE_OPTIONS:+${EFFECTIVE_NODE_OPTIONS} }--max-old-space-size=${NODE_HEAP_MB}"
+      ;;
+  esac
+fi
+
 EXTRA_META=""
 if [ -n "$ACTIVE_SCOPE_LABEL" ]; then
   EXTRA_META="${EXTRA_META} scope=${ACTIVE_SCOPE_LABEL}"
@@ -1023,6 +1100,10 @@ if [ "${#REMOVED_MOBILE_COMPILER_FILES[@]}" -gt 0 ]; then
 fi
 if [ "${#BROWSER_SKIPPED_FILES[@]}" -gt 0 ]; then
   EXTRA_META="${EXTRA_META} browser_skipped=${#BROWSER_SKIPPED_FILES[@]}"
+fi
+EXTRA_META="${EXTRA_META} jobs=${STEP_JOBS} max_workers=${TEST_MAX_WORKERS}"
+if [ "$NODE_HEAP_MB" -gt 0 ]; then
+  EXTRA_META="${EXTRA_META} heap_mb=${NODE_HEAP_MB}"
 fi
 echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}${EXTRA_META}"
 
@@ -1041,12 +1122,27 @@ if [ "$DRY_RUN" -eq 1 ]; then
     fi
   fi
   if [ "$I18N_CHECK_ACTIVE" -eq 1 ]; then echo "  [dry-run] node ./scripts/i18n-check.ts"; fi
-  if [ "${#TEST_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${TEST_FILES[*]}"; fi
-  if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${COMPILER_SUITES[*]} -t $COMPILER_REGEX"; fi
+  if [ "${#TEST_FILES[@]}" -gt 0 ]; then
+    if [ "${#VP_TEST_WORKER_ARGS[@]}" -gt 0 ]; then
+      echo "  [dry-run] vp test run ${VP_TEST_WORKER_ARGS[*]} ${TEST_FILES[*]}"
+    else
+      echo "  [dry-run] vp test run ${TEST_FILES[*]}"
+    fi
+  fi
+  if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
+    if [ "${#VP_TEST_WORKER_ARGS[@]}" -gt 0 ]; then
+      echo "  [dry-run] vp test run ${VP_TEST_WORKER_ARGS[*]} ${COMPILER_SUITES[*]} -t $COMPILER_REGEX"
+    else
+      echo "  [dry-run] vp test run ${COMPILER_SUITES[*]} -t $COMPILER_REGEX"
+    fi
+  fi
   exit "$EXIT_PASS"
 fi
 
 cd "$T3_DIR"
+if [ -n "$EFFECTIVE_NODE_OPTIONS" ]; then
+  export NODE_OPTIONS="$EFFECTIVE_NODE_OPTIONS"
+fi
 if [ "$FIX_MODE" -eq 1 ] && [ "${#FMT_FILES[@]}" -gt 0 ]; then
   "$VP_BIN" fmt --write "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
 fi
@@ -1071,10 +1167,10 @@ run_fast_step() {
       env -u NODE_PATH -u OPENGENT_REMOTE node ./scripts/i18n-check.ts || return "$EXIT_FAIL"
       ;;
     tests)
-      env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || return "$EXIT_FAIL"
+      env -u OPENGENT_REMOTE "$VP_BIN" test run ${VP_TEST_WORKER_ARGS[@]+"${VP_TEST_WORKER_ARGS[@]}"} "${TEST_FILES[@]}" || return "$EXIT_FAIL"
       ;;
     compiler)
-      env -u OPENGENT_REMOTE "$VP_BIN" test run "${COMPILER_SUITES[@]}" -t "$COMPILER_REGEX" || return "$EXIT_FAIL"
+      env -u OPENGENT_REMOTE "$VP_BIN" test run ${VP_TEST_WORKER_ARGS[@]+"${VP_TEST_WORKER_ARGS[@]}"} "${COMPILER_SUITES[@]}" -t "$COMPILER_REGEX" || return "$EXIT_FAIL"
       ;;
   esac
 }
@@ -1096,22 +1192,48 @@ if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
   READ_ONLY_STEPS+=("compiler")
 fi
 
-if [ "${#READ_ONLY_STEPS[@]}" -le 1 ] || [ "${T3_FAST_CHECK_SERIAL:-0}" = "1" ]; then
+if [ "${#READ_ONLY_STEPS[@]}" -le 1 ] || [ "$STEP_JOBS" -le 1 ]; then
   for step in "${READ_ONLY_STEPS[@]+"${READ_ONLY_STEPS[@]}"}"; do
     run_fast_step "$step" || exit "$EXIT_FAIL"
   done
 else
   STEP_PIDS=()
-  set -m
+  ACTIVE_SLOTS=()
+  STEP_NAMES_LAUNCHED=()
+  STEP_PIDS_BY_INDEX=()
   for step in "${READ_ONLY_STEPS[@]}"; do
-    (run_fast_step "$step") >"$RUN_TMPDIR/step-${step}.out" 2>"$RUN_TMPDIR/step-${step}.err" &
-    STEP_PIDS+=("$!")
+    while [ "${#ACTIVE_SLOTS[@]}" -ge "$STEP_JOBS" ]; do
+      NEXT_SLOTS=()
+      for slot in "${ACTIVE_SLOTS[@]}"; do
+        apid=${slot%%:*}
+        astep=${slot#*:}
+        if [ ! -f "$RUN_TMPDIR/step-${astep}.done" ] && kill -0 "$apid" 2>/dev/null; then
+          NEXT_SLOTS+=("$slot")
+        fi
+      done
+      ACTIVE_SLOTS=(${NEXT_SLOTS[@]+"${NEXT_SLOTS[@]}"})
+      if [ "${#ACTIVE_SLOTS[@]}" -ge "$STEP_JOBS" ]; then
+        sleep 0.05
+      fi
+    done
+    set -m
+    (
+      rc=0
+      run_fast_step "$step" || rc=$?
+      : >"$RUN_TMPDIR/step-${step}.done"
+      exit "$rc"
+    ) >"$RUN_TMPDIR/step-${step}.out" 2>"$RUN_TMPDIR/step-${step}.err" &
+    pid=$!
+    set +m
+    STEP_PIDS+=("$pid")
+    ACTIVE_SLOTS+=("${pid}:${step}")
+    STEP_NAMES_LAUNCHED+=("$step")
+    STEP_PIDS_BY_INDEX+=("$pid")
   done
-  set +m
   ANY_FAILED=0
-  for idx in "${!READ_ONLY_STEPS[@]}"; do
-    step="${READ_ONLY_STEPS[$idx]}"
-    pid="${STEP_PIDS[$idx]}"
+  for idx in "${!STEP_NAMES_LAUNCHED[@]}"; do
+    step="${STEP_NAMES_LAUNCHED[$idx]}"
+    pid="${STEP_PIDS_BY_INDEX[$idx]}"
     rc=0
     wait "$pid" || rc=$?
     cat "$RUN_TMPDIR/step-${step}.out"
