@@ -100,6 +100,7 @@ type ConfigMapMigrationLeaseWALStore struct {
 	fenceID      string
 	cmUID        types.UID
 	lastSavedRaw string
+	cachedCM     *corev1.ConfigMap
 }
 
 var (
@@ -195,6 +196,7 @@ func (s *ConfigMapMigrationLeaseWALStore) Load(ctx context.Context) (MigrationLe
 			s.fenceID = fenceID
 			s.cmUID = created.UID
 			s.lastSavedRaw = rawStr
+			s.cachedCM = created.DeepCopy()
 			s.mu.Unlock()
 			return MigrationLeaseWALSnapshot{}, nil
 		}
@@ -239,6 +241,7 @@ func (s *ConfigMapMigrationLeaseWALStore) Load(ctx context.Context) (MigrationLe
 		s.fenceID = fenceID
 		s.cmUID = cm.UID
 		s.lastSavedRaw = rawStr
+		s.cachedCM = cm.DeepCopy()
 		s.mu.Unlock()
 		return payload.toWALSnapshot(), nil
 	}
@@ -291,6 +294,26 @@ func (s *ConfigMapMigrationLeaseWALStore) VerifyNoOpPersisted(ctx context.Contex
 	return false, nil
 }
 
+func (s *ConfigMapMigrationLeaseWALStore) clearCacheIfMatching(epoch int64, fenceID string) {
+	s.mu.Lock()
+	if s.epoch == epoch && s.fenceID == fenceID {
+		s.cachedCM = nil
+		s.lastSavedRaw = ""
+	}
+	s.mu.Unlock()
+}
+
+func (s *ConfigMapMigrationLeaseWALStore) updateCacheIfMatching(epoch int64, fenceID, rawStr string, cm *corev1.ConfigMap) {
+	s.mu.Lock()
+	if s.epoch == epoch && s.fenceID == fenceID {
+		s.lastSavedRaw = rawStr
+		if cm != nil {
+			s.cachedCM = cm.DeepCopy()
+		}
+	}
+	s.mu.Unlock()
+}
+
 func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap MigrationLeaseWALSnapshot) error {
 	if s == nil || s.client == nil {
 		return nil
@@ -305,6 +328,10 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 	myFenceID := s.fenceID
 	myUID := s.cmUID
 	lastSavedRaw := s.lastSavedRaw
+	var cached *corev1.ConfigMap
+	if s.cachedCM != nil {
+		cached = s.cachedCM.DeepCopy()
+	}
 	s.mu.Unlock()
 	if myEpoch <= 0 || myFenceID == "" {
 		return errors.New("operator migration lease WAL used before Load")
@@ -325,6 +352,28 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 		return err
 	}
 	rawStr := string(raw)
+	if cached != nil && cached.ResourceVersion != "" && rawStr != lastSavedRaw {
+		if err := saveCtx.Err(); err != nil {
+			return err
+		}
+		if cached.Data == nil {
+			cached.Data = map[string]string{}
+		}
+		cached.Data[migrationlease.WALFileName] = rawStr
+		uerr := s.client.Update(saveCtx, cached)
+		if uerr == nil {
+			s.updateCacheIfMatching(myEpoch, myFenceID, rawStr, cached)
+			return nil
+		}
+		s.clearCacheIfMatching(myEpoch, myFenceID)
+		lastSavedRaw = ""
+		if apierrors.IsNotFound(uerr) {
+			return fmt.Errorf("%w: configmap %s/%s deleted during update", ErrMigrationLeaseWALFenced, s.namespace, s.name)
+		}
+		if !apierrors.IsConflict(uerr) && !apierrors.IsInvalid(uerr) {
+			return fmt.Errorf("update migration lease WAL configmap %s/%s: %w", s.namespace, s.name, uerr)
+		}
+	}
 	const maxAttempts = 4
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := saveCtx.Err(); err != nil {
@@ -333,32 +382,34 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 		var cm corev1.ConfigMap
 		err = s.reader.Get(saveCtx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
 		if apierrors.IsNotFound(err) {
+			s.clearCacheIfMatching(myEpoch, myFenceID)
 			return fmt.Errorf("%w: configmap %s/%s not found", ErrMigrationLeaseWALFenced, s.namespace, s.name)
 		}
 		if err != nil {
+			s.clearCacheIfMatching(myEpoch, myFenceID)
 			return fmt.Errorf("get migration lease WAL configmap %s/%s: %w", s.namespace, s.name, err)
 		}
 		if myUID != "" && cm.UID != myUID {
+			s.clearCacheIfMatching(myEpoch, myFenceID)
 			return fmt.Errorf("%w: configmap UID changed (%s != %s)", ErrMigrationLeaseWALFenced, cm.UID, myUID)
 		}
 		cmRaw, hasKey := cm.Data[migrationlease.WALFileName]
 		if !hasKey || cmRaw == "" {
+			s.clearCacheIfMatching(myEpoch, myFenceID)
 			return fmt.Errorf("%w: configmap %s/%s missing WAL payload", ErrMigrationLeaseWALFenced, s.namespace, s.name)
 		}
 		if cmRaw == rawStr {
-			s.mu.Lock()
-			if s.epoch == myEpoch && s.fenceID == myFenceID {
-				s.lastSavedRaw = rawStr
-			}
-			s.mu.Unlock()
+			s.updateCacheIfMatching(myEpoch, myFenceID, rawStr, &cm)
 			return nil
 		}
 		if lastSavedRaw == "" || cmRaw != lastSavedRaw {
 			existing, derr := decodeMigrationLeaseWALSnapshot([]byte(cmRaw))
 			if derr != nil {
+				s.clearCacheIfMatching(myEpoch, myFenceID)
 				return fmt.Errorf("decode migration lease WAL configmap %s/%s before save: %w", s.namespace, s.name, derr)
 			}
 			if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
+				s.clearCacheIfMatching(myEpoch, myFenceID)
 				return fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrMigrationLeaseWALFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
 			}
 		}
@@ -367,21 +418,18 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 		}
 		cm.Data[migrationlease.WALFileName] = rawStr
 		uerr := s.client.Update(saveCtx, &cm)
-		if apierrors.IsConflict(uerr) {
-			lastSavedRaw = ""
-			continue
-		}
-		if apierrors.IsNotFound(uerr) {
-			return fmt.Errorf("%w: configmap %s/%s deleted during update", ErrMigrationLeaseWALFenced, s.namespace, s.name)
-		}
 		if uerr != nil {
+			s.clearCacheIfMatching(myEpoch, myFenceID)
+			if apierrors.IsConflict(uerr) {
+				lastSavedRaw = ""
+				continue
+			}
+			if apierrors.IsNotFound(uerr) {
+				return fmt.Errorf("%w: configmap %s/%s deleted during update", ErrMigrationLeaseWALFenced, s.namespace, s.name)
+			}
 			return fmt.Errorf("update migration lease WAL configmap %s/%s: %w", s.namespace, s.name, uerr)
 		}
-		s.mu.Lock()
-		if s.epoch == myEpoch && s.fenceID == myFenceID {
-			s.lastSavedRaw = rawStr
-		}
-		s.mu.Unlock()
+		s.updateCacheIfMatching(myEpoch, myFenceID, rawStr, &cm)
 		return nil
 	}
 	return fmt.Errorf("update migration lease WAL configmap %s/%s: too many conflicts", s.namespace, s.name)

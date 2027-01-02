@@ -2,18 +2,181 @@ package operator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
+	"weak"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
+
+const (
+	defaultDeliveredFlushDelay          = 250 * time.Millisecond
+	maxDeliveredFlushRetryWait          = 2 * time.Second
+	maxDeliveredFlushAttempts           = 3
+	maxDeliveredBackgroundFlushAttempts = 5
+	maxCoalescedFlushBackoff            = 5 * time.Second
+)
+
+func safeAllocCap(limit int, parts ...int) int {
+	total := 0
+	for _, n := range parts {
+		if n <= 0 {
+			continue
+		}
+		if limit > 0 && n >= limit-total {
+			return limit
+		}
+		total += n
+	}
+	return total
+}
+
+var errStoreConvergenceDrifted = errors.New("operator result store drifted during convergence")
+
+type durableCommitRequest struct {
+	ctx                   context.Context //nolint:containedctx // per-waiter cancellation for group-commit batching
+	instanceID            string
+	expectedRunOpID       string
+	fenceSeq              uint64
+	res                   *tunnelv1.OperationResult
+	wasPreempted          bool
+	ambiguousStopErr      bool
+	requireDurableStopAck bool
+
+	done      chan struct{}
+	pickedUp  bool
+	canceled  bool
+	recorded  bool
+	persisted bool
+	err       error
+}
+
+type resultBatchState struct {
+	commitMu      sync.Mutex
+	commitRunning bool
+	commitQueue   []*durableCommitRequest
+
+	flushMu              sync.Mutex
+	flushDelay           time.Duration
+	deliveredFlushDirty  bool
+	deliveredFlushGen    uint64
+	deliveredFlushTimer  *time.Timer
+	deliveredFlushActive bool
+	deliveredFlushDone   chan struct{}
+	flushConsecutiveErrs int
+	deliveredBgExhausted bool
+	stopLeaderWatch      func() bool
+	watchedLeaderCtx     context.Context //nolint:containedctx // tracks which leader context has an active cancellation hook
+}
+
+type agentBatchRegistry struct {
+	mu    sync.Mutex
+	items map[weak.Pointer[Agent]]*resultBatchState
+}
+
+var agentBatches = agentBatchRegistry{
+	items: make(map[weak.Pointer[Agent]]*resultBatchState),
+}
+
+func (a *Agent) batchState() *resultBatchState {
+	key := weak.Make(a)
+	agentBatches.mu.Lock()
+	st, ok := agentBatches.items[key]
+	if !ok {
+		st = &resultBatchState{}
+		agentBatches.items[key] = st
+		runtime.AddCleanup(a, func(k weak.Pointer[Agent]) {
+			agentBatches.mu.Lock()
+			old := agentBatches.items[k]
+			delete(agentBatches.items, k)
+			agentBatches.mu.Unlock()
+			if old != nil {
+				old.stopDeliveredFlushTimer()
+			}
+		}, key)
+	}
+	agentBatches.mu.Unlock()
+	return st
+}
+
+func (st *resultBatchState) deliveredFlushDelay() time.Duration {
+	st.flushMu.Lock()
+	d := st.flushDelay
+	st.flushMu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return defaultDeliveredFlushDelay
+}
+
+func (st *resultBatchState) currentFlushGen() uint64 {
+	st.flushMu.Lock()
+	g := st.deliveredFlushGen
+	st.flushMu.Unlock()
+	return g
+}
+
+func (st *resultBatchState) clearDeliveredFlushIfClean(expectedGen uint64) {
+	st.flushMu.Lock()
+	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
+	if st.deliveredFlushGen == expectedGen {
+		st.deliveredFlushDirty = false
+		if st.deliveredFlushTimer != nil {
+			st.deliveredFlushTimer.Stop()
+			st.deliveredFlushTimer = nil
+		}
+	}
+	st.flushMu.Unlock()
+}
+
+func (st *resultBatchState) stopDeliveredFlushTimer() {
+	st.flushMu.Lock()
+	st.deliveredFlushDirty = false
+	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
+	if st.deliveredFlushTimer != nil {
+		st.deliveredFlushTimer.Stop()
+		st.deliveredFlushTimer = nil
+	}
+	if st.stopLeaderWatch != nil {
+		st.stopLeaderWatch()
+		st.stopLeaderWatch = nil
+		st.watchedLeaderCtx = nil
+	}
+	st.flushMu.Unlock()
+}
+
+func (st *resultBatchState) cancelPendingRequest(req *durableCommitRequest) bool {
+	st.commitMu.Lock()
+	defer st.commitMu.Unlock()
+	if req.pickedUp {
+		return false
+	}
+	if !req.canceled {
+		req.canceled = true
+		for i, q := range st.commitQueue {
+			if q == req {
+				st.commitQueue = append(st.commitQueue[:i], st.commitQueue[i+1:]...)
+				break
+			}
+		}
+	}
+	return true
+}
 
 const withdrawSuffix = k8s.WithdrawSuffix
 
@@ -162,7 +325,7 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 	}
 	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err == nil {
 		if recorded {
-			a.markResultDelivered(instanceID, res)
+			a.markResultDeliveredCoalesced(instanceID, res)
 		}
 	} else if recorded && !persisted && !ambiguousStopErr && a.hasResultStore() {
 		a.persistPendingBestEffort(a.leaderContext())
@@ -268,10 +431,7 @@ func (a *Agent) isDurablySupersededInStore(instanceID, opID, expectedRunOpID str
 }
 
 func (a *Agent) hasResultStore() bool {
-	a.storeMu.Lock()
-	ok := a.resultStore != nil
-	a.storeMu.Unlock()
-	return ok
+	return a.resultStoreConfigured.Load()
 }
 
 func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResult {
@@ -668,47 +828,68 @@ func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string
 	return a.recordResultForReplayWithRun(ctx, instanceID, "", fenceSeq, res, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 }
 
-func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
-	if instanceID == "" || res == nil || res.GetOperationId() == "" {
-		return false, false, nil
+func batchSaveContext(leaderCtx context.Context, reqs []*durableCommitRequest) (context.Context, func()) {
+	if len(reqs) == 0 {
+		if leaderCtx != nil {
+			return leaderCtx, func() {}
+		}
+		return context.Background(), func() {}
 	}
-	cp := cloneOperationResult(res)
-	opID := cp.GetOperationId()
-	if persistBeforeSend {
-		a.storeMu.Lock()
-		defer a.storeMu.Unlock()
-		if a.resultStore != nil {
-			a.mu.Lock()
-			canPend := canReplaceOperatorResultForRun(a.pendingResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, true)
-			if canPend && a.pendingResults[instanceID] == nil {
-				canPend = canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false)
-			}
-			if !canPend {
-				a.mu.Unlock()
-				return false, false, nil
-			}
-			candidate := &trackedOperatorResult{res: cp, fenceSeq: fenceSeq, persisted: true, storeHasPending: true, durableRequired: true}
-			snap, berr := a.buildBoundedStoreSnapshotLocked(instanceID, candidate)
-			a.mu.Unlock()
-			if berr != nil {
-				return false, false, berr
-			}
-
-			if serr := a.resultStore.Save(ctx, snap); serr != nil {
-				return false, false, serr
-			}
-			a.mu.Lock()
-			a.putResultLocked(instanceID, candidate, true)
-			drifted := a.reconcileSavedSnapshotLocked(snap, instanceID)
-			a.mu.Unlock()
-			if drifted {
-				a.convergeStoreLocked(ctx)
-			}
-			return true, true, nil
+	firstCtx := reqs[0].ctx
+	allSame := true
+	for i := 1; i < len(reqs); i++ {
+		if reqs[i].ctx != firstCtx {
+			allSame = false
+			break
 		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	if allSame {
+		if firstCtx != nil {
+			return firstCtx, func() {}
+		}
+		if leaderCtx != nil {
+			return leaderCtx, func() {}
+		}
+		return context.Background(), func() {}
+	}
+	base := leaderCtx
+	if base == nil {
+		base = context.Background()
+	}
+	derived, cancel := context.WithCancel(base)
+	var remaining atomic.Int64
+	remaining.Store(int64(len(reqs)))
+	stops := make([]func() bool, 0, len(reqs))
+	for _, req := range reqs {
+		if req.ctx == nil || req.ctx.Done() == nil {
+			continue
+		}
+		stop := context.AfterFunc(req.ctx, func() {
+			if remaining.Add(-1) == 0 {
+				cancel()
+			}
+		})
+		stops = append(stops, stop)
+	}
+	return derived, func() {
+		for _, stop := range stops {
+			stop()
+		}
+		cancel()
+	}
+}
+
+func (a *Agent) saveSnapshotWithBodyLocked(ctx context.Context, snap ResultSnapshot, bodyJSON []byte) error {
+	if len(bodyJSON) > 0 {
+		if fast, ok := a.resultStore.(preEncodedResultStore); ok {
+			return fast.savePreEncoded(ctx, snap, bodyJSON)
+		}
+	}
+	return a.resultStore.Save(ctx, snap)
+}
+
+func (a *Agent) recordResultInMemoryLocked(instanceID, expectedRunOpID string, fenceSeq uint64, cp *tunnelv1.OperationResult, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool) {
+	opID := cp.GetOperationId()
 	canPend := canReplaceOperatorResultForRun(a.pendingResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, true)
 	if canPend && a.pendingResults[instanceID] == nil {
 		canPend = canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false)
@@ -716,7 +897,7 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	canLast := canReplaceOperatorResultForRun(a.lastResults[instanceID], opID, expectedRunOpID, fenceSeq, cp, wasPreempted, false) &&
 		(a.pendingResults[instanceID] == nil || a.pendingResults[instanceID].res.GetOperationId() == opID || canPend)
 	if !canPend && !canLast {
-		return false, false, nil
+		return false, false
 	}
 	preserveDurable := false
 	preservePendPersisted := false
@@ -738,7 +919,7 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 		}
 	}
 	if !a.promoteResultOrderForLocked(instanceID, preserveDurable) {
-		return false, false, nil
+		return false, false
 	}
 	if canPend {
 		a.pendingResults[instanceID] = &trackedOperatorResult{
@@ -763,7 +944,240 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	}
 	a.syncAmbiguousStopIDLocked(instanceID)
 	a.updateTrackedLensLocked()
-	return canPend, preservePendPersisted, nil
+	return canPend, preservePendPersisted
+}
+
+func (a *Agent) commitDurableSingleLocked(st *resultBatchState, req *durableCommitRequest) {
+	if req.ctx != nil {
+		if err := req.ctx.Err(); err != nil {
+			req.err = err
+			return
+		}
+	}
+	flushGen := st.currentFlushGen()
+	opID := req.res.GetOperationId()
+	a.mu.Lock()
+	canPend := canReplaceOperatorResultForRun(a.pendingResults[req.instanceID], opID, req.expectedRunOpID, req.fenceSeq, req.res, req.wasPreempted, true)
+	if canPend && a.pendingResults[req.instanceID] == nil {
+		canPend = canReplaceOperatorResultForRun(a.lastResults[req.instanceID], opID, req.expectedRunOpID, req.fenceSeq, req.res, req.wasPreempted, false)
+	}
+	if !canPend {
+		a.mu.Unlock()
+		return
+	}
+	candidate := &trackedOperatorResult{res: req.res, fenceSeq: req.fenceSeq, persisted: true, storeHasPending: true, durableRequired: true}
+	snap, bodyJSON, berr := a.buildBoundedStoreSnapshotBatchEncodedLocked(map[string]*trackedOperatorResult{req.instanceID: candidate})
+	a.mu.Unlock()
+	if berr != nil {
+		req.err = berr
+		return
+	}
+	saveCtx := req.ctx
+	if saveCtx == nil {
+		saveCtx = a.leaderContext()
+	}
+	if serr := a.saveSnapshotWithBodyLocked(saveCtx, snap, bodyJSON); serr != nil {
+		req.err = serr
+		return
+	}
+	a.mu.Lock()
+	a.putResultLocked(req.instanceID, candidate, true)
+	drifted := a.reconcileSavedSnapshotLocked(snap, req.instanceID)
+	a.mu.Unlock()
+	if !drifted {
+		st.clearDeliveredFlushIfClean(flushGen)
+	} else {
+		a.scheduleDeliveredFlushStoreHeld(st)
+	}
+	req.recorded = true
+	req.persisted = true
+}
+
+func (a *Agent) commitDurableBatchLocked(st *resultBatchState, batch []*durableCommitRequest) {
+	if len(batch) == 1 {
+		a.commitDurableSingleLocked(st, batch[0])
+		return
+	}
+	flushGen := st.currentFlushGen()
+	activeReqs := make([]*durableCommitRequest, 0, len(batch))
+	candidateSet := make(map[string]*trackedOperatorResult, len(batch))
+	a.mu.Lock()
+	for _, req := range batch {
+		if req.ctx != nil && req.ctx.Err() != nil {
+			req.err = req.ctx.Err()
+			continue
+		}
+		opID := req.res.GetOperationId()
+		canPend := canReplaceOperatorResultForRun(a.pendingResults[req.instanceID], opID, req.expectedRunOpID, req.fenceSeq, req.res, req.wasPreempted, true)
+		if canPend && a.pendingResults[req.instanceID] == nil {
+			canPend = canReplaceOperatorResultForRun(a.lastResults[req.instanceID], opID, req.expectedRunOpID, req.fenceSeq, req.res, req.wasPreempted, false)
+		}
+		if !canPend {
+			continue
+		}
+		cand := &trackedOperatorResult{res: req.res, fenceSeq: req.fenceSeq, persisted: true, storeHasPending: true, durableRequired: true}
+		activeReqs = append(activeReqs, req)
+		candidateSet[req.instanceID] = cand
+	}
+	if len(activeReqs) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	snap, bodyJSON, berr := a.buildBoundedStoreSnapshotBatchEncodedLocked(candidateSet)
+	a.mu.Unlock()
+	if berr != nil {
+		if errors.Is(berr, ErrResultStoreQuotaExceeded) {
+			for _, req := range activeReqs {
+				a.commitDurableSingleLocked(st, req)
+			}
+			return
+		}
+		for _, req := range activeReqs {
+			req.err = berr
+		}
+		return
+	}
+	saveCtx, stopSaveCtx := batchSaveContext(a.leaderContext(), activeReqs)
+	defer stopSaveCtx()
+	if serr := a.saveSnapshotWithBodyLocked(saveCtx, snap, bodyJSON); serr != nil {
+		if errors.Is(serr, ErrResultStoreQuotaExceeded) {
+			for _, req := range activeReqs {
+				a.commitDurableSingleLocked(st, req)
+			}
+			return
+		}
+		for _, req := range activeReqs {
+			req.err = serr
+		}
+		return
+	}
+	a.mu.Lock()
+	for _, req := range activeReqs {
+		a.putResultLocked(req.instanceID, candidateSet[req.instanceID], true)
+	}
+	drifted := a.reconcileSavedSnapshotLocked(snap, "")
+	a.mu.Unlock()
+	if !drifted {
+		st.clearDeliveredFlushIfClean(flushGen)
+	} else {
+		a.scheduleDeliveredFlushStoreHeld(st)
+	}
+	for _, req := range activeReqs {
+		req.recorded = true
+		req.persisted = true
+	}
+}
+
+func (a *Agent) runDurableCommitWorker(st *resultBatchState) {
+	for {
+		var (
+			batch    []*durableCommitRequest
+			deferred []*durableCommitRequest
+			seenIDs  map[string]struct{}
+		)
+		st.commitMu.Lock()
+		for _, req := range st.commitQueue {
+			if req.canceled {
+				continue
+			}
+			if req.ctx != nil && req.ctx.Err() != nil {
+				req.pickedUp = true
+				req.err = req.ctx.Err()
+				close(req.done)
+				continue
+			}
+			if len(batch) > 0 {
+				if seenIDs == nil {
+					seenIDs = map[string]struct{}{batch[0].instanceID: {}}
+				}
+				if _, dup := seenIDs[req.instanceID]; dup {
+					deferred = append(deferred, req)
+					continue
+				}
+				seenIDs[req.instanceID] = struct{}{}
+			}
+			req.pickedUp = true
+			batch = append(batch, req)
+		}
+		st.commitQueue = deferred
+		if len(batch) == 0 {
+			if len(st.commitQueue) == 0 {
+				st.commitRunning = false
+				st.commitMu.Unlock()
+				return
+			}
+			st.commitMu.Unlock()
+			continue
+		}
+		st.commitMu.Unlock()
+
+		a.storeMu.Lock()
+		if a.resultStore == nil {
+			a.mu.Lock()
+			for _, req := range batch {
+				req.recorded, req.persisted = a.recordResultInMemoryLocked(
+					req.instanceID, req.expectedRunOpID, req.fenceSeq, req.res,
+					req.wasPreempted, req.ambiguousStopErr, req.requireDurableStopAck,
+				)
+			}
+			a.mu.Unlock()
+		} else {
+			a.commitDurableBatchLocked(st, batch)
+		}
+		a.storeMu.Unlock()
+
+		for _, req := range batch {
+			close(req.done)
+		}
+	}
+}
+
+func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
+	if instanceID == "" || res == nil || res.GetOperationId() == "" {
+		return false, false, nil
+	}
+	cp := cloneOperationResult(res)
+	if persistBeforeSend && a.hasResultStore() {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return false, false, err
+			}
+		}
+		st := a.batchState()
+		req := &durableCommitRequest{
+			ctx:                   ctx,
+			instanceID:            instanceID,
+			expectedRunOpID:       expectedRunOpID,
+			fenceSeq:              fenceSeq,
+			res:                   cp,
+			wasPreempted:          wasPreempted,
+			ambiguousStopErr:      ambiguousStopErr,
+			requireDurableStopAck: requireDurableStopAck,
+			done:                  make(chan struct{}),
+		}
+		st.commitMu.Lock()
+		st.commitQueue = append(st.commitQueue, req)
+		if !st.commitRunning {
+			st.commitRunning = true
+			go a.runDurableCommitWorker(st)
+		}
+		st.commitMu.Unlock()
+		waitCtx := ctx
+		if waitCtx == nil {
+			waitCtx = context.Background()
+		}
+		select {
+		case <-req.done:
+			return req.recorded, req.persisted, req.err
+		case <-waitCtx.Done():
+			st.cancelPendingRequest(req)
+			return false, false, waitCtx.Err()
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec, pers := a.recordResultInMemoryLocked(instanceID, expectedRunOpID, fenceSeq, cp, wasPreempted, ambiguousStopErr, requireDurableStopAck)
+	return rec, pers, nil
 }
 
 func (a *Agent) persistPromotedDurableStopsIndividually(ctx, lctx context.Context, items []settledStopPromo) {
@@ -841,7 +1255,9 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 		a.storeMu.Unlock()
 		return
 	}
-	snap, berr := a.buildBoundedStoreSnapshotBatchLocked(candidateSet)
+	st := a.batchState()
+	flushGen := st.currentFlushGen()
+	snap, bodyJSON, berr := a.buildBoundedStoreSnapshotBatchEncodedLocked(candidateSet)
 	a.mu.Unlock()
 	if berr != nil {
 		a.storeMu.Unlock()
@@ -852,7 +1268,7 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 		a.logger.Warn("build batched durable operator stop snapshot failed; keeping pending until next reconcile", "count", len(candidateIDs), "error", berr)
 		return
 	}
-	if serr := a.resultStore.Save(lctx, snap); serr != nil {
+	if serr := a.saveSnapshotWithBodyLocked(lctx, snap, bodyJSON); serr != nil {
 		a.storeMu.Unlock()
 		if errors.Is(serr, ErrResultStoreQuotaExceeded) {
 			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
@@ -867,8 +1283,10 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 	}
 	drifted := a.reconcileSavedSnapshotLocked(snap, "")
 	a.mu.Unlock()
-	if drifted {
-		a.convergeStoreLocked(lctx)
+	if !drifted {
+		st.clearDeliveredFlushIfClean(flushGen)
+	} else {
+		_ = a.convergeStoreLocked(lctx)
 	}
 	a.storeMu.Unlock()
 }
@@ -881,6 +1299,11 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 }
 
 func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trackedOperatorResult) (ResultSnapshot, error) {
+	snap, _, err := a.buildBoundedStoreSnapshotBatchEncodedLocked(candidates)
+	return snap, err
+}
+
+func (a *Agent) buildBoundedStoreSnapshotBatchEncodedLocked(candidates map[string]*trackedOperatorResult) (ResultSnapshot, []byte, error) {
 	snap := ResultSnapshot{
 		Pending: make(map[string]StoredOperatorResult, len(candidates)),
 		Last:    map[string]StoredOperatorResult{},
@@ -907,7 +1330,7 @@ func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trac
 	}
 	capLimit := a.maxTrackedResults()
 	if len(snap.Pending) > capLimit {
-		return ResultSnapshot{}, fmt.Errorf("%w: durable pending results count %d exceeds tracked cap %d",
+		return ResultSnapshot{}, nil, fmt.Errorf("%w: durable pending results count %d exceeds tracked cap %d",
 			ErrResultStoreQuotaExceeded, len(snap.Pending), capLimit)
 	}
 	const (
@@ -924,10 +1347,10 @@ func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trac
 		if curSize > maxResultStorePayloadBytes {
 			baseRaw, err := marshalResultSnapshot(estEpoch, estFenceID, snap)
 			if err != nil {
-				return ResultSnapshot{}, err
+				return ResultSnapshot{}, nil, err
 			}
 			if len(baseRaw) > maxResultStorePayloadBytes {
-				return ResultSnapshot{}, fmt.Errorf("%w: durable pending results %d bytes > %d",
+				return ResultSnapshot{}, nil, fmt.Errorf("%w: durable pending results %d bytes > %d",
 					ErrResultStoreQuotaExceeded, len(baseRaw), maxResultStorePayloadBytes)
 			}
 			curSize = len(baseRaw)
@@ -992,15 +1415,21 @@ func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trac
 		curSize += estDelta
 	}
 
+	var bodyJSON []byte
 	for {
-		exact, merr := marshalResultSnapshot(estEpoch, estFenceID, snap)
+		var merr error
+		bodyJSON, merr = json.Marshal(snap)
 		if merr != nil {
-			return ResultSnapshot{}, merr
+			return ResultSnapshot{}, nil, merr
 		}
-		if len(exact) <= maxResultStorePayloadBytes {
+		exactLen := estEnvelopeBytes
+		if len(bodyJSON) > 2 {
+			exactLen = estEnvelopeBytes + len(bodyJSON) - 1
+		}
+		if exactLen <= maxResultStorePayloadBytes {
 			break
 		}
-		excess := len(exact) - maxResultStorePayloadBytes
+		excess := exactLen - maxResultStorePayloadBytes
 		trimmed := false
 		for len(addedNDPend) > 0 && excess > 0 {
 			id := addedNDPend[len(addedNDPend)-1]
@@ -1024,11 +1453,11 @@ func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trac
 			}
 		}
 		if !trimmed {
-			return ResultSnapshot{}, fmt.Errorf("%w: %d bytes > %d",
-				ErrResultStoreQuotaExceeded, len(exact), maxResultStorePayloadBytes)
+			return ResultSnapshot{}, nil, fmt.Errorf("%w: %d bytes > %d",
+				ErrResultStoreQuotaExceeded, exactLen, maxResultStorePayloadBytes)
 		}
 	}
-	return snap, nil
+	return snap, bodyJSON, nil
 }
 
 func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID string) bool {
@@ -1066,35 +1495,237 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 	return drifted
 }
 
-func (a *Agent) convergeStoreLocked(ctx context.Context) {
+func isPermanentFlushError(err error) bool {
+	return errors.Is(err, ErrResultStoreFenced) ||
+		errors.Is(err, ErrResultStoreQuotaExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		apierrors.IsForbidden(err) ||
+		apierrors.IsUnauthorized(err) ||
+		apierrors.IsInvalid(err) ||
+		apierrors.IsBadRequest(err)
+}
+
+func (a *Agent) convergeStoreLocked(ctx context.Context) error {
 	if a.resultStore == nil {
-		return
+		return nil
 	}
+	st := a.batchState()
 	for iter := 0; iter < 4; iter++ {
+		flushGen := st.currentFlushGen()
 		a.mu.Lock()
-		snap, berr := a.buildBoundedStoreSnapshotLocked("", nil)
+		snap, bodyJSON, berr := a.buildBoundedStoreSnapshotBatchEncodedLocked(nil)
 		a.mu.Unlock()
 		if berr != nil {
 			a.logger.Warn("build bounded operator result snapshot failed", "error", berr)
-			return
+			return berr
 		}
-		if err := a.resultStore.Save(ctx, snap); err != nil {
+		if err := a.saveSnapshotWithBodyLocked(ctx, snap, bodyJSON); err != nil {
 			a.logger.Warn("persist pending operator results failed", "error", err)
-			return
+			return err
 		}
 		a.mu.Lock()
 		drifted := a.reconcileSavedSnapshotLocked(snap, "")
 		a.mu.Unlock()
 		if !drifted {
+			st.clearDeliveredFlushIfClean(flushGen)
+			return nil
+		}
+	}
+	return errStoreConvergenceDrifted
+}
+
+func (a *Agent) persistPendingWithErr(ctx context.Context) error {
+	a.storeMu.Lock()
+	defer a.storeMu.Unlock()
+	return a.convergeStoreLocked(ctx)
+}
+
+func (a *Agent) persistPendingBestEffort(ctx context.Context) {
+	_ = a.persistPendingWithErr(ctx)
+}
+
+func (a *Agent) scheduleDeliveredFlush() {
+	if !a.hasResultStore() {
+		return
+	}
+	a.scheduleDeliveredFlushStoreHeld(a.batchState())
+}
+
+func (a *Agent) scheduleDeliveredFlushStoreHeld(st *resultBatchState) {
+	lctx := a.leaderContext()
+	if lctx.Err() != nil {
+		return
+	}
+	delay := st.deliveredFlushDelay()
+	st.flushMu.Lock()
+	st.deliveredFlushGen++
+	st.deliveredFlushDirty = true
+	st.flushConsecutiveErrs = 0
+	st.deliveredBgExhausted = false
+	if lctx.Done() != nil && st.watchedLeaderCtx != lctx {
+		if st.stopLeaderWatch != nil {
+			st.stopLeaderWatch()
+		}
+		st.watchedLeaderCtx = lctx
+		st.stopLeaderWatch = context.AfterFunc(lctx, st.stopDeliveredFlushTimer)
+	}
+	if st.deliveredFlushTimer == nil && !st.deliveredFlushActive {
+		st.deliveredFlushTimer = time.AfterFunc(delay, a.runCoalescedDeliveredFlush)
+	}
+	st.flushMu.Unlock()
+}
+
+func (a *Agent) runCoalescedDeliveredFlush() {
+	st := a.batchState()
+	st.flushMu.Lock()
+	st.deliveredFlushTimer = nil
+	if !st.deliveredFlushDirty || st.deliveredFlushActive || st.deliveredBgExhausted {
+		st.flushMu.Unlock()
+		return
+	}
+	startGen := st.deliveredFlushGen
+	st.deliveredFlushActive = true
+	done := make(chan struct{})
+	st.deliveredFlushDone = done
+	st.flushMu.Unlock()
+
+	lctx := a.leaderContext()
+	var flushErr error
+	defer func() {
+		hasStore := a.hasResultStore()
+		lctxErr := lctx.Err()
+		baseDelay := st.deliveredFlushDelay()
+		shouldWarnExhausted := false
+		st.flushMu.Lock()
+		st.deliveredFlushActive = false
+		close(done)
+		st.deliveredFlushDone = nil
+		if isPermanentFlushError(flushErr) || lctxErr != nil || !hasStore {
+			st.deliveredFlushDirty = false
+			st.flushConsecutiveErrs = 0
+			st.deliveredBgExhausted = false
+		} else if st.deliveredFlushDirty && st.deliveredFlushTimer == nil {
+			if flushErr != nil {
+				if st.deliveredFlushGen == startGen {
+					st.flushConsecutiveErrs++
+				} else {
+					st.flushConsecutiveErrs = 0
+					st.deliveredBgExhausted = false
+				}
+				if st.flushConsecutiveErrs >= maxDeliveredBackgroundFlushAttempts {
+					st.deliveredBgExhausted = true
+					shouldWarnExhausted = true
+				} else {
+					shift := min(st.flushConsecutiveErrs, 4)
+					nextDelay := min(baseDelay<<shift, maxCoalescedFlushBackoff)
+					st.deliveredFlushTimer = time.AfterFunc(nextDelay, a.runCoalescedDeliveredFlush)
+				}
+			} else {
+				st.flushConsecutiveErrs = 0
+				st.deliveredBgExhausted = false
+				st.deliveredFlushTimer = time.AfterFunc(baseDelay, a.runCoalescedDeliveredFlush)
+			}
+		}
+		st.flushMu.Unlock()
+		if shouldWarnExhausted && a.logger != nil {
+			a.logger.WarnContext(lctx, "pausing background delivered result flush retries after consecutive failures; will resume on next mutation or shutdown flush",
+				"attempts", maxDeliveredBackgroundFlushAttempts, "error", flushErr)
+		}
+	}()
+
+	if lctx.Err() != nil {
+		flushErr = lctx.Err()
+		return
+	}
+	flushErr = a.persistPendingWithErr(lctx)
+}
+
+func (a *Agent) FlushDeliveredResults(ctx context.Context) {
+	if ctx == nil {
+		ctx = a.leaderContext()
+	}
+	flushCtx := ctx
+	var cancel context.CancelFunc
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > maxDeliveredFlushRetryWait {
+		flushCtx, cancel = context.WithTimeout(ctx, maxDeliveredFlushRetryWait)
+		defer cancel()
+	}
+	st := a.batchState()
+	attempts := 0
+	backoff := 10 * time.Millisecond
+	for {
+		hasStore := a.hasResultStore()
+		st.flushMu.Lock()
+		if st.deliveredFlushTimer != nil {
+			st.deliveredFlushTimer.Stop()
+			st.deliveredFlushTimer = nil
+		}
+		if st.deliveredFlushActive {
+			waitCh := st.deliveredFlushDone
+			st.flushMu.Unlock()
+			select {
+			case <-waitCh:
+			case <-flushCtx.Done():
+				return
+			}
+			continue
+		}
+		if !st.deliveredFlushDirty {
+			st.flushMu.Unlock()
 			return
+		}
+		if flushCtx.Err() != nil || !hasStore {
+			st.deliveredFlushDirty = false
+			st.flushMu.Unlock()
+			return
+		}
+		startGen := st.deliveredFlushGen
+		st.deliveredFlushActive = true
+		done := make(chan struct{})
+		st.deliveredFlushDone = done
+		st.flushMu.Unlock()
+
+		flushErr := a.persistPendingWithErr(flushCtx)
+		attempts++
+
+		st.flushMu.Lock()
+		st.deliveredFlushActive = false
+		close(done)
+		st.deliveredFlushDone = nil
+		if flushErr != nil && (isPermanentFlushError(flushErr) || (attempts >= maxDeliveredFlushAttempts && st.deliveredFlushGen == startGen)) {
+			st.deliveredFlushDirty = false
+		}
+		stillDirty := st.deliveredFlushDirty
+		st.flushMu.Unlock()
+		if !stillDirty || flushCtx.Err() != nil {
+			return
+		}
+		if flushErr != nil {
+			if isPermanentFlushError(flushErr) || attempts >= maxDeliveredFlushAttempts {
+				return
+			}
+			t := time.NewTimer(backoff)
+			select {
+			case <-t.C:
+			case <-flushCtx.Done():
+				t.Stop()
+				return
+			}
+			backoff = min(backoff*2, 100*time.Millisecond)
 		}
 	}
 }
 
-func (a *Agent) persistPendingBestEffort(ctx context.Context) {
-	a.storeMu.Lock()
-	defer a.storeMu.Unlock()
-	a.convergeStoreLocked(ctx)
+func (a *Agent) Close() {
+	a.Wait()
+	a.batchState().stopDeliveredFlushTimer()
+}
+
+func (a *Agent) markResultDeliveredCoalesced(instanceID string, res *tunnelv1.OperationResult) {
+	if a.markResultDeliveredInMemory(instanceID, res) {
+		a.scheduleDeliveredFlush()
+	}
 }
 
 func (a *Agent) markResultDeliveredInMemory(instanceID string, res *tunnelv1.OperationResult) bool {
@@ -1231,7 +1862,7 @@ func (a *Agent) snapshotReplayPlanAfter(includeLast bool, skipID string, skipRes
 			}
 		}
 	}
-	total := len(durablePendIDs) + len(durableLastIDs) + len(otherPendIDs) + len(otherLastIDs)
+	total := safeAllocCap(a.maxTrackedResults(), len(durablePendIDs), len(durableLastIDs), len(otherPendIDs), len(otherLastIDs))
 	if total == 0 {
 		return nil
 	}
@@ -1337,7 +1968,8 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 	sort.Strings(durableLastIDs)
 	sort.Strings(otherPendIDs)
 	sort.Strings(otherLastIDs)
-	out := make([]operatorReplayItem, 0, len(durablePendIDs)+len(durableLastIDs)+len(otherPendIDs)+len(otherLastIDs))
+	replayCap := safeAllocCap(a.maxTrackedResults(), len(durablePendIDs), len(durableLastIDs), len(otherPendIDs), len(otherLastIDs))
+	out := make([]operatorReplayItem, 0, replayCap)
 	appendFrom := func(ids []string, src map[string]*trackedOperatorResult) {
 		for _, id := range ids {
 			if tr := src[id]; tr != nil && tr.res != nil {
