@@ -31,15 +31,65 @@ export class MeasuredHeightIndex {
     if (this.deltas.length < safeCount) {
       this.deltas = new Float64Array(safeCount);
       this.tree = new Float64Array(safeCount + 1);
-    } else if (safeCount > 0) {
-      this.deltas.fill(0, 0, safeCount);
-      this.tree.fill(0, 0, safeCount + 1);
+    } else {
+      this.deltas.fill(0);
+      this.tree.fill(0);
     }
     let bit = 1;
     while (bit << 1 > 0 && bit << 1 <= safeCount) {
       bit <<= 1;
     }
     this.maxBit = safeCount > 0 ? bit : 0;
+  }
+
+  resize(newCount: number): void {
+    const safeCount = Number.isFinite(newCount) && newCount > 0 ? Math.floor(newCount) : 0;
+    const oldCount = this.count;
+    if (safeCount === oldCount) return;
+
+    const preserved = Math.min(oldCount, safeCount);
+    if (this.deltas.length < safeCount) {
+      const nextDeltas = new Float64Array(safeCount);
+      if (preserved > 0) {
+        nextDeltas.set(this.deltas.subarray(0, preserved), 0);
+      }
+      this.deltas = nextDeltas;
+      this.tree = new Float64Array(safeCount + 1);
+    } else {
+      if (safeCount < oldCount) {
+        this.deltas.fill(0, safeCount, oldCount);
+      } else if (safeCount > oldCount) {
+        this.deltas.fill(0, oldCount, safeCount);
+      }
+      if (safeCount > 0) {
+        this.tree.fill(0, 0, safeCount + 1);
+      }
+    }
+
+    this.count = safeCount;
+    let bit = 1;
+    while (bit << 1 > 0 && bit << 1 <= safeCount) {
+      bit <<= 1;
+    }
+    this.maxBit = safeCount > 0 ? bit : 0;
+
+    let totalDelta = 0;
+    let nonZeroCount = 0;
+    for (let i = 0; i < safeCount; i++) {
+      const delta = this.deltas[i]!;
+      if (delta !== 0) {
+        totalDelta += delta;
+        nonZeroCount += 1;
+      }
+      const idx = i + 1;
+      this.tree[idx] = this.tree[idx]! + delta;
+      const parent = idx + (idx & -idx);
+      if (parent <= safeCount) {
+        this.tree[parent] = this.tree[parent]! + this.tree[idx]!;
+      }
+    }
+    this.totalDelta = totalDelta;
+    this.nonZeroCount = nonZeroCount;
   }
 
   get totalHeight(): number {
@@ -248,6 +298,12 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRowsRef = useRef<Set<HTMLElement> | null>(null);
   const lastWindowRef = useRef<VirtualWindow | null>(null);
+  const paramsRef = useRef({
+    totalCount,
+    defaultViewportHeight,
+    overscan,
+  });
+  const triggerSyncRef = useRef<(() => void) | null>(null);
   const [windowState, setWindowState] = useState<WindowState | null>(null);
 
   const isVirtualized = totalCount > threshold;
@@ -267,38 +323,71 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
     };
   });
 
-  const matchesState =
+  const matchesCoreState =
     windowState !== null &&
     windowState.resetKey === resetKey &&
     windowState.subKey === subKey &&
-    windowState.totalCount === totalCount &&
     windowState.estimatedRowHeight === estimatedRowHeight;
 
-  const virtualWindow = isVirtualized
-    ? matchesState
-      ? windowState.window
-      : computeInitialEstimatedWindow(
-          totalCount,
-          estimatedRowHeight,
-          defaultViewportHeight,
-          overscan,
-        )
-    : null;
+  let virtualWindow: VirtualWindow | null = null;
+  if (isVirtualized) {
+    if (matchesCoreState) {
+      if (windowState.totalCount === totalCount) {
+        virtualWindow = windowState.window;
+      } else {
+        const clampedEnd = Math.min(windowState.window.endIndex, totalCount);
+        const clampedStart = Math.min(windowState.window.startIndex, clampedEnd);
+        const countDelta = totalCount - windowState.totalCount;
+        virtualWindow = {
+          startIndex: clampedStart,
+          endIndex: clampedEnd,
+          topSpacer: windowState.window.topSpacer,
+          bottomSpacer: Math.max(
+            0,
+            windowState.window.bottomSpacer + countDelta * estimatedRowHeight,
+          ),
+        };
+      }
+    } else {
+      virtualWindow = computeInitialEstimatedWindow(
+        totalCount,
+        estimatedRowHeight,
+        defaultViewportHeight,
+        overscan,
+      );
+    }
+  }
+
+  useLayoutEffect(() => {
+    paramsRef.current = {
+      totalCount,
+      defaultViewportHeight,
+      overscan,
+    };
+    if (!isVirtualized) return;
+    const tree = treeRef.current;
+    if (tree && tree.estimatedHeight === estimatedRowHeight && tree.count !== totalCount) {
+      tree.resize(totalCount);
+    }
+    triggerSyncRef.current?.();
+  }, [isVirtualized, totalCount, estimatedRowHeight, defaultViewportHeight, overscan]);
 
   useLayoutEffect(() => {
     if (!isVirtualized) {
+      triggerSyncRef.current = null;
       lastWindowRef.current = null;
       return;
     }
     const scroller = scrollerRef.current;
     if (!scroller) return;
 
+    const initialTotalCount = paramsRef.current.totalCount;
     let tree = treeRef.current;
     if (!tree) {
-      tree = new MeasuredHeightIndex(totalCount, estimatedRowHeight);
+      tree = new MeasuredHeightIndex(initialTotalCount, estimatedRowHeight);
       treeRef.current = tree;
     } else {
-      tree.reset(totalCount, estimatedRowHeight);
+      tree.reset(initialTotalCount, estimatedRowHeight);
     }
     lastWindowRef.current = null;
 
@@ -310,6 +399,14 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
     let scheduled = false;
 
     const sync = () => {
+      const {
+        totalCount: curTotalCount,
+        defaultViewportHeight: curDefaultViewportHeight,
+        overscan: curOverscan,
+      } = paramsRef.current;
+      if (tree.count !== curTotalCount) {
+        tree.resize(curTotalCount);
+      }
       if (!hasResizeObserver) {
         if (thead) {
           const measuredHeader = Math.round(
@@ -329,13 +426,13 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
       const viewportHeight =
         observedViewportHeight > 0
           ? observedViewportHeight
-          : scroller.clientHeight || defaultViewportHeight;
+          : scroller.clientHeight || curDefaultViewportHeight;
       const next = tree.computeWindow(
         scroller.scrollTop,
         viewportHeight,
         observedHeaderHeight,
-        overscan,
-        defaultViewportHeight,
+        curOverscan,
+        curDefaultViewportHeight,
       );
       const prev = lastWindowRef.current;
       if (
@@ -349,7 +446,7 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
         setWindowState({
           resetKey,
           subKey,
-          totalCount,
+          totalCount: curTotalCount,
           estimatedRowHeight,
           window: next,
         });
@@ -408,9 +505,11 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
       }
     }
 
+    triggerSyncRef.current = scheduleSync;
     scheduleSync();
     scroller.addEventListener("scroll", scheduleSync, { passive: true });
     return () => {
+      triggerSyncRef.current = null;
       if (rafId !== null) cancelAnimationFrame(rafId);
       scroller.removeEventListener("scroll", scheduleSync);
       observer?.disconnect();
@@ -418,16 +517,7 @@ export function useMeasuredVirtualWindow<T extends HTMLElement>({
         observerRef.current = null;
       }
     };
-  }, [
-    isVirtualized,
-    totalCount,
-    estimatedRowHeight,
-    defaultViewportHeight,
-    overscan,
-    resetKey,
-    subKey,
-    hasHeader,
-  ]);
+  }, [isVirtualized, estimatedRowHeight, resetKey, subKey, hasHeader]);
 
   const resetScroll = () => {
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0;

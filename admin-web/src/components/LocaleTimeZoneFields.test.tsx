@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
@@ -70,12 +70,14 @@ describe("LocaleTimeZoneFields", () => {
     const batch2Option = await screen.findByRole("option", {
       name: new RegExp(batch2Zone.replace("/", "\\/")),
     });
-    expect(batch2Option.textContent).toContain(batch2Zone);
-    expect(batch2Option.textContent).toMatch(/GMT/);
-    expect(batch2Option.textContent).not.toBe(batch2Zone);
+    await waitFor(() => {
+      expect(batch2Option.textContent).toContain(batch2Zone);
+      expect(batch2Option.textContent).toMatch(/GMT/);
+      expect(batch2Option.textContent).not.toBe(batch2Zone);
+    });
   });
 
-  it("caps synchronous Intl.DateTimeFormat calls on cold open and single-character search", async () => {
+  it("caps synchronous Intl.DateTimeFormat calls on cold open, Show more click, and single-character search", async () => {
     const user = userEvent.setup();
     const origRic = window.requestIdleCallback;
     const origCic = window.cancelIdleCallback;
@@ -95,6 +97,13 @@ describe("LocaleTimeZoneFields", () => {
       dtfSpy.mockClear();
       const tzTrigger = screen.getByRole("combobox", { name: /UTC/ });
       await user.click(tzTrigger);
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
+
+      const showMore = await screen.findByRole("button", {
+        name: i18n.t("common:actions.showMore"),
+      });
+      dtfSpy.mockClear();
+      await user.click(showMore);
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(34);
 
       const searchInput = await screen.findByPlaceholderText(

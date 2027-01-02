@@ -93,6 +93,21 @@ function guardOfflineLazyRouteComponents(
   }
 }
 
+function evictOtherInactiveTenantCaches(
+  queryClient: Pick<QueryClient, "removeQueries">,
+  next: TenantScope | null,
+): void {
+  queryClient.removeQueries({
+    queryKey: tenantKeys.root,
+    type: "inactive",
+    predicate: (query) => {
+      const scopeKey = query.queryKey[1];
+      if (typeof scopeKey !== "string" || scopeKey.length === 0) return false;
+      return scopeKey !== next?.slug && scopeKey !== next?.id;
+    },
+  });
+}
+
 export function evictPreviousTenantCache(
   queryClient: Pick<QueryClient, "removeQueries">,
   prev: TenantScope | null,
@@ -101,13 +116,14 @@ export function evictPreviousTenantCache(
 ): boolean {
   if (!prev) return false;
   if (next && prev.slug === next.slug && prev.id === next.id) return false;
-  const typeOpt = options?.type ? { type: options.type } : {};
+  const type = options?.type ?? "inactive";
   if (prev.slug && prev.slug !== next?.slug && prev.slug !== next?.id) {
-    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.slug), ...typeOpt });
+    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.slug), type });
   }
   if (prev.id && prev.id !== next?.id && prev.id !== next?.slug) {
-    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.id), ...typeOpt });
+    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.id), type });
   }
+  evictOtherInactiveTenantCaches(queryClient, next);
   return true;
 }
 
@@ -170,6 +186,8 @@ export function createAppRouter(queryClient: QueryClient) {
       if (nextScope) {
         useShellStore.getState().pruneTenantListSearches(nextScope.slug);
       }
+    } else if (!activeTenant && nextScope) {
+      evictOtherInactiveTenantCaches(queryClient, nextScope);
     }
     activeTenant = nextScope;
   };
@@ -178,7 +196,7 @@ export function createAppRouter(queryClient: QueryClient) {
     if (pendingEvictions.length === 0) return;
     while (pendingEvictions.length > 0) {
       const prev = pendingEvictions.shift()!;
-      evictPreviousTenantCache(queryClient, prev, activeTenant);
+      evictPreviousTenantCache(queryClient, prev, activeTenant, { type: "inactive" });
     }
   };
 

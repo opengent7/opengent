@@ -280,23 +280,31 @@ function SidebarProvider({
 
   const [_open, _setOpen] = React.useState(defaultOpen);
   const open = openProp ?? _open;
-  const setOpen = React.useCallback(
-    (value: boolean | ((value: boolean) => boolean)) => {
-      const openState = typeof value === "function" ? value(open) : value;
-      if (setOpenProp) {
-        setOpenProp(openState);
-      } else {
-        _setOpen(openState);
-      }
+  const openRef = React.useRef(open);
+  const setOpenPropRef = React.useRef(setOpenProp);
+  const isMobileRef = React.useRef(isMobile);
 
-      document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
-    },
-    [setOpenProp, open],
-  );
+  React.useLayoutEffect(() => {
+    openRef.current = open;
+    setOpenPropRef.current = setOpenProp;
+    isMobileRef.current = isMobile;
+  }, [open, setOpenProp, isMobile]);
+
+  const setOpen = React.useCallback((value: boolean | ((value: boolean) => boolean)) => {
+    const openState = typeof value === "function" ? value(openRef.current) : value;
+    openRef.current = openState;
+    if (setOpenPropRef.current) {
+      setOpenPropRef.current(openState);
+    } else {
+      _setOpen(openState);
+    }
+
+    document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
+  }, []);
 
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-  }, [isMobile, setOpen, setOpenMobile]);
+    return isMobileRef.current ? setOpenMobile((prev) => !prev) : setOpen((prev) => !prev);
+  }, [setOpen]);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -693,15 +701,55 @@ function SidebarMenuButton({
     tooltip?: string | React.ComponentProps<typeof TooltipContent>;
   } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const { isMobile, state } = useSidebar();
+  const hasTooltip = Boolean(tooltip);
+  const showTooltip = hasTooltip && state === "collapsed" && !isMobile;
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+  const wasFocusedRef = React.useRef(false);
+  const prevShowTooltipRef = React.useRef<boolean | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (!hasTooltip) {
+      prevShowTooltipRef.current = null;
+      wasFocusedRef.current = false;
+      return;
+    }
+    const el = buttonRef.current;
+    if (!el) return;
+    if (
+      prevShowTooltipRef.current !== null &&
+      prevShowTooltipRef.current !== showTooltip &&
+      wasFocusedRef.current
+    ) {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        el.focus({ preventScroll: true });
+      }
+    }
+    prevShowTooltipRef.current = showTooltip;
+    const handleFocus = () => {
+      wasFocusedRef.current = true;
+    };
+    const handleBlur = () => {
+      wasFocusedRef.current = false;
+    };
+    el.addEventListener("focus", handleFocus);
+    el.addEventListener("blur", handleBlur);
+    return () => {
+      el.removeEventListener("focus", handleFocus);
+      el.removeEventListener("blur", handleBlur);
+    };
+  }, [hasTooltip, showTooltip]);
+
   const comp = useRender({
     defaultTagName: "button",
+    ref: buttonRef,
     props: mergeProps<"button">(
       {
         className: cn(sidebarMenuButtonVariants({ variant, size }), className),
       },
       props,
     ),
-    render: !tooltip ? render : <TooltipTrigger render={render} />,
+    render: showTooltip ? <TooltipTrigger render={render} /> : render,
     state: {
       slot: "sidebar-menu-button",
       sidebar: "menu-button",
@@ -710,25 +758,16 @@ function SidebarMenuButton({
     },
   });
 
-  if (!tooltip) {
+  if (!showTooltip || !tooltip) {
     return comp;
   }
 
-  if (typeof tooltip === "string") {
-    tooltip = {
-      children: tooltip,
-    };
-  }
+  const tooltipProps = typeof tooltip === "string" ? { children: tooltip } : tooltip;
 
   return (
     <Tooltip>
       {comp}
-      <TooltipContent
-        side="right"
-        align="center"
-        hidden={state !== "collapsed" || isMobile}
-        {...tooltip}
-      />
+      <TooltipContent side="right" align="center" {...tooltipProps} />
     </Tooltip>
   );
 }

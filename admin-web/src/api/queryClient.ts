@@ -6,18 +6,38 @@ import {
   type Query,
   QueryClient,
   type QueryKey,
+  replaceEqualDeep,
 } from "@tanstack/react-query";
 
 export const LIST_QUERY_GC_TIME_MS = 30_000;
 export const MAX_INACTIVE_QUERIES = 48;
 export const MAX_PINNED_TENANT_QUERIES = 2;
 export const MAX_RETRY_AFTER_SECONDS = 120;
+export const STRUCTURAL_SHARING_MAX_ITEMS = 200;
 
 const MAX_INLINE_RETRY_AFTER_MS = 5_000;
 const MAX_RETRY_AFTER_JSON_BYTES = 65_536;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isLargeCollectionPayload(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length > STRUCTURAL_SHARING_MAX_ITEMS;
+  }
+  if (isRecord(value) && Array.isArray(value.items)) {
+    return value.items.length > STRUCTURAL_SHARING_MAX_ITEMS;
+  }
+  return false;
+}
+
+export function boundedStructuralSharing(oldData: unknown, newData: unknown): unknown {
+  if (oldData === newData) return newData;
+  if (isLargeCollectionPayload(newData) || isLargeCollectionPayload(oldData)) {
+    return newData;
+  }
+  return replaceEqualDeep(oldData, newData);
 }
 
 export function parseRetryAfterSeconds(
@@ -340,6 +360,7 @@ export function createQueryClient(options?: { maxInactiveQueries?: number }): Qu
         retry: shouldRetry,
         retryDelay: queryRetryDelay,
         staleTime: 15_000,
+        structuralSharing: boundedStructuralSharing,
         refetchOnWindowFocus: false,
         refetchOnReconnect: (query) =>
           query.state.status === "error" && isConnectivityError(query.state.error)

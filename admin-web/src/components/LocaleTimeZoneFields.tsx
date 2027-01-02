@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SearchPicker } from "~/components/SearchPicker";
@@ -11,6 +11,8 @@ import { getTimeZonesWithExtra } from "~/lib/timezones";
 const EMPTY_ZONES: readonly string[] = [];
 const INITIAL_VISIBLE_ZONES = 60;
 const INITIAL_EAGER_ZONES = 16;
+const EAGER_HYDRATION_STEP_ZONES = 16;
+const EAGER_HYDRATION_FALLBACK_MS = 16;
 
 type LocaleTimeZoneFieldsProps = {
   locale: string;
@@ -31,13 +33,34 @@ export function LocaleTimeZoneFields({
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzOpen, setTzOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
+  const [hydratedLimit, setHydratedLimit] = useState(INITIAL_EAGER_ZONES);
   const zoneLabel = useTimeZoneLabel();
+
+  useEffect(() => {
+    if (!tzOpen || visibleLimit <= INITIAL_VISIBLE_ZONES || hydratedLimit >= visibleLimit) {
+      return;
+    }
+    const step = () => {
+      setHydratedLimit((prev) => Math.min(visibleLimit, prev + EAGER_HYDRATION_STEP_ZONES));
+    };
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(step);
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = setTimeout(step, EAGER_HYDRATION_FALLBACK_MS);
+    return () => clearTimeout(id);
+  }, [tzOpen, visibleLimit, hydratedLimit]);
+
   const zoneList = tzOpen
     ? getTimeZonesWithExtra(extraTimeZone || timeZone || undefined)
     : EMPTY_ZONES;
+  const effectiveEagerLimit =
+    visibleLimit > INITIAL_VISIBLE_ZONES
+      ? Math.min(visibleLimit, hydratedLimit)
+      : INITIAL_EAGER_ZONES;
   const filteredZoneOptions = useTimeZoneOptions(zoneList, {
     enabled: tzOpen,
-    eagerLimit: visibleLimit > INITIAL_VISIBLE_ZONES ? visibleLimit : INITIAL_EAGER_ZONES,
+    eagerLimit: effectiveEagerLimit,
     selectedValue: timeZone || undefined,
     search: zoneSearch,
   });
@@ -68,8 +91,19 @@ export function LocaleTimeZoneFields({
             setZoneSearch("");
             onTimeZoneChange(o.value);
           }}
-          onOpenChange={setTzOpen}
-          onVisibleLimitChange={setVisibleLimit}
+          onOpenChange={(next) => {
+            setTzOpen(next);
+            if (!next) {
+              setVisibleLimit(INITIAL_VISIBLE_ZONES);
+              setHydratedLimit(INITIAL_EAGER_ZONES);
+            }
+          }}
+          onVisibleLimitChange={(next) => {
+            setVisibleLimit(next);
+            if (next <= INITIAL_VISIBLE_ZONES) {
+              setHydratedLimit(INITIAL_EAGER_ZONES);
+            }
+          }}
           emptyText={t("common:search.noTimeZones")}
         />
       </Field>

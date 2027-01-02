@@ -631,4 +631,65 @@ describe("CommandMenu pre-normalized query & bucketed ranking boundaries", () =>
       params: { tenantSlug: "org-slug-987" },
     });
   });
+
+  it("navigates across visible options with ArrowDown and selects via Enter cleanly", async () => {
+    const user = userEvent.setup();
+    mocks.tenants = Array.from({ length: 120 }, (_, i) => ({
+      id: `tnt_${i}`,
+      slug: `org-slug-${i}`,
+      name: `Tenant Org ${i}`,
+      status: "active",
+      role: "tenant_admin",
+      managed_project_ids: [],
+    }));
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    await fillInput(user, input, "Tenant Org 11");
+    const options = await screen.findAllByRole("option");
+    expect(options.length).toBeGreaterThanOrEqual(2);
+
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("assigns distinct cmdk values to same-name tenants so ArrowDown + Enter selects the second tenant", async () => {
+    const user = userEvent.setup();
+    mocks.tenants = [
+      {
+        id: "tnt_same_1",
+        slug: "same-first",
+        name: "Same",
+        status: "active",
+        role: "tenant_admin",
+        managed_project_ids: [],
+      },
+      {
+        id: "tnt_same_2",
+        slug: "same-second",
+        name: "Same",
+        status: "active",
+        role: "tenant_admin",
+        managed_project_ids: [],
+      },
+    ];
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    await fillInput(user, input, "Same");
+    const options = await screen.findAllByRole("option", { name: "Same" });
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+    expect(options[1]).toHaveAttribute("aria-selected", "false");
+
+    await user.keyboard("{ArrowDown}");
+    expect(options[0]).toHaveAttribute("aria-selected", "false");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Enter}");
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/$tenantSlug",
+      params: { tenantSlug: "same-second" },
+    });
+  });
 });

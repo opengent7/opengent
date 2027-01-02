@@ -9,6 +9,9 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
@@ -190,5 +193,145 @@ describe("Sidebar layout stability and interactions", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.retry") }));
     expect(await screen.findByText("Recovered Mobile Nav")).toBeVisible();
     expect(screen.getByTestId("app-shell-body")).toBeVisible();
+  });
+
+  it("does not re-register the window keydown listener across repeated sidebar toggles", async () => {
+    mockDesktopViewport(false);
+    const user = userEvent.setup();
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    const { container, unmount } = render(
+      <SidebarProvider defaultOpen={true}>
+        <Sidebar collapsible="icon">
+          <SidebarContent />
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger />
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+
+    const initialKeydownAdds = addSpy.mock.calls.filter(([type]) => type === "keydown").length;
+    const initialKeydownRemoves = removeSpy.mock.calls.filter(
+      ([type]) => type === "keydown",
+    ).length;
+    expect(initialKeydownAdds).toBe(1);
+    expect(initialKeydownRemoves).toBe(0);
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
+    for (let i = 0; i < 6; i += 1) {
+      await user.click(trigger);
+    }
+
+    expect(addSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(1);
+    expect(removeSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(0);
+
+    unmount();
+    expect(removeSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(1);
+  });
+
+  it("skips mounting SidebarMenuButton tooltips when expanded or mobile, and shows them when collapsed on desktop", async () => {
+    mockDesktopViewport(false);
+    const user = userEvent.setup();
+
+    const { container } = render(
+      <SidebarProvider defaultOpen={true}>
+        <Sidebar collapsible="icon">
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Dashboard">
+                  <span>Dashboard</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Settings">
+                  <span>Settings</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger />
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+
+    const buttons = screen.getAllByRole("button", { name: /Dashboard|Settings/ });
+    expect(buttons).toHaveLength(2);
+    for (const btn of buttons) {
+      expect(btn).not.toHaveAttribute("data-popup-open");
+      fireEvent.focus(btn);
+    }
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
+    await user.click(trigger);
+
+    const collapsedDashboard = screen.getByRole("button", { name: "Dashboard" });
+    fireEvent.focus(collapsedDashboard);
+    expect(
+      await screen.findByText("Dashboard", { selector: '[data-slot="tooltip-content"]' }),
+    ).toBeVisible();
+  });
+
+  it("preserves focus on a focused SidebarMenuButton across Cmd+B collapse/expand without stealing external focus", () => {
+    mockDesktopViewport(false);
+    const { container } = render(
+      <SidebarProvider defaultOpen={true}>
+        <Sidebar collapsible="icon">
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Dashboard">
+                  <span>Dashboard</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Settings">
+                  <span>Settings</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <button type="button">Outside Action</button>
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+
+    const sidebar = container.querySelector('[data-slot="sidebar"]')!;
+    const initialBtn = screen.getByRole("button", { name: "Dashboard" });
+    initialBtn.focus();
+    expect(initialBtn).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    expect(screen.getByRole("button", { name: "Dashboard" })).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(sidebar).toHaveAttribute("data-state", "expanded");
+    expect(screen.getByRole("button", { name: "Dashboard" })).toHaveFocus();
+
+    const outsideBtn = screen.getByRole("button", { name: "Outside Action" });
+    outsideBtn.focus();
+    expect(outsideBtn).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    expect(outsideBtn).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(sidebar).toHaveAttribute("data-state", "expanded");
+    expect(outsideBtn).toHaveFocus();
+
+    const settingsBtn = screen.getByRole("button", { name: "Settings" });
+    settingsBtn.focus();
+    settingsBtn.blur();
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(screen.getByRole("button", { name: "Settings" })).not.toHaveFocus();
   });
 });

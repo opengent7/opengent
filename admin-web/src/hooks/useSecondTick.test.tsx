@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useCountdownTick, useSecondTick } from "~/hooks/useSecondTick";
@@ -116,5 +117,113 @@ describe("useCountdownTick", () => {
     });
     expect(shortRenders.length).toBe(atExpiryCount);
     shortHook.unmount();
+  });
+
+  it("keeps snapshots bucket-local so active 1s ticks never leak into disabled or 60s countdown hooks", () => {
+    const start = Date.now();
+    const longTarget = start + 3_605_000;
+    const activeHook = renderHook(() => useSecondTick(1_000));
+    const disabledHook = renderHook(() => useSecondTick(false));
+    const longCountdown = renderHook(() => useCountdownTick(longTarget));
+
+    expect(disabledHook.result.current).toBe(start);
+    expect(longCountdown.result.current).toBe(start);
+
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(activeHook.result.current).toBe(start + 4_000);
+    expect(disabledHook.result.current).toBe(start);
+    expect(longCountdown.result.current).toBe(start);
+
+    disabledHook.rerender();
+    expect(disabledHook.result.current).toBe(start);
+
+    act(() => {
+      vi.advanceTimersByTime(56_000);
+    });
+    expect(longCountdown.result.current).toBe(start + 60_000);
+
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(longCountdown.result.current).toBe(start + 61_000);
+
+    activeHook.unmount();
+    disabledHook.unmount();
+    longCountdown.unmount();
+  });
+
+  it("freezes at the last ticked timestamp when useSecondTick transitions to false and ignores NaN countdown targets", () => {
+    const start = Date.now();
+    const { result, rerender, unmount } = renderHook(
+      ({ interval }: { interval: number | false }) => useSecondTick(interval),
+      { initialProps: { interval: 1_000 as number | false } },
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(result.current).toBe(start + 5_000);
+
+    rerender({ interval: false });
+    expect(result.current).toBe(start + 5_000);
+
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(result.current).toBe(start + 5_000);
+    unmount();
+
+    const nanHook = renderHook(() => useCountdownTick(Number.NaN));
+    expect(Number.isFinite(nanHook.result.current)).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    nanHook.unmount();
+  });
+
+  it("resumes ticking cleanly after document hide/show under React StrictMode with multiple subscribers", () => {
+    const start = Date.now();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StrictMode>{children}</StrictMode>
+    );
+    const first = renderHook(() => useSecondTick(1_000), { wrapper });
+    const second = renderHook(() => useSecondTick(1_000), { wrapper });
+
+    expect(first.result.current).toBe(start);
+    expect(second.result.current).toBe(start);
+
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(first.result.current).toBe(start + 2_000);
+    expect(second.result.current).toBe(start + 2_000);
+
+    act(() => {
+      setDocumentHidden(true);
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(first.result.current).toBe(start + 2_000);
+    expect(second.result.current).toBe(start + 2_000);
+
+    act(() => {
+      setDocumentHidden(false);
+    });
+    expect(first.result.current).toBe(start + 12_000);
+    expect(second.result.current).toBe(start + 12_000);
+
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(first.result.current).toBe(start + 15_000);
+    expect(second.result.current).toBe(start + 15_000);
+
+    first.unmount();
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(second.result.current).toBe(start + 17_000);
+    second.unmount();
   });
 });

@@ -22,6 +22,7 @@ import { capKeys, modeKeys } from "~/features/capabilities/api";
 import { machineKeys, nodeMutationFilters } from "~/features/machines/api";
 import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/api";
 import {
+  boundedStructuralSharing,
   createQueryClient,
   ensureRouteQueryData,
   isConnectivityError,
@@ -33,6 +34,7 @@ import {
   queryRetryDelay,
   setQueryClientActiveTenant,
   shouldRetry,
+  STRUCTURAL_SHARING_MAX_ITEMS,
   wrapFetchWithRetryAfter,
 } from "~/api/queryClient";
 import { runtimeCatalogKey } from "~/api/runtimes";
@@ -83,7 +85,7 @@ import {
 } from "~/features/projects/api";
 import { serviceAccountKeys } from "~/features/service-accounts/api";
 import { settingsKeys } from "~/features/settings/api";
-import { platformTenantSearchQuery, tenantKeys } from "~/features/tenants/api";
+import { platformTenantSearchQuery, tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
 import {
   llmRequestAttemptsQuery,
   llmRequestPayloadQuery,
@@ -161,6 +163,72 @@ describe("createQueryClient bounded inactive query cache", () => {
     expect(projectMembersQuery("acme", "prj_1", "c1").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(tenantPageQuery("c1", "acme").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(runtimeVerificationsPageQuery("1.0.0", "c1").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
+    expect(tenantProjectsQuery("acme").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
+    expect(myProjectInstancesQuery("acme", "prj_1", "usr_1").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
+  });
+
+  it("bounds structuralSharing for large arrays and { items } payloads while preserving small payload stability", () => {
+    const smallObjA = { user: { id: "u1", name: "Alice" }, unread: 2 };
+    const smallObjB = { user: { id: "u1", name: "Alice" }, unread: 2 };
+    expect(boundedStructuralSharing(smallObjA, smallObjB)).toBe(smallObjA);
+
+    const exactLimitArrA = Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS }, (_, i) => ({
+      id: i,
+    }));
+    const exactLimitArrB = Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS }, (_, i) => ({
+      id: i,
+    }));
+    expect(boundedStructuralSharing(exactLimitArrA, exactLimitArrB)).toBe(exactLimitArrA);
+
+    const exactLimitItemsA = {
+      items: Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS }, (_, i) => ({ id: i })),
+      next_page_token: "",
+    };
+    const exactLimitItemsB = {
+      items: Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS }, (_, i) => ({ id: i })),
+      next_page_token: "",
+    };
+    expect(boundedStructuralSharing(exactLimitItemsA, exactLimitItemsB)).toBe(exactLimitItemsA);
+
+    const overLimitArrA = Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS + 1 }, (_, i) => ({
+      id: i,
+    }));
+    const overLimitArrB = Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS + 1 }, (_, i) => ({
+      id: i,
+    }));
+    expect(boundedStructuralSharing(overLimitArrA, overLimitArrB)).toBe(overLimitArrB);
+
+    const overLimitItemsA = {
+      items: Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS + 1 }, (_, i) => ({ id: i })),
+    };
+    const overLimitItemsB = {
+      items: Array.from({ length: STRUCTURAL_SHARING_MAX_ITEMS + 1 }, (_, i) => ({ id: i })),
+    };
+    expect(boundedStructuralSharing(overLimitItemsA, overLimitItemsB)).toBe(overLimitItemsB);
+
+    const hugeItemsA = { items: Array.from({ length: 10_000 }, (_, i) => ({ id: i })) };
+    const hugeItemsB = { items: Array.from({ length: 10_000 }, (_, i) => ({ id: i })) };
+    expect(boundedStructuralSharing(hugeItemsA, hugeItemsB)).toBe(hugeItemsB);
+
+    const shrunk = { items: [{ id: 0 }, { id: 1 }] };
+    expect(boundedStructuralSharing(hugeItemsA, shrunk)).toBe(shrunk);
+    expect(boundedStructuralSharing(shrunk, hugeItemsA)).toBe(hugeItemsA);
+    expect(boundedStructuralSharing(hugeItemsA, hugeItemsA)).toBe(hugeItemsA);
+    expect(boundedStructuralSharing(null, overLimitArrB)).toBe(overLimitArrB);
+    expect(boundedStructuralSharing(overLimitArrA, null)).toBeNull();
+    expect(boundedStructuralSharing(undefined, "ok")).toBe("ok");
+
+    const qc = createQueryClient();
+    const smallKey = ["me"] as const;
+    qc.setQueryData(smallKey, smallObjA);
+    qc.setQueryData(smallKey, { user: { id: "u1", name: "Alice" }, unread: 2 });
+    expect(qc.getQueryData(smallKey)).toBe(smallObjA);
+
+    const largeKey = ["tenant", "acme", "instances", "list"] as const;
+    qc.setQueryData(largeKey, overLimitItemsA);
+    qc.setQueryData(largeKey, overLimitItemsB);
+    expect(qc.getQueryData(largeKey)).toBe(overLimitItemsB);
+    qc.clear();
   });
 });
 

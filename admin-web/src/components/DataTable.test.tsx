@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DataTable } from "~/components/DataTable";
+import { clampVirtualViewportHeight, DataTable } from "~/components/DataTable";
 import { InboxIcon } from "~/components/icons";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -2071,5 +2071,415 @@ describe("DataTable virtualization and memoization boundaries", () => {
       "10",
       "r2",
     ]);
+  });
+
+  it("keeps ResizeObserver and scroll listeners attached across repeated rowCount updates", () => {
+    let roConstructs = 0;
+    let roDisconnects = 0;
+    class CountingRO {
+      constructor() {
+        roConstructs += 1;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        roDisconnects += 1;
+      }
+    }
+    const origRO = globalThis.ResizeObserver;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("ResizeObserver", CountingRO);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const makeRows = (n: number): Item[] =>
+        Array.from({ length: n }, (_, i) => ({ id: `r_${i}`, name: `Row ${i}`, role: "Member" }));
+      const { container, rerender, unmount } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={makeRows(200)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      const addSpy = vi.spyOn(scroller, "addEventListener");
+      const removeSpy = vi.spyOn(scroller, "removeEventListener");
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+
+      for (let n = 199; n >= 180; n -= 1) {
+        rerender(
+          <DataTable
+            columns={COLUMNS}
+            data={makeRows(n)}
+            isPending={false}
+            error={null}
+            getRowId={(r) => r.id}
+            empty={{ icon: InboxIcon, title: "Empty" }}
+          />,
+        );
+      }
+
+      expect(roConstructs).toBe(1);
+      expect(roDisconnects).toBe(0);
+      expect(addSpy).not.toHaveBeenCalledWith("scroll", expect.anything(), expect.anything());
+      expect(removeSpy).not.toHaveBeenCalledWith("scroll", expect.anything());
+
+      unmount();
+      expect(roDisconnects).toBe(1);
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("clamps unconstrained scroller.clientHeight, constrains physical maxHeight, and scrolls to the 5000th row", () => {
+    expect(clampVirtualViewportHeight(0)).toBe(640);
+    expect(clampVirtualViewportHeight(800)).toBe(800);
+    const maxViewport = Math.max(
+      (typeof window !== "undefined" ? window.innerHeight : 900) * 2,
+      2400,
+    );
+    expect(clampVirtualViewportHeight(260_000)).toBeLessThanOrEqual(maxViewport);
+
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const largeRows: Item[] = Array.from({ length: 5_000 }, (_, i) => ({
+        id: `u_${i}`,
+        name: `User ${i}`,
+        role: "Member",
+      }));
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={largeRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 260_000 });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 260_000 });
+
+      act(() => {
+        fireEvent.scroll(scroller);
+      });
+
+      expect(scroller.style.maxHeight).toBe(`${maxViewport}px`);
+      expect(scroller.style.overflowY).toBe("auto");
+
+      const renderedBodyRows = container.querySelectorAll(
+        'tbody tr:not([data-slot="table-spacer"])',
+      );
+      expect(renderedBodyRows.length).toBeGreaterThan(0);
+      expect(renderedBodyRows.length).toBeLessThan(120);
+
+      act(() => {
+        scroller.scrollTop = 260_000 - maxViewport;
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByText("User 4999")).toBeVisible();
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={largeRows.slice(0, 10)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(scroller.style.maxHeight).toBe("");
+      expect(scroller.style.overflowY).toBe("");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("matches TanStack Table dotted-key shadowing fallback across nested undefined, falsy, null, and deep objects", () => {
+    type ShadowRow = {
+      id: string;
+      a?: Record<string, unknown> | null;
+      "a.b"?: string;
+      "a.b.c"?: string;
+    };
+    const nullProtoNested = Object.create(null) as Record<string, unknown>;
+    const nullProtoRow = Object.create(null) as ShadowRow;
+    nullProtoRow.id = "nullProto";
+    nullProtoRow.a = nullProtoNested;
+    nullProtoRow["a.b"] = "flat-null-proto";
+
+    const rows: ShadowRow[] = [
+      { id: "emptyNested", a: {}, "a.b": "flat-empty" },
+      { id: "undefNested", a: { b: undefined }, "a.b": "flat-undef" },
+      { id: "nullNested", a: { b: null }, "a.b": "flat-null" },
+      { id: "zeroNested", a: { b: 0 }, "a.b": "flat-zero" },
+      { id: "falseNested", a: { b: false }, "a.b": "flat-false" },
+      { id: "emptyStrNested", a: { b: "" }, "a.b": "flat-empty-str" },
+      { id: "nullParent", a: null, "a.b": "flat-null-parent" },
+      { id: "deepEmpty", a: { b: {} }, "a.b.c": "flat3" },
+      nullProtoRow,
+    ];
+    const cols: ColumnDef<ShadowRow>[] = [
+      { id: "ab", accessorKey: "a.b", header: "AB" },
+      { id: "abc", accessorKey: "a.b.c", header: "ABC" },
+    ];
+
+    const { container } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={rows}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const matrix = [...container.querySelectorAll("tbody tr")].map((tr) =>
+      [...tr.querySelectorAll("td")].map((td) => td.textContent),
+    );
+    expect(matrix).toEqual([
+      ["flat-empty", ""],
+      ["flat-undef", ""],
+      ["", ""],
+      ["0", ""],
+      ["false", ""],
+      ["", ""],
+      ["flat-null-parent", ""],
+      ["[object Object]", "flat3"],
+      ["flat-null-proto", ""],
+    ]);
+  });
+
+  it("disambiguates colliding auto-derived column IDs without overwriting cells or visibility toggles", async () => {
+    const user = userEvent.setup();
+    type CollideRow = { id: string; a: { b: string }; a_b: string; extra: string };
+    const seenColumnIds: string[] = [];
+    const cols: ColumnDef<CollideRow>[] = [
+      {
+        accessorKey: "a.b",
+        header: "Nested AB",
+        meta: { label: "Nested AB" },
+        cell: ({ column, getValue }) => {
+          seenColumnIds.push(column.id);
+          return <span>{`${column.id}=${String(getValue())}`}</span>;
+        },
+      },
+      {
+        accessorKey: "a_b",
+        header: "Flat AB",
+        meta: { label: "Flat AB" },
+        cell: ({ column, getValue }) => {
+          seenColumnIds.push(column.id);
+          return <span>{`${column.id}=${String(getValue())}`}</span>;
+        },
+      },
+      {
+        id: "a_b_1",
+        accessorKey: "extra",
+        header: "Explicit Suffixed",
+        meta: { label: "Explicit Suffixed" },
+        cell: ({ column, getValue }) => {
+          seenColumnIds.push(column.id);
+          return <span>{`${column.id}=${String(getValue())}`}</span>;
+        },
+      },
+    ];
+
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={[{ id: "c1", a: { b: "nested-val" }, a_b: "flat-val", extra: "extra-val" }]}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    expect(new Set(seenColumnIds).size).toBe(3);
+    expect(screen.getByText(/=nested-val/)).toBeVisible();
+    expect(screen.getByText(/=flat-val/)).toBeVisible();
+    expect(screen.getByText(/=extra-val/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "列" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Flat AB" }));
+    expect(screen.queryByText(/=flat-val/)).toBeNull();
+    expect(screen.getByText(/=nested-val/)).toBeVisible();
+    expect(screen.getByText(/=extra-val/)).toBeVisible();
+  });
+
+  it("synchronizes reactive defaultHidden changes while preserving explicit user toggles and inline array stability", async () => {
+    const user = userEvent.setup();
+    const cellSpy = vi.fn();
+    type ThreeCol = { id: string; a: string; b: string; c: string };
+    const cols: ColumnDef<ThreeCol>[] = [
+      {
+        id: "a",
+        accessorKey: "a",
+        header: "Col A",
+        meta: { label: "Col A" },
+        cell: ({ getValue }) => {
+          cellSpy("a");
+          return <span>{String(getValue())}</span>;
+        },
+      },
+      { id: "b", accessorKey: "b", header: "Col B", meta: { label: "Col B" } },
+      { id: "c", accessorKey: "c", header: "Col C", meta: { label: "Col C" } },
+    ];
+    const data: ThreeCol[] = [{ id: "1", a: "va", b: "vb", c: "vc" }];
+    const getRowId = (r: ThreeCol) => r.id;
+
+    const { rerender } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={getRowId}
+        defaultHidden={["b"]}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    expect(screen.getByRole("columnheader", { name: "Col A" })).toBeVisible();
+    expect(screen.queryByRole("columnheader", { name: "Col B" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Col C" })).toBeVisible();
+
+    cellSpy.mockClear();
+    rerender(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={getRowId}
+        defaultHidden={["b"]}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(cellSpy).toHaveBeenCalledTimes(0);
+
+    await user.click(screen.getByRole("button", { name: "列" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Col B" }));
+    expect(screen.getByRole("columnheader", { name: "Col B" })).toBeVisible();
+
+    rerender(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={getRowId}
+        defaultHidden={["b", "c"]}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Col A" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Col B" })).toBeVisible();
+    expect(screen.queryByRole("columnheader", { name: "Col C" })).toBeNull();
+
+    rerender(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={getRowId}
+        defaultHidden={[]}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Col A" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Col B" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Col C" })).toBeVisible();
+  });
+
+  it("computes real multi-level grouped header rowSpan and collapses maxDepth when deep groups are hidden", async () => {
+    const user = userEvent.setup();
+    type DeepRow = { id: string; a: string; b: string; c: string; flat: string };
+    const cols: ColumnDef<DeepRow>[] = [
+      {
+        id: "topGroup",
+        header: ({ header }) => <span>{`Top(r=${header.rowSpan},c=${header.colSpan})`}</span>,
+        columns: [
+          {
+            id: "midGroup",
+            header: ({ header }) => <span>{`Mid(r=${header.rowSpan},c=${header.colSpan})`}</span>,
+            columns: [
+              { id: "a", accessorKey: "a", header: "Leaf A", meta: { label: "Leaf A" } },
+              { id: "b", accessorKey: "b", header: "Leaf B", meta: { label: "Leaf B" } },
+            ],
+          },
+          {
+            id: "c",
+            accessorKey: "c",
+            header: ({ header }) => <span>{`LeafC(r=${header.rowSpan})`}</span>,
+            meta: { label: "Leaf C" },
+          },
+        ],
+      },
+      {
+        id: "flat",
+        accessorKey: "flat",
+        header: ({ header }) => <span>{`Flat(r=${header.rowSpan})`}</span>,
+        meta: { label: "Flat" },
+      },
+    ];
+
+    const { container } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={[{ id: "1", a: "1", b: "2", c: "3", flat: "4" }]}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    expect(container.querySelectorAll("thead tr")).toHaveLength(3);
+    const topTh = screen.getByRole("columnheader", { name: "Top(r=1,c=3)" });
+    expect(topTh).toHaveAttribute("colspan", "3");
+    expect(topTh).not.toHaveAttribute("rowspan");
+
+    const flatTh = screen.getByRole("columnheader", { name: "Flat(r=3)" });
+    expect(flatTh).toHaveAttribute("rowspan", "3");
+
+    const midTh = screen.getByRole("columnheader", { name: "Mid(r=1,c=2)" });
+    expect(midTh).toHaveAttribute("colspan", "2");
+
+    const leafCTh = screen.getByRole("columnheader", { name: "LeafC(r=2)" });
+    expect(leafCTh).toHaveAttribute("rowspan", "2");
+
+    await user.click(screen.getByRole("button", { name: "列" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Leaf A" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Leaf B" }));
+
+    expect(container.querySelectorAll("thead tr")).toHaveLength(2);
+    expect(screen.getByRole("columnheader", { name: "Flat(r=2)" })).toHaveAttribute("rowspan", "2");
+    expect(screen.getByRole("columnheader", { name: "LeafC(r=1)" })).not.toHaveAttribute("rowspan");
   });
 });

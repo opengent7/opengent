@@ -32,6 +32,7 @@ export const tenantProjectsQuery = (slug: string) =>
         }),
       ),
     staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const tenantHasActiveProjectWithMemberQuery = (slug: string) =>
