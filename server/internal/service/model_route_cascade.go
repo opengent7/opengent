@@ -517,7 +517,12 @@ func rewriteRouteGroupsTx(
 			}
 		}
 		if it.rw.changed() || it.willDisable {
+			delta := int32(1)
+			if it.rw.changed() && it.willDisable {
+				delta = 2
+			}
 			upd := routeGroupDraftUpdate{
+				VersionDelta:       delta,
 				SetManualMemberRef: it.rw.ManualRefChanged,
 				ManualMemberRef:    it.rw.ManualMemberRef,
 				SetContentRouting:  it.rw.ContentChanged,
@@ -528,7 +533,7 @@ func rewriteRouteGroupsTx(
 			if it.rw.ContentChanged {
 				upd.ContentRouting = domain.MarshalContentRouting(it.rw.ContentRouting)
 			}
-			if err := draftBuilder.add(it.cur.ID, upd); err != nil {
+			if err := draftBuilder.add(it.cur.ID, it.cur.DraftVersion, upd); err != nil {
 				return nil, err
 			}
 		}

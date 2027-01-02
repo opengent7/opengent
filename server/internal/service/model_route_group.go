@@ -524,6 +524,7 @@ func marshalStringSliceJSON(xs []string) (string, error) {
 }
 
 type routeGroupDraftUpdate struct {
+	VersionDelta         int32
 	SetStrategy          bool
 	Strategy             string
 	SetStatus            bool
@@ -538,7 +539,8 @@ type routeGroupDraftUpdate struct {
 }
 
 type routeGroupDraftBatchBuilder struct {
-	params sqlc.UpdateModelRouteGroupsDraftBatchParams
+	params  sqlc.UpdateModelRouteGroupsDraftBatchParams
+	seenIDs map[string]struct{}
 }
 
 func newRouteGroupDraftBatchBuilder(tenantID string, capacity int) *routeGroupDraftBatchBuilder {
@@ -546,6 +548,8 @@ func newRouteGroupDraftBatchBuilder(tenantID string, capacity int) *routeGroupDr
 		params: sqlc.UpdateModelRouteGroupsDraftBatchParams{
 			TenantID:              tenantID,
 			Ids:                   make([]string, 0, capacity),
+			ExpectedVersions:      make([]int64, 0, capacity),
+			VersionDeltas:         make([]int32, 0, capacity),
 			SetStrategies:         make([]bool, 0, capacity),
 			Strategies:            make([]string, 0, capacity),
 			SetStatuses:           make([]bool, 0, capacity),
@@ -558,10 +562,19 @@ func newRouteGroupDraftBatchBuilder(tenantID string, capacity int) *routeGroupDr
 			ContentRoutings:       make([]string, 0, capacity),
 			KeepPublishedCleans:   make([]bool, 0, capacity),
 		},
+		seenIDs: make(map[string]struct{}, capacity),
 	}
 }
 
-func (b *routeGroupDraftBatchBuilder) add(id string, upd routeGroupDraftUpdate) error {
+func (b *routeGroupDraftBatchBuilder) add(id string, expectedVersion int64, upd routeGroupDraftUpdate) error {
+	if _, dup := b.seenIDs[id]; dup {
+		return invalidArgument("route_group_id", fmt.Errorf("duplicate route group %s in draft batch", id))
+	}
+	b.seenIDs[id] = struct{}{}
+	delta := upd.VersionDelta
+	if delta <= 0 {
+		delta = 1
+	}
 	allowedJSON := "[]"
 	if upd.SetAllowedProjectIDs {
 		var err error
@@ -574,6 +587,8 @@ func (b *routeGroupDraftBatchBuilder) add(id string, upd routeGroupDraftUpdate) 
 		crJSON = string(upd.ContentRouting)
 	}
 	b.params.Ids = append(b.params.Ids, id)
+	b.params.ExpectedVersions = append(b.params.ExpectedVersions, expectedVersion)
+	b.params.VersionDeltas = append(b.params.VersionDeltas, delta)
 	b.params.SetStrategies = append(b.params.SetStrategies, upd.SetStrategy)
 	b.params.Strategies = append(b.params.Strategies, upd.Strategy)
 	b.params.SetStatuses = append(b.params.SetStatuses, upd.SetStatus)
@@ -599,6 +614,13 @@ func (b *routeGroupDraftBatchBuilder) execute(ctx context.Context, q *sqlc.Queri
 	}
 	for _, g := range rows {
 		out[g.ID] = g
+	}
+	if len(out) != len(b.params.Ids) {
+		for i, id := range b.params.Ids {
+			if _, ok := out[id]; !ok {
+				return nil, versionConflict(b.params.ExpectedVersions[i])
+			}
+		}
 	}
 	return out, nil
 }
@@ -1384,7 +1406,12 @@ func publishRouteGroupsBatchTx(
 		clk = clock.Real{}
 	}
 	existingIDs := make([]string, 0, len(jobs))
+	seenJobIDs := make(map[string]struct{}, len(jobs))
 	for _, job := range jobs {
+		if _, dup := seenJobIDs[job.group.ID]; dup {
+			return nil, nil, invalidArgument("route_group_id", fmt.Errorf("duplicate route group %s in publish batch", job.group.ID))
+		}
+		seenJobIDs[job.group.ID] = struct{}{}
 		if job.expectedVersion != job.group.DraftVersion {
 			return nil, nil, versionConflict(job.group.DraftVersion)
 		}

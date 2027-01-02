@@ -2059,17 +2059,19 @@ const updateModelRouteGroupsDraftBatch = `-- name: UpdateModelRouteGroupsDraftBa
 WITH req AS (
     SELECT
         unnest($2::text[]) AS id,
-        unnest($3::boolean[]) AS set_strategy,
-        unnest($4::text[]) AS strategy,
-        unnest($5::boolean[]) AS set_status,
-        unnest($6::text[]) AS status,
-        unnest($7::boolean[]) AS set_manual_member_ref,
-        unnest($8::text[]) AS manual_member_ref,
-        unnest($9::boolean[]) AS set_allowed_project_ids,
-        unnest($10::text[]) AS allowed_project_ids_json,
-        unnest($11::boolean[]) AS set_content_routing,
-        unnest($12::text[]) AS content_routing,
-        unnest($13::boolean[]) AS keep_published_clean
+        unnest($3::bigint[]) AS expected_version,
+        unnest($4::integer[]) AS version_delta,
+        unnest($5::boolean[]) AS set_strategy,
+        unnest($6::text[]) AS strategy,
+        unnest($7::boolean[]) AS set_status,
+        unnest($8::text[]) AS status,
+        unnest($9::boolean[]) AS set_manual_member_ref,
+        unnest($10::text[]) AS manual_member_ref,
+        unnest($11::boolean[]) AS set_allowed_project_ids,
+        unnest($12::text[]) AS allowed_project_ids_json,
+        unnest($13::boolean[]) AS set_content_routing,
+        unnest($14::text[]) AS content_routing,
+        unnest($15::boolean[]) AS keep_published_clean
 )
 UPDATE model_route_groups g
 SET strategy = CASE WHEN req.set_strategy THEN req.strategy ELSE g.strategy END,
@@ -2080,23 +2082,27 @@ SET strategy = CASE WHEN req.set_strategy THEN req.strategy ELSE g.strategy END,
         ELSE g.allowed_project_ids
     END,
     content_routing = CASE WHEN req.set_content_routing THEN req.content_routing::jsonb ELSE g.content_routing END,
-    draft_version = g.draft_version + 1,
+    draft_version = g.draft_version + req.version_delta,
     published_draft_version = CASE
         WHEN req.keep_published_clean
              AND g.published_revision_id IS NOT NULL
              AND g.published_draft_version = g.draft_version
-        THEN g.draft_version + 1
+        THEN g.draft_version + req.version_delta
         ELSE g.published_draft_version
     END,
     updated_at = now()
 FROM req
-WHERE g.tenant_id = $1 AND g.id = req.id
+WHERE g.tenant_id = $1
+  AND g.id = req.id
+  AND g.draft_version = req.expected_version
 RETURNING g.id, g.tenant_id, g.name, g.model_slug, g.description, g.strategy, g.status, g.draft_version, g.published_revision_id, g.published_at, g.allowed_project_ids, g.created_by, g.created_at, g.updated_at, g.content_routing, g.affinity_mode, g.sink_mode, g.first_token_timeout_sec, g.patience_sec, g.manual_member_ref, g.published_draft_version, g.managed_mode, g.auto_model_key, g.pii_masking_override
 `
 
 type UpdateModelRouteGroupsDraftBatchParams struct {
 	TenantID              string
 	Ids                   []string
+	ExpectedVersions      []int64
+	VersionDeltas         []int32
 	SetStrategies         []bool
 	Strategies            []string
 	SetStatuses           []bool
@@ -2114,6 +2120,8 @@ func (q *Queries) UpdateModelRouteGroupsDraftBatch(ctx context.Context, arg Upda
 	rows, err := q.db.Query(ctx, updateModelRouteGroupsDraftBatch,
 		arg.TenantID,
 		arg.Ids,
+		arg.ExpectedVersions,
+		arg.VersionDeltas,
 		arg.SetStrategies,
 		arg.Strategies,
 		arg.SetStatuses,

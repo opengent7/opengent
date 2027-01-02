@@ -146,6 +146,8 @@ RETURNING *;
 WITH req AS (
     SELECT
         unnest(sqlc.arg('ids')::text[]) AS id,
+        unnest(sqlc.arg('expected_versions')::bigint[]) AS expected_version,
+        unnest(sqlc.arg('version_deltas')::integer[]) AS version_delta,
         unnest(sqlc.arg('set_strategies')::boolean[]) AS set_strategy,
         unnest(sqlc.arg('strategies')::text[]) AS strategy,
         unnest(sqlc.arg('set_statuses')::boolean[]) AS set_status,
@@ -167,17 +169,19 @@ SET strategy = CASE WHEN req.set_strategy THEN req.strategy ELSE g.strategy END,
         ELSE g.allowed_project_ids
     END,
     content_routing = CASE WHEN req.set_content_routing THEN req.content_routing::jsonb ELSE g.content_routing END,
-    draft_version = g.draft_version + 1,
+    draft_version = g.draft_version + req.version_delta,
     published_draft_version = CASE
         WHEN req.keep_published_clean
              AND g.published_revision_id IS NOT NULL
              AND g.published_draft_version = g.draft_version
-        THEN g.draft_version + 1
+        THEN g.draft_version + req.version_delta
         ELSE g.published_draft_version
     END,
     updated_at = now()
 FROM req
-WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.id = req.id
+WHERE g.tenant_id = sqlc.arg('tenant_id')
+  AND g.id = req.id
+  AND g.draft_version = req.expected_version
 RETURNING g.*;
 
 -- name: PublishModelRouteGroupsBatch :many

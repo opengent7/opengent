@@ -728,3 +728,249 @@ func TestRouteCascadeBatchLivePG18(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestAutoGroupDuplicateManualWavesAndDraftBatchCASLivePG18(t *testing.T) {
+	const manualCount = 50
+	ctx := t.Context()
+	f := seedAutoGroupPerfFixture(t, 0)
+	rgSvc := NewModelRouteGroupService(f.st, f.rec, f.clk)
+
+	provC := ids.New(ids.ModelGatewayProvider)
+	secC := ids.New(ids.Secret)
+	acctC := ids.New(ids.ModelGatewayAccount)
+
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO model_gateway_providers (
+				id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
+				upstream_base_url, upstream_config, chat_base_url, status, allowed_project_ids
+			) VALUES ($1, $2, 'opengent', '1.0.0', 'native', 'Provider C', 'openai_compatible',
+				'https://api-c.example.test/v1', '{}'::jsonb, 'https://api-c.example.test/v1', 'active', '{}')`,
+			provC, f.tenantID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name,
+				description, value_enc, last4, allowed_project_ids, purpose, bound_destination, aad_version)
+			 VALUES ($1, $2, 'tenant', '', '', 'sec-prov-c', 'api_key', '', '', '', decode('deadbeef', 'hex'), '3333', '{}',
+				'upstream_credential', 'https://api-c.example.test', 1)`,
+			secC, f.tenantID,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO model_gateway_accounts (id, tenant_id, provider_id, secret_id, account_label, auth_kind, status)
+			 VALUES ($1, $2, $3, $4, 'default', 'api_key', 'active')`,
+			acctC, f.tenantID, provC, secC,
+		); err != nil {
+			return err
+		}
+
+		idsA := make([]string, manualCount)
+		idsB := make([]string, manualCount)
+		idsC := make([]string, manualCount)
+		backendA := make([]string, manualCount)
+		slugA := make([]string, manualCount)
+		backendB := make([]string, manualCount)
+		slugB := make([]string, manualCount)
+		backendC := make([]string, manualCount)
+		slugC := make([]string, manualCount)
+		refs := make([]string, manualCount)
+		disps := make([]string, manualCount)
+		protos := make([]string, manualCount)
+		ctxToks := make([]int32, manualCount)
+		enableds := make([]bool, manualCount)
+		prices := make([]string, manualCount)
+		priceSrcs := make([]string, manualCount)
+
+		for i := range manualCount {
+			dotSlug := fmt.Sprintf("deepseek-v4.1-wave-%03d", i)
+			canonSlug := fmt.Sprintf("deepseek-v4-1-wave-%03d", i)
+			aliasBackendC := fmt.Sprintf("ds-wave-alias-%03d", i)
+
+			idsA[i] = ids.New(ids.ModelCatalogEntry)
+			backendA[i] = dotSlug
+			slugA[i] = dotSlug
+
+			idsB[i] = ids.New(ids.ModelCatalogEntry)
+			backendB[i] = canonSlug
+			slugB[i] = canonSlug
+
+			idsC[i] = ids.New(ids.ModelCatalogEntry)
+			backendC[i] = aliasBackendC
+			slugC[i] = dotSlug
+
+			disps[i] = dotSlug
+			protos[i] = "chat"
+			enableds[i] = true
+			priceSrcs[i] = domain.PriceSourceManual
+		}
+		if err := q.CreateModelCatalogEntriesBatch(ctx, sqlc.CreateModelCatalogEntriesBatchParams{
+			Ids: idsA, TenantID: f.tenantID, ProviderID: f.provA,
+			BackendModels: backendA, BackendRouteRefs: refs, ModelSlugs: slugA, DisplayNames: disps,
+			ProtocolsCsv: protos, ContextTokens: ctxToks, Source: "manual", Enableds: enableds,
+			CreatedBy: text(f.adminID), PriceSnapshots: prices, PriceSources: priceSrcs,
+		}); err != nil {
+			return err
+		}
+		if err := q.CreateModelCatalogEntriesBatch(ctx, sqlc.CreateModelCatalogEntriesBatchParams{
+			Ids: idsB, TenantID: f.tenantID, ProviderID: f.provB,
+			BackendModels: backendB, BackendRouteRefs: refs, ModelSlugs: slugB, DisplayNames: disps,
+			ProtocolsCsv: protos, ContextTokens: ctxToks, Source: "manual", Enableds: enableds,
+			CreatedBy: text(f.adminID), PriceSnapshots: prices, PriceSources: priceSrcs,
+		}); err != nil {
+			return err
+		}
+		return q.CreateModelCatalogEntriesBatch(ctx, sqlc.CreateModelCatalogEntriesBatchParams{
+			Ids: idsC, TenantID: f.tenantID, ProviderID: provC,
+			BackendModels: backendC, BackendRouteRefs: refs, ModelSlugs: slugC, DisplayNames: disps,
+			ProtocolsCsv: protos, ContextTokens: ctxToks, Source: "manual", Enableds: enableds,
+			CreatedBy: text(f.adminID), PriceSnapshots: prices, PriceSources: priceSrcs,
+		})
+	}))
+
+	en := true
+	manualIDs := make([]string, manualCount)
+	for i := range manualCount {
+		dotSlug := fmt.Sprintf("deepseek-v4.1-wave-%03d", i)
+		name := fmt.Sprintf("Manual Wave %03d", i)
+		created, err := rgSvc.Create(f.adminCtx, RouteGroupInput{
+			Name:      &name,
+			ModelSlug: &dotSlug,
+			Members: &[]domain.RouteMember{
+				{ProviderID: f.provA, BackendModel: dotSlug, Protocol: "chat", Priority: 0, Weight: 1, Enabled: &en},
+			},
+			Publish: true,
+		})
+		require.NoError(t, err)
+		manualIDs[i] = created.ID
+	}
+
+	var beforePubAudits int
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'publishModelRouteGroup'`, f.tenantID).Scan(&beforePubAudits)
+	}))
+	require.Equal(t, manualCount, beforePubAudits)
+
+	f.st.resetCounters()
+	t0 := time.Now()
+	waveRes, err := rgSvc.ReconcileAutoGroups(f.adminCtx)
+	waveDur := time.Since(t0)
+	waveQueries := f.st.tracer.sqlQueries.Load()
+	require.NoError(t, err)
+	t.Logf("PERF reconcileAutoGroups 50-manual-groups x 2-waves: dur=%v sql_queries=%d projected_2ms_rtt=%v",
+		waveDur, waveQueries, time.Duration(waveQueries)*2*time.Millisecond)
+	require.Equal(t, int32(0), waveRes.Created)
+	require.Equal(t, int32(manualCount*2), waveRes.Updated)
+	require.Equal(t, int32(0), waveRes.SkippedManual)
+	require.LessOrEqual(t, waveQueries, int64(35), "duplicate manual-group waves must execute in O(waves) SQL RTTs")
+
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		groups, err := q.ListAllModelRouteGroups(ctx, f.tenantID)
+		if err != nil {
+			return err
+		}
+		require.Len(t, groups, manualCount)
+		memberRows, err := q.ListAllModelRouteMembers(ctx, f.tenantID)
+		if err != nil {
+			return err
+		}
+		byGroup := groupRouteMembersByGroupID(memberRows)
+		pubRevs, err := q.ListPublishedModelRouteRevisions(ctx, f.tenantID)
+		if err != nil {
+			return err
+		}
+		revByGroup := make(map[string]sqlc.ModelRouteRevision, len(pubRevs))
+		for _, r := range pubRevs {
+			revByGroup[r.RouteGroupID] = r
+		}
+		for _, g := range groups {
+			require.Equal(t, domain.RouteGroupPublished, g.Status)
+			require.Equal(t, int64(6), g.DraftVersion)
+			require.True(t, g.PublishedDraftVersion.Valid && g.PublishedDraftVersion.Int64 == 6)
+			ms := byGroup[g.ID]
+			require.Len(t, ms, 3)
+			require.Equal(t, []string{f.provA, f.provB, provC}, []string{ms[0].ProviderID, ms[1].ProviderID, ms[2].ProviderID})
+			require.Equal(t, []int32{0, 1, 2}, []int32{ms[0].Priority, ms[1].Priority, ms[2].Priority})
+			rev, ok := revByGroup[g.ID]
+			require.True(t, ok)
+			require.Equal(t, int32(3), rev.RevisionNo)
+		}
+		var afterPubAudits int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'publishModelRouteGroup'`, f.tenantID).Scan(&afterPubAudits); err != nil {
+			return err
+		}
+		require.Equal(t, manualCount*3, afterPubAudits)
+		return nil
+	}))
+
+	casErr := f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		b := newRouteGroupDraftBatchBuilder(f.tenantID, 2)
+		if err := b.add(manualIDs[0], 6, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			return err
+		}
+		if err := b.add(manualIDs[1], 5, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			return err
+		}
+		_, err := b.execute(ctx, q)
+		return err
+	})
+	require.Error(t, casErr)
+	require.Equal(t, errs.CodeConflict, errs.From(casErr).Code)
+
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		g0, err := q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: f.tenantID, ID: manualIDs[0]})
+		if err != nil {
+			return err
+		}
+		require.Equal(t, domain.RouteGroupPublished, g0.Status, "CAS conflict rollback must leave group 0 untouched")
+		require.Equal(t, int64(6), g0.DraftVersion)
+		return nil
+	}))
+
+	singleSlug := "single-detach-version-check"
+	singleName := "Single Detach Version Check"
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
+			ID: ids.New(ids.ModelCatalogEntry), TenantID: f.tenantID, ProviderID: f.provA,
+			BackendModel: singleSlug, BackendRouteRef: "", ModelSlug: singleSlug, DisplayName: singleSlug,
+			Protocols: []string{"chat"}, Source: "manual", Enabled: true, CreatedBy: text(f.adminID),
+			PriceSource: domain.PriceSourceManual,
+		})
+		return err
+	}))
+	singleGroup, err := rgSvc.Create(f.adminCtx, RouteGroupInput{
+		Name:      &singleName,
+		ModelSlug: &singleSlug,
+		Members: &[]domain.RouteMember{
+			{ProviderID: f.provA, BackendModel: singleSlug, Protocol: "chat", Priority: 0, Weight: 1, Enabled: &en},
+		},
+		Publish: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), singleGroup.DraftVersion)
+
+	var detached []DetachedRouteGroup
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var derr error
+		detached, derr = detachFromRouteGroupsTx(
+			f.adminCtx, q, f.clk, f.rec, f.tenantID, f.adminID, "catalog_entry_deleted",
+			func(m domain.RouteMember) bool { return m.ProviderID == f.provA && m.BackendModel == singleSlug },
+			nil,
+		)
+		return derr
+	}))
+	require.Len(t, detached, 1)
+	require.Equal(t, routeDetachActionDisabled, detached[0].Action)
+
+	require.NoError(t, f.st.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		got, err := q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: f.tenantID, ID: singleGroup.ID})
+		if err != nil {
+			return err
+		}
+		require.Equal(t, domain.RouteGroupDisabled, got.Status)
+		require.Equal(t, int64(4), got.DraftVersion, "rewrite + disable must increment draft_version by +2 (2 -> 4)")
+		return nil
+	}))
+}

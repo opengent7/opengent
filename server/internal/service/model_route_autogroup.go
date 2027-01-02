@@ -88,6 +88,118 @@ func (s *ModelRouteGroupService) reconcileAutoGroups(ctx context.Context, requir
 	return res, err
 }
 
+type manualAppendPlan struct {
+	key            string
+	preloaded      sqlc.ModelRouteGroup
+	cur            sqlc.ModelRouteGroup
+	curMembers     []domain.RouteMember
+	cand           *autoGroupCandidate
+	nextMembers    []domain.RouteMember
+	reviveDisabled bool
+	validateGroup  sqlc.ModelRouteGroup
+	pluginByProv   map[string]string
+	normalizedCR   *domain.ContentRoutingPolicy
+	orderIdx       int
+}
+
+func prepareValidManualAppendPlans(
+	plans []manualAppendPlan,
+	curGroupByID map[string]sqlc.ModelRouteGroup,
+	curMembersByID map[string][]domain.RouteMember,
+	providersByID map[string]sqlc.ModelGatewayProvider,
+	entriesByKey map[catalogMemberKey]sqlc.ModelCatalogEntry,
+	cloudCfgCache map[string]domain.UpstreamCloudConfig,
+) ([]manualAppendPlan, int32, error) {
+	valid := make([]manualAppendPlan, 0, len(plans))
+	var skipped int32
+	for _, p := range plans {
+		cur, ok := curGroupByID[p.preloaded.ID]
+		if !ok {
+			return nil, skipped, errs.NotFound("model route group")
+		}
+		curMembers := curMembersByID[cur.ID]
+		nextMembers, ok := planManualGroupAppend(cur, curMembers, p.cand.memberDetails)
+		if !ok {
+			skipped++
+			continue
+		}
+		reviveDisabled := cur.Status == domain.RouteGroupDisabled && len(curMembers) == 0
+		validateGroup := cur
+		if reviveDisabled {
+			nextStatus, serr := domain.RouteGroupStatusChange(domain.RouteGroupPublished, cur.PublishedRevisionID.Valid)
+			if serr != nil {
+				skipped++
+				continue
+			}
+			validateGroup.Status = nextStatus
+		}
+		cr, _ := domain.ParseContentRouting(cur.ContentRouting)
+		origLen := len(curMembers)
+		maxRetries := 0
+		if cur.Strategy != domain.RouteStrategyManual {
+			maxRetries = origLen
+		}
+		var (
+			pluginByProv map[string]string
+			normalizedCR *domain.ContentRoutingPolicy
+			publishable  bool
+		)
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			var verr error
+			pluginByProv, normalizedCR, verr = validateRouteGroupPublishFromCatalog(validateGroup, nextMembers, cr, providersByID, entriesByKey, cloudCfgCache)
+			if verr == nil {
+				publishable = true
+				break
+			}
+			var problem domain.PublishProblem
+			if attempt < maxRetries && errors.As(verr, &problem) &&
+				problem.Reason == domain.PublishProblemDisabledProvider &&
+				problem.Index >= 0 && problem.Index < origLen && nextMembers[problem.Index].IsEnabled() {
+				disabled := false
+				nextMembers[problem.Index].Enabled = &disabled
+				continue
+			}
+			if isPublishFallbackErr(verr) {
+				break
+			}
+			return nil, skipped, verr
+		}
+		if !publishable {
+			skipped++
+			continue
+		}
+		if err := validateMembersAgainstCatalog(nextMembers, providersByID, entriesByKey); err != nil {
+			return nil, skipped, err
+		}
+		existingIDs := make(map[string]bool, len(curMembers))
+		for _, m := range curMembers {
+			existingIDs[m.ID] = true
+		}
+		usedIDs := make(map[string]bool, len(nextMembers))
+		assigned := make([]domain.RouteMember, len(nextMembers))
+		for j, m := range nextMembers {
+			id := m.ID
+			if id == "" || !existingIDs[id] || usedIDs[id] {
+				id = ids.New(ids.ModelRouteMember)
+			}
+			usedIDs[id] = true
+			en := m.IsEnabled()
+			m.ID = id
+			m.Enabled = &en
+			assigned[j] = m
+		}
+		p.cur = cur
+		p.curMembers = curMembers
+		p.nextMembers = assigned
+		p.reviveDisabled = reviveDisabled
+		p.validateGroup = validateGroup
+		p.pluginByProv = pluginByProv
+		p.normalizedCR = normalizedCR
+		valid = append(valid, p)
+	}
+	return valid, skipped, nil
+}
+
 func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *sqlc.Queries, tenantID, userID string, requireEnabled bool, res *AutoGroupReconcileResult) (bool, error) {
 	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 		return false, err
@@ -157,28 +269,14 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		normalizedCR *domain.ContentRoutingPolicy
 		orderIdx     int
 	}
-	type manualAppendPlan struct {
-		key            string
-		preloaded      sqlc.ModelRouteGroup
-		cur            sqlc.ModelRouteGroup
-		curMembers     []domain.RouteMember
-		cand           *autoGroupCandidate
-		nextMembers    []domain.RouteMember
-		reviveDisabled bool
-		validateGroup  sqlc.ModelRouteGroup
-		pluginByProv   map[string]string
-		normalizedCR   *domain.ContentRoutingPolicy
-		orderIdx       int
-	}
 
 	var (
-		createPlans        []autoCreatePlan
-		maybeUpdateAuto    []autoUpdatePlan
-		maybeAppendManual  []manualAppendPlan
-		dupManualPlans     []manualAppendPlan
-		seenManualGroupIDs = make(map[string]bool)
-		lockIDs            []string
-		memberReadIDs      []string
+		createPlans         []autoCreatePlan
+		maybeUpdateAuto     []autoUpdatePlan
+		manualWaves         [][]manualAppendPlan
+		manualWaveByGroupID = make(map[string]int)
+		lockIDs             []string
+		memberReadIDs       []string
 	)
 
 	for orderIdx, k := range keys {
@@ -188,24 +286,25 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 		existing, hasExisting := idx.autoByKey[k]
 		if mg, hasManual := idx.matchManualGroup(k, hasExisting); hasManual {
-			if _, ok := planManualGroupAppend(mg, membersByGroup[mg.ID], cand.memberDetails); !ok {
-				res.SkippedManual++
-				continue
+			waveIdx := manualWaveByGroupID[mg.ID]
+			if waveIdx == 0 {
+				if _, ok := planManualGroupAppend(mg, membersByGroup[mg.ID], cand.memberDetails); !ok {
+					res.SkippedManual++
+					continue
+				}
+				lockIDs = append(lockIDs, mg.ID)
+				memberReadIDs = append(memberReadIDs, mg.ID)
 			}
-			plan := manualAppendPlan{
+			for len(manualWaves) <= waveIdx {
+				manualWaves = append(manualWaves, nil)
+			}
+			manualWaves[waveIdx] = append(manualWaves[waveIdx], manualAppendPlan{
 				key:       k,
 				preloaded: mg,
 				cand:      cand,
 				orderIdx:  orderIdx,
-			}
-			if seenManualGroupIDs[mg.ID] {
-				dupManualPlans = append(dupManualPlans, plan)
-			} else {
-				seenManualGroupIDs[mg.ID] = true
-				maybeAppendManual = append(maybeAppendManual, plan)
-				lockIDs = append(lockIDs, mg.ID)
-				memberReadIDs = append(memberReadIDs, mg.ID)
-			}
+			})
+			manualWaveByGroupID[mg.ID] = waveIdx + 1
 			continue
 		}
 		if cand.scopeConflict {
@@ -303,36 +402,6 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		updatePlans = append(updatePlans, plan)
 	}
 
-	manualPlans := make([]manualAppendPlan, 0, len(maybeAppendManual))
-	for _, plan := range maybeAppendManual {
-		cur, ok := lockedGroups[plan.preloaded.ID]
-		if !ok {
-			return false, errs.NotFound("model route group")
-		}
-		curMembers := freshMembersByGroup[cur.ID]
-		nextMembers, ok := planManualGroupAppend(cur, curMembers, plan.cand.memberDetails)
-		if !ok {
-			res.SkippedManual++
-			continue
-		}
-		reviveDisabled := cur.Status == domain.RouteGroupDisabled && len(curMembers) == 0
-		validateGroup := cur
-		if reviveDisabled {
-			nextStatus, serr := domain.RouteGroupStatusChange(domain.RouteGroupPublished, cur.PublishedRevisionID.Valid)
-			if serr != nil {
-				res.SkippedManual++
-				continue
-			}
-			validateGroup.Status = nextStatus
-		}
-		plan.cur = cur
-		plan.curMembers = curMembers
-		plan.nextMembers = nextMembers
-		plan.reviveDisabled = reviveDisabled
-		plan.validateGroup = validateGroup
-		manualPlans = append(manualPlans, plan)
-	}
-
 	lockedDisable := make([]sqlc.ModelRouteGroup, 0, len(disablePlans))
 	for _, existing := range disablePlans {
 		cur, ok := lockedGroups[existing.ID]
@@ -349,8 +418,10 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 	for i := range updatePlans {
 		lookupCap += len(updatePlans[i].members)
 	}
-	for i := range manualPlans {
-		lookupCap += len(manualPlans[i].nextMembers)
+	for _, wave := range manualWaves {
+		for i := range wave {
+			lookupCap += len(wave[i].cand.memberDetails)
+		}
 	}
 	allLookupMembers := make([]domain.RouteMember, 0, lookupCap)
 	for i := range createPlans {
@@ -365,13 +436,27 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			})
 		}
 	}
-	for i := range manualPlans {
-		allLookupMembers = append(allLookupMembers, manualPlans[i].nextMembers...)
-		if cr, _ := domain.ParseContentRouting(manualPlans[i].cur.ContentRouting); cr != nil && cr.DecisionModel != nil && manualPlans[i].cur.Strategy != domain.RouteStrategyManual {
-			d := cr.DecisionModel
-			allLookupMembers = append(allLookupMembers, domain.RouteMember{
-				ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
-			})
+	addedManualBase := make(map[string]bool, len(manualWaveByGroupID))
+	for _, wave := range manualWaves {
+		for i := range wave {
+			mgID := wave[i].preloaded.ID
+			cur, ok := lockedGroups[mgID]
+			if !ok {
+				return false, errs.NotFound("model route group")
+			}
+			if !addedManualBase[mgID] {
+				addedManualBase[mgID] = true
+				allLookupMembers = append(allLookupMembers, freshMembersByGroup[mgID]...)
+				if cr, _ := domain.ParseContentRouting(cur.ContentRouting); cr != nil && cr.DecisionModel != nil && cur.Strategy != domain.RouteStrategyManual {
+					d := cr.DecisionModel
+					allLookupMembers = append(allLookupMembers, domain.RouteMember{
+						ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
+					})
+				}
+			}
+			for _, cm := range wave[i].cand.memberDetails {
+				allLookupMembers = append(allLookupMembers, cm.member)
+			}
 		}
 	}
 
@@ -446,68 +531,16 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		p.normalizedCR = normalizedCR
 	}
 
-	validManualPlans := make([]manualAppendPlan, 0, len(manualPlans))
-	for i := range manualPlans {
-		p := manualPlans[i]
-		cr, _ := domain.ParseContentRouting(p.cur.ContentRouting)
-		origLen := len(p.curMembers)
-		maxRetries := 0
-		if p.cur.Strategy != domain.RouteStrategyManual {
-			maxRetries = origLen
-		}
-		var (
-			pluginByProv map[string]string
-			normalizedCR *domain.ContentRoutingPolicy
-			publishable  bool
+	var validManualWave0 []manualAppendPlan
+	if len(manualWaves) > 0 {
+		var skippedWave0 int32
+		validManualWave0, skippedWave0, err = prepareValidManualAppendPlans(
+			manualWaves[0], lockedGroups, freshMembersByGroup, providersByID, entriesByKey, cloudCfgCache,
 		)
-		for attempt := 0; attempt <= maxRetries; attempt++ {
-			var verr error
-			pluginByProv, normalizedCR, verr = validateRouteGroupPublishFromCatalog(p.validateGroup, p.nextMembers, cr, providersByID, entriesByKey, cloudCfgCache)
-			if verr == nil {
-				publishable = true
-				break
-			}
-			var problem domain.PublishProblem
-			if attempt < maxRetries && errors.As(verr, &problem) &&
-				problem.Reason == domain.PublishProblemDisabledProvider &&
-				problem.Index >= 0 && problem.Index < origLen && p.nextMembers[problem.Index].IsEnabled() {
-				disabled := false
-				p.nextMembers[problem.Index].Enabled = &disabled
-				continue
-			}
-			if isPublishFallbackErr(verr) {
-				break
-			}
-			return false, verr
-		}
-		if !publishable {
-			res.SkippedManual++
-			continue
-		}
-		if err := validateMembersAgainstCatalog(p.nextMembers, providersByID, entriesByKey); err != nil {
+		if err != nil {
 			return false, err
 		}
-		existingIDs := make(map[string]bool, len(p.curMembers))
-		for _, m := range p.curMembers {
-			existingIDs[m.ID] = true
-		}
-		usedIDs := make(map[string]bool, len(p.nextMembers))
-		assigned := make([]domain.RouteMember, len(p.nextMembers))
-		for j, m := range p.nextMembers {
-			id := m.ID
-			if id == "" || !existingIDs[id] || usedIDs[id] {
-				id = ids.New(ids.ModelRouteMember)
-			}
-			usedIDs[id] = true
-			en := m.IsEnabled()
-			m.ID = id
-			m.Enabled = &en
-			assigned[j] = m
-		}
-		p.nextMembers = assigned
-		p.pluginByProv = pluginByProv
-		p.normalizedCR = normalizedCR
-		validManualPlans = append(validManualPlans, p)
+		res.SkippedManual += skippedWave0
 	}
 
 	createdByID := make(map[string]sqlc.ModelRouteGroup, len(createPlans))
@@ -553,11 +586,11 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 	}
 
-	deleteMemberGroupIDs := make([]string, 0, len(updatePlans)+len(validManualPlans))
+	deleteMemberGroupIDs := make([]string, 0, len(updatePlans)+len(validManualWave0))
 	for _, p := range updatePlans {
 		deleteMemberGroupIDs = append(deleteMemberGroupIDs, p.cur.ID)
 	}
-	for _, p := range validManualPlans {
+	for _, p := range validManualWave0 {
 		deleteMemberGroupIDs = append(deleteMemberGroupIDs, p.cur.ID)
 	}
 	if len(deleteMemberGroupIDs) > 0 {
@@ -569,23 +602,24 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 	}
 
-	memberBatchItems := make([]routeGroupMembersBatchItem, 0, len(createPlans)+len(updatePlans)+len(validManualPlans))
+	memberBatchItems := make([]routeGroupMembersBatchItem, 0, len(createPlans)+len(updatePlans)+len(validManualWave0))
 	for _, p := range createPlans {
 		memberBatchItems = append(memberBatchItems, routeGroupMembersBatchItem{groupID: p.id, members: p.members})
 	}
 	for _, p := range updatePlans {
 		memberBatchItems = append(memberBatchItems, routeGroupMembersBatchItem{groupID: p.cur.ID, members: p.members})
 	}
-	for _, p := range validManualPlans {
+	for _, p := range validManualWave0 {
 		memberBatchItems = append(memberBatchItems, routeGroupMembersBatchItem{groupID: p.cur.ID, members: p.nextMembers})
 	}
 	if err := insertModelRouteMembersMultiGroupBatch(ctx, q, tenantID, memberBatchItems); err != nil {
 		return false, err
 	}
 
-	draftBuilder := newRouteGroupDraftBatchBuilder(tenantID, len(updatePlans)+len(validManualPlans)+len(lockedDisable))
+	draftBuilder := newRouteGroupDraftBatchBuilder(tenantID, len(updatePlans)+len(validManualWave0)+len(lockedDisable))
 	for _, p := range updatePlans {
-		if err := draftBuilder.add(p.cur.ID, routeGroupDraftUpdate{
+		if err := draftBuilder.add(p.cur.ID, p.cur.DraftVersion, routeGroupDraftUpdate{
+			VersionDelta:         1,
 			SetStrategy:          true,
 			Strategy:             strategy,
 			SetStatus:            true,
@@ -597,18 +631,19 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			return false, err
 		}
 	}
-	for _, p := range validManualPlans {
-		upd := routeGroupDraftUpdate{KeepPublishedClean: false}
+	for _, p := range validManualWave0 {
+		upd := routeGroupDraftUpdate{VersionDelta: 1, KeepPublishedClean: false}
 		if p.reviveDisabled {
 			upd.SetStatus = true
 			upd.Status = p.validateGroup.Status
 		}
-		if err := draftBuilder.add(p.cur.ID, upd); err != nil {
+		if err := draftBuilder.add(p.cur.ID, p.cur.DraftVersion, upd); err != nil {
 			return false, err
 		}
 	}
 	for _, cur := range lockedDisable {
-		if err := draftBuilder.add(cur.ID, routeGroupDraftUpdate{
+		if err := draftBuilder.add(cur.ID, cur.DraftVersion, routeGroupDraftUpdate{
+			VersionDelta:       1,
 			SetStatus:          true,
 			Status:             domain.RouteGroupDisabled,
 			KeepPublishedClean: true,
@@ -625,7 +660,7 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		orderIdx int
 		job      routeGroupPublishJob
 	}
-	orderedJobs := make([]orderedPublishJob, 0, len(createPlans)+len(updatePlans)+len(validManualPlans))
+	orderedJobs := make([]orderedPublishJob, 0, len(createPlans)+len(updatePlans)+len(validManualWave0))
 	for _, p := range createPlans {
 		g := createdByID[p.id]
 		orderedJobs = append(orderedJobs, orderedPublishJob{
@@ -654,7 +689,7 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			},
 		})
 	}
-	for _, p := range validManualPlans {
+	for _, p := range validManualWave0 {
 		g := updatedByID[p.cur.ID]
 		orderedJobs = append(orderedJobs, orderedPublishJob{
 			orderIdx: p.orderIdx,
@@ -681,33 +716,112 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		return false, err
 	}
 
+	type orderedAuditEntry struct {
+		orderIdx int
+		entry    audit.Entry
+	}
+	allPubAudits := make([]orderedAuditEntry, 0, len(publishJobs))
+	for _, oj := range orderedJobs {
+		if entry, ok := pubAuditsByGroup[oj.job.group.ID]; ok {
+			allPubAudits = append(allPubAudits, orderedAuditEntry{
+				orderIdx: oj.orderIdx,
+				entry:    entry,
+			})
+		}
+	}
+
 	res.Created += safeInt32(len(createPlans))
-	res.Updated += safeInt32(len(updatePlans) + len(validManualPlans))
+	res.Updated += safeInt32(len(updatePlans) + len(validManualWave0))
 	res.Disabled += safeInt32(len(lockedDisable))
 
-	for _, p := range dupManualPlans {
-		preloaded := p.preloaded
-		if refreshed, ok := publishedByID[preloaded.ID]; ok {
-			preloaded = refreshed
+	if len(manualWaves) > 1 {
+		for id, g := range publishedByID {
+			lockedGroups[id] = g
 		}
-		updatedManual, merr := s.appendMissingMembersToManualGroupTx(ctx, q, tenantID, userID, preloaded, nil, p.cand.memberDetails)
-		if merr != nil {
-			return false, merr
+		for _, p := range validManualWave0 {
+			freshMembersByGroup[p.cur.ID] = p.nextMembers
 		}
-		if updatedManual {
-			res.Updated++
-		} else {
-			res.SkippedManual++
+		for waveIdx := 1; waveIdx < len(manualWaves); waveIdx++ {
+			validWave, skippedWave, werr := prepareValidManualAppendPlans(
+				manualWaves[waveIdx], lockedGroups, freshMembersByGroup, providersByID, entriesByKey, cloudCfgCache,
+			)
+			if werr != nil {
+				return false, werr
+			}
+			res.SkippedManual += skippedWave
+			if len(validWave) == 0 {
+				continue
+			}
+
+			waveDelIDs := make([]string, len(validWave))
+			waveMemberItems := make([]routeGroupMembersBatchItem, len(validWave))
+			waveDraftBuilder := newRouteGroupDraftBatchBuilder(tenantID, len(validWave))
+			for i, p := range validWave {
+				waveDelIDs[i] = p.cur.ID
+				waveMemberItems[i] = routeGroupMembersBatchItem{groupID: p.cur.ID, members: p.nextMembers}
+				upd := routeGroupDraftUpdate{VersionDelta: 1, KeepPublishedClean: false}
+				if p.reviveDisabled {
+					upd.SetStatus = true
+					upd.Status = p.validateGroup.Status
+				}
+				if err := waveDraftBuilder.add(p.cur.ID, p.cur.DraftVersion, upd); err != nil {
+					return false, err
+				}
+			}
+			if err := q.DeleteModelRouteMembersByGroups(ctx, sqlc.DeleteModelRouteMembersByGroupsParams{
+				TenantID:      tenantID,
+				RouteGroupIds: waveDelIDs,
+			}); err != nil {
+				return false, err
+			}
+			if err := insertModelRouteMembersMultiGroupBatch(ctx, q, tenantID, waveMemberItems); err != nil {
+				return false, err
+			}
+			waveUpdatedByID, err := waveDraftBuilder.execute(ctx, q)
+			if err != nil {
+				return false, err
+			}
+
+			waveJobs := make([]routeGroupPublishJob, len(validWave))
+			for i, p := range validWave {
+				g := waveUpdatedByID[p.cur.ID]
+				waveJobs[i] = routeGroupPublishJob{
+					group:            g,
+					expectedVersion:  g.DraftVersion,
+					members:          p.nextMembers,
+					pluginByProvider: p.pluginByProv,
+					normalizedCR:     p.normalizedCR,
+					isNewGroup:       false,
+				}
+			}
+			wavePublishedByID, waveAudits, err := publishRouteGroupsBatchTx(ctx, q, s.clock, tenantID, userID, waveJobs)
+			if err != nil {
+				return false, err
+			}
+			for id, g := range wavePublishedByID {
+				lockedGroups[id] = g
+			}
+			for _, p := range validWave {
+				freshMembersByGroup[p.cur.ID] = p.nextMembers
+				if entry, ok := waveAudits[p.cur.ID]; ok {
+					allPubAudits = append(allPubAudits, orderedAuditEntry{
+						orderIdx: p.orderIdx,
+						entry:    entry,
+					})
+				}
+			}
+			res.Updated += safeInt32(len(validWave))
 		}
 	}
 
 	anyChanged = res.Created > 0 || res.Updated > 0 || res.Disabled > 0
 
-	auditEntries := make([]audit.Entry, 0, len(publishJobs)+1)
-	for _, job := range publishJobs {
-		if entry, ok := pubAuditsByGroup[job.group.ID]; ok {
-			auditEntries = append(auditEntries, entry)
-		}
+	slices.SortFunc(allPubAudits, func(a, b orderedAuditEntry) int {
+		return a.orderIdx - b.orderIdx
+	})
+	auditEntries := make([]audit.Entry, 0, len(allPubAudits)+1)
+	for _, oa := range allPubAudits {
+		auditEntries = append(auditEntries, oa.entry)
 	}
 	if requireEnabled || anyChanged {
 		auditEntries = append(auditEntries, audit.Entry{
@@ -726,89 +840,6 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 	}
 	return anyChanged, nil
-}
-
-func (s *ModelRouteGroupService) appendMissingMembersToManualGroupTx(
-	ctx context.Context,
-	q *sqlc.Queries,
-	tenantID, userID string,
-	preloaded sqlc.ModelRouteGroup,
-	preloadedMembers []domain.RouteMember,
-	candMembers []autoGroupCandidateMember,
-) (bool, error) {
-	if _, ok := planManualGroupAppend(preloaded, preloadedMembers, candMembers); !ok {
-		return false, nil
-	}
-	cur, err := s.loadRouteGroupForUpdate(ctx, q, tenantID, preloaded.ID)
-	if err != nil {
-		return false, err
-	}
-	curRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID})
-	if err != nil {
-		return false, err
-	}
-	curMembers := rowsToRouteMembers(curRows)
-	nextMembers, ok := planManualGroupAppend(cur, curMembers, candMembers)
-	if !ok {
-		return false, nil
-	}
-	reviveDisabled := cur.Status == domain.RouteGroupDisabled && len(curMembers) == 0
-	validateGroup := cur
-	if reviveDisabled {
-		nextStatus, serr := domain.RouteGroupStatusChange(domain.RouteGroupPublished, cur.PublishedRevisionID.Valid)
-		if serr != nil {
-			return false, nil
-		}
-		validateGroup.Status = nextStatus
-	}
-	cr, _ := domain.ParseContentRouting(cur.ContentRouting)
-	origLen := len(curMembers)
-	maxRetries := 0
-	if cur.Strategy != domain.RouteStrategyManual {
-		maxRetries = origLen
-	}
-	publishable := false
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		_, _, verr := validateRouteGroupPublishCandidates(ctx, q, tenantID, validateGroup, nextMembers, cr)
-		if verr == nil {
-			publishable = true
-			break
-		}
-		var problem domain.PublishProblem
-		if attempt < maxRetries && errors.As(verr, &problem) &&
-			problem.Reason == domain.PublishProblemDisabledProvider &&
-			problem.Index >= 0 && problem.Index < origLen && nextMembers[problem.Index].IsEnabled() {
-			disabled := false
-			nextMembers[problem.Index].Enabled = &disabled
-			continue
-		}
-		if isPublishFallbackErr(verr) {
-			return false, nil
-		}
-		return false, verr
-	}
-	if !publishable {
-		return false, nil
-	}
-	if _, _, merr := replaceMembers(ctx, q, tenantID, cur.ID, nextMembers); merr != nil {
-		return false, merr
-	}
-	draftArg := sqlc.UpdateModelRouteGroupDraftParams{
-		TenantID:           tenantID,
-		ID:                 cur.ID,
-		KeepPublishedClean: false,
-	}
-	if reviveDisabled {
-		draftArg.Status = text(validateGroup.Status)
-	}
-	updated, uerr := q.UpdateModelRouteGroupDraft(ctx, draftArg)
-	if uerr != nil {
-		return false, uerr
-	}
-	if _, _, perr := s.publishTx(ctx, q, tenantID, userID, updated, updated.DraftVersion); perr != nil {
-		return false, perr
-	}
-	return true, nil
 }
 
 func planManualGroupAppend(

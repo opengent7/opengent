@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -340,18 +341,20 @@ func (d *fakeDetachDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		return &t3StructRows[sqlc.NextModelRouteRevisionNosByGroupsRow]{rows: items}, nil
 	case strings.Contains(sql, "-- name: UpdateModelRouteGroupsDraftBatch"):
 		gids := args[1].([]string)
-		setStrats := args[2].([]bool)
-		strats := args[3].([]string)
-		setStatuses := args[4].([]bool)
-		statuses := args[5].([]string)
-		setRefs := args[6].([]bool)
-		refs := args[7].([]string)
-		setCRs := args[10].([]bool)
-		crs := args[11].([]string)
+		expVers := args[2].([]int64)
+		deltas := args[3].([]int32)
+		setStrats := args[4].([]bool)
+		strats := args[5].([]string)
+		setStatuses := args[6].([]bool)
+		statuses := args[7].([]string)
+		setRefs := args[8].([]bool)
+		refs := args[9].([]string)
+		setCRs := args[12].([]bool)
+		crs := args[13].([]string)
 		var items []sqlc.ModelRouteGroup
 		for i, gid := range gids {
 			g, ok := d.groups[gid]
-			if !ok {
+			if !ok || g.DraftVersion != expVers[i] {
 				continue
 			}
 			if setStrats[i] {
@@ -366,7 +369,7 @@ func (d *fakeDetachDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 			if setCRs[i] {
 				g.ContentRouting = []byte(crs[i])
 			}
-			g.DraftVersion++
+			g.DraftVersion += int64(deltas[i])
 			items = append(items, *g)
 		}
 		return &fakeGroupRows{items: items}, nil
@@ -752,22 +755,69 @@ func TestDetachFromRouteGroupsTxScenarios(t *testing.T) {
 		}
 	}
 
-	if db.groups["mrg_1_multi"].Status != domain.RouteGroupPublished || len(db.members["mrg_1_multi"]) != 1 || db.members["mrg_1_multi"][0].ProviderID != "mgw_keep" {
+	if db.groups["mrg_1_multi"].Status != domain.RouteGroupPublished || db.groups["mrg_1_multi"].DraftVersion != 4 || len(db.members["mrg_1_multi"]) != 1 || db.members["mrg_1_multi"][0].ProviderID != "mgw_keep" {
 		t.Fatalf("mrg_1_multi unexpected state: group=%+v members=%+v", db.groups["mrg_1_multi"], db.members["mrg_1_multi"])
 	}
 	if db.groups["mrg_1_multi"].PublishedRevisionID.String == "mrr_1" {
 		t.Fatal("mrg_1_multi must advance published_revision_id to new revision")
 	}
-	if db.groups["mrg_2_single"].Status != domain.RouteGroupDisabled || len(db.members["mrg_2_single"]) != 0 {
-		t.Fatalf("mrg_2_single must be disabled with 0 members: group=%+v members=%+v", db.groups["mrg_2_single"], db.members["mrg_2_single"])
+	if db.groups["mrg_2_single"].Status != domain.RouteGroupDisabled || db.groups["mrg_2_single"].DraftVersion != 4 || len(db.members["mrg_2_single"]) != 0 {
+		t.Fatalf("mrg_2_single must be disabled with draft_version=4 and 0 members: group=%+v members=%+v", db.groups["mrg_2_single"], db.members["mrg_2_single"])
 	}
-	if db.groups["mrg_3_manual"].Status != domain.RouteGroupDisabled || db.groups["mrg_3_manual"].ManualMemberRef != "" || len(db.members["mrg_3_manual"]) != 1 {
-		t.Fatalf("mrg_3_manual must be disabled with manual_member_ref cleared and surviving member kept: group=%+v members=%+v", db.groups["mrg_3_manual"], db.members["mrg_3_manual"])
+	if db.groups["mrg_3_manual"].Status != domain.RouteGroupDisabled || db.groups["mrg_3_manual"].DraftVersion != 4 || db.groups["mrg_3_manual"].ManualMemberRef != "" || len(db.members["mrg_3_manual"]) != 1 {
+		t.Fatalf("mrg_3_manual must be disabled with draft_version=4, manual_member_ref cleared and surviving member kept: group=%+v members=%+v", db.groups["mrg_3_manual"], db.members["mrg_3_manual"])
 	}
-	if db.groups["mrg_4_draft"].Status != domain.RouteGroupDraft || len(db.members["mrg_4_draft"]) != 0 {
-		t.Fatalf("mrg_4_draft must stay draft with 0 members: group=%+v members=%+v", db.groups["mrg_4_draft"], db.members["mrg_4_draft"])
+	if db.groups["mrg_4_draft"].Status != domain.RouteGroupDraft || db.groups["mrg_4_draft"].DraftVersion != 2 || len(db.members["mrg_4_draft"]) != 0 {
+		t.Fatalf("mrg_4_draft must stay draft with draft_version=2 and 0 members: group=%+v members=%+v", db.groups["mrg_4_draft"], db.members["mrg_4_draft"])
 	}
-	if db.groups["mrg_5_stale_pub"].Status != domain.RouteGroupPublished || db.groups["mrg_5_stale_pub"].PublishedRevisionID.String == "mrr_5" {
-		t.Fatalf("mrg_5_stale_pub must republish a fresh revision without mgw_del: %+v", db.groups["mrg_5_stale_pub"])
+	if db.groups["mrg_5_stale_pub"].Status != domain.RouteGroupPublished || db.groups["mrg_5_stale_pub"].DraftVersion != 4 || db.groups["mrg_5_stale_pub"].PublishedRevisionID.String == "mrr_5" {
+		t.Fatalf("mrg_5_stale_pub must republish a fresh revision with draft_version=4 without mgw_del: %+v", db.groups["mrg_5_stale_pub"])
 	}
+}
+
+func TestRouteGroupDraftBatchBuilderCASAndValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects duplicate group IDs before querying", func(t *testing.T) {
+		t.Parallel()
+		b := newRouteGroupDraftBatchBuilder("ten_1", 2)
+		if err := b.add("mrg_a", 1, routeGroupDraftUpdate{SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("first add failed: %v", err)
+		}
+		err := b.add("mrg_a", 1, routeGroupDraftUpdate{SetStatus: true, Status: domain.RouteGroupDraft})
+		if err == nil || errs.From(err).Code != errs.CodeInvalidArgument {
+			t.Fatalf("expected invalid argument on duplicate id, got %v", err)
+		}
+	})
+
+	t.Run("returns version conflict on partial hit or missing row", func(t *testing.T) {
+		t.Parallel()
+		db := &fakeDetachDB{
+			groups: map[string]*sqlc.ModelRouteGroup{
+				"mrg_ok":    {ID: "mrg_ok", TenantID: "ten_1", Status: domain.RouteGroupPublished, DraftVersion: 3},
+				"mrg_stale": {ID: "mrg_stale", TenantID: "ten_1", Status: domain.RouteGroupPublished, DraftVersion: 5},
+			},
+		}
+		q := sqlc.New(db)
+		b := newRouteGroupDraftBatchBuilder("ten_1", 2)
+		if err := b.add("mrg_ok", 3, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_ok: %v", err)
+		}
+		if err := b.add("mrg_stale", 4, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_stale: %v", err)
+		}
+		_, err := b.execute(context.Background(), q)
+		if err == nil || errs.From(err).Code != errs.CodeConflict {
+			t.Fatalf("expected conflict on stale expected_version, got %v", err)
+		}
+
+		bMissing := newRouteGroupDraftBatchBuilder("ten_1", 1)
+		if err := bMissing.add("mrg_missing", 1, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_missing: %v", err)
+		}
+		_, err = bMissing.execute(context.Background(), q)
+		if err == nil || errs.From(err).Code != errs.CodeConflict {
+			t.Fatalf("expected conflict on missing row, got %v", err)
+		}
+	})
 }
