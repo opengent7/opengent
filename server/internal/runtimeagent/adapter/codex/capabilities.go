@@ -164,10 +164,6 @@ func split(vals map[string]capsync.Value) (map[string]any, map[string]string) {
 
 const pluginState = "codex-plugins.json"
 
-func marketplaceIntact(e capsync.Env, plugins []capsync.Plugin) bool {
-	return capsync.MarketplaceIntact(e, marketplace, plugins)
-}
-
 func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) error {
 	prev := capsync.LoadPluginState(e, pluginState)
 	if len(plugins) == 0 && len(prev.Installed) == 0 {
@@ -177,7 +173,7 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 	for _, p := range plugins {
 		desired[p.Name] = p.Tag
 	}
-	if prev.Registered && maps.Equal(prev.Installed, desired) && marketplaceIntact(e, plugins) {
+	if prev.Registered && maps.Equal(prev.Installed, desired) && capsync.MarketplaceIntact(e, marketplace, plugins) {
 		return nil
 	}
 	failures := len(e.Report.Failures)

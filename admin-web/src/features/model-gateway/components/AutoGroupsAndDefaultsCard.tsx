@@ -42,7 +42,7 @@ function slugsForProtocol(
   groups: readonly RouteGroup[],
   targetProto: Protocol,
   includeTranslated: boolean,
-): { slugs: string[]; hasExcludedTranslated: boolean; usedFallback: boolean } {
+): { slugs: string[]; hasExcludedTranslated: boolean } {
   const nativeSet = new Set<string>();
   const allSet = new Set<string>();
   for (const g of groups) {
@@ -59,14 +59,12 @@ function slugsForProtocol(
     return {
       slugs: allSlugs,
       hasExcludedTranslated: false,
-      usedFallback: allSlugs.length > 0,
     };
   }
   const hasExcludedTranslated = allSlugs.length > nativeSlugs.length;
   return {
     slugs: includeTranslated ? allSlugs : nativeSlugs,
     hasExcludedTranslated,
-    usedFallback: false,
   };
 }
 

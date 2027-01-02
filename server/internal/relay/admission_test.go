@@ -314,6 +314,7 @@ func TestPrefixSetDifferentialParity(t *testing.T) {
 	}
 
 	sizes := []int{0, 1, 2, 3, 5, 12, 32, 80, 200}
+	completedTrials := 0
 	for trial := range trials {
 		n := sizes[trial%len(sizes)]
 		prefixes := make([]netip.Prefix, 0, n)
@@ -398,9 +399,10 @@ func TestPrefixSetDifferentialParity(t *testing.T) {
 					trial, len(prefixes), q, got, want, prefixes[:min(len(prefixes), 10)])
 			}
 		}
+		completedTrials++
 	}
 
-	if trials < 1000 {
-		t.Fatalf("expected >= 1000 differential trials, ran %d", trials)
+	if completedTrials != trials {
+		t.Fatalf("expected %d completed differential trials, ran %d", trials, completedTrials)
 	}
 }

@@ -56,7 +56,6 @@ type Route struct {
 	Run              RunGeneration
 	TunnelGeneration string
 	RefreshCookie    bool
-	// external: Per-request MCP policy verification; must never be serialized, cached, persisted, or copied from cookies, bindings, or prior wake attempts.
 	MCPPolicyChecked bool
 	hasTunnelGen     bool
 }
@@ -82,7 +81,6 @@ type RunGeneration struct {
 	PolicyGeneration int64
 }
 
-// external: AccessRequest carries non-secret evidence needed for fresh service-side authorization.
 type AccessRequest struct {
 	Version     domain.ClientVersionEvidence
 	Ambiguous   bool
@@ -522,7 +520,7 @@ func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id strin
 		p.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
-	if err := p.setSessionCookie(w, route); err != nil {
+	if err := p.sessionCookie(w.Header(), route); err != nil {
 		p.writeError(w, r, err)
 		return
 	}
@@ -532,10 +530,6 @@ func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) error {
-	return p.sessionCookie(w.Header(), route)
 }
 
 func (p *instanceProxy) sessionCookie(h http.Header, route Route) error {

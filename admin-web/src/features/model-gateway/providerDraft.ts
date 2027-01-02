@@ -769,9 +769,6 @@ export function strictDestinationKey(raw: string, isCatalog = false): string | n
     const includePort =
       port !== "" &&
       !((scheme === "https" && port === "443") || (scheme === "http" && port === "80"));
-    for (const seg of u.pathname.split("/")) {
-      if (seg === "." || seg === "..") return null;
-    }
     let path = u.pathname.replace(/\/+$/, "");
     if (isCatalog && path.endsWith("/models")) {
       path = path.slice(0, -"/models".length).replace(/\/+$/, "");

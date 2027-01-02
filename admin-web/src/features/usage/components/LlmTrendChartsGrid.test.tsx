@@ -48,7 +48,6 @@ function makeTrendPoints(count: number): ExtendedPoint[] {
       cache_read_tokens: cacheRead,
       cache_write_tokens: cacheWrite,
       cost: costUsd,
-      cost_usd: costUsd,
       custom_metric: (i % 5) + 1,
     };
   });
@@ -130,7 +129,6 @@ const NUMERIC_FIELDS = [
   "cache_read_tokens",
   "cache_write_tokens",
   "cost",
-  "cost_usd",
   "custom_metric",
 ] as const;
 
@@ -215,7 +213,6 @@ describe("bucketTrendSeries", () => {
       cache_read_tokens: Number.NaN,
       cache_write_tokens: 5,
       cost: i === 0 ? Number.NaN : 0.5,
-      cost_usd: i === 0 ? Number.NaN : 0.5,
       tokens: 15,
       sparse_metric: i % 3 === 0 ? 2 : undefined,
     }));
@@ -228,7 +225,7 @@ describe("bucketTrendSeries", () => {
       expect(Number.isFinite(bucket.output_tokens)).toBe(true);
       expect(Number.isFinite(bucket.cache_read_tokens)).toBe(true);
       expect(Number.isFinite(bucket.cache_write_tokens)).toBe(true);
-      expect(Number.isFinite(bucket.cost_usd)).toBe(true);
+      expect(Number.isFinite(bucket.cost)).toBe(true);
       expect(bucket.output_tokens).toBe(0);
       expect(bucket.cache_read_tokens).toBe(0);
     }

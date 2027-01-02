@@ -51,7 +51,6 @@ type geminiFRPartsAcc struct {
 
 type lastUserTracker struct {
 	enabled    bool
-	proto      wire.Protocol
 	singleSpan wire.Span
 	replied    bool
 	curRun     []lastUserRef
@@ -71,9 +70,8 @@ type lastUserTracker struct {
 	geminiRespDelta   int
 }
 
-func (t *lastUserTracker) init(proto wire.Protocol) {
+func (t *lastUserTracker) init() {
 	t.enabled = true
-	t.proto = proto
 	t.curRun = t.curRunBuf[:0]
 	t.bestRun = t.bestRunBuf[:0]
 }
@@ -154,7 +152,7 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 	var tr *lastUserTracker
 	if wantLastUser {
 		tr = new(lastUserTracker)
-		tr.init(proto)
+		tr.init()
 	}
 
 	for {
@@ -256,7 +254,7 @@ func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields [
 	var tr *lastUserTracker
 	if wantLastUser {
 		tr = new(lastUserTracker)
-		tr.init(proto)
+		tr.init()
 	}
 	for i := range fields {
 		kf := &fields[i]
@@ -645,7 +643,7 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 				valEnd, ok = wire.SkipJSONValue(b, valStart)
 			}
 		case kf.KeyEqualFold(b, "source"):
-			valEnd, ok = walkSourceAt(b, valStart, f, depth+1)
+			valEnd, ok = walkSourceAtTrack(b, valStart, f, depth+1, false, nil, nil)
 		case kf.KeyEqualFold(b, "content"):
 			var foundTxt bool
 			var acc contentIRAcc
@@ -969,10 +967,6 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 	default:
 		return wire.SkipJSONValue(b, pos)
 	}
-}
-
-func walkSourceAt(b []byte, pos int, f *Features, depth int) (int, bool) {
-	return walkSourceAtTrack(b, pos, f, depth, false, nil, nil)
 }
 
 func walkSourceAtTrack(b []byte, pos int, f *Features, depth int, trackDoc bool, isTextType *bool, dataLen *int) (int, bool) {

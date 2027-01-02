@@ -307,7 +307,7 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 	)
 	err := s.manageTx(ctx, true, func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error {
 		if _, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
-			return notFoundIfNoRows(err)
+			return notFoundOr(err, "service account")
 		}
 		cur, err := s.view(ctx, q, sc.tenantID, id)
 		if err != nil {
@@ -434,7 +434,7 @@ func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, er
 		_, err := q.GetServiceAccount(ctx, getParams)
 		return err
 	}); err != nil {
-		return nil, fmt.Errorf("service account: %w", notFoundIfNoRows(err))
+		return nil, fmt.Errorf("service account: %w", notFoundOr(err, "service account"))
 	}
 
 	listParams := sqlc.ListUserApiTokensParams{UserID: id, Now: ts(s.clock.Now())}
@@ -448,7 +448,7 @@ func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, er
 	}); err != nil {
 		return nil, fmt.Errorf("service account: %w", err)
 	}
-	return newAPITokenViews(rows), nil
+	return mapRows(rows, newAPITokenView), nil
 }
 
 func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (APITokenView, string, error) {
@@ -475,7 +475,7 @@ func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (AP
 	err = s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
 		sa, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id})
 		if err != nil {
-			return notFoundIfNoRows(err)
+			return notFoundOr(err, "service account")
 		}
 		if sa.Status != "active" {
 			return errs.New(errs.CodeInvalidState, "the service account is disabled")
@@ -518,7 +518,7 @@ func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (AP
 func (s *SAService) RevokeKey(ctx context.Context, id, keyID string) error {
 	return s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
 		if _, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
-			return notFoundIfNoRows(err)
+			return notFoundOr(err, "service account")
 		}
 		n, err := q.RevokeApiToken(ctx, sqlc.RevokeApiTokenParams{UserID: id, ID: keyID})
 		if err != nil {
@@ -532,8 +532,4 @@ func (s *SAService) RevokeKey(ctx context.Context, id, keyID string) error {
 			Params: map[string]any{"key_id": keyID},
 		})
 	})
-}
-
-func notFoundIfNoRows(err error) error {
-	return notFoundOr(err, "service account")
 }

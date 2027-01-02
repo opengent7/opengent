@@ -40,8 +40,6 @@ type nodeReconcileFakeDB struct {
 	nodeErr          error
 	reconcileErr     error
 	statusErr        error
-	batchErr         error
-	missingErr       error
 	recoveryErr      error
 	recoveryTenants  []string
 	recoveryListErr  error
@@ -86,31 +84,7 @@ func (db *nodeReconcileFakeDB) Exec(ctx context.Context, query string, args ...a
 		return pgconn.CommandTag{}, err
 	}
 	name := db.record(query, args)
-	switch name {
-	case "RecordPoolNodeInstancesActualStateBatch",
-		"RecordTenantNodeInstancesActualStateBatch":
-		if db.batchErr != nil {
-			return pgconn.CommandTag{}, db.batchErr
-		}
-		return pgconn.NewCommandTag("UPDATE 1"), nil
-
-	case "MarkPoolNodeUnreportedInstancesMissing",
-		"MarkUnreportedInstancesMissing":
-		if db.missingErr != nil {
-			return pgconn.CommandTag{}, db.missingErr
-		}
-		return pgconn.NewCommandTag("UPDATE 0"), nil
-
-	case "RecordPoolNodeInstanceActualState",
-		"RecordInstanceActualState":
-		if db.statusErr != nil {
-			return pgconn.CommandTag{}, db.statusErr
-		}
-		return pgconn.NewCommandTag("UPDATE 1"), nil
-
-	default:
-		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec %q: %s", name, query)
-	}
+	return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec %q: %s", name, query)
 }
 
 func (db *nodeReconcileFakeDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
@@ -119,7 +93,7 @@ func (db *nodeReconcileFakeDB) Query(ctx context.Context, query string, args ...
 	}
 	name := db.record(query, args)
 	switch name {
-	case "ListNodeRecoveryTenants", "ListPoolNodeRecoveryTenants":
+	case "ListNodeRecoveryTenants":
 		if db.recoveryErr != nil {
 			return nil, db.recoveryErr
 		}
@@ -198,12 +172,6 @@ func (db *nodeReconcileFakeDB) QueryRow(ctx context.Context, query string, args 
 			}
 		}
 		return singleValueRow{val: true}
-
-	case "HasTenantNodeRecoveryInstances":
-		if db.recoveryErr != nil {
-			return singleValueRow{err: db.recoveryErr}
-		}
-		return singleValueRow{val: len(db.recoveryTenants) > 0}
 
 	default:
 		return nodeResultRow{err: fmt.Errorf("unexpected QueryRow %q: %s", name, query)}

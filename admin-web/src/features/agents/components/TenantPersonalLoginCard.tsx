@@ -189,9 +189,7 @@ export function TenantPersonalLoginForm({
               <AlertTitle>{t("agents:personalLogin.platformDisabledTitle")}</AlertTitle>
               <AlertDescription className="flex flex-col gap-1">
                 <span>{t("agents:personalLogin.platformDisabledDescription")}</span>
-                {initialAllowPersonalLogin ? (
-                  <span>{t("agents:personalLogin.platformDisabledCanTurnOff")}</span>
-                ) : null}
+                <span>{t("agents:personalLogin.platformDisabledCanTurnOff")}</span>
               </AlertDescription>
             </Alert>
           ) : null}

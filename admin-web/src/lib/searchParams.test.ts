@@ -25,7 +25,6 @@ import {
   parseEnum,
   parseIntInRange,
   parseIsoDate,
-  parseLiteral,
   parseNumberEnum,
   parseOptionalString,
   parseRefinedString,
@@ -95,13 +94,6 @@ describe("zero-dep searchParams primitives boundary matrix", () => {
     expect(parseEnum(TABS, ["alpha"], "alpha")).toBe("alpha");
     expect(parseEnum(TABS, null)).toBeUndefined();
     expect(parseEnum(TABS, "<script>", "alpha")).toBe("alpha");
-  });
-
-  it("parseLiteral handles exact matches and fallbacks", () => {
-    expect(parseLiteral("S256", "S256", "S256")).toBe("S256");
-    expect(parseLiteral("S256", "plain", "S256")).toBe("S256");
-    expect(parseLiteral("S256", undefined, "S256")).toBe("S256");
-    expect(parseLiteral("S256", 256, "S256")).toBe("S256");
   });
 
   it.each([

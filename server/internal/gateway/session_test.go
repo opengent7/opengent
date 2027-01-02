@@ -186,7 +186,7 @@ func TestCookieRenewalBoundaries(t *testing.T) {
 				proxy := instanceProxy{o: InstanceOptions{CookieKey: key, Authorizer: auth, Now: at}, cookies: c}
 				got, err = proxy.authorize(rec, req, r.InstanceID, creds)
 				if err == nil && got.RefreshCookie {
-					err = proxy.setSessionCookie(rec, got)
+					err = proxy.sessionCookie(rec.Header(), got)
 				}
 			} else {
 				proxy := previewProxy{o: PreviewOptions{CookieKey: key, Authorizer: auth, Now: at}, cookies: c}

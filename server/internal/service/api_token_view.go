@@ -23,7 +23,3 @@ func newAPITokenView(t sqlc.ApiToken) APITokenView {
 		ExpiresAt: t.ExpiresAt.Time.UTC(), LastUsedAt: utcTimePtr(t.LastUsedAt), CreatedAt: t.CreatedAt.Time.UTC(),
 	}
 }
-
-func newAPITokenViews(rows []sqlc.ApiToken) []APITokenView {
-	return mapRows(rows, newAPITokenView)
-}

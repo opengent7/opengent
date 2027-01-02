@@ -651,6 +651,18 @@ func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
 		return nil
 	}
 
+	countResults := func(sender *opCaptureSender, opID string) int {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		n := 0
+		for _, m := range sender.msgs {
+			if r := m.GetResult(); r != nil && r.GetOperationId() == opID {
+				n++
+			}
+		}
+		return n
+	}
+
 	assertMeta := func(t *testing.T, r *tunnelv1.OperationResult, migID string, role tunnelv1.MigrationLeaseRole, fence uint64) {
 		t.Helper()
 		if r == nil {
@@ -708,6 +720,7 @@ func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
 		t.Fatalf("expected STOP_NOT_DISPATCHED, got %+v", rStopRej)
 	}
 
+	beforeReplay := countResults(sender, "opr_op_stop_rej.1")
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{
 			Stop: &tunnelv1.StopInstance{
@@ -722,8 +735,17 @@ func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
 		},
 	})
 	a.wg.Wait()
+	if got := countResults(sender, "opr_op_stop_rej.1"); got != beforeReplay+1 {
+		t.Fatalf("duplicate stop replay emitted %d results, want 1", got-beforeReplay)
+	}
 	rStopCached := findResult(sender, "opr_op_stop_rej.1")
+	if rStopCached == rStopRej {
+		t.Fatalf("duplicate stop replay did not emit a new result message")
+	}
 	assertMeta(t, rStopCached, "mig_opm1", stopRole, 3)
+	if rStopCached.GetOk() || rStopCached.GetErrorCode() != "STOP_NOT_DISPATCHED" {
+		t.Fatalf("expected replayed STOP_NOT_DISPATCHED, got %+v", rStopCached)
+	}
 
 	if err := a.SetResultStore(ctx, &failingOpResultStore{err: errors.New("result store down")}); err != nil {
 		t.Fatal(err)

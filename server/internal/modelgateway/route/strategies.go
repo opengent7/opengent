@@ -361,9 +361,6 @@ func FilterStandIns(cs []Candidate) []Candidate {
 			out = append(out, cs[i])
 		}
 	}
-	if len(out) == 0 {
-		return cs
-	}
 	return out
 }
 

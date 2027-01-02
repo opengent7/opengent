@@ -177,7 +177,7 @@ func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]AP
 	if err != nil {
 		return nil, err
 	}
-	return newAPITokenViews(rows), nil
+	return mapRows(rows, newAPITokenView), nil
 }
 
 func (s *AuthService) RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error {

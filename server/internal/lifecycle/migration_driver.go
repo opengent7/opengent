@@ -2435,9 +2435,6 @@ func (d *DefaultMigrationDriver) tryRestartSourceSandboxOnRollback(
 			return errors.New("active source sandbox placement missing or generation mismatch")
 		}
 		expectedHandle = strings.TrimSpace(srcPlm.ProviderHandle)
-		if expectedHandle == "" {
-			return errors.New("source placement missing provider_handle for rollback restart")
-		}
 		if !d.sandboxes.DriverSupportsMigrationHandles(srcTarget.SandboxDriver) {
 			return fmt.Errorf("%w: source sandbox driver %q does not support handle-bound rollback restart",
 				ErrMigrationDriverHandleUnsupported, srcTarget.SandboxDriver)

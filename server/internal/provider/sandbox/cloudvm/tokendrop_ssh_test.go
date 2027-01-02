@@ -230,9 +230,12 @@ func TestPlacementHostKeyAndNoCloudSeedSecurity(t *testing.T) {
 	if strings.Contains(netguardUnit, "iptables -I OUTPUT -d 127.0.0.0/8 -j REJECT") {
 		t.Fatalf("netguard unit must not block VM local lo interface: %s", netguardUnit)
 	}
+	if !strings.Contains(ud, base64.StdEncoding.EncodeToString([]byte(netguardUnit))) {
+		t.Fatal("NoCloud UserData missing base64-encoded netguard unit")
+	}
 	for _, cidr := range NetguardBlockedCIDRs() {
-		if !strings.Contains(ud, base64.StdEncoding.EncodeToString([]byte(netguardUnit))) {
-			t.Fatalf("NoCloud UserData missing netguard unit covering %s", cidr)
+		if !strings.Contains(netguardUnit, cidr) {
+			t.Fatalf("netguard unit missing blocked CIDR %s", cidr)
 		}
 	}
 	if !strings.Contains(string(seed.MetaData), "imds-disabled: true") {

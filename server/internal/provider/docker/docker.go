@@ -1138,7 +1138,6 @@ func (p *Provider) InstanceAddrs(ctx context.Context, targets []InstanceAddrTarg
 	}
 	out := make(map[string]netip.Addr, min(len(want), len(res.Items)))
 	seen := make(map[string]bool, len(want))
-	ambiguous := map[string]bool{}
 	for _, c := range res.Items {
 		id := c.Labels[LabelInstance]
 		if c.Labels[LabelManaged] != "true" || id == "" || !p.inScope(c.Labels) {
@@ -1149,14 +1148,10 @@ func (p *Provider) InstanceAddrs(ctx context.Context, targets []InstanceAddrTarg
 			continue
 		}
 		if seen[id] {
-			ambiguous[id] = true
 			delete(out, id)
 			continue
 		}
 		seen[id] = true
-		if ambiguous[id] {
-			continue
-		}
 		if c.Labels[LabelTenant] != expectedTenant || !hasCanonicalContainerName(c.Names, id) {
 			continue
 		}

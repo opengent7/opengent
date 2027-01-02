@@ -8525,7 +8525,6 @@ type CandidateSelectionResult struct {
 	PendingTotal         int                    `json:"pendingTotal,omitempty"`
 	NextPendingOffset    int                    `json:"nextPendingOffset"`
 	PendingCycleComplete bool                   `json:"pendingCycleComplete,omitempty"`
-	AttemptedRunsDropped int                    `json:"attemptedRunsDropped,omitempty"`
 	Selected             []CandidateDecision    `json:"selected"`
 	Skipped              []CandidateDecision    `json:"skipped,omitempty"`
 	PendingDismissals    []PendingDismissalHint `json:"pendingDismissals,omitempty"`

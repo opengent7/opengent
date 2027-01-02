@@ -100,10 +100,6 @@ export type LlmRequestFilters = Omit<LlmUsageFilters, "granularity"> & {
 
 export type UsageDatePreset = "today" | "7d" | "30d" | "this_month" | "last_month";
 
-function datePartsInZone(timeZone: string, now = new Date()) {
-  return formatIsoDateParts(now, timeZone);
-}
-
 export function defaultUsageRange(timeZone: string, now = new Date()) {
   return usagePresetRange("30d", timeZone, now);
 }
@@ -113,7 +109,7 @@ export function usagePresetRange(
   timeZone: string,
   now = new Date(),
 ): { from: string; to: string } {
-  const today = datePartsInZone(timeZone, now);
+  const today = formatIsoDateParts(now, timeZone);
   if (preset === "today") return { from: today.iso, to: today.iso };
   if (preset === "7d") {
     const start = new Date(`${today.iso}T00:00:00Z`);

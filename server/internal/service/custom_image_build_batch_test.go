@@ -130,7 +130,6 @@ type imageBuildFakeDB struct {
 	getBuildErr        error
 	platformSettingErr error
 	appendChunkErr     error
-	insertLogErr       error
 	recordBytesErr     error
 
 	lastHeartbeatAfter  pgtype.Timestamptz
@@ -153,7 +152,6 @@ type imageBuildFakeDB struct {
 	getBuildCalls    atomic.Int64
 	settingsCalls    atomic.Int64
 	appendCalls      atomic.Int64
-	insertLogCalls   atomic.Int64
 	recordCalls      atomic.Int64
 }
 
@@ -166,32 +164,6 @@ func (d *imageBuildFakeDB) eventSnapshot() []string {
 func (d *imageBuildFakeDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	d.queries.Add(1)
 	switch {
-	case strings.Contains(sql, "name: InsertImageBuildLog :execrows"):
-		d.insertLogCalls.Add(1)
-		if len(args) != 4 {
-			return pgconn.CommandTag{}, fmt.Errorf("InsertImageBuildLog args len=%d, want 4", len(args))
-		}
-		buildID, _ := args[1].(string)
-		seq, _ := args[2].(int32)
-		chunk, _ := args[3].([]byte)
-		d.mu.Lock()
-		defer d.mu.Unlock()
-
-		d.events = append(d.events, "insert_image_build_log")
-
-		if d.insertLogErr != nil {
-			return pgconn.CommandTag{}, d.insertLogErr
-		}
-		if d.logs == nil {
-			d.logs = map[imageBuildLogKey][]byte{}
-		}
-		key := imageBuildLogKey{buildID: buildID, seq: seq}
-		if _, exists := d.logs[key]; exists {
-			return pgconn.NewCommandTag("INSERT 0 0"), nil
-		}
-		d.logs[key] = append([]byte(nil), chunk...)
-		return pgconn.NewCommandTag("INSERT 0 1"), nil
-
 	case strings.Contains(sql, "name: RecordImageBuildLogBytes :exec"):
 		d.recordCalls.Add(1)
 		if len(args) != 4 {
@@ -1380,9 +1352,9 @@ func TestAppendImageBuildLogNormalChunkAtomicCTE(t *testing.T) {
 	if got := db.eventSnapshot(); !reflect.DeepEqual(got, wantEvents) {
 		t.Fatalf("events = %v, want %v", got, wantEvents)
 	}
-	if db.insertLogCalls.Load() != 0 || db.recordCalls.Load() != 0 || db.appendCalls.Load() != 1 {
-		t.Fatalf("write calls (insert=%d, record=%d, appendCTE=%d), want (0, 0, 1)",
-			db.insertLogCalls.Load(), db.recordCalls.Load(), db.appendCalls.Load())
+	if db.recordCalls.Load() != 0 || db.appendCalls.Load() != 1 {
+		t.Fatalf("write calls (record=%d, appendCTE=%d), want (0, 1)",
+			db.recordCalls.Load(), db.appendCalls.Load())
 	}
 	if got := st.rtts.Load(); got != 5 {
 		t.Fatalf("rtts = %d, want 5 (down from legacy 6)", got)
@@ -1527,9 +1499,9 @@ func TestAppendImageBuildLogOverLimitBeforeDedup(t *testing.T) {
 		t.Fatalf("appendImageBuildLog over-limit: %v", err)
 	}
 
-	if db.appendCalls.Load() != 0 || db.insertLogCalls.Load() != 0 || db.recordCalls.Load() != 1 {
-		t.Fatalf("calls (append=%d, insert=%d, record=%d), want (0, 0, 1)",
-			db.appendCalls.Load(), db.insertLogCalls.Load(), db.recordCalls.Load())
+	if db.appendCalls.Load() != 0 || db.recordCalls.Load() != 1 {
+		t.Fatalf("calls (append=%d, record=%d), want (0, 1)",
+			db.appendCalls.Load(), db.recordCalls.Load())
 	}
 	if len(db.recordBytesCalls) != 1 || db.recordBytesCalls[0] != (recordedLogBytesCall{
 		bytes:     0,
@@ -1582,7 +1554,7 @@ func TestAppendImageBuildLogEmptyChunkPaths(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("appendImageBuildLog empty: %v", err)
 		}
-		if db.appendCalls.Load() != 0 || db.recordCalls.Load() != 0 || db.insertLogCalls.Load() != 0 {
+		if db.appendCalls.Load() != 0 || db.recordCalls.Load() != 0 {
 			t.Fatalf("expected 0 writes on empty non-truncated chunk")
 		}
 		if db.builds[buildID].LogTruncated || db.builds[buildID].LogBytes != 42 {

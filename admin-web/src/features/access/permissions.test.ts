@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   type Action,
@@ -243,12 +243,37 @@ describe("can", () => {
       viaPlatform: false,
       managedProjectIds: ids,
     };
-    expect(Object.isFrozen(a.managedProjectIds)).toBe(true);
-    for (let round = 0; round < 20; round += 1) {
-      expect(can(a, "project.manage", { projectId: "prj_0" })).toBe(true);
-      expect(can(a, "project.manage", { projectId: "prj_499" })).toBe(true);
-      expect(can(a, "project.manage", { projectId: "prj_500" })).toBe(false);
+    const includesSpy = vi.spyOn(Array.prototype, "includes");
+    const weakSetSpy = vi.spyOn(WeakMap.prototype, "set");
+    const setHasSpy = vi.spyOn(Set.prototype, "has");
+    const results: [boolean, boolean, boolean][] = [];
+    let includesCalls = 0;
+    let weakSetCalls = 0;
+    let setHasCalls = 0;
+    try {
+      for (let round = 0; round < 20; round += 1) {
+        results.push([
+          can(a, "project.manage", { projectId: "prj_0" }),
+          can(a, "project.manage", { projectId: "prj_499" }),
+          can(a, "project.manage", { projectId: "prj_500" }),
+        ]);
+      }
+      includesCalls = includesSpy.mock.calls.length;
+      weakSetCalls = weakSetSpy.mock.calls.filter(([key]) => key === ids).length;
+      setHasCalls = setHasSpy.mock.calls.length;
+    } finally {
+      includesSpy.mockRestore();
+      weakSetSpy.mockRestore();
+      setHasSpy.mockRestore();
     }
+    for (const [first, last, missing] of results) {
+      expect(first).toBe(true);
+      expect(last).toBe(true);
+      expect(missing).toBe(false);
+    }
+    expect(includesCalls).toBe(0);
+    expect(weakSetCalls).toBe(1);
+    expect(setHasCalls).toBe(60);
   });
 });
 

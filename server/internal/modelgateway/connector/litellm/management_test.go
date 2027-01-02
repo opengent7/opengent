@@ -164,8 +164,8 @@ func TestLiteLLMQuotaEdgeStates(t *testing.T) {
 	})
 
 	t.Run("upstream_500_classified", func(t *testing.T) {
-		srv.SetFailStatus(litellm.KeyInfoPath, http.StatusInternalServerError)
-		defer srv.SetFailStatus(litellm.KeyInfoPath, 0)
+		srv.FailManagement(litellm.KeyInfoPath, http.StatusInternalServerError)
+		defer srv.FailManagement(litellm.KeyInfoPath, 0)
 		_, err := c.ReadQuota(context.Background(), target)
 		var me *modelgateway.Error
 		if !errors.As(err, &me) || me.Class != modelgateway.ErrorUpstreamHTTP {

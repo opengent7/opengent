@@ -581,14 +581,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		return nil, errs.New(errs.CodePermissionDenied, "instances can only be created for yourself").
 			WithDetails(map[string]any{"field": "owner_id"})
 	}
-	fingerprint := idempotencyFingerprint(struct {
-		Name, ProjectID, InstanceClass, TargetID, OwnerID string
-		SecretIDs                                         []string
-		CustomImageID                                     string            `json:",omitempty"`
-		UseStandardImage                                  bool              `json:",omitempty"`
-		AgentVersions                                     map[string]string `json:",omitempty"`
-		AllowTargetFallback                               bool              `json:",omitempty"`
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions, in.AllowTargetFallback})
+	fingerprint := createInstanceFingerprint(name, in, ownerID)
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
@@ -597,6 +590,17 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		return nil, fmt.Errorf("create instance: %w", instanceErr(err))
 	}
 	return out, nil
+}
+
+func createInstanceFingerprint(name string, in CreateInstanceInput, ownerID string) string {
+	return idempotencyFingerprint(struct {
+		Name, ProjectID, InstanceClass, TargetID, OwnerID string
+		SecretIDs                                         []string
+		CustomImageID                                     string            `json:",omitempty"`
+		UseStandardImage                                  bool              `json:",omitempty"`
+		AgentVersions                                     map[string]string `json:",omitempty"`
+		AllowTargetFallback                               bool              `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions, in.AllowTargetFallback})
 }
 
 func checkInstanceOwner(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string) error {

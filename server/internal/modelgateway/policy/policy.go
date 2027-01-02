@@ -844,7 +844,6 @@ const anthropicMinThinkingBudget = 1024
 
 // external: Anthropic requires max_tokens > thinking.budget_tokens >= 1024.
 func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wire.SpliceOp) []wire.SpliceOp {
-	var rewrittenRaw []byte
 	rewrittenOpIdx := -1
 	for idx := range obj.Fields {
 		f := &obj.Fields[idx]
@@ -896,12 +895,11 @@ func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wi
 			if rewrittenOpIdx >= 0 {
 				ops[rewrittenOpIdx] = wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: ops[rewrittenOpIdx].Index}
 			}
-			rewrittenRaw = encoded
 			rewrittenOpIdx = len(ops)
 			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: idx, Key: "thinking", RawValue: encoded})
 		}
 	}
-	if rewrittenOpIdx >= 0 && rewrittenRaw != nil {
+	if rewrittenOpIdx >= 0 {
 		targetIdx := ops[rewrittenOpIdx].Index
 		for idx := range obj.Fields {
 			if idx != targetIdx && obj.Fields[idx].KeyEqualFold(obj.Src, "thinking") {

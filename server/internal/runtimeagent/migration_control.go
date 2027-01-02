@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -248,5 +247,3 @@ func (c *MigrationJobCoordinator) Status(kind string) (JobStatus, bool) {
 	}
 	return JobStatus{}, false
 }
-
-var _ = time.Second

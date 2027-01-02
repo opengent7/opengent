@@ -29,7 +29,6 @@ func TestGatewayProviderSpecNormalize(t *testing.T) {
 		wantField string
 	}{
 		{"native ok", native, GatewayKindNative, ""},
-		{"native defaults to opengent", native, GatewayKindNative, ""},
 		{"native forbids backend conversion", with(native, func(s *GatewayProviderSpec) { s.Conversion = GatewayConversionBackend }), "", "conversion"},
 		{"native custom base url", with(native, func(s *GatewayProviderSpec) { s.UpstreamBaseURL = "https://llm.example.com/v1" }), GatewayKindNative, ""},
 		{"native compatible needs url", with(native, func(s *GatewayProviderSpec) { s.UpstreamProvider = "openai_compatible" }), "", "upstream_base_url"},
@@ -71,6 +70,9 @@ func TestGatewayProviderSpecNormalize(t *testing.T) {
 			}
 			if strings.HasSuffix(out.InferenceBaseURL, "/") || out.Name != strings.TrimSpace(c.in.Name) {
 				t.Fatalf("not normalized: %+v", out)
+			}
+			if c.in.Conversion == "" && out.Conversion != GatewayConversionOpenGent {
+				t.Fatalf("empty conversion must default to %q, got %q", GatewayConversionOpenGent, out.Conversion)
 			}
 		})
 	}

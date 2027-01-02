@@ -72,7 +72,7 @@ func TestSessionRenewalUsesInjectedClock(t *testing.T) {
 					var got Route
 					got, err = p.authorize(w, r, route.InstanceID, creds)
 					if err == nil && got.RefreshCookie {
-						err = p.setSessionCookie(w, got)
+						err = p.sessionCookie(w.Header(), got)
 					}
 				}
 				if err != nil {

@@ -263,10 +263,6 @@ UPDATE custom_image_builds SET last_report_at = sqlc.arg('now')
 WHERE builder_node_id = sqlc.arg('builder_node_id') AND id = ANY(sqlc.arg('ids')::text[])
   AND status IN ('preparing', 'building', 'scanning', 'publishing');
 
--- name: InsertImageBuildLog :execrows
-INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk) VALUES ($1, $2, $3, $4)
-ON CONFLICT (build_id, seq) DO NOTHING;
-
 -- name: RecordImageBuildLogBytes :exec
 UPDATE custom_image_builds
 SET log_bytes = log_bytes + sqlc.arg('bytes')::bigint, log_truncated = log_truncated OR sqlc.arg('truncated')::boolean,

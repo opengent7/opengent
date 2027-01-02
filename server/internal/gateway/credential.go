@@ -219,7 +219,7 @@ func (p *CredentialProxy) Close(ctx context.Context) error {
 		watch.stop()
 	}
 	var errsList []error
-	if closer, ok := p.Resolver.(interface{ Close() error }); ok && closer != nil {
+	if closer, ok := p.Resolver.(interface{ Close() error }); ok {
 		if err := closer.Close(); err != nil {
 			errsList = append(errsList, err)
 		}

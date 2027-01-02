@@ -78,10 +78,7 @@ func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	return &at
 }
 
-const (
-	scheduledRunHold  = lifecycle.ScheduledRunHold
-	scheduledWakeLead = 3 * time.Minute
-)
+const scheduledWakeLead = 3 * time.Minute
 
 type ScheduledWaker interface {
 	WakeForSchedule(ctx context.Context, tenantID, instanceID string) error
