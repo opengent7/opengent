@@ -295,6 +295,7 @@ FOR UPDATE`,
 	}
 
 	released := 0
+	mutated := false
 	fallbackNotified := false
 	if len(fallbackIDs) > 0 {
 		slices.Sort(fallbackIDs)
@@ -308,21 +309,31 @@ FOR UPDATE`,
 			}
 			if _, _, derr := s.delete(ctx, q, tx, inst, true, lifecycle.Actor{System: true}, ""); derr != nil {
 				if errors.Is(derr, domain.ErrOperationInProgress) {
+					mutated = true
 					continue
 				}
 				return 0, derr
 			}
 			released++
+			mutated = true
 			fallbackNotified = true
 		}
 	}
 
 	if len(immediate) > 0 {
-		batchReleased, berr := s.deleteImmediateEphemeralsBatch(ctx, tx, tenantID, immediate, !fallbackNotified)
+		batchReleased, batchMutated, berr := s.deleteImmediateEphemeralsBatch(ctx, tx, tenantID, immediate)
 		if berr != nil {
 			return 0, berr
 		}
 		released += batchReleased
+		if batchMutated {
+			mutated = true
+		}
+	}
+	if mutated && !fallbackNotified {
+		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", ModelGatewayCacheChannel, tenantID); err != nil {
+			return 0, fmt.Errorf("notify model gateway cache: %w", err)
+		}
 	}
 	return released, nil
 }

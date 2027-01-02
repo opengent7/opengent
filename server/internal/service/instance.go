@@ -1075,10 +1075,9 @@ func (s *InstanceService) deleteImmediateEphemeralsBatch(
 	tx pgx.Tx,
 	tenantID string,
 	targets []ephemeralLockRow,
-	notifyCache bool,
-) (int, error) {
+) (int, bool, error) {
 	if len(targets) == 0 {
-		return 0, nil
+		return 0, false, nil
 	}
 	var now time.Time
 	if s.clock != nil {
@@ -1113,7 +1112,7 @@ RETURNING id, instance_id`,
 		opIDs, projectIDs, instanceIDs,
 	)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	insertedInst := make(map[string]struct{}, n)
 	insertedOpIDs := make([]string, 0, n)
@@ -1121,14 +1120,14 @@ RETURNING id, instance_id`,
 		var opID, instID string
 		if scanErr := rows.Scan(&opID, &instID); scanErr != nil {
 			rows.Close()
-			return 0, scanErr
+			return 0, false, scanErr
 		}
 		insertedInst[instID] = struct{}{}
 		insertedOpIDs = append(insertedOpIDs, opID)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return 0, false, err
 	}
 	rows.Close()
 
@@ -1136,7 +1135,7 @@ RETURNING id, instance_id`,
 	for i, instID := range instanceIDs {
 		_, transitioned[i] = insertedInst[instID]
 	}
-	if _, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 UPDATE agent_instances AS a
 SET desired_state = 'stopped',
     session_revoke_version = a.session_revoke_version + 1,
@@ -1149,22 +1148,18 @@ SET desired_state = 'stopped',
 FROM unnest($3::text[], $4::boolean[]) AS u(id, transitioned)
 WHERE a.tenant_id = $1 AND a.id = u.id AND a.state <> 'purged'`,
 		tenantID, ts(now), instanceIDs, transitioned,
-	); err != nil {
-		return 0, err
+	)
+	if err != nil {
+		return 0, false, err
 	}
+	mutated := tag.RowsAffected() > 0
 
-	if len(insertedOpIDs) == 0 {
-		return 0, nil
-	}
-	if err := s.queue.EnqueueOperationsTx(ctx, tx, tenantID, insertedOpIDs); err != nil {
-		return 0, err
-	}
-	if notifyCache {
-		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", ModelGatewayCacheChannel, tenantID); err != nil {
-			return 0, fmt.Errorf("notify model gateway cache: %w", err)
+	if len(insertedOpIDs) > 0 {
+		if err := s.queue.EnqueueOperationsTx(ctx, tx, tenantID, insertedOpIDs); err != nil {
+			return 0, false, err
 		}
 	}
-	return len(insertedOpIDs), nil
+	return len(insertedOpIDs), mutated, nil
 }
 
 func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID, userID, key, fingerprint string) (*InstanceOp, error) {

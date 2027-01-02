@@ -223,11 +223,13 @@ func (tx *ephemeralReleaseFakeTx) Exec(_ context.Context, query string, args ...
 		transitioned := args[3].([]bool)
 		tx.updatedIDs = slices.Clone(instIDs)
 		tx.updatedTrans = slices.Clone(transitioned)
+		affected := 0
 		for i, id := range instIDs {
 			inst, ok := tx.instances[id]
 			if !ok || inst.state == string(domain.StatePurged) {
 				continue
 			}
+			affected++
 			inst.desiredState = "stopped"
 			inst.sessionRevokeVersion++
 			inst.deleteAfter = deleteAfter
@@ -237,7 +239,7 @@ func (tx *ephemeralReleaseFakeTx) Exec(_ context.Context, query string, args ...
 				inst.statusMessage = ""
 			}
 		}
-		return pgconn.NewCommandTag(fmt.Sprintf("UPDATE %d", len(instIDs))), nil
+		return pgconn.NewCommandTag(fmt.Sprintf("UPDATE %d", affected)), nil
 
 	case strings.Contains(query, "pg_notify"):
 		if tx.notifyErr != nil {
@@ -496,7 +498,7 @@ func TestReleaseEphemeralsInTxBoundaryMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("all_conflict_updates_desired_revoke_delete_after_without_state_change_or_notify", func(t *testing.T) {
+	t.Run("all_conflict_updates_desired_revoke_delete_after_and_notifies_cache", func(t *testing.T) {
 		t.Parallel()
 		tx := newEphemeralReleaseFakeTx()
 		inst1 := tx.addEphemeral("ins_1", string(domain.StateRunning), domain.EphemeralOwnerAgentEval, "evt_1")
@@ -526,8 +528,30 @@ func TestReleaseEphemeralsInTxBoundaryMatrix(t *testing.T) {
 		if inst1.state != string(domain.StateRunning) || inst2.state != string(domain.StateStopped) {
 			t.Fatalf("states mutated on conflict: %s, %s", inst1.state, inst2.state)
 		}
-		if tx.notifyCalls != 0 {
-			t.Fatalf("notifyCalls = %d, want 0 when 0 operations inserted", tx.notifyCalls)
+		if tx.notifyCalls != 1 {
+			t.Fatalf("notifyCalls = %d, want 1 when conflict-only batch mutated instances", tx.notifyCalls)
+		}
+	})
+
+	t.Run("fallback_conflict_only_notifies_cache_once", func(t *testing.T) {
+		t.Parallel()
+		tx := newEphemeralReleaseFakeTx()
+		inst := tx.addEphemeral("ins_rec_conflict", string(domain.StateRunning), domain.EphemeralOwnerAgentEval, "evt_rec")
+		tx.recoveries["ins_rec_conflict"] = true
+		tx.activeOpInsts["ins_rec_conflict"] = true
+
+		svc := &InstanceService{clock: fixedClock(now)}
+		rel, err := svc.ReleaseEphemeralsInTx(ctx, sqlc.New(tx), tx, "tnt_1", []EphemeralReleaseItem{
+			{InstanceID: "ins_rec_conflict", OwnerKind: domain.EphemeralOwnerAgentEval, OwnerRefID: "evt_rec"},
+		})
+		if err != nil || rel != 0 {
+			t.Fatalf("fallback conflict ReleaseEphemeralsInTx = (%d, %v), want (0, nil)", rel, err)
+		}
+		if inst.desiredState != "stopped" || inst.sessionRevokeVersion != 1 {
+			t.Fatalf("fallback conflict mutations missing: %+v", inst)
+		}
+		if tx.notifyCalls != 1 {
+			t.Fatalf("notifyCalls = %d, want 1 when fallback conflict mutated instance", tx.notifyCalls)
 		}
 	})
 
