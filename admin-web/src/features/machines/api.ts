@@ -127,6 +127,7 @@ export const k8sRbacManifestQuery = (tenant: string) =>
     queryKey: machineKeys.k8sRbacManifest(tenant),
     queryFn: ({ signal }) =>
       api.targets.getK8sRbacManifest({ headers: tenantHeaders(tenant), signal }),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 
 export const targetsQuery = (tenant: string, project?: string) =>

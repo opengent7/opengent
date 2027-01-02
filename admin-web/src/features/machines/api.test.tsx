@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,8 +9,10 @@ import { createQueryClient } from "~/api/queryClient";
 import {
   ALL_NODES_CONCURRENCY,
   ALL_NODES_POLL_INTERVAL_MS,
+  k8sRbacManifestQuery,
   machineKeys,
   nodeMutationFilters,
+  sandboxDriversQuery,
   useAllNodes,
 } from "~/features/machines/api";
 
@@ -268,5 +270,66 @@ describe("useAllNodes", () => {
 
     qc.clear();
     qcAllFail.clear();
+  });
+});
+
+describe("k8sRbacManifestQuery and sandboxDriversQuery staleTime", () => {
+  it("configures infinite staleTime on k8sRbacManifestQuery and avoids redundant refetches across 5 remounts spaced 16s apart", async () => {
+    vi.useFakeTimers();
+    expect(k8sRbacManifestQuery("acme").staleTime).toBe(Number.POSITIVE_INFINITY);
+
+    const getRbac = vi
+      .spyOn(api.targets, "getK8sRbacManifest")
+      .mockResolvedValue({ manifest: "apiVersion: v1\nkind: Namespace" });
+    const qc = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+
+    for (let mount = 0; mount < 5; mount += 1) {
+      if (mount > 0) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(16_000);
+        });
+      }
+      const { result, unmount } = renderHook(() => useQuery(k8sRbacManifestQuery("acme")), {
+        wrapper,
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(result.current.data?.manifest).toBe("apiVersion: v1\nkind: Namespace");
+      unmount();
+    }
+
+    expect(getRbac).toHaveBeenCalledTimes(1);
+    qc.clear();
+  });
+
+  it("refetches k8sRbacManifestQuery on remount after a failed fetch", async () => {
+    const getRbac = vi
+      .spyOn(api.targets, "getK8sRbacManifest")
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValueOnce({ manifest: "kind: ClusterRole" });
+    const qc = createQueryClient();
+    qc.setDefaultOptions({ queries: { retry: false } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+
+    const first = renderHook(() => useQuery(k8sRbacManifestQuery("acme")), { wrapper });
+    await waitFor(() => expect(first.result.current.isError).toBe(true));
+    first.unmount();
+
+    const second = renderHook(() => useQuery(k8sRbacManifestQuery("acme")), { wrapper });
+    await waitFor(() => expect(second.result.current.data?.manifest).toBe("kind: ClusterRole"));
+    second.unmount();
+
+    expect(getRbac).toHaveBeenCalledTimes(2);
+    qc.clear();
+  });
+
+  it("keeps sandboxDriversQuery at default staleTime since plan and relay mutations do not invalidate it", () => {
+    expect(sandboxDriversQuery("acme").staleTime).toBeUndefined();
   });
 });

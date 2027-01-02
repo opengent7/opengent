@@ -137,6 +137,7 @@ export const plansQuery = () =>
   queryOptions({
     queryKey: platformKeys.plans(),
     queryFn: ({ signal }) => api.plans.list({ signal }),
+    staleTime: 5 * 60_000,
   });
 
 export const poolGrantsQuery = () =>
