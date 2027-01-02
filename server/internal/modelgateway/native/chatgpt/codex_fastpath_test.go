@@ -538,3 +538,130 @@ func TestCodexWideSchemaParity(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexNestedOneOfEditOrderingColdAndWarm(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "child_oneof_before_parent_oneof_with_subsequent_tools",
+			raw: `{
+				"model": "gpt-6.2-sol",
+				"prompt_cache_key": "01234567-89ab-cdef-0123-456789abcdef",
+				"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}],
+				"tools": [
+					{
+						"type": "function",
+						"name": "child_before_parent_oneof",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"a": {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+								"b": {"type": "array", "items": {"oneOf": [{"type": "boolean"}, {"type": "number"}]}}
+							},
+							"required": ["a", "b"],
+							"oneOf": [
+								{"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}, "b": {"type": "array", "items": {"type": "boolean"}}}, "required": ["a", "b"]}
+							]
+						}
+					},
+					{
+						"type": "function",
+						"name": "second_tool_oneof",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {"x": {"oneOf": [{"type": "string"}, {"type": "null"}]}},
+							"required": ["x"]
+						}
+					},
+					{
+						"type": "function",
+						"name": "third_tool_missing_strict",
+						"parameters": {"type": "object"}
+					},
+					{
+						"type": "function",
+						"name": "fourth_tool_bad_strict",
+						"strict": true,
+						"parameters": {"type": "object", "allOf": [{"type": "string"}]}
+					}
+				],
+				"stream": false
+			}`,
+		},
+		{
+			name: "parent_oneof_before_child_oneof_with_subsequent_tools",
+			raw: `{
+				"model": "gpt-6.2-sol",
+				"prompt_cache_key": "01234567-89ab-cdef-0123-456789abcdef",
+				"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}],
+				"tools": [
+					{
+						"type": "function",
+						"name": "parent_before_child_oneof",
+						"strict": true,
+						"parameters": {
+							"oneOf": [
+								{"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}, "required": ["a"]}
+							],
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"a": {"oneOf": [{"type": "string"}, {"type": "integer"}]}
+							},
+							"required": ["a"]
+						}
+					},
+					{
+						"type": "function",
+						"name": "second_tool_oneof_b",
+						"strict": true,
+						"parameters": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {"y": {"oneOf": [{"type": "string"}, {"type": "integer"}]}},
+							"required": ["y"]
+						}
+					},
+					{
+						"type": "function",
+						"name": "third_tool_missing_strict_b",
+						"parameters": {"type": "object"}
+					}
+				],
+				"stream": false
+			}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantOut, wantMeta, wantOK := rewriteResponsesBodySlow([]byte(tc.raw), "")
+			var wv any
+			if err := json.Unmarshal(wantOut, &wv); err != nil {
+				t.Fatalf("slow invalid JSON: %v", err)
+			}
+			for pass := range 2 {
+				gotOut, gotMeta, gotOK := RewriteResponsesBodyWithMeta([]byte(tc.raw), "")
+				if gotOK != wantOK || gotMeta != wantMeta {
+					t.Fatalf("pass %d: meta mismatch: got=(%+v,%v) want=(%+v,%v)", pass, gotMeta, gotOK, wantMeta, wantOK)
+				}
+				if bytes.Contains(gotOut, []byte(`"oneOf"`)) {
+					t.Fatalf("pass %d: unrewritten oneOf remained in output: %s", pass, gotOut)
+				}
+				var gv any
+				if err := json.Unmarshal(gotOut, &gv); err != nil {
+					t.Fatalf("pass %d: invalid got JSON: %v", pass, err)
+				}
+				if !reflect.DeepEqual(gv, wv) {
+					t.Fatalf("pass %d: semantic mismatch:\n got=%s\nwant=%s", pass, gotOut, wantOut)
+				}
+			}
+		})
+	}
+}

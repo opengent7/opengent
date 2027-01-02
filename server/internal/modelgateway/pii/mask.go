@@ -1184,21 +1184,14 @@ type piiByteEdit struct {
 	repl  []byte
 }
 
-func decodeMaskEncode(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
-	return decodeMaskEncodeForce(raw, fn, sess, false)
-}
-
-func decodeMaskEncodeForce(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session, force bool) ([]byte, bool) {
+func decodeMaskEncodeCanonical(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, false
 	}
-	nv, changed := fn(v, sess)
-	if !changed && !force {
-		return nil, false
-	}
+	nv, _ := fn(v, sess)
 	var buf bytes.Buffer
 	buf.Grow(len(raw) + 64)
 	enc := json.NewEncoder(&buf)
@@ -1550,14 +1543,8 @@ func (c *rawMaskCtx) ensureUnescCap(need int) {
 	c.unescBuf = make([]byte, 0, need)
 }
 
-func (c *rawMaskCtx) fallbackDecodeMaskEncode(start, end int, fn func(v any, sess *Session) (any, bool)) {
-	if repl, changed := decodeMaskEncode(c.body[start:end], fn, c.sess); changed {
-		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
-	}
-}
-
 func (c *rawMaskCtx) fallbackDecodeMaskEncodeCanonical(start, end int, fn func(v any, sess *Session) (any, bool)) {
-	if repl, changed := decodeMaskEncodeForce(c.body[start:end], fn, c.sess, true); changed {
+	if repl, ok := decodeMaskEncodeCanonical(c.body[start:end], fn, c.sess); ok {
 		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
 	}
 }
@@ -1598,7 +1585,7 @@ func (c *rawMaskCtx) maskRawString(start, end int) {
 	c.ensureUnescCap(len(inner))
 	unesc, ok := appendUnescapedJSONStringFast(c.unescBuf[:0], raw)
 	if !ok {
-		c.fallbackDecodeMaskEncode(start, end, maskStringValue)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskStringValue)
 		return
 	}
 	c.unescBuf = unesc
@@ -1624,7 +1611,7 @@ func (c *rawMaskCtx) walkAllJSONStrings(start, end, depth int) {
 		c.maskRawString(start, end)
 	case '[':
 		if depth >= maxRawMaskDepth {
-			c.fallbackDecodeMaskEncode(start, end, maskJSONStrings)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskJSONStrings)
 			return
 		}
 		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
@@ -1633,7 +1620,7 @@ func (c *rawMaskCtx) walkAllJSONStrings(start, end, depth int) {
 		})
 	case '{':
 		if depth >= maxRawMaskDepth {
-			c.fallbackDecodeMaskEncode(start, end, maskJSONStrings)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskJSONStrings)
 			return
 		}
 		wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
@@ -1668,7 +1655,7 @@ func (c *rawMaskCtx) walkGenericContent(start, end int) {
 			var backing [16]wire.TopLevelField
 			fields, ok := scanObjectFieldsInto(elemRaw, backing[:])
 			if !ok {
-				c.fallbackDecodeMaskEncode(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
+				c.fallbackDecodeMaskEncodeCanonical(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
 					nv, chg := maskGenericContent([]any{v}, sess)
 					if !chg {
 						return v, false
@@ -1747,13 +1734,13 @@ func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
 		return
 	}
 	if depth >= maxRawMaskDepth {
-		c.fallbackDecodeMaskEncode(start, end, maskAnthropicBlock)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
 		return
 	}
 	var backing [16]wire.TopLevelField
 	fields, ok := scanObjectFieldsInto(raw, backing[:])
 	if !ok {
-		c.fallbackDecodeMaskEncode(start, end, maskAnthropicBlock)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
 		return
 	}
 	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "thinking", "redacted_thinking")
@@ -1817,7 +1804,7 @@ func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
 			var srcBacking [16]wire.TopLevelField
 			srcFields, srcOK := scanObjectFieldsInto(srcRaw, srcBacking[:])
 			if !srcOK {
-				c.fallbackDecodeMaskEncode(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
+				c.fallbackDecodeMaskEncodeCanonical(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
 					src, ok := v.(map[string]any)
 					if !ok {
 						return v, false
@@ -1863,7 +1850,7 @@ func (c *rawMaskCtx) walkAnthropicContent(start, end, depth int) {
 		c.maskRawString(start, end)
 	case '[':
 		if depth >= maxRawMaskDepth {
-			c.fallbackDecodeMaskEncode(start, end, maskAnthropicContent)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicContent)
 			return
 		}
 		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
@@ -2201,7 +2188,7 @@ func (c *rawMaskCtx) walkResponsesInputItem(start, end int) {
 	var backing [16]wire.TopLevelField
 	fields, ok := scanObjectFieldsInto(raw, backing[:])
 	if !ok {
-		c.fallbackDecodeMaskEncode(start, end, maskResponsesInputElem)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
 		return
 	}
 	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "reasoning")
@@ -2266,7 +2253,7 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 		c.maskRawString(start, end)
 	case '[':
 		if depth >= maxRawMaskDepth {
-			c.fallbackDecodeMaskEncode(start, end, maskGeminiContent)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
 			return
 		}
 		wire.VisitArraySpans(raw, func(elStart, elEnd int) bool {
@@ -2275,13 +2262,13 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 		})
 	case '{':
 		if depth >= maxRawMaskDepth {
-			c.fallbackDecodeMaskEncode(start, end, maskGeminiContent)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
 			return
 		}
 		var backing [16]wire.TopLevelField
 		fields, ok := scanObjectFieldsInto(raw, backing[:])
 		if !ok {
-			c.fallbackDecodeMaskEncode(start, end, maskGeminiContent)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
 			return
 		}
 		thoughtCount := 0

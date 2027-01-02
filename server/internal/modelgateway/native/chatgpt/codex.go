@@ -1767,15 +1767,23 @@ func estimateCodexEditsLen(srcLen int, edits []codexRawEdit) int {
 	return total
 }
 
+func validCodexRawEdits(srcLen int, edits []codexRawEdit) bool {
+	prevEnd := 0
+	for _, e := range edits {
+		if e.start < prevEnd || e.end < e.start || e.end > srcLen {
+			return false
+		}
+		prevEnd = e.end
+	}
+	return true
+}
+
 func appendAppliedCodexRawEdits(dst, src []byte, edits []codexRawEdit) []byte {
 	if len(edits) == 0 {
 		return append(dst, src...)
 	}
 	pos := 0
 	for _, e := range edits {
-		if e.start < pos || e.end < e.start || e.end > len(src) {
-			return append(dst, src[pos:]...)
-		}
 		dst = append(dst, src[pos:e.start]...)
 		dst = append(dst, codexRawEditRepl(e.kind)...)
 		pos = e.end
@@ -2253,15 +2261,25 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, edits []codexRawEdit
 				return raw, nil, false, hasSearch, true, true
 			}
 			if setStrictFalse {
+				var plan []codexRawEdit
 				if strictIdx >= 0 {
 					sf := &obj.Fields[strictIdx]
-					return nil, []codexRawEdit{{start: sf.ValStart, end: sf.ValEnd, kind: codexEditStrictToFalse}}, true, hasSearch, true, true
+					plan = []codexRawEdit{{start: sf.ValStart, end: sf.ValEnd, kind: codexEditStrictToFalse}}
+				} else {
+					plan = []codexRawEdit{{start: obj.Close, end: obj.Close, kind: codexEditAppendStrictFalse}}
 				}
-				return nil, []codexRawEdit{{start: obj.Close, end: obj.Close, kind: codexEditAppendStrictFalse}}, true, hasSearch, true, true
+				if !validCodexRawEdits(len(raw), plan) {
+					return nil, nil, false, false, false, false
+				}
+				return nil, plan, true, hasSearch, true, true
 			}
+			slices.Sort(oneOfOffsets)
 			plan := make([]codexRawEdit, len(oneOfOffsets))
 			for i, off := range oneOfOffsets {
 				plan[i] = codexRawEdit{start: off, end: off + 5, kind: codexEditOneOfToAnyOf}
+			}
+			if !validCodexRawEdits(len(raw), plan) {
+				return nil, nil, false, false, false, false
 			}
 			return nil, plan, true, hasSearch, true, true
 		}
@@ -2281,6 +2299,9 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, edits []codexRawEdit
 			copy(pCopy, raw[pf.ValStart:pf.ValEnd])
 			for _, off := range oneOfOffsets {
 				rel := off - pf.ValStart
+				if rel < 0 || rel+5 > len(pCopy) {
+					return nil, nil, false, false, false, false
+				}
 				pCopy[rel] = 'a'
 				pCopy[rel+1] = 'n'
 				pCopy[rel+2] = 'y'
@@ -2298,7 +2319,7 @@ func rewriteSingleCodexToolRaw(raw []byte) (out []byte, edits []codexRawEdit, ch
 		return raw, nil, false, false, true, true
 	}
 	key := codexCacheKey{sum: sha256.Sum256(raw), length: len(raw)}
-	if e, hit := globalCodexToolCache.get(key); hit {
+	if e, hit := globalCodexToolCache.get(key); hit && validCodexRawEdits(len(raw), e.edits) {
 		if len(e.edits) == 0 {
 			return raw, nil, false, e.declaresSearch, true, true
 		}
@@ -2306,6 +2327,9 @@ func rewriteSingleCodexToolRaw(raw []byte) (out []byte, edits []codexRawEdit, ch
 	}
 
 	if fastOut, fastEdits, fastChg, fastSearch, fastCacheable, handled := rewriteSingleCodexToolRawFast(raw); handled {
+		if len(fastEdits) > 0 && !validCodexRawEdits(len(raw), fastEdits) {
+			return nil, nil, false, false, false, false
+		}
 		if fastCacheable {
 			globalCodexToolCache.put(&codexToolCacheEntry{
 				key:            key,
@@ -2375,7 +2399,7 @@ func rewriteSingleCodexToolRaw(raw []byte) (out []byte, edits []codexRawEdit, ch
 
 func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, edits []codexRawEdit, changed bool, count int, hasSearch bool, ok bool) {
 	arrKey := codexCacheKey{sum: sha256.Sum256(toolsRaw), length: len(toolsRaw)}
-	if e, hit := globalCodexToolsArrayCache.get(arrKey); hit {
+	if e, hit := globalCodexToolsArrayCache.get(arrKey); hit && validCodexRawEdits(len(toolsRaw), e.edits) {
 		if len(e.edits) == 0 {
 			return toolsRaw, nil, false, e.count, e.declaresSearch, true
 		}
@@ -2453,6 +2477,9 @@ func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, edits []codexRawEdi
 	}
 
 	if allCacheable {
+		if !validCodexRawEdits(len(toolsRaw), arrayEdits) {
+			return nil, nil, false, 0, false, false
+		}
 		globalCodexToolsArrayCache.put(&codexToolCacheEntry{
 			key:            arrKey,
 			edits:          arrayEdits,

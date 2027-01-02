@@ -765,27 +765,26 @@ func (rw *ResponseWriter) getStream(key streamKey) (*heldStream, error) {
 	return hs, nil
 }
 
+func clearByteCap(b []byte) {
+	if cap(b) > 0 {
+		clear(b[:cap(b)])
+	}
+}
+
 func (rw *ResponseWriter) recycleStream(hs *heldStream) {
 	if hs == nil {
 		return
 	}
-	if cap(hs.rep.hold) > 0 {
-		clear(hs.rep.hold[:cap(hs.rep.hold)])
-	}
+	clearByteCap(hs.rep.hold)
+	clearByteCap(hs.template)
+	clearByteCap(hs.rawPrefix)
+	clearByteCap(hs.rawSuffix)
+	clearByteCap(hs.eventHdr)
 	if rw.spareStream != nil ||
 		cap(hs.template) > maxRetainedSSEBuf ||
 		cap(hs.rawPrefix) > maxRetainedSSEBuf ||
 		cap(hs.rawSuffix) > maxRetainedSSEBuf ||
 		cap(hs.eventHdr) > maxRetainedSSEBuf {
-		if cap(hs.template) > 0 {
-			clear(hs.template[:cap(hs.template)])
-		}
-		if cap(hs.rawPrefix) > 0 {
-			clear(hs.rawPrefix[:cap(hs.rawPrefix)])
-		}
-		if cap(hs.rawSuffix) > 0 {
-			clear(hs.rawSuffix[:cap(hs.rawSuffix)])
-		}
 		return
 	}
 	hs.rep.hold = hs.rep.hold[:0]

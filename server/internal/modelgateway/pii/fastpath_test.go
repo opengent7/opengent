@@ -1424,6 +1424,118 @@ func TestMaskRequestBodyShadowedDuplicateKeyZeroLeak(t *testing.T) {
 		},
 	}
 
+	const deepSecret = "secret@example.com"
+	nestObj := func(depth int, leaf string) string {
+		var sb strings.Builder
+		for range depth {
+			sb.WriteString(`{"k":`)
+		}
+		sb.WriteString(leaf)
+		for range depth {
+			sb.WriteByte('}')
+		}
+		return sb.String()
+	}
+	nestAnthropicContent := func(depth int, leaf string) string {
+		var sb strings.Builder
+		for range depth {
+			sb.WriteString(`{"type":"tool_result","content":[`)
+		}
+		sb.WriteString(leaf)
+		for range depth {
+			sb.WriteString(`]}`)
+		}
+		return sb.String()
+	}
+	nestGeminiParts := func(depth int, leaf string) string {
+		var sb strings.Builder
+		for range depth {
+			sb.WriteString(`{"parts":[`)
+		}
+		sb.WriteString(leaf)
+		for range depth {
+			sb.WriteString(`]}`)
+		}
+		return sb.String()
+	}
+	deepLeafText := `{"type":"text","text":"` + deepSecret + `","te\u0078t":"clean"}`
+	deepLeafGeneric := `{"val":"` + deepSecret + `","va\u006c":"clean"}`
+	deepLeafGemini := `{"text":"` + deepSecret + `","te\u0078t":"clean"}`
+
+	deepCases := []struct {
+		name      string
+		proto     wire.Protocol
+		body      string
+		hasSecond bool
+	}{
+		{
+			name:  "anthropic_depth70_nested_content_clean_sibling",
+			proto: wire.Anthropic,
+			body:  `{"model":"claude-5","messages":[{"role":"user","content":[` + nestAnthropicContent(70, deepLeafText) + `,{"type":"text","text":"plain sibling"}]}]}`,
+		},
+		{
+			name:      "anthropic_depth70_nested_content_dirty_sibling",
+			proto:     wire.Anthropic,
+			body:      `{"model":"claude-5","messages":[{"role":"user","content":[` + nestAnthropicContent(70, deepLeafText) + `,{"type":"text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "anthropic_depth70_tool_input_clean_sibling",
+			proto: wire.Anthropic,
+			body:  `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"f","input":` + nestObj(70, deepLeafGeneric) + `},{"type":"text","text":"plain"}]}]}`,
+		},
+		{
+			name:      "anthropic_depth70_tool_input_dirty_sibling",
+			proto:     wire.Anthropic,
+			body:      `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"f","input":` + nestObj(70, deepLeafGeneric) + `},{"type":"text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "chat_dup_text_clean_sibling_and_dirty_sibling_matrix",
+			proto: wire.Chat,
+			body:  `{"model":"gpt-4o","messages":[{"role":"user","content":[{"type":"text","text":"` + deepSecret + `","te\u0078t":"clean"},{"type":"text","text":"plain"}]}]}`,
+		},
+		{
+			name:      "chat_dup_text_with_dirty_sibling",
+			proto:     wire.Chat,
+			body:      `{"model":"gpt-4o","messages":[{"role":"user","content":[{"type":"text","text":"` + deepSecret + `","te\u0078t":"clean"},{"type":"text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "responses_depth70_arguments_clean_sibling",
+			proto: wire.Responses,
+			body:  `{"model":"gpt-5","input":[{"type":"tool_search_call","call_id":"c1","arguments":` + nestObj(70, deepLeafGeneric) + `},{"type":"message","role":"user","content":[{"type":"input_text","text":"plain"}]}]}`,
+		},
+		{
+			name:      "responses_depth70_arguments_dirty_sibling",
+			proto:     wire.Responses,
+			body:      `{"model":"gpt-5","input":[{"type":"tool_search_call","call_id":"c1","arguments":` + nestObj(70, deepLeafGeneric) + `},{"type":"message","role":"user","content":[{"type":"input_text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "gemini_depth70_parts_clean_sibling",
+			proto: wire.Gemini,
+			body:  `{"contents":[{"role":"user","parts":[` + nestGeminiParts(70, deepLeafGemini) + `,{"text":"plain"}]}]}`,
+		},
+		{
+			name:      "gemini_depth70_parts_dirty_sibling",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[` + nestGeminiParts(70, deepLeafGemini) + `,{"text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "gemini_depth70_function_call_args_clean_sibling",
+			proto: wire.Gemini,
+			body:  `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":` + nestObj(70, deepLeafGeneric) + `}},{"text":"plain"}]}]}`,
+		},
+		{
+			name:      "gemini_depth70_function_call_args_dirty_sibling",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":` + nestObj(70, deepLeafGeneric) + `}},{"text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := reg.NewSession("tnt_dup_zero_leak")
@@ -1437,6 +1549,26 @@ func TestMaskRequestBodyShadowedDuplicateKeyZeroLeak(t *testing.T) {
 			}
 			if bytes.Contains(got, []byte(shadowed)) {
 				t.Fatalf("shadowed plaintext PII %q leaked in serialized output: %s", shadowed, got)
+			}
+			if tc.hasSecond && bytes.Contains(got, []byte(sibling)) {
+				t.Fatalf("sibling plaintext PII %q leaked in serialized output: %s", sibling, got)
+			}
+		})
+	}
+
+	for _, tc := range deepCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := reg.NewSession("tnt_deep_dup_zero_leak")
+			defer sess.Clear()
+			got, chg := MaskRequestBodyWithConfig(tc.proto, []byte(tc.body), sess, DefaultConfig())
+			if !chg {
+				t.Fatalf("expected canonical rewrite at depth > maxRawMaskDepth, got changed=false")
+			}
+			if !json.Valid(got) {
+				t.Fatalf("invalid JSON output: %s", got)
+			}
+			if bytes.Contains(got, []byte(deepSecret)) {
+				t.Fatalf("deep shadowed plaintext PII %q leaked in serialized output: %s", deepSecret, got)
 			}
 			if tc.hasSecond && bytes.Contains(got, []byte(sibling)) {
 				t.Fatalf("sibling plaintext PII %q leaked in serialized output: %s", sibling, got)
@@ -1599,4 +1731,76 @@ func TestSSERestoreUnchangedLargeEscapedDeltaReleasesBuffers(t *testing.T) {
 	if err := rw.Finish(); err != nil {
 		t.Fatalf("Finish: %v", err)
 	}
+}
+
+func TestSSERestoreRecycledHeldStreamZeroesAllBuffers(t *testing.T) {
+	reg := NewRegistry(16)
+	sess := reg.NewSession("tnt_sse_recycle_zero")
+	defer sess.Clear()
+	_, _ = MaskText("alice@corp.example", sess)
+
+	assertAllZero := func(t *testing.T, label string, b []byte) {
+		t.Helper()
+		full := b[:cap(b)]
+		for i, v := range full {
+			if v != 0 {
+				t.Fatalf("%s[%d] = 0x%02x, want 0 (non-zero residual byte in backing array)", label, i, v)
+			}
+		}
+	}
+
+	t.Run("raw_template_recycled_into_spareStream", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Anthropic, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+
+		chunks := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"sentinel\":\"RAW_SENTINEL_PREFIX\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi_\"},\"tail\":\"RAW_SENTINEL_SUFFIX\"}\n\n" +
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"done\"}}\n\n"
+		if _, err := rw.Write([]byte(chunks)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if rw.spareStream == nil {
+			t.Fatalf("expected recycled spareStream to be populated")
+		}
+		if cap(rw.spareStream.rawPrefix) == 0 || cap(rw.spareStream.rawSuffix) == 0 || cap(rw.spareStream.eventHdr) == 0 {
+			t.Fatalf("expected non-zero backing capacities on recycled raw heldStream")
+		}
+		assertAllZero(t, "spareStream.rep.hold", rw.spareStream.rep.hold)
+		assertAllZero(t, "spareStream.template", rw.spareStream.template)
+		assertAllZero(t, "spareStream.rawPrefix", rw.spareStream.rawPrefix)
+		assertAllZero(t, "spareStream.rawSuffix", rw.spareStream.rawSuffix)
+		assertAllZero(t, "spareStream.eventHdr", rw.spareStream.eventHdr)
+	})
+
+	t.Run("slow_template_recycled_and_discarded_streams_zeroed", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Chat, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+
+		c1 := "event: custom_chat_evt_1\ndata: {\"id\":\"SLOW_SENTINEL_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"a_\"},\"finish_reason\":null}]}\n\n"
+		c2 := "event: custom_chat_evt_2\ndata: {\"id\":\"SLOW_SENTINEL_2\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":1,\"delta\":{\"role\":\"assistant\",\"content\":\"b_\"},\"finish_reason\":null}]}\n\n"
+		if _, err := rw.Write([]byte(c1 + c2)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		hs0 := rw.streams[streamKey{kind: streamText, idx: 0}]
+		hs1 := rw.streams[streamKey{kind: streamText, idx: 1}]
+		if hs0 == nil || hs1 == nil {
+			t.Fatalf("expected both slow-template streams active")
+		}
+		if cap(hs0.template) == 0 || cap(hs0.eventHdr) == 0 || cap(hs1.template) == 0 || cap(hs1.eventHdr) == 0 {
+			t.Fatalf("expected non-zero template and eventHdr capacities")
+		}
+		if err := rw.Finish(); err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+		for label, hs := range map[string]*heldStream{"hs0_recycled": hs0, "hs1_discarded": hs1} {
+			assertAllZero(t, label+".rep.hold", hs.rep.hold)
+			assertAllZero(t, label+".template", hs.template)
+			assertAllZero(t, label+".rawPrefix", hs.rawPrefix)
+			assertAllZero(t, label+".rawSuffix", hs.rawSuffix)
+			assertAllZero(t, label+".eventHdr", hs.eventHdr)
+		}
+	})
 }
