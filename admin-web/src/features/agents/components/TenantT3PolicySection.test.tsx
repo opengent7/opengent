@@ -609,4 +609,38 @@ describe("TenantT3PolicySection", () => {
       }),
     );
   });
+
+  it("paginates 300 managed settings at 20 initially and expands with Show more while keeping org edits responsive", async () => {
+    const user = userEvent.setup();
+    const managed: Record<string, { value: string; locked: boolean }> = {};
+    const allowed: string[] = [];
+    for (let i = 0; i < 300; i += 1) {
+      const key = `settingKey${String(i).padStart(3, "0")}`;
+      allowed.push(key);
+      managed[key] = { value: `v-${i}`, locked: i % 2 === 0 };
+    }
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      organization: "Acme",
+      managed_settings: managed,
+      allowed_setting_keys: allowed,
+    });
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+
+    expect(await screen.findByTestId("t3-managed-setting-settingKey000")).toBeVisible();
+    expect(screen.getByTestId("t3-managed-setting-settingKey019")).toBeVisible();
+    expect(screen.queryByTestId("t3-managed-setting-settingKey020")).toBeNull();
+    const more = screen.getByTestId("t3-policy-managed-settings-more");
+    expect(more).toHaveTextContent("20");
+    expect(more).toHaveTextContent("300");
+
+    const orgInput = screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization"));
+    fireEvent.change(orgInput, { target: { value: "Acme Updated" } });
+    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeEnabled();
+
+    await user.click(within(more).getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(screen.getByTestId("t3-managed-setting-settingKey020")).toBeVisible();
+    expect(screen.queryByTestId("t3-managed-setting-settingKey040")).toBeNull();
+  });
 });

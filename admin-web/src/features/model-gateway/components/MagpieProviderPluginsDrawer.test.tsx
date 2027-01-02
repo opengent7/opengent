@@ -379,4 +379,76 @@ describe("MagpieProviderPluginsDrawerButton", () => {
       ])?.isInvalidated,
     ).toBe(false);
   });
+
+  it("paginates 200 installed and catalog plugins at 20 initially and expands with Show more", async () => {
+    const user = userEvent.setup();
+    const installed = Array.from({ length: 200 }, (_, i) => ({
+      id: `mpp_${i}`,
+      tenant_id: "tnt_acme",
+      spec: `@magpie/plugin-${i}@1.0.0`,
+      package_name: `@magpie/plugin-${i}`,
+      resolved_version: "1.0.0",
+      package_digest: `sha256:${String(i).padStart(64, "0")}`,
+      provider_id: `prov-${i}`,
+      display_name: `Installed Plugin ${String(i).padStart(3, "0")}`,
+      website: "",
+      default_npm: "",
+      default_api_url: "",
+      status: "ready" as const,
+      last_error: "",
+      auth_methods: [],
+      plugin_options_schema: [],
+      plugin_options: {},
+      discovered_models: [],
+      capabilities: {},
+      installed_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    }));
+    const catalog = Array.from({ length: 200 }, (_, i) => ({
+      spec: `@magpie/cat-${i}@1.0.0`,
+      package: `@magpie/cat-${i}`,
+      repo: `magpie/cat-${i}`,
+      name: `Catalog Plugin ${String(i).padStart(3, "0")}`,
+      provider_id: `cat-${i}`,
+      description: `Description ${i}`,
+      website: "",
+      installed: false,
+      allowed: true,
+    }));
+    vi.spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPlugins").mockResolvedValue({
+      items: installed,
+      d129_platform_enabled: true,
+      d129_tenant_enabled: true,
+      d129_effective: true,
+    });
+    vi.spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPluginCatalog").mockResolvedValue({
+      remote_loaded: true,
+      d129_platform_enabled: true,
+      d129_tenant_enabled: true,
+      d129_effective: true,
+      items: catalog,
+    });
+
+    renderWithQueryClient(<MagpieProviderPluginsDrawerButton tenant="acme" open />);
+
+    expect(await screen.findByText("Installed Plugin 000")).toBeVisible();
+    expect(screen.queryByText("Installed Plugin 020")).toBeNull();
+    const installedMore = screen.getByTestId("magpie-installed-more");
+    expect(installedMore).toHaveTextContent("20");
+    expect(installedMore).toHaveTextContent("200");
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(screen.getByText("Installed Plugin 020")).toBeVisible();
+    expect(screen.queryByText("Installed Plugin 040")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "社区插件市场" }));
+    expect(await screen.findByText("Catalog Plugin 000")).toBeVisible();
+    expect(screen.queryByText("Catalog Plugin 020")).toBeNull();
+    const catalogMore = screen.getByTestId("magpie-catalog-more");
+    expect(catalogMore).toHaveTextContent("20");
+    expect(catalogMore).toHaveTextContent("200");
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(screen.getByText("Catalog Plugin 020")).toBeVisible();
+  });
 });

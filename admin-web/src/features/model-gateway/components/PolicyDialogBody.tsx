@@ -205,14 +205,30 @@ function resolveEffectiveRequestBytes(
   return { valid: true, bytes, key: String(bytes) };
 }
 
-function formatUtcHourInTimeZone(hour: number, locale: string, timeZone: string): string {
+const MAX_HOUR_FORMATTER_CACHE = 64;
+const hourFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getUtcHourFormatter(locale: string, timeZone: string): Intl.DateTimeFormat {
+  const key = `${locale}\0${timeZone}`;
+  const cached = hourFormatterCache.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone,
+  });
+  if (hourFormatterCache.size >= MAX_HOUR_FORMATTER_CACHE) {
+    const oldest = hourFormatterCache.keys().next().value;
+    if (oldest !== undefined) hourFormatterCache.delete(oldest);
+  }
+  hourFormatterCache.set(key, formatter);
+  return formatter;
+}
+
+export function formatUtcHourInTimeZone(hour: number, locale: string, timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      timeZone,
-    }).format(new Date(Date.UTC(2026, 0, 15, hour, 0, 0)));
+    return getUtcHourFormatter(locale, timeZone).format(Date.UTC(2026, 0, 15, hour, 0, 0));
   } catch {
     return `${String(hour).padStart(2, "0")}:00`;
   }

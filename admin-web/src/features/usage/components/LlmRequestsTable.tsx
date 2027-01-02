@@ -242,6 +242,7 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               label={t("requests.filters.provider")}
               value={search.llm_provider ?? ALL}
               options={providerOptions}
+              searchable
               loading={providersQuery.isFetching}
               onOpenChange={(open) => {
                 if (!open) return;
@@ -259,6 +260,7 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               label={t("requests.filters.routeGroup")}
               value={search.llm_route_group ?? ALL}
               options={routeGroupOptions}
+              searchable
               loading={routeGroupsQuery.isFetching}
               onOpenChange={(open) => {
                 if (!open) return;

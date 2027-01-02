@@ -833,7 +833,11 @@ describe("TenantProvidersSection", () => {
     await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
 
     await user.tab();
-    await user.click(combo);
+    await user.click(
+      screen.getByRole("combobox", {
+        name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+      }),
+    );
     await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
     await user.click(await screen.findByRole("option", { name: "claude-sonnet" }));
 
@@ -863,7 +867,42 @@ describe("TenantProvidersSection", () => {
     const options = await screen.findAllByRole("option");
     expect(options).toHaveLength(60);
 
-    await fillInput(user, combo, "claude-model-199");
+    await fillInput(
+      user,
+      screen.getByRole("combobox", {
+        name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+      }),
+      "claude-model-199",
+    );
     expect(await screen.findByRole("option", { name: "claude-model-199" })).toBeVisible();
+  });
+
+  it("paginates 200 ACP provider rows at 20 initially and expands cleanly with Show more", async () => {
+    const user = userEvent.setup();
+    const manyAcp = Array.from({ length: 200 }, (_, i) =>
+      makeProvider({
+        driver: "acpRegistry",
+        acp_key: `acp-${String(i).padStart(3, "0")}`,
+        display_name: `ACP Agent ${String(i).padStart(3, "0")}`,
+        category: "acp",
+        supported_protocols: ["chat"],
+        default_protocol: "chat",
+        effective_protocol: "chat",
+        available_protocols: ["chat"],
+        provider_available: true,
+      }),
+    );
+    setup(manyAcp, []);
+
+    expect(await screen.findByTestId("provider-row-acpRegistry:acp-000")).toBeVisible();
+    expect(screen.getByTestId("provider-row-acpRegistry:acp-019")).toBeVisible();
+    expect(screen.queryByTestId("provider-row-acpRegistry:acp-020")).toBeNull();
+    const more = screen.getByTestId("tenant-gateway-providers-more");
+    expect(more).toHaveTextContent("20");
+    expect(more).toHaveTextContent("200");
+
+    await user.click(within(more).getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(screen.getByTestId("provider-row-acpRegistry:acp-020")).toBeVisible();
+    expect(screen.queryByTestId("provider-row-acpRegistry:acp-040")).toBeNull();
   });
 });

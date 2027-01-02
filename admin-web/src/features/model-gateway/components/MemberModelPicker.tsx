@@ -24,6 +24,7 @@ type MemberModelPickerProps = {
   tenant: string;
   existing: readonly RouteMemberInput[];
   disabled?: boolean;
+  defaultOpen?: boolean;
   onAdd: (member: RouteMemberInput) => void;
 };
 
@@ -267,10 +268,16 @@ function useCatalogOptions(
   return { restPages, baseOptions };
 }
 
-export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberModelPickerProps) {
+export function MemberModelPicker({
+  tenant,
+  existing,
+  disabled,
+  defaultOpen = false,
+  onAdd,
+}: MemberModelPickerProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [enqueue] = useState(() => createCatalogQueue());
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [search, setSearch] = useState("");
   const [selectedProviderId, setSelectedProviderId] = useState("");
   const deferredSearch = useDeferredValue(search);

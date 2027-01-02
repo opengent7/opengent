@@ -791,4 +791,43 @@ describe("RouteGroupHealthPanel", () => {
     await waitFor(() => expect(m0Toggle).toHaveAttribute("aria-expanded", "true"));
     expect(within(m0).getByText("m0-key-0")).toBeInTheDocument();
   });
+
+  it("virtualizes 500 outage members, caps auto-expanded degraded cards at 5, and supports the degraded-only filter", async () => {
+    const user = userEvent.setup();
+    const members = Array.from({ length: 500 }, (_, i) => ({
+      ...LIVE_HEALTH.members[0]!,
+      member_index: i,
+      member_id: `mrm_outage_${i}`,
+      provider_id: `mgw_${i}`,
+      provider_name: `Outage Provider ${String(i).padStart(3, "0")}`,
+      status: i % 2 === 0 ? ("degraded" as const) : ("healthy" as const),
+      accounts: [
+        {
+          ...LIVE_HEALTH.members[0]!.accounts[0]!,
+          account_id: `acct_${i}`,
+          account_label: `key-${String(i).padStart(3, "0")}`,
+          status: i % 2 === 0 ? ("cooling" as const) : ("healthy" as const),
+          sunk: i % 2 === 0,
+          slow_starts: i % 2 === 0 ? 1 : 0,
+          cooldown: i % 2 === 0 ? LIVE_HEALTH.members[0]!.accounts[0]!.cooldown : undefined,
+        },
+      ],
+    }));
+
+    renderPanel({ ...LIVE_HEALTH, members });
+
+    const list = await screen.findByTestId("route-health-members-list");
+    expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+    const expandedCards = list.querySelectorAll('button[aria-expanded="true"]');
+    expect(expandedCards.length).toBeLessThanOrEqual(5);
+    const bottomSpacer = list.querySelector('div[data-slot="list-spacer"]:last-child');
+    expect(bottomSpacer?.className).toContain("shrink-0");
+
+    const filterBtn = screen.getByTestId("route-health-degraded-filter");
+    expect(filterBtn).toHaveAttribute("aria-pressed", "false");
+    await user.click(filterBtn);
+    expect(filterBtn).toHaveAttribute("aria-pressed", "true");
+    expect(within(list).queryByText("Outage Provider 001")).toBeNull();
+    expect(within(list).getByText("Outage Provider 000")).toBeVisible();
+  });
 });

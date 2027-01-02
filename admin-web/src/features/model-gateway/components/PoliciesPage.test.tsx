@@ -454,6 +454,8 @@ describe("PoliciesPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "模拟运行" }));
     expect(await screen.findByText("策略模拟器")).toBeVisible();
+    expect(listRouteGroups).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("combobox", { name: "路由组（可选）" }));
     await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
     expect(listProviders).not.toHaveBeenCalled();
   });

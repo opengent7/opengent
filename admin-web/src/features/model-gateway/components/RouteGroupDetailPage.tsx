@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { PencilIcon, RouteIcon, TriangleAlertIcon } from "~/components/icons";
+import { PencilIcon, RouteIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,9 +9,8 @@ import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
+import { LazyDeferredDialog, LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -32,10 +31,8 @@ import {
   routeRevisionQuery,
   sameMembers,
 } from "~/features/model-gateway/api";
+import { AffectedPoliciesAlert } from "~/features/model-gateway/components/AffectedPoliciesAlert";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
-import { RevisionsTable } from "~/features/model-gateway/components/RevisionsTable";
-import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
-import { RouteGroupProjectsCard } from "~/features/model-gateway/components/RouteGroupProjectsCard";
 import { RouteMemberTable } from "~/features/model-gateway/components/RouteMemberTable";
 import { modelKeyKeys } from "~/features/model-keys/api";
 import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
@@ -46,6 +43,21 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 const loadRouteGroupEditorSheet = () =>
   import("~/features/model-gateway/components/RouteGroupEditorSheet").then((m) => ({
     default: m.RouteGroupEditorSheet,
+  }));
+
+const loadRouteGroupHealthPanel = () =>
+  import("~/features/model-gateway/components/RouteGroupHealthPanel").then((m) => ({
+    default: m.RouteGroupHealthPanel,
+  }));
+
+const loadRouteGroupProjectsCard = () =>
+  import("~/features/model-gateway/components/RouteGroupProjectsCard").then((m) => ({
+    default: m.RouteGroupProjectsCard,
+  }));
+
+const loadRevisionsTable = () =>
+  import("~/features/model-gateway/components/RevisionsTable").then((m) => ({
+    default: m.RevisionsTable,
   }));
 
 type RouteGroupDetailPageProps = {
@@ -134,13 +146,26 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange, back }: RouteGroup
           <MembersOverview tenant={tenant} group={g} onEdit={() => setEditing(true)} />
         </TabsContent>
         <TabsContent value="health" className="pt-4">
-          <RouteGroupHealthPanel tenant={tenant} group={g} />
+          {tab === "health" ? (
+            <LazyPanelBoundary
+              load={loadRouteGroupHealthPanel}
+              componentProps={{ tenant, group: g }}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="projects" className="pt-4">
-          <RouteGroupProjectsCard key={g.draft_version} tenant={tenant} group={g} />
+          {tab === "projects" ? (
+            <LazyPanelBoundary
+              key={g.draft_version}
+              load={loadRouteGroupProjectsCard}
+              componentProps={{ tenant, group: g }}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="revisions" className="pt-4">
-          <RevisionsTable tenant={tenant} group={g} />
+          {tab === "revisions" ? (
+            <LazyPanelBoundary load={loadRevisionsTable} componentProps={{ tenant, group: g }} />
+          ) : null}
         </TabsContent>
       </Tabs>
       {editing ? (
@@ -382,41 +407,33 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
           <ErrorAlert error={deletePreview.error} onRetry={() => void deletePreview.refetch()} />
         ) : null}
         {hasDeleteImpact && deletePreview.data ? (
-          <Alert data-testid="route-group-delete-preview">
-            <TriangleAlertIcon />
-            <AlertTitle>{t("modelGateway:cascadePreview.routeGroupTitle")}</AlertTitle>
-            <AlertDescription>
-              <ul className="mt-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto text-xs">
-                {deletePreview.data.affected_policies.map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="truncate font-medium text-foreground">{p.name}</span>
-                    <Badge
-                      variant={p.will_disable ? "destructive" : "secondary"}
-                      className="shrink-0 text-xs"
-                    >
-                      {p.will_disable
-                        ? t("modelGateway:cascadePreview.policyWillDisable")
-                        : t("modelGateway:cascadePreview.policyWillClean")}
-                    </Badge>
-                  </li>
-                ))}
-                {deletePreview.data.affected_virtual_keys_count > 0 ? (
-                  <li>
-                    {t("modelGateway:cascadePreview.virtualKeysUpdated", {
-                      count: deletePreview.data.affected_virtual_keys_count,
-                    })}
-                  </li>
-                ) : null}
-                {deletePreview.data.fail_closed_virtual_keys_count > 0 ? (
-                  <li className="font-medium text-destructive">
-                    {t("modelGateway:cascadePreview.virtualKeysFailClosed", {
-                      count: deletePreview.data.fail_closed_virtual_keys_count,
-                    })}
-                  </li>
-                ) : null}
-              </ul>
-            </AlertDescription>
-          </Alert>
+          <AffectedPoliciesAlert
+            items={deletePreview.data.affected_policies}
+            title={t("modelGateway:cascadePreview.routeGroupTitle")}
+            testId="route-group-delete-preview"
+            listMaxHeightClass="max-h-40"
+            footer={
+              deletePreview.data.affected_virtual_keys_count > 0 ||
+              deletePreview.data.fail_closed_virtual_keys_count > 0 ? (
+                <ul className="mt-1.5 flex flex-col gap-1 text-xs">
+                  {deletePreview.data.affected_virtual_keys_count > 0 ? (
+                    <li>
+                      {t("modelGateway:cascadePreview.virtualKeysUpdated", {
+                        count: deletePreview.data.affected_virtual_keys_count,
+                      })}
+                    </li>
+                  ) : null}
+                  {deletePreview.data.fail_closed_virtual_keys_count > 0 ? (
+                    <li className="font-medium text-destructive">
+                      {t("modelGateway:cascadePreview.virtualKeysFailClosed", {
+                        count: deletePreview.data.fail_closed_virtual_keys_count,
+                      })}
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null
+            }
+          />
         ) : null}
       </ConfirmDialog>
     </div>

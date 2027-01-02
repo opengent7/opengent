@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
+import { LazyDeferredDialog, LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -47,7 +47,6 @@ import {
 } from "~/features/model-gateway/api";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
-import { PIIMaskingSection } from "~/features/model-gateway/components/PIIMaskingPage";
 import { PolicyActionBadges } from "~/features/model-gateway/components/PolicyActionBadges";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { POLICIES_TABS, type PoliciesTab } from "~/features/model-gateway/search";
@@ -63,6 +62,11 @@ const EMPTY_POLICIES: readonly GatewayPolicy[] = [];
 const loadPolicySimulatorSheet = () =>
   import("~/features/model-gateway/components/PolicySimulatorSheet").then((m) => ({
     default: m.PolicySimulatorSheet,
+  }));
+
+const loadPIIMaskingSection = () =>
+  import("~/features/model-gateway/components/PIIMaskingPage").then((m) => ({
+    default: m.PIIMaskingSection,
   }));
 
 type PoliciesPageProps = {
@@ -100,7 +104,7 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   const [deleting, setDeleting] = useState<GatewayPolicy | null>(null);
   const [simOpen, setSimOpen] = useState(false);
 
-  const needsDialogRefs = Boolean(editing || simOpen);
+  const needsEditRefs = Boolean(editing);
   const query = useQuery({
     ...gatewayPoliciesQuery(tenant, cursor),
     enabled: canRead && activeTab === "rules",
@@ -109,15 +113,15 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   const hasPolicyProjects = policyItems.some((p) => (p.conditions.project_ids?.length ?? 0) > 0);
   const projectsQuery = useQuery({
     ...tenantProjectsQuery(tenant),
-    enabled: canRead && ((activeTab === "rules" && hasPolicyProjects) || needsDialogRefs),
+    enabled: canRead && ((activeTab === "rules" && hasPolicyProjects) || needsEditRefs),
   });
   const providersQuery = useQuery({
     ...allGatewayProvidersQuery(tenant),
-    enabled: canManage && Boolean(editing),
+    enabled: canManage && needsEditRefs,
   });
   const routeGroupsQuery = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: canManage && needsDialogRefs,
+    enabled: canManage && needsEditRefs,
   });
 
   const pagination = useCursorPage(
@@ -278,7 +282,12 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
             {rulesContent}
           </TabsContent>
           <TabsContent value="pii" className="pt-4">
-            <PIIMaskingSection tenant={tenant} onDirtyChange={setPiiDirty} />
+            {activeTab === "pii" ? (
+              <LazyPanelBoundary
+                load={loadPIIMaskingSection}
+                componentProps={{ tenant, onDirtyChange: setPiiDirty }}
+              />
+            ) : null}
           </TabsContent>
         </Tabs>
       ) : (
@@ -308,8 +317,8 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
           componentProps={{
             tenant,
             canManage,
-            projects,
-            routeGroups,
+            projects: projectsQuery.data,
+            routeGroups: routeGroupsQuery.data,
             onClose: () => setSimOpen(false),
           }}
           onClose={() => setSimOpen(false)}

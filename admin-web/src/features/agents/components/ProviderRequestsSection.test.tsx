@@ -473,4 +473,54 @@ describe("ProviderRequestsSection", () => {
       }),
     );
   });
+
+  it("defers tenantProjectsQuery and tenantProvidersQuery on empty queue until the project filter opens and stays open for >60 projects", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "ten_1",
+      name: "Acme",
+      slug: "acme",
+      plan_id: "pln_default",
+      status: "active",
+      default_locale: "zh-CN",
+      default_timezone: "UTC",
+      security_policy: {
+        min_sandbox_level: "gvisor",
+        allow_member_capabilities: true,
+        allow_member_provider_requests: true,
+      },
+      quota_overrides: {},
+      quotas: {},
+      branding: {},
+      created_at: "2026-10-01T00:00:00Z",
+    } as components["schemas"]["Tenant"]);
+    const listProviders = vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: [] });
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: Array.from({ length: 75 }, (_, i) => ({
+        id: `prj_${i}`,
+        name: `Project ${String(i).padStart(2, "0")}`,
+        slug: `proj-${i}`,
+        description: "",
+        status: "active",
+        my_role: "project_admin",
+        member_count: 1,
+        instance_count: 0,
+        created_at: "2026-10-01T00:00:00Z",
+      })),
+    } as never);
+    vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<ProviderRequestsSection tenant="acme" />);
+
+    expect(await screen.findByText(i18n.t("agents:providerRequests.empty.pending"))).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+    expect(listProviders).not.toHaveBeenCalled();
+
+    const projectFilter = screen.getByRole("combobox", {
+      name: i18n.t("agents:providerRequests.fields.projectFilter"),
+    });
+    await user.click(projectFilter);
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("option", { name: "Project 00" })).toBeVisible();
+  });
 });
