@@ -179,20 +179,22 @@ func (s *OTLPExporterService) List(ctx context.Context) ([]TenantOTLPExporterVie
 	if err != nil {
 		return nil, err
 	}
-	var out []TenantOTLPExporterView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		rows, err := q.ListTenantOTLPExporters(ctx, sc.TenantID)
+	tenantID := sc.TenantID
+	var rows []sqlc.ListTenantOTLPExportersRow
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListTenantOTLPExporters(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		out = make([]TenantOTLPExporterView, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, otlpExporterListView(r))
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list tenant otlp exporters: %w", err)
+	}
+	out := make([]TenantOTLPExporterView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, otlpExporterListView(r))
 	}
 	return out, nil
 }
@@ -202,19 +204,20 @@ func (s *OTLPExporterService) Get(ctx context.Context, id string) (TenantOTLPExp
 	if err != nil {
 		return TenantOTLPExporterView{}, err
 	}
-	var out TenantOTLPExporterView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		r, err := q.GetTenantOTLPExporter(ctx, sqlc.GetTenantOTLPExporterParams{TenantID: sc.TenantID, ID: id})
+	params := sqlc.GetTenantOTLPExporterParams{TenantID: sc.TenantID, ID: id}
+	var row sqlc.TenantOtlpExporter
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, err := q.GetTenantOTLPExporter(ctx, params)
 		if err != nil {
-			return notFoundOr(err, "otlp exporter")
+			return err
 		}
-		out = otlpExporterView(r)
+		row = r
 		return nil
 	})
 	if err != nil {
-		return TenantOTLPExporterView{}, fmt.Errorf("get tenant otlp exporter: %w", err)
+		return TenantOTLPExporterView{}, fmt.Errorf("get tenant otlp exporter: %w", notFoundOr(err, "otlp exporter"))
 	}
-	return out, nil
+	return otlpExporterView(row), nil
 }
 
 func (s *OTLPExporterService) Create(ctx context.Context, in TenantOTLPExporterInput) (TenantOTLPExporterView, error) {
