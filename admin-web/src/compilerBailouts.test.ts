@@ -47,15 +47,7 @@ type AllowlistEntry = {
   count: number;
 };
 
-const ALLOWED_BAILOUTS: readonly AllowlistEntry[] = [
-  // external: TanStack Table v8 useReactTable() is flagged incompatible by React Compiler.
-  {
-    file: "src/components/DataTable.tsx",
-    kind: "CompileError",
-    reason: "Use of incompatible library",
-    count: 1,
-  },
-];
+const ALLOWED_BAILOUTS: readonly AllowlistEntry[] = [];
 
 function bailoutSignature(b: { file: string; kind: string; reason: string }): string {
   return `${b.file}::${b.kind}::${b.reason}`;
@@ -518,6 +510,8 @@ describe("React Compiler bailout guard", () => {
     expect(compiledCount).toBeGreaterThan(400);
 
     expect(findUnexpectedBailouts(bailouts, ALLOWED_BAILOUTS)).toEqual([]);
+    expect(ALLOWED_BAILOUTS).toHaveLength(0);
+    expect(bailouts).toEqual([]);
   }, 120_000);
 
   it("caches per-file bailout results by content SHA-256 and invalidates on edits, version drift, corruption, or opt-out", async () => {
@@ -718,5 +712,31 @@ describe("React Compiler bailout guard", () => {
     expect(compiled).toMatch(/useSyncExternalStore\(/);
     expect(compiled).toMatch(/!==\s*bundleSnapshot\b/);
     expect(compiled).not.toMatch(/hasResourceBundle\([^)]*\);\s*\$\[/);
+  });
+
+  it("memoizes the reconstructed return object of useApiMutation on destructured mutation fields", () => {
+    const adminReq = createRequire(path.join(ADMIN_WEB_DIR, "package.json"));
+    const rolldownBabelEntry = adminReq.resolve("@rolldown/plugin-babel");
+    const babelReq = createRequire(rolldownBabelEntry);
+    const babelCore = babelReq("@babel/core") as {
+      transformSync: (
+        source: string,
+        opts: Record<string, unknown>,
+      ) => { code?: string | null } | null;
+    };
+    const reactCompiler = adminReq("babel-plugin-react-compiler") as unknown;
+    const hookPath = path.join(SRC_DIR, "hooks/useApiMutation.ts");
+    const res = babelCore.transformSync(fs.readFileSync(hookPath, "utf8"), {
+      filename: hookPath,
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ["typescript", "jsx"] },
+      plugins: [reactCompiler],
+    });
+    const compiled = res?.code ?? "";
+    expect(compiled).toMatch(/!==\s*isPending\b/);
+    expect(compiled).toMatch(/!==\s*mutate\b/);
+    expect(compiled).toMatch(/!==\s*status\b/);
+    expect(compiled).not.toMatch(/return\s+useMutation\(/);
   });
 });

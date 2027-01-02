@@ -1724,4 +1724,188 @@ describe("DataTable virtualization and memoization boundaries", () => {
       vi.stubGlobal("ResizeObserver", origRO);
     }
   });
+
+  it("memoizes unchanged visible rows on 1-row virtual scroll shifts so only the entering row renders", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const cellRenderSpy = vi.fn();
+      const cols: ColumnDef<Item>[] = [
+        {
+          id: "name",
+          header: "Name",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id, "name");
+            return <span>{row.original.name}</span>;
+          },
+        },
+        {
+          id: "role",
+          header: "Role",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id, "role");
+            return <span>{row.original.role}</span>;
+          },
+        },
+      ];
+      const rows = makeItems(200);
+      const getRowId = (r: Item) => r.id;
+      const { container } = renderWithQueryClient(
+        <DataTable
+          columns={cols}
+          data={rows}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+
+      act(() => {
+        scroller.scrollTop = 10 * 52;
+        fireEvent.scroll(scroller);
+      });
+      cellRenderSpy.mockClear();
+
+      for (let step = 11; step <= 20; step++) {
+        act(() => {
+          scroller.scrollTop = step * 52;
+          fireEvent.scroll(scroller);
+        });
+      }
+      expect(cellRenderSpy).toHaveBeenCalledTimes(20);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("supports grouped column headers, accessorFn, nested dot accessorKey, and row.getValue", async () => {
+    type NestedItem = {
+      id: string;
+      profile: { name: string };
+      score: number;
+    };
+    const user = userEvent.setup();
+    const cols: ColumnDef<NestedItem>[] = [
+      {
+        id: "identity",
+        header: "Identity",
+        columns: [
+          {
+            id: "profile_name",
+            header: "Full Name",
+            accessorKey: "profile.name",
+            meta: { label: "Full Name" },
+          },
+          {
+            id: "computed_score",
+            header: "Score",
+            accessorFn: (row) => `${row.score} pts`,
+            meta: { label: "Score" },
+          },
+        ],
+      },
+      {
+        id: "summary",
+        header: "Summary",
+        cell: ({ row }) => (
+          <span>{`${String(row.getValue("profile_name"))}:${String(row.getValue("computed_score"))}`}</span>
+        ),
+      },
+    ];
+    const items: NestedItem[] = [{ id: "n1", profile: { name: "Ada" }, score: 99 }];
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={items}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const identityHeader = screen.getByRole("columnheader", { name: "Identity" });
+    expect(identityHeader).toHaveAttribute("colspan", "2");
+    expect(screen.getByText("Ada")).toBeVisible();
+    expect(screen.getByText("99 pts")).toBeVisible();
+    expect(screen.getByText("Ada:99 pts")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "列" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Score" }));
+    expect(screen.queryByRole("columnheader", { name: "Score" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Identity" })).not.toHaveAttribute("colspan");
+  });
+
+  it("skips row cell re-renders when overflow changes on a table without an actions column", () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    const flushAll = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+
+    try {
+      const cellRenderSpy = vi.fn();
+      const cols: ColumnDef<Item>[] = [
+        {
+          id: "name",
+          header: "Name",
+          cell: ({ row }) => {
+            cellRenderSpy(row.original.id);
+            return <span>{row.original.name}</span>;
+          },
+        },
+      ];
+      const { container } = renderWithQueryClient(
+        <DataTable
+          columns={cols}
+          data={ROWS}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      let scrollWidthVal = 1200;
+      Object.defineProperty(scroller, "scrollWidth", {
+        configurable: true,
+        get: () => scrollWidthVal,
+      });
+      Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 600 });
+
+      cellRenderSpy.mockClear();
+      act(() => flushAll());
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+
+      scrollWidthVal = 400;
+      fireEvent.scroll(scroller);
+      act(() => flushAll());
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
 });

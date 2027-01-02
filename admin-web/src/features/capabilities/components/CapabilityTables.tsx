@@ -44,8 +44,16 @@ import {
   subagentsQuery,
 } from "~/features/capabilities/api";
 import type { CustomMcpPrefill } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
-import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
+import {
+  CapabilityMenu,
+  useCapabilityTableActions,
+} from "~/features/capabilities/components/CapabilityMenu";
+import {
+  type Mode,
+  ModeSelect,
+  useCapabilityModeMutation,
+} from "~/features/capabilities/components/ModeSelect";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 const loadSkillDialog = () =>
   import("~/features/capabilities/components/SkillDialog").then((m) => ({
@@ -104,6 +112,56 @@ type McpTableProps = CapabilityTableProps & {
   onClearPrefill?: () => void;
 };
 type PluginsTableProps = { tenant: string };
+type McpScanFinding = NonNullable<Mcp["scan_report"]>["findings"][number];
+
+const CAPABILITY_MODES: readonly Mode[] = ["default", "optional"];
+const SCAN_FINDING_ROW_HEIGHT = 76;
+const SCAN_FINDING_VIEWPORT_HEIGHT = 288;
+const SCAN_FINDING_VIRTUAL_THRESHOLD = 40;
+
+function getCapabilityId<T extends { id: string }>(item: T): string {
+  return item.id;
+}
+
+function McpScanFindingsList({ findings }: { findings: readonly McpScanFinding[] }) {
+  const { t } = useTranslation("capabilities");
+  const { range, ref } = useRowWindow<HTMLDivElement>(
+    findings.length,
+    SCAN_FINDING_ROW_HEIGHT,
+    SCAN_FINDING_VIEWPORT_HEIGHT,
+    SCAN_FINDING_VIRTUAL_THRESHOLD,
+  );
+  const rendered = findings.slice(range.startIndex, range.endIndex);
+  return (
+    <div ref={ref} className="max-h-72 overflow-y-auto">
+      <div
+        className="flex flex-col gap-2"
+        style={{ paddingTop: range.topSpacer, paddingBottom: range.bottomSpacer }}
+      >
+        {rendered.map((f) => (
+          <div
+            key={`${f.rule_id}-${f.path}-${f.line ?? 0}-${f.message}`}
+            className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge
+                variant={
+                  f.severity === "critical" || f.severity === "high" ? "destructive" : "outline"
+                }
+                className="text-xs"
+              >
+                {t(`scan.severity.${f.severity}`)}
+              </Badge>
+              <span className="font-mono font-medium">{f.rule_id}</span>
+              <span className="font-mono text-muted-foreground">{f.path}</span>
+            </div>
+            <p className="text-muted-foreground">{f.message}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function agentsColumn<T extends { applicable_agents: string[] }>(
   t: (k: never, opts?: { defaultValue: string }) => string,
@@ -168,6 +226,12 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
   const query = useQuery(skillsQuery(tenant, projectId));
+  const modeMutation = useCapabilityModeMutation(tenant, "skill", projectId);
+  const pendingModeId = modeMutation.isPending ? (modeMutation.variables?.id ?? null) : null;
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions(
+    tenant,
+    "skill",
+  );
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
   const [uploading, setUploading] = useState<Skill | null>(null);
   const [history, setHistory] = useState<Skill | null>(null);
@@ -219,8 +283,10 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={modeMutation.mutate}
+          pending={pendingModeId === row.original.id}
         />
       ),
     },
@@ -239,6 +305,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="skill"
           item={row.original}
           canBlock={admin}
+          controller={actionsController}
           actions={[
             {
               key: "upload",
@@ -268,7 +335,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -350,6 +417,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
@@ -360,13 +428,16 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const canAudit = useCan("audit.view");
   const canManageProject = useCan("project.manage", { projectId });
   const query = useQuery(mcpQuery(tenant, projectId));
+  const modeMutation = useCapabilityModeMutation(tenant, "mcp", projectId);
+  const pendingModeId = modeMutation.isPending ? (modeMutation.variables?.id ?? null) : null;
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions(tenant, "mcp");
   const [editing, setEditing] = useState<Mcp | "new" | null>(null);
   const [egress, setEgress] = useState<Mcp | null>(null);
   const [auditMcp, setAuditMcp] = useState<Mcp | null>(null);
   const [oauthMcp, setOauthMcp] = useState<Mcp | null>(null);
   const [scanMcp, setScanMcp] = useState<Mcp | null>(null);
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const testConnection = useMutation({
+  const { mutate: runTestConnection } = useMutation({
     mutationFn: (m: Mcp) =>
       api.mcpServers.test({ headers: { "X-OpenGent-Tenant": tenant }, path: { mcp_server: m.id } }),
     onMutate: (m) =>
@@ -540,8 +611,10 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={modeMutation.mutate}
+          pending={pendingModeId === row.original.id}
         />
       ),
     },
@@ -565,6 +638,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
             kind="mcp"
             item={row.original}
             canBlock={admin}
+            controller={actionsController}
             actions={[
               {
                 key: "edit",
@@ -579,7 +653,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                         ? t("capabilities:mcp.testing")
                         : t("capabilities:mcp.test"),
                       disabled: testingIds.has(row.original.id),
-                      onSelect: () => testConnection.mutate(row.original),
+                      onSelect: () => runTestConnection(row.original),
                     },
                   ]
                 : []),
@@ -624,7 +698,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -753,30 +827,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                 ) : null}
               </div>
               {scanMcp.scan_report && scanMcp.scan_report.findings.length > 0 ? (
-                <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-                  {scanMcp.scan_report.findings.map((f) => (
-                    <div
-                      key={`${f.rule_id}-${f.path}-${f.line ?? 0}`}
-                      className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge
-                          variant={
-                            f.severity === "critical" || f.severity === "high"
-                              ? "destructive"
-                              : "outline"
-                          }
-                          className="text-xs"
-                        >
-                          {t(`capabilities:scan.severity.${f.severity}`)}
-                        </Badge>
-                        <span className="font-mono font-medium">{f.rule_id}</span>
-                        <span className="font-mono text-muted-foreground">{f.path}</span>
-                      </div>
-                      <p className="text-muted-foreground">{f.message}</p>
-                    </div>
-                  ))}
-                </div>
+                <McpScanFindingsList findings={scanMcp.scan_report.findings} />
               ) : (
                 <p className="rounded-md border border-dashed p-4 text-center text-muted-foreground">
                   {t("capabilities:scan.mcpReport.empty")}
@@ -786,6 +837,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
           </DialogContent>
         </Dialog>
       ) : null}
+      {confirmDialog}
     </>
   );
 }
@@ -793,6 +845,12 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
 export function PluginsTable({ tenant }: PluginsTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(pluginsQuery(tenant));
+  const modeMutation = useCapabilityModeMutation(tenant, "plugin");
+  const pendingModeId = modeMutation.isPending ? (modeMutation.variables?.id ?? null) : null;
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions(
+    tenant,
+    "plugin",
+  );
   const [editing, setEditing] = useState<Plugin | "new" | null>(null);
   const [uploading, setUploading] = useState<Plugin | null>(null);
   const [history, setHistory] = useState<Plugin | null>(null);
@@ -850,7 +908,9 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
+          onSelectMode={modeMutation.mutate}
+          pending={pendingModeId === row.original.id}
         />
       ),
     },
@@ -869,6 +929,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           kind="plugin"
           item={row.original}
           canBlock
+          controller={actionsController}
           actions={[
             {
               key: "upload",
@@ -907,7 +968,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(p) => p.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1015,6 +1076,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
@@ -1022,6 +1084,12 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
 export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(instructionsQuery(tenant, projectId));
+  const modeMutation = useCapabilityModeMutation(tenant, "instruction", projectId);
+  const pendingModeId = modeMutation.isPending ? (modeMutation.variables?.id ?? null) : null;
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions(
+    tenant,
+    "instruction",
+  );
   const [editing, setEditing] = useState<Instruction | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
   const deferredSearch = useDeferredValue(searchText);
@@ -1052,8 +1120,10 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={modeMutation.mutate}
+          pending={pendingModeId === row.original.id}
         />
       ),
     },
@@ -1072,6 +1142,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="instruction"
           item={row.original}
           canBlock={false}
+          controller={actionsController}
           actions={[
             {
               key: "edit",
@@ -1091,7 +1162,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(i) => i.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1136,6 +1207,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
@@ -1143,6 +1215,12 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
 export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(subagentsQuery(tenant, projectId));
+  const modeMutation = useCapabilityModeMutation(tenant, "subagent", projectId);
+  const pendingModeId = modeMutation.isPending ? (modeMutation.variables?.id ?? null) : null;
+  const { controller: actionsController, confirmDialog } = useCapabilityTableActions(
+    tenant,
+    "subagent",
+  );
   const [editing, setEditing] = useState<Subagent | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
   const deferredSearch = useDeferredValue(searchText);
@@ -1192,8 +1270,10 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           id={row.original.id}
           name={row.original.name}
           value={row.original.mode as Mode}
-          options={["default", "optional"]}
+          options={CAPABILITY_MODES}
           projectId={projectId}
+          onSelectMode={modeMutation.mutate}
+          pending={pendingModeId === row.original.id}
         />
       ),
     },
@@ -1212,6 +1292,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="subagent"
           item={row.original}
           canBlock={false}
+          controller={actionsController}
           actions={[
             {
               key: "edit",
@@ -1231,7 +1312,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
-        getRowId={(s) => s.id}
+        getRowId={getCapabilityId}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <CapabilitySearchInput
@@ -1276,6 +1357,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           }}
         />
       ) : null}
+      {confirmDialog}
     </>
   );
 }
