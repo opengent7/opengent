@@ -35,11 +35,53 @@ func TestStartPostgresEphemeralSettings(t *testing.T) {
 		"checkpoint_timeout": "1h",
 		"max_wal_size":       "2GB",
 	}
+	if strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_TMPFS")) != "0" {
+		wantSettings["data_directory"] = "/var/lib/postgresql/data"
+	}
 	for param, want := range wantSettings {
 		var got string
 		require.NoError(t, conn.QueryRow(ctx, "SHOW "+param).Scan(&got), "SHOW %s", param)
 		require.Equal(t, want, got, "postgres setting %s", param)
 	}
+
+	var mounts string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT pg_read_file('/proc/self/mounts')").Scan(&mounts))
+	hasTmpfsMount := strings.Contains(mounts, " /var/lib/postgresql/data tmpfs ")
+	if strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_TMPFS")) != "0" {
+		require.True(t, hasTmpfsMount, "expected /var/lib/postgresql/data tmpfs mount in /proc/self/mounts")
+	} else {
+		require.False(t, hasTmpfsMount, "OPENGENT_TEST_PG_TMPFS=0 must not mount tmpfs on /var/lib/postgresql/data")
+	}
+}
+
+func TestStartPostgresTmpfsDisabled(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("OPENGENT_TEST_DATABASE_URL")) != "" {
+		t.Skip("OPENGENT_TEST_DATABASE_URL is set; server flags apply only to managed testcontainers")
+	}
+	t.Setenv("OPENGENT_TEST_PG_TMPFS", "0")
+	ctx := context.Background()
+	dbURL, terminate, err := StartPostgres(ctx)
+	require.NoError(t, err)
+	t.Cleanup(terminate)
+
+	conn, err := pgx.Connect(ctx, dbURL)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	var mounts string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT pg_read_file('/proc/self/mounts')").Scan(&mounts))
+	require.False(t, strings.Contains(mounts, " /var/lib/postgresql/data tmpfs "), "OPENGENT_TEST_PG_TMPFS=0 must omit tmpfs mount")
+}
+
+func TestNewRunIDHonorsRunPrefix(t *testing.T) {
+	t.Setenv("OPENGENT_TEST_DB_RUN_PREFIX", "l_a1b2c3d4")
+	got := newRunID()
+	require.True(t, strings.HasPrefix(got, "l_a1b2c3d4_"), "got %q", got)
+	require.LessOrEqual(t, len("og_migrated_template_"+got), 63)
+
+	t.Setenv("OPENGENT_TEST_DB_RUN_PREFIX", "invalid-prefix!")
+	invalid := newRunID()
+	require.False(t, strings.Contains(invalid, "invalid"), "invalid prefix must be ignored, got %q", invalid)
 }
 
 func TestPostgresPoolIsolationAndParallelCloning(t *testing.T) {

@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -43,6 +42,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -2153,19 +2153,7 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 
 func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	ctx := context.Background()
-	u, err := url.Parse(dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpDBName := "mcp_down_" + strings.ToLower(ids.New(ids.Operation)[3:15])
-	adminConn, err := pgx.Connect(ctx, dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adminConn.Close(ctx) }()
-	if _, err := adminConn.Exec(ctx, `CREATE DATABASE `+tmpDBName); err != nil {
-		t.Fatal(err)
-	}
+	ownerRole := "mig_owner_" + strings.ToLower(ids.New(ids.Operation)[3:13])
 	t.Cleanup(func() {
 		cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -2174,11 +2162,9 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close(cctx) }()
-		_, _ = conn.Exec(cctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tmpDBName)
-		_, _ = conn.Exec(cctx, `DROP DATABASE IF EXISTS `+tmpDBName)
+		_, _ = conn.Exec(cctx, `DROP ROLE IF EXISTS `+ownerRole)
 	})
-	u.Path = "/" + tmpDBName
-	tmpURL := u.String()
+	tmpURL := sharedPGPool.FreshEmptyDB(t)
 	connCfg, err := pgx.ParseConfig(tmpURL)
 	if err != nil {
 		t.Fatal(err)
@@ -2358,22 +2344,9 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	if _, err := sqlDB.ExecContext(ctx, `UPDATE agent_instances SET environment_id_run_op_id = 'op_pre_mig_owner_1' WHERE id = $1`, instID); err != nil {
 		t.Fatal(err)
 	}
-	ownerRole := "mig_owner_" + strings.ToLower(ids.New(ids.Operation)[3:13])
-	if _, err := adminConn.Exec(ctx, `CREATE ROLE `+ownerRole+` LOGIN PASSWORD 'migownerpw' NOSUPERUSER NOBYPASSRLS`); err != nil {
+	if _, err := sqlDB.ExecContext(ctx, `CREATE ROLE `+ownerRole+` LOGIN PASSWORD 'migownerpw' NOSUPERUSER NOBYPASSRLS`); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		conn, err := pgx.Connect(cctx, dbURL)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close(cctx) }()
-		_, _ = conn.Exec(cctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tmpDBName)
-		_, _ = conn.Exec(cctx, `DROP DATABASE IF EXISTS `+tmpDBName)
-		_, _ = conn.Exec(cctx, `DROP ROLE IF EXISTS `+ownerRole)
-	})
 	if _, err := sqlDB.ExecContext(ctx, `
 		DO $$
 		DECLARE r record;
@@ -2393,9 +2366,11 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	ownerU := *u
-	ownerU.User = url.UserPassword(ownerRole, "migownerpw")
-	ownerCfg, err := pgx.ParseConfig(ownerU.String())
+	ownerURL, err := storetest.ReplaceCredentials(tmpURL, ownerRole, "migownerpw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCfg, err := pgx.ParseConfig(ownerURL)
 	if err != nil {
 		t.Fatal(err)
 	}

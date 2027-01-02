@@ -56,11 +56,21 @@ func StartPostgres(ctx context.Context) (url string, terminate func(), err error
 	if ext := strings.TrimSpace(os.Getenv("OPENGENT_TEST_DATABASE_URL")); ext != "" {
 		return ext, func() {}, nil
 	}
-	ctr, err := postgres.Run(ctx, PostgresImage(),
-		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
+	opts := []testcontainers.ContainerCustomizer{
+		postgres.WithDatabase("opengent"),
+		postgres.WithUsername("opengent"),
+		postgres.WithPassword("opengent"),
 		testcontainers.WithCmd(ephemeralPostgresCmd...),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+			WithOccurrence(2).WithStartupTimeout(60 * time.Second)),
+	}
+	if strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_TMPFS")) != "0" {
+		opts = append(opts,
+			testcontainers.WithEnv(map[string]string{"PGDATA": "/var/lib/postgresql/data"}),
+			testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw,size=2g"}),
+		)
+	}
+	ctr, err := postgres.Run(ctx, PostgresImage(), opts...)
 	if err != nil {
 		return "", nil, fmt.Errorf("start postgres: %w", err)
 	}
@@ -103,12 +113,30 @@ func NewPostgresPool(migrateFn MigrateFunc) *PostgresPool {
 	}
 }
 
+func sanitizeRunPrefix(raw string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || len(trimmed) > 20 {
+		return ""
+	}
+	for i := range len(trimmed) {
+		c := trimmed[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return ""
+		}
+	}
+	return trimmed
+}
+
 func newRunID() string {
 	var b [4]byte
+	suffix := fmt.Sprintf("%x", time.Now().UnixNano()&0xffffffff)
 	if _, err := rand.Read(b[:]); err == nil {
-		return hex.EncodeToString(b[:])
+		suffix = hex.EncodeToString(b[:])
 	}
-	return fmt.Sprintf("%x", time.Now().UnixNano()&0xffffffff)
+	if prefix := sanitizeRunPrefix(os.Getenv("OPENGENT_TEST_DB_RUN_PREFIX")); prefix != "" {
+		return prefix + "_" + suffix
+	}
+	return suffix
 }
 
 func (p *PostgresPool) withAdminAdvisoryLock(ctx context.Context, fn func(context.Context) error) error {
