@@ -38,8 +38,8 @@ jobs:
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
       race-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '[0]' || '[0, 1]' }}
       race-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.go-heavy != 'true') && '1' || '2' }}
-      web-test-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '[1]' || '[1, 2, 3, 4]' }}
-      web-test-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '1' || '4' }}
+      web-test-shards: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '[1]' || '[1, 2, 3, 4, 5, 6]' }}
+      web-test-shard-count: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.web-full != 'true') && '1' || '6' }}
       cache-week: ${{ steps.cache-bucket.outputs.week }}
     steps:
       - name: resolve weekly cache bucket
@@ -561,15 +561,32 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+      # 必须在 pnpm install 之后恢复 React Compiler 磁盘缓存，避免安装步骤清理 node_modules/.cache；
+      # 先上传 admin-web-dist 让 web-e2e 立刻拉取产物，再在后台保存最新编译器缓存（不占关键路径耗时）。
+      - name: restore React Compiler build cache
+        id: react-compiler-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: admin-web/node_modules/.cache/react-compiler
+          key: react-compiler-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/vite.config.ts', 'admin-web/scripts/parallel-react-compiler.ts') }}-${{ github.sha }}
+          restore-keys: |
+            react-compiler-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/vite.config.ts', 'admin-web/scripts/parallel-react-compiler.ts') }}-
       - name: build (route tree is up to date)
         env:
           VITE_SOURCEMAP: "false"
         run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
-      - uses: actions/upload-artifact@v7
+      - name: upload admin-web-dist
+        uses: actions/upload-artifact@v7
         with:
           name: admin-web-dist
           path: admin-web/dist
           retention-days: 1
+      - name: save React Compiler build cache
+        if: github.event_name == 'push' && steps.react-compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: admin-web/node_modules/.cache/react-compiler
+          key: ${{ steps.react-compiler-cache.outputs.cache-primary-key }}
 
   web-check:
     needs: changes
@@ -633,7 +650,7 @@ jobs:
           path: admin-web/node_modules/.cache/tsc
           key: ${{ steps.tsc-cache.outputs.cache-primary-key }}
 
-  # PR 仅跑变更影响到的单测文件（1 片秒完），配置/锁文件/SDK 变动或 main 推送跑 4 片全量（公开仓免费 ubuntu-latest）。
+  # PR 仅跑变更影响到的单测文件（1 片秒完），配置/锁文件/SDK 变动或 main 推送跑 6 片全量（公开仓免费 ubuntu-latest）。
   web-test:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -677,7 +694,7 @@ jobs:
             pnpm -C admin-web test --maxWorkers="$(nproc)" "${shard_files[@]}"
           fi
 
-  # 公开仓免费 ubuntu-latest 6 分片：与 web-build 并行完成检出/依赖/浏览器准备后再拉取产物，并按实测耗时 LPT 均衡分配规格文件。
+  # 公开仓免费 ubuntu-latest 8 分片：与 web-build 并行完成检出/依赖/浏览器准备，待上传步骤完成后立刻拉取产物，并按实测耗时 LPT 均衡分配规格文件。
   web-e2e:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -688,7 +705,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -715,10 +732,12 @@ jobs:
         run: |
           node scripts/ci/wait-workflow-artifact.mjs \
             --job web-build \
+            --ready-step "upload admin-web-dist" \
+            --poll-sec 1.5 \
             --artifact admin-web-dist \
             --dest admin-web/dist \
             --require-file index.html
-      - name: playwright (shard ${{ matrix.shard }} of 6)
+      - name: playwright (shard ${{ matrix.shard }} of 8)
         env:
           E2E_PREBUILT: "1"
         run: |
@@ -727,10 +746,10 @@ jobs:
           shard_file=$(mktemp)
           trap 'rm -f "$list_file" "$shard_file"' EXIT
           pnpm -C admin-web exec playwright test --list >"$list_file"
-          node scripts/ci/web-shard.mjs --mode e2e --files-from "$list_file" --format playwright-regex --shard ${{ matrix.shard }} --total 6 >"$shard_file"
+          node scripts/ci/web-shard.mjs --mode e2e --files-from "$list_file" --format playwright-regex --shard ${{ matrix.shard }} --total 8 >"$shard_file"
           mapfile -t shard_specs < "$shard_file"
           if [ "${#shard_specs[@]}" -eq 0 ]; then
-            echo "web-e2e shard ${{ matrix.shard }}/6 has no assigned specs"
+            echo "web-e2e shard ${{ matrix.shard }}/8 has no assigned specs"
             exit 0
           fi
           pnpm -C admin-web e2e "${shard_specs[@]}"

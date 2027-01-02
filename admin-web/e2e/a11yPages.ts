@@ -1,0 +1,83 @@
+import { expect, type Page } from "@playwright/test";
+
+import { wcagViolations } from "./axe";
+import { mockAgentEval } from "./mockAgentEval";
+import { mockApi, type Persona } from "./mockApi";
+import { mockModelGateway, nativeProvider } from "./mockModelGateway";
+
+export interface A11yPageSpec {
+  name: string;
+  persona: Persona;
+  path: string;
+  loggedIn?: boolean;
+  ready?: string;
+  modelGateway?: boolean;
+  agentEval?: boolean;
+}
+
+export const A11Y_PAGES: A11yPageSpec[] = [
+  {
+    name: "login",
+    persona: "tenantAdmin",
+    path: "./login",
+    loggedIn: false,
+    ready: "登录 OpenGent 管理控制台",
+  },
+  { name: "dashboard", persona: "tenantAdmin", path: "./t/acme" },
+  { name: "projects", persona: "tenantAdmin", path: "./t/acme/projects" },
+  { name: "project detail", persona: "tenantAdmin", path: "./t/acme/projects/prj_web" },
+  { name: "users", persona: "tenantAdmin", path: "./t/acme/users" },
+  { name: "service accounts", persona: "tenantAdmin", path: "./t/acme/service-accounts" },
+  { name: "targets", persona: "tenantAdmin", path: "./t/acme/targets" },
+  { name: "target detail", persona: "tenantAdmin", path: "./t/acme/targets/tgt_main" },
+  { name: "instances", persona: "tenantAdmin", path: "./t/acme/instances" },
+  { name: "instance detail", persona: "tenantAdmin", path: "./t/acme/instances/ins_bob-dev" },
+  { name: "egress policy", persona: "tenantAdmin", path: "./t/acme/config/egress" },
+  {
+    name: "model gateway",
+    persona: "tenantAdmin",
+    path: "./t/acme/config/model-gateway",
+    modelGateway: true,
+    ready: "Anthropic 自有",
+  },
+  {
+    name: "agent eval",
+    persona: "tenantAdmin",
+    path: "./t/acme/eval",
+    agentEval: true,
+  },
+  { name: "usage", persona: "tenantAdmin", path: "./t/acme/usage" },
+  { name: "audit log", persona: "tenantAdmin", path: "./t/acme/audit" },
+  { name: "tenant settings", persona: "tenantAdmin", path: "./t/acme/settings" },
+  { name: "platform overview", persona: "superAdmin", path: "./platform" },
+  { name: "platform tenants", persona: "superAdmin", path: "./platform/tenants" },
+  { name: "platform settings", persona: "superAdmin", path: "./platform/settings" },
+  { name: "account sessions", persona: "tenantAdmin", path: "./account/sessions" },
+];
+
+export async function assertPageA11y(
+  page: Page,
+  { persona, path, loggedIn, ready, modelGateway, agentEval }: A11yPageSpec,
+  mode: "light" | "dark",
+): Promise<void> {
+  await page.addInitScript(
+    (themeMode) =>
+      localStorage.setItem("opengent:theme", JSON.stringify({ mode: themeMode, color: "zinc" })),
+    mode,
+  );
+  await mockApi(page, { persona, loggedIn });
+  if (modelGateway) {
+    const gateway = await mockModelGateway(page, { persona });
+    gateway.providers.push(nativeProvider());
+  }
+  if (agentEval) {
+    await mockAgentEval(page);
+  }
+  await page.goto(path);
+  await expect(
+    ready ? page.getByText(ready) : page.getByRole("heading", { level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator("[data-slot=skeleton]")).toHaveCount(0);
+  await expect(page.getByText("加载失败", { exact: true })).toHaveCount(0);
+  expect(await wcagViolations(page)).toEqual([]);
+}

@@ -16,7 +16,46 @@ export function parseNextLink(linkHeader) {
   return null;
 }
 
-async function fetchGitHubJSON(fetchImpl, url, token) {
+function parseRetryAfterMs(headers, nowMs) {
+  const retryAfter = headers?.get?.("retry-after");
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.ceil(secs * 1000);
+    }
+    const dt = Date.parse(retryAfter);
+    if (Number.isFinite(dt) && dt > nowMs) {
+      return Math.ceil(dt - nowMs);
+    }
+  }
+  const remaining = headers?.get?.("x-ratelimit-remaining");
+  const reset = headers?.get?.("x-ratelimit-reset");
+  if (remaining === "0" && reset) {
+    const resetMs = Number(reset) * 1000;
+    if (Number.isFinite(resetMs) && resetMs > nowMs) {
+      return Math.ceil(resetMs - nowMs);
+    }
+  }
+  return 0;
+}
+
+function createHttpError(prefix, res, body, nowMs) {
+  const err = new Error(`${prefix} failed with HTTP ${res.status}: ${body.slice(0, 300)}`);
+  err.status = res.status;
+  const retryAfterMs = parseRetryAfterMs(res.headers, nowMs);
+  const remaining = res.headers?.get?.("x-ratelimit-remaining");
+  const isRateLimit =
+    res.status === 429 ||
+    (res.status === 403 &&
+      (remaining === "0" || retryAfterMs > 0 || /rate limit|secondary rate/i.test(body)));
+  if (isRateLimit) {
+    err.rateLimited = true;
+    if (retryAfterMs > 0) err.retryAfterMs = retryAfterMs;
+  }
+  return err;
+}
+
+async function fetchGitHubJSON(fetchImpl, url, token, nowImpl = () => Date.now()) {
   const res = await fetchImpl(url, {
     headers: {
       Accept: "application/vnd.github+json",
@@ -27,9 +66,7 @@ async function fetchGitHubJSON(fetchImpl, url, token) {
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    const err = new Error(`GitHub API GET ${url} failed with HTTP ${res.status}: ${body.slice(0, 300)}`);
-    err.status = res.status;
-    throw err;
+    throw createHttpError(`GitHub API GET ${url}`, res, body, nowImpl());
   }
   return {
     data: await res.json(),
@@ -37,7 +74,7 @@ async function fetchGitHubJSON(fetchImpl, url, token) {
   };
 }
 
-async function fetchAllPages(fetchImpl, initialUrl, token, arrayKey) {
+async function fetchAllPages(fetchImpl, initialUrl, token, arrayKey, nowImpl = () => Date.now()) {
   const items = [];
   let url = initialUrl;
   let pages = 0;
@@ -46,7 +83,7 @@ async function fetchAllPages(fetchImpl, initialUrl, token, arrayKey) {
     if (pages > 50) {
       throw new Error(`exceeded pagination safety limit (50 pages) for ${initialUrl}`);
     }
-    const { data, nextUrl } = await fetchGitHubJSON(fetchImpl, url, token);
+    const { data, nextUrl } = await fetchGitHubJSON(fetchImpl, url, token, nowImpl);
     if (Array.isArray(data?.[arrayKey])) {
       items.push(...data[arrayKey]);
     }
@@ -55,9 +92,18 @@ async function fetchAllPages(fetchImpl, initialUrl, token, arrayKey) {
   return items;
 }
 
-export async function findUpstreamJob({ fetchImpl, apiUrl, repo, runId, runAttempt, jobName, token }) {
+export async function findUpstreamJob({
+  fetchImpl,
+  apiUrl,
+  repo,
+  runId,
+  runAttempt,
+  jobName,
+  token,
+  nowImpl = () => Date.now(),
+}) {
   const attemptUrl = `${apiUrl}/repos/${repo}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`;
-  const attemptJobs = await fetchAllPages(fetchImpl, attemptUrl, token, "jobs");
+  const attemptJobs = await fetchAllPages(fetchImpl, attemptUrl, token, "jobs", nowImpl);
   const inAttempt = attemptJobs.find((j) => j.name === jobName);
   if (inAttempt) {
     return { job: inAttempt, carriedOver: false };
@@ -65,7 +111,7 @@ export async function findUpstreamJob({ fetchImpl, apiUrl, repo, runId, runAttem
   if (runAttempt > 1) {
     // Re-run failed jobs: upstream job succeeded in an earlier attempt and is omitted from the current attempt's job list.
     const latestUrl = `${apiUrl}/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100`;
-    const latestJobs = await fetchAllPages(fetchImpl, latestUrl, token, "jobs");
+    const latestJobs = await fetchAllPages(fetchImpl, latestUrl, token, "jobs", nowImpl);
     const carried = latestJobs.find((j) => j.name === jobName);
     if (carried && (carried.run_attempt ?? 1) < runAttempt) {
       return { job: carried, carriedOver: true };
@@ -94,7 +140,7 @@ export function selectLatestArtifact(artifacts, artifactName, { minTimestampMs =
   return matching[0];
 }
 
-export async function downloadArtifactZip({ fetchImpl, archiveUrl, token, zipPath }) {
+export async function downloadArtifactZip({ fetchImpl, archiveUrl, token, zipPath, nowImpl = () => Date.now() }) {
   const first = await fetchImpl(archiveUrl, {
     redirect: "manual",
     headers: {
@@ -121,9 +167,7 @@ export async function downloadArtifactZip({ fetchImpl, archiveUrl, token, zipPat
   }
   if (!finalRes.ok) {
     const body = await finalRes.text().catch(() => "");
-    const err = new Error(`artifact download failed with HTTP ${finalRes.status}: ${body.slice(0, 300)}`);
-    err.status = finalRes.status;
-    throw err;
+    throw createHttpError("artifact download", finalRes, body, nowImpl());
   }
   const buf = Buffer.from(await finalRes.arrayBuffer());
   if (buf.length === 0) {
@@ -188,8 +232,42 @@ export function extractZipSafely(zipPath, destDir) {
   }
 }
 
+const TERMINAL_STEP_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out"]);
+
+function assertUpstreamJobHealthy(job, jobName) {
+  if (!job) return;
+  if (job.status === "completed" && job.conclusion !== "success") {
+    throw Object.assign(
+      new Error(`upstream job "${jobName}" completed with conclusion "${job.conclusion || "unknown"}"`),
+      { terminal: true },
+    );
+  }
+  if (Array.isArray(job.steps)) {
+    const failedStep = job.steps.find(
+      (s) => s && s.status === "completed" && TERMINAL_STEP_CONCLUSIONS.has(s.conclusion),
+    );
+    if (failedStep) {
+      throw Object.assign(
+        new Error(
+          `upstream job "${jobName}" step "${failedStep.name}" completed with conclusion "${failedStep.conclusion}"`,
+        ),
+        { terminal: true },
+      );
+    }
+  }
+}
+
+export function nextAdaptivePollMs(attempt, basePollMs, maxPollMs) {
+  const cap = Math.max(basePollMs, maxPollMs);
+  if (attempt <= 6) return basePollMs;
+  if (attempt <= 14) return Math.min(cap, basePollMs * 2);
+  if (attempt <= 22) return Math.min(cap, basePollMs * 4);
+  return cap;
+}
+
 function isTransientError(err) {
   if (!err) return false;
+  if (err.rateLimited) return true;
   if (typeof err.status === "number") {
     return err.status === 429 || err.status >= 500;
   }
@@ -202,12 +280,14 @@ export async function waitForWorkflowArtifact({
   runId,
   runAttempt = 1,
   jobName,
+  readyStep = "",
   artifactName,
   destDir,
   requireFile = "",
   token,
   timeoutMs = 300_000,
-  pollMs = 3_000,
+  pollMs = 1_500,
+  maxPollMs = 10_000,
   artifactGraceMs = 30_000,
   fetchImpl = globalThis.fetch,
   sleepImpl = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -221,9 +301,13 @@ export async function waitForWorkflowArtifact({
   const startMs = nowImpl();
   const deadlineMs = startMs + timeoutMs;
   let completedJob = null;
+  let readyViaStep = false;
   let lastStatus = "pending";
+  let jobPollCount = 0;
 
   while (nowImpl() <= deadlineMs) {
+    jobPollCount++;
+    let retryDelayMs = 0;
     try {
       const { job, carriedOver } = await findUpstreamJob({
         fetchImpl,
@@ -233,31 +317,46 @@ export async function waitForWorkflowArtifact({
         runAttempt,
         jobName,
         token,
+        nowImpl,
       });
       if (!job) {
         lastStatus = "not_found";
-      } else if (job.status === "completed") {
-        if (job.conclusion !== "success") {
-          throw Object.assign(
-            new Error(`upstream job "${jobName}" completed with conclusion "${job.conclusion || "unknown"}"`),
-            { terminal: true },
-          );
-        }
-        completedJob = { job, carriedOver };
-        break;
       } else {
+        assertUpstreamJobHealthy(job, jobName);
+        if (job.status === "completed") {
+          completedJob = { job, carriedOver };
+          break;
+        }
+        if (readyStep && Array.isArray(job.steps)) {
+          const uploadedStep = job.steps.find((s) => s && s.name === readyStep && s.status === "completed");
+          if (uploadedStep) {
+            if (uploadedStep.conclusion !== "success") {
+              throw Object.assign(
+                new Error(
+                  `upstream job "${jobName}" step "${readyStep}" completed with conclusion "${uploadedStep.conclusion || "unknown"}"`,
+                ),
+                { terminal: true },
+              );
+            }
+            completedJob = { job, carriedOver };
+            readyViaStep = true;
+            break;
+          }
+        }
         lastStatus = `${job.status} (id=${job.id})`;
       }
     } catch (err) {
       if (err?.terminal || !isTransientError(err)) {
         throw err;
       }
+      retryDelayMs = err.retryAfterMs || 0;
       logImpl(`wait-workflow-artifact: transient error polling job "${jobName}": ${err.message}`);
     }
 
     const remaining = deadlineMs - nowImpl();
     if (remaining <= 0) break;
-    await sleepImpl(Math.min(pollMs, remaining));
+    const baseDelay = nextAdaptivePollMs(jobPollCount, pollMs, maxPollMs);
+    await sleepImpl(Math.min(Math.max(baseDelay, retryDelayMs), remaining));
   }
 
   if (!completedJob) {
@@ -268,8 +367,8 @@ export async function waitForWorkflowArtifact({
 
   const waitedJobSec = ((nowImpl() - startMs) / 1000).toFixed(1);
   logImpl(
-    `wait-workflow-artifact: upstream job "${jobName}" succeeded (attempt=${completedJob.job.run_attempt ?? runAttempt}, ` +
-      `carriedOver=${completedJob.carriedOver}, waited=${waitedJobSec}s)`,
+    `wait-workflow-artifact: upstream job "${jobName}" ready (${readyViaStep ? `step="${readyStep}"` : "job completed"}, ` +
+      `attempt=${completedJob.job.run_attempt ?? runAttempt}, carriedOver=${completedJob.carriedOver}, waited=${waitedJobSec}s)`,
   );
 
   // When the upstream job ran in the current attempt (>1), reject stale artifacts created before this attempt started.
@@ -280,24 +379,49 @@ export async function waitForWorkflowArtifact({
 
   const artifactDeadlineMs = Math.min(deadlineMs, nowImpl() + artifactGraceMs);
   let artifact = null;
+  let artifactPollCount = 0;
+  let jobStillRunning = readyViaStep && completedJob.job.status !== "completed";
+
   while (nowImpl() <= artifactDeadlineMs) {
+    artifactPollCount++;
+    let retryDelayMs = 0;
     try {
       const artifactsUrl = `${apiUrl}/repos/${repo}/actions/runs/${runId}/artifacts?name=${encodeURIComponent(artifactName)}&per_page=100`;
-      const artifacts = await fetchAllPages(fetchImpl, artifactsUrl, token, "artifacts");
+      const artifacts = await fetchAllPages(fetchImpl, artifactsUrl, token, "artifacts", nowImpl);
       artifact = selectLatestArtifact(artifacts, artifactName, { minTimestampMs: startedMs });
       if (artifact) break;
+      if (jobStillRunning) {
+        const refreshed = await findUpstreamJob({
+          fetchImpl,
+          apiUrl,
+          repo,
+          runId,
+          runAttempt,
+          jobName,
+          token,
+          nowImpl,
+        });
+        assertUpstreamJobHealthy(refreshed.job, jobName);
+        if (refreshed.job?.status === "completed") {
+          completedJob = refreshed;
+          jobStillRunning = false;
+        }
+      }
     } catch (err) {
-      if (!isTransientError(err)) throw err;
+      if (err?.terminal || !isTransientError(err)) throw err;
+      retryDelayMs = err.retryAfterMs || 0;
       logImpl(`wait-workflow-artifact: transient error listing artifacts: ${err.message}`);
     }
     const remaining = artifactDeadlineMs - nowImpl();
     if (remaining <= 0) break;
-    await sleepImpl(Math.min(pollMs, remaining));
+    const baseDelay = nextAdaptivePollMs(artifactPollCount, pollMs, maxPollMs);
+    await sleepImpl(Math.min(Math.max(baseDelay, retryDelayMs), remaining));
   }
 
   if (!artifact) {
+    const readyLabel = readyViaStep && jobStillRunning ? `reached step "${readyStep}"` : "succeeded";
     throw new Error(
-      `upstream job "${jobName}" succeeded, but non-expired artifact "${artifactName}" was not found for run ${runId}`,
+      `upstream job "${jobName}" ${readyLabel}, but non-expired artifact "${artifactName}" was not found for run ${runId}`,
     );
   }
 
@@ -313,14 +437,17 @@ export async function waitForWorkflowArtifact({
           archiveUrl: artifact.archive_download_url,
           token,
           zipPath,
+          nowImpl,
         });
         lastErr = null;
         break;
       } catch (err) {
         lastErr = err;
-        if (!isTransientError(err) || attempt === 3) throw err;
+        const remaining = deadlineMs - nowImpl();
+        const retryDelayMs = Math.max(Math.min(pollMs, 2_000), err.retryAfterMs || 0);
+        if (!isTransientError(err) || attempt === 3 || remaining <= 0 || retryDelayMs >= remaining) throw err;
         logImpl(`wait-workflow-artifact: transient download failure (attempt ${attempt}/3): ${err.message}`);
-        await sleepImpl(Math.min(pollMs, 2_000));
+        await sleepImpl(retryDelayMs);
       }
     }
     if (lastErr) throw lastErr;
@@ -337,7 +464,7 @@ export async function waitForWorkflowArtifact({
     logImpl(
       `wait-workflow-artifact: downloaded "${artifactName}" (id=${artifact.id}, ${bytes} bytes) -> ${destDir} in ${totalSec}s`,
     );
-    return { artifactId: artifact.id, bytes, carriedOver: completedJob.carriedOver };
+    return { artifactId: artifact.id, bytes, carriedOver: completedJob.carriedOver, readyViaStep };
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -350,11 +477,12 @@ function parseArgs(argv) {
     runId: process.env.GITHUB_RUN_ID || "",
     runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT || "1"),
     jobName: "",
+    readyStep: "",
     artifactName: "",
     destDir: "",
     requireFile: "",
     timeoutMs: 300_000,
-    pollMs: 3_000,
+    pollMs: 1_500,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -373,6 +501,9 @@ function parseArgs(argv) {
         break;
       case "--job":
         opts.jobName = argv[++i] ?? "";
+        break;
+      case "--ready-step":
+        opts.readyStep = argv[++i] ?? "";
         break;
       case "--artifact":
         opts.artifactName = argv[++i] ?? "";
