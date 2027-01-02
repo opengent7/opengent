@@ -4749,6 +4749,40 @@ exit 0
         }
       }
     }
+
+    // 8) Deterministic TOCTOU test on real reap_finished_slots(): if wrapper writes .done and exits 0
+    //    between the initial `[ -f ...done ]` check and `kill -0`, exit status 0 must be preserved without killing the group.
+    const scriptText = readFileSyncSafe(join(outerRepo, "scripts/t3code-fast-check.sh"));
+    const fnMatch = scriptText.match(/reap_finished_slots\(\) \{[\s\S]*?\n  \}/);
+    assert.ok(fnMatch, "failed to extract reap_finished_slots from t3code-fast-check.sh");
+    const toctouProbe = await spawnAsync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
+RUN_TMPDIR="${work}/toctou"
+mkdir -p "$RUN_TMPDIR"
+killed_group=0
+terminate_single_group() { killed_group=1; }
+remove_step_pid() { :; }
+${fnMatch[0]}
+( exit 0 ) &
+pid=$!
+wait_ready=0
+ACTIVE_SLOTS=("$pid:lint:0")
+STEP_RCS_BY_INDEX=("")
+kill() {
+  : >"$RUN_TMPDIR/step-lint.done"
+  return 1
+}
+reap_finished_slots
+printf 'rc=%s killed=%s slots=%s\\n' "\${STEP_RCS_BY_INDEX[0]}" "$killed_group" "\${#ACTIVE_SLOTS[@]}"
+`,
+      ],
+      { cwd: outerRepo, env: baseEnv, encoding: "utf8" },
+    );
+    assert.equal(toctouProbe.status, 0, toctouProbe.stderr);
+    assert.equal(toctouProbe.stdout.trim(), "rc=0 killed=0 slots=0");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

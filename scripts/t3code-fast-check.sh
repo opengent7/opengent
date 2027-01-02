@@ -1316,10 +1316,12 @@ else
         STEP_RCS_BY_INDEX[$aidx]="$rrc"
         remove_step_pid "$apid"
       elif ! kill -0 "$apid" 2>/dev/null; then
-        terminate_single_group "$apid"
         rrc=0
         wait "$apid" || rrc=$?
-        [ "$rrc" -eq 0 ] && rrc=1
+        if [ ! -f "$RUN_TMPDIR/step-${astep}.done" ]; then
+          terminate_single_group "$apid"
+          [ "$rrc" -eq 0 ] && rrc=1
+        fi
         STEP_RCS_BY_INDEX[$aidx]="$rrc"
         remove_step_pid "$apid"
       else
