@@ -8,6 +8,7 @@ import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { ServiceAccountsPage } from "~/features/service-accounts/components/ServiceAccountsPage";
+import { setLocale } from "~/i18n";
 
 type Account = components["schemas"]["ServiceAccount"];
 type Project = Awaited<ReturnType<typeof api.projects.list>>["items"][number];
@@ -16,7 +17,10 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await setLocale("zh-CN", false);
+});
 
 const TENANT_HEADER = { "X-OpenGent-Tenant": "acme" };
 
@@ -233,6 +237,26 @@ it("filters service accounts by name, id, description, and localized role via ca
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "deploy-bot" })).toBeVisible();
     expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+  });
+
+  await setLocale("en-US", false);
+  const enSearch = await screen.findByLabelText("Search by name, description, or role…");
+  await fillInput(user, enSearch, "Project admin");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "deploy-bot" })).not.toBeInTheDocument();
+  });
+
+  await user.clear(enSearch);
+  await fillInput(user, enSearch, "项目管理员");
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "compliance-bot" })).not.toBeInTheDocument();
+  });
+
+  await setLocale("zh-CN", false);
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "compliance-bot" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "deploy-bot" })).not.toBeInTheDocument();
   });
 });
 

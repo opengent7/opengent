@@ -19,7 +19,9 @@ type BrandProps = {
   darkAssetId?: string;
 };
 
-type OpenMenu = "locale" | "theme" | null;
+type MenuKind = "locale" | "theme";
+type MenuFocusTarget = "checked" | "first" | "last";
+type MenuState = { kind: MenuKind; focus: MenuFocusTarget };
 
 const MODE_ICONS = { light: SunIcon, dark: MoonIcon, system: MonitorIcon } as const;
 
@@ -57,7 +59,8 @@ function AuthLocaleThemeToggles() {
   const color = useThemeStore((s) => s.color);
   const setColor = useThemeStore((s) => s.setColor);
   const ModeIcon = MODE_ICONS[mode];
-  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [menuState, setMenuState] = useState<MenuState | null>(null);
+  const openMenu = menuState?.kind ?? null;
   const containerRef = useRef<HTMLDivElement>(null);
   const localeBtnRef = useRef<HTMLButtonElement>(null);
   const themeBtnRef = useRef<HTMLButtonElement>(null);
@@ -67,14 +70,14 @@ function AuthLocaleThemeToggles() {
     if (!openMenu) return;
     const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
+        setMenuState(null);
       }
     };
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         const trigger = openMenu === "locale" ? localeBtnRef.current : themeBtnRef.current;
-        setOpenMenu(null);
+        setMenuState(null);
         trigger?.focus();
       }
     };
@@ -87,15 +90,32 @@ function AuthLocaleThemeToggles() {
   }, [openMenu]);
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!menuState) return;
     const menu = menuRef.current;
     if (!menu) return;
-    const checked = menu.querySelector<HTMLButtonElement>(
-      '[role="menuitemradio"][aria-checked="true"]',
-    );
-    const first = menu.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
-    (checked ?? first)?.focus();
-  }, [openMenu]);
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+    if (items.length === 0) return;
+    if (menuState.focus === "last") {
+      items[items.length - 1]?.focus();
+      return;
+    }
+    if (menuState.focus === "first") {
+      items[0]?.focus();
+      return;
+    }
+    const checked = items.find((item) => item.getAttribute("aria-checked") === "true");
+    (checked ?? items[0])?.focus();
+  }, [menuState]);
+
+  const handleTriggerKeyDown = (e: KeyboardEvent<HTMLButtonElement>, kind: MenuKind) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setMenuState({ kind, focus: "first" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setMenuState({ kind, focus: "last" });
+    }
+  };
 
   const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = Array.from(
@@ -116,7 +136,9 @@ function AuthLocaleThemeToggles() {
       e.preventDefault();
       items[items.length - 1]?.focus();
     } else if (e.key === "Tab") {
-      setOpenMenu(null);
+      const trigger = openMenu === "locale" ? localeBtnRef.current : themeBtnRef.current;
+      trigger?.focus();
+      setMenuState(null);
     }
   };
 
@@ -134,7 +156,12 @@ function AuthLocaleThemeToggles() {
           aria-label={t("appearance.language")}
           aria-haspopup="menu"
           aria-expanded={openMenu === "locale"}
-          onClick={() => setOpenMenu((cur) => (cur === "locale" ? null : "locale"))}
+          onClick={() =>
+            setMenuState((cur) =>
+              cur?.kind === "locale" ? null : { kind: "locale", focus: "checked" },
+            )
+          }
+          onKeyDown={(e) => handleTriggerKeyDown(e, "locale")}
         >
           <LanguagesIcon />
         </Button>
@@ -158,7 +185,7 @@ function AuthLocaleThemeToggles() {
                     aria-checked={selected}
                     className={itemClass}
                     onClick={() => {
-                      setOpenMenu(null);
+                      setMenuState(null);
                       if (isLocale(l)) void chooseLocale(l);
                       localeBtnRef.current?.focus();
                     }}
@@ -186,7 +213,12 @@ function AuthLocaleThemeToggles() {
           aria-label={t("appearance.mode")}
           aria-haspopup="menu"
           aria-expanded={openMenu === "theme"}
-          onClick={() => setOpenMenu((cur) => (cur === "theme" ? null : "theme"))}
+          onClick={() =>
+            setMenuState((cur) =>
+              cur?.kind === "theme" ? null : { kind: "theme", focus: "checked" },
+            )
+          }
+          onKeyDown={(e) => handleTriggerKeyDown(e, "theme")}
         >
           <ModeIcon />
         </Button>
@@ -210,7 +242,7 @@ function AuthLocaleThemeToggles() {
                     aria-checked={selected}
                     className={itemClass}
                     onClick={() => {
-                      setOpenMenu(null);
+                      setMenuState(null);
                       setMode(m as ThemeMode);
                       themeBtnRef.current?.focus();
                     }}
@@ -238,7 +270,7 @@ function AuthLocaleThemeToggles() {
                     aria-checked={selected}
                     className={cn(itemClass)}
                     onClick={() => {
-                      setOpenMenu(null);
+                      setMenuState(null);
                       setColor(c as ColorTheme);
                       themeBtnRef.current?.focus();
                     }}

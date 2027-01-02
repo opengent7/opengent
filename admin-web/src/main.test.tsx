@@ -176,6 +176,56 @@ describe("main boot waterfall", () => {
     }
   });
 
+  it("still mounts React when initI18n rejects during boot with zero unhandled rejections", async () => {
+    const rootEl = document.createElement("div");
+    rootEl.id = "root";
+    document.body.appendChild(rootEl);
+
+    window.history.replaceState({}, "", "/admin/login");
+
+    const render = vi.fn();
+    const createRoot = vi.fn(() => ({ render }));
+    const initI18n = vi.fn(() => Promise.reject(new Error("i18n chunk failed")));
+    const routeNamespacesForPath = vi.fn(() => ["common", "auth"]);
+
+    vi.doMock("~/lib/zodCsp", () => ({}));
+    vi.doMock("./index.css", () => ({}));
+    vi.doMock("react-dom/client", () => ({ createRoot }));
+    vi.doMock("~/App", () => ({ App: () => null }));
+    vi.doMock("~/routes/_app", () => ({
+      Route: { options: { component: {} } },
+    }));
+    vi.doMock("~/routes/_app/t/$tenantSlug", () => ({
+      Route: { options: { component: {} } },
+    }));
+    vi.doMock("~/routes/_app/t/$tenantSlug/index", () => ({
+      Route: { options: { component: {} } },
+    }));
+    vi.doMock("~/routes/login", () => ({
+      Route: { options: { component: {} } },
+    }));
+    vi.doMock("~/features/auth/session", () => ({
+      shouldPrimeBootSession: () => false,
+      primeBootSession: vi.fn(),
+    }));
+    vi.doMock("~/i18n", () => ({
+      initI18n,
+      routeNamespacesForPath,
+    }));
+
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      await import("./main");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(createRoot).toHaveBeenCalledWith(rootEl);
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("suppresses unhandled rejections in __root beforeLoad while propagating namespace load errors in loader", async () => {
     const loadError = new Error("namespace chunk load failed");
     const ensureNamespaces = vi.fn(() => Promise.reject(loadError));

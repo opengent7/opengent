@@ -51,8 +51,7 @@ if (normalizedPath === "/admin/login" || normalizedPath === "/login") {
   preloadRoute(LoginRoute);
 }
 
-// external: Vite/Rolldown pulls lazy route chunks into the initial preload graph when top-level await is used here.
-void i18nReady.then(() => {
+const mountApp = () => {
   createRoot(root).render(
     <StrictMode>
       <App />
@@ -67,4 +66,7 @@ void i18nReady.then(() => {
       preloadRoute(TenantIndexRoute);
     }
   }
-});
+};
+
+// external: Vite/Rolldown pulls lazy route chunks into the initial preload graph when top-level await is used here.
+void i18nReady.then(mountApp, mountApp);

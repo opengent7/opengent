@@ -94,6 +94,8 @@
   "sidebar": {
     "toggle": "折叠侧边栏",
     "expand": "展开侧边栏",
+    "mobileTitle": "导航菜单",
+    "mobileDescription": "浏览控制台导航菜单。",
     "managedProjects": "我管理的项目",
     "allManagedProjects": "全部项目（{count}）",
     "backToConsole": "返回控制台",

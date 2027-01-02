@@ -63,6 +63,9 @@ describe("LoginPage", () => {
 
     renderWithQueryClient(<LoginPage redirectTo="/" />);
 
+    const tablist = screen.getByRole("tablist", { name: i18n.t("auth:login.title") });
+    expect(tablist).toHaveAttribute("aria-labelledby", "login-heading");
+
     const passwordTab = screen.getByRole("tab", { name: i18n.t("auth:login.password_tab") });
     const ssoTab = screen.getByRole("tab", { name: i18n.t("auth:login.sso_tab") });
     expect(passwordTab).toHaveAttribute("aria-selected", "true");
@@ -89,7 +92,75 @@ describe("LoginPage", () => {
     expect(passwordTab).toHaveFocus();
   });
 
-  it("switches theme mode, color, and locale via lightweight accessible menus in AuthLayout", async () => {
+  it("supports full keyboard opening, navigation, selection, Escape, and Tab exit on both AuthLayout menus", async () => {
+    mockAuthPublicEndpoints();
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<LoginPage redirectTo="/" />);
+
+    const langTrigger = screen.getByRole("button", { name: i18n.t("common:appearance.language") });
+    const themeTrigger = screen.getByRole("button", { name: i18n.t("common:appearance.mode") });
+
+    langTrigger.focus();
+    expect(langTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{ArrowDown}");
+    expect(langTrigger).toHaveAttribute("aria-expanded", "true");
+    const zhItem = screen.getByRole("menuitemradio", { name: i18n.t("common:locales.zh-CN") });
+    const enItem = screen.getByRole("menuitemradio", { name: i18n.t("common:locales.en-US") });
+    expect(zhItem).toHaveFocus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(enItem).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(i18n.language).toBe("en-US"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(langTrigger).toHaveFocus();
+
+    await user.keyboard("{ArrowUp}");
+    expect(langTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("menuitemradio", { name: i18n.t("common:locales.en-US") }),
+    ).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(langTrigger).toHaveFocus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menu")).toBeVisible();
+    await user.tab();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(themeTrigger).toHaveFocus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(themeTrigger).toHaveAttribute("aria-expanded", "true");
+    const lightItem = screen.getByRole("menuitemradio", {
+      name: i18n.t("common:appearance.modes.light"),
+    });
+    expect(lightItem).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    const darkItem = screen.getByRole("menuitemradio", {
+      name: i18n.t("common:appearance.modes.dark"),
+    });
+    expect(darkItem).toHaveFocus();
+    await user.keyboard(" ");
+    expect(useThemeStore.getState().mode).toBe("dark");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(themeTrigger).toHaveFocus();
+
+    await user.keyboard("{ArrowUp}");
+    expect(themeTrigger).toHaveAttribute("aria-expanded", "true");
+    const themeItems = screen.getAllByRole("menuitemradio");
+    expect(themeItems[themeItems.length - 1]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(themeItems[0]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(themeItems[themeItems.length - 1]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(themeTrigger).toHaveFocus();
+  });
+
+  it("switches theme mode, color, and locale via click on AuthLayout menus", async () => {
     mockAuthPublicEndpoints();
     const user = userEvent.setup();
 

@@ -1,9 +1,10 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { BellIcon } from "~/components/icons";
-import { lazy, Suspense, useState } from "react";
+import { type ComponentType, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
@@ -12,17 +13,131 @@ import { notificationsQuery } from "~/features/notifications/api";
 type TenantMembership = components["schemas"]["TenantMembership"];
 type TenantRef = { id: string; slug: string };
 
+type NotificationsMenuContentProps = {
+  unreadOnly: boolean;
+  onUnreadOnlyChange: (unreadOnly: boolean) => void;
+  onClose: () => void;
+};
+
+type NotificationsMenuContentComponent = ComponentType<NotificationsMenuContentProps>;
+type NotificationsMenuContentLoader = () => Promise<{
+  default: NotificationsMenuContentComponent;
+}>;
+
 const EMPTY_TENANT_MAP: ReadonlyMap<string, TenantMembership> = new Map();
 const tenantMembershipMapCache = new WeakMap<
   readonly TenantMembership[],
   ReadonlyMap<string, TenantMembership>
 >();
 
-const LazyNotificationsMenuContent = lazy(() =>
+const defaultNotificationsContentLoader: NotificationsMenuContentLoader = () =>
   import("~/features/notifications/components/NotificationsMenuContent").then((m) => ({
     default: m.NotificationsMenuContent,
-  })),
-);
+  }));
+
+let notificationsContentLoader: NotificationsMenuContentLoader = defaultNotificationsContentLoader;
+let cachedNotificationsContent: NotificationsMenuContentComponent | null = null;
+let inflightNotificationsContent: Promise<NotificationsMenuContentComponent> | null = null;
+
+export function setNotificationsMenuContentLoaderForTest(
+  loader: NotificationsMenuContentLoader | null,
+): void {
+  notificationsContentLoader = loader ?? defaultNotificationsContentLoader;
+  cachedNotificationsContent = null;
+  inflightNotificationsContent = null;
+}
+
+function loadNotificationsMenuContent(): Promise<NotificationsMenuContentComponent> {
+  if (cachedNotificationsContent) return Promise.resolve(cachedNotificationsContent);
+  if (inflightNotificationsContent) return inflightNotificationsContent;
+  const activeLoader = notificationsContentLoader;
+  let raw: Promise<{ default: NotificationsMenuContentComponent }>;
+  try {
+    raw = activeLoader();
+  } catch (err) {
+    raw = Promise.reject(err);
+  }
+  const request = Promise.resolve(raw)
+    .then((mod) => {
+      const comp = mod.default;
+      if (notificationsContentLoader === activeLoader) {
+        cachedNotificationsContent = comp;
+      }
+      return comp;
+    })
+    .finally(() => {
+      if (inflightNotificationsContent === request) {
+        inflightNotificationsContent = null;
+      }
+    });
+  inflightNotificationsContent = request;
+  return request;
+}
+
+function NotificationsPopoverBody(props: NotificationsMenuContentProps) {
+  const [state, setState] = useState<{
+    Comp: NotificationsMenuContentComponent | null;
+    error: unknown | null;
+    attempt: number;
+  }>(() => ({
+    Comp: cachedNotificationsContent,
+    error: null,
+    attempt: 0,
+  }));
+
+  const { Comp, error, attempt } = state;
+
+  useEffect(() => {
+    if (Comp || error) return;
+    let cancelled = false;
+    void loadNotificationsMenuContent().then(
+      (loaded) => {
+        if (!cancelled) {
+          setState({ Comp: loaded, error: null, attempt });
+        }
+      },
+      (err: unknown) => {
+        if (!cancelled) {
+          setState({
+            Comp: null,
+            error: err ?? new Error("Failed to load notifications"),
+            attempt,
+          });
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [Comp, attempt, error]);
+
+  const retry = () => {
+    setState((prev) => ({
+      Comp: cachedNotificationsContent,
+      error: null,
+      attempt: prev.attempt + 1,
+    }));
+  };
+
+  if (error) {
+    return (
+      <div className="p-3">
+        <ErrorAlert error={error} onRetry={retry} />
+      </div>
+    );
+  }
+
+  if (!Comp) {
+    return (
+      <div className="flex items-center justify-center py-8">
+        <Spinner />
+      </div>
+    );
+  }
+
+  const Content = Comp;
+  return <Content {...props} />;
+}
 
 export function buildTenantMembershipMap(
   tenants: readonly TenantMembership[] | undefined,
@@ -90,19 +205,11 @@ export function NotificationsMenu() {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-0 p-0">
         {open ? (
-          <Suspense
-            fallback={
-              <div className="flex items-center justify-center py-8">
-                <Spinner />
-              </div>
-            }
-          >
-            <LazyNotificationsMenuContent
-              unreadOnly={unreadOnly}
-              onUnreadOnlyChange={setUnreadOnly}
-              onClose={() => setOpen(false)}
-            />
-          </Suspense>
+          <NotificationsPopoverBody
+            unreadOnly={unreadOnly}
+            onUnreadOnlyChange={setUnreadOnly}
+            onClose={() => setOpen(false)}
+          />
         ) : null}
       </PopoverContent>
     </Popover>

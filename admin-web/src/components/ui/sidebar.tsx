@@ -5,6 +5,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "~/lib/utils";
 
 import { useIsMobile } from "~/hooks/use-mobile";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Separator } from "~/components/ui/separator";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -12,49 +13,206 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip
 import { PanelLeftIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
+type SheetModule = typeof import("~/components/ui/sheet");
+type SheetModuleLoader = () => Promise<SheetModule>;
+
+const defaultSheetLoader: SheetModuleLoader = () => import("~/components/ui/sheet");
+let mobileSidebarSheetLoader: SheetModuleLoader = defaultSheetLoader;
+let cachedSheetModule: SheetModule | null = null;
+let inflightSheetModule: Promise<SheetModule> | null = null;
+
+function setMobileSidebarSheetLoaderForTest(loader: SheetModuleLoader | null): void {
+  mobileSidebarSheetLoader = loader ?? defaultSheetLoader;
+  cachedSheetModule = null;
+  inflightSheetModule = null;
+}
+
+function loadMobileSidebarSheet(): Promise<SheetModule> {
+  if (cachedSheetModule) return Promise.resolve(cachedSheetModule);
+  if (inflightSheetModule) return inflightSheetModule;
+  const activeLoader = mobileSidebarSheetLoader;
+  let raw: Promise<SheetModule>;
+  try {
+    raw = activeLoader();
+  } catch (err) {
+    raw = Promise.reject(err);
+  }
+  const request = Promise.resolve(raw)
+    .then((mod) => {
+      if (mobileSidebarSheetLoader === activeLoader) {
+        cachedSheetModule = mod;
+      }
+      return mod;
+    })
+    .finally(() => {
+      if (inflightSheetModule === request) {
+        inflightSheetModule = null;
+      }
+    });
+  inflightSheetModule = request;
+  return request;
+}
+
+type MobileSidebarErrorFallbackProps = {
+  error: unknown;
+  side: "left" | "right";
+  onRetry: () => void;
+  onClose: () => void;
+};
+
+function MobileSidebarErrorFallback({
+  error,
+  side,
+  onRetry,
+  onClose,
+}: MobileSidebarErrorFallbackProps) {
+  const { t } = useTranslation(["shell", "common"]);
+  const closeRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    closeRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        const trigger = document.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]');
+        trigger?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex" data-slot="sidebar-mobile-error">
+      <div aria-hidden="true" className="fixed inset-0 bg-foreground/20" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("shell:sidebar.mobileTitle")}
+        data-sidebar="sidebar"
+        data-slot="sidebar"
+        data-mobile="true"
+        className={cn(
+          "relative z-10 flex h-full w-(--sidebar-width) max-w-[85vw] flex-col gap-3 bg-sidebar p-4 text-sidebar-foreground shadow-lg",
+          side === "right"
+            ? "ml-auto border-l border-sidebar-border"
+            : "border-r border-sidebar-border",
+        )}
+        style={{ "--sidebar-width": SIDEBAR_WIDTH_MOBILE } as React.CSSProperties}
+      >
+        <ErrorAlert error={error} onRetry={onRetry} />
+        <div className="flex justify-end">
+          <Button ref={closeRef} type="button" variant="outline" size="sm" onClick={onClose}>
+            {t("common:actions.close")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type MobileSidebarSheetProps = React.ComponentProps<"div"> & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   side: "left" | "right";
 };
 
-const LazyMobileSidebarSheet = React.lazy(() =>
-  import("~/components/ui/sheet").then((m) => ({
-    default: function MobileSidebarSheet({
-      open,
-      onOpenChange,
-      side,
-      dir,
-      children,
-      ...props
-    }: MobileSidebarSheetProps) {
-      return (
-        <m.Sheet open={open} onOpenChange={onOpenChange} {...props}>
-          <m.SheetContent
-            dir={dir}
-            data-sidebar="sidebar"
-            data-slot="sidebar"
-            data-mobile="true"
-            showCloseButton={false}
-            className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
-            style={
-              {
-                "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-              } as React.CSSProperties
-            }
-            side={side}
-          >
-            <m.SheetHeader className="sr-only">
-              <m.SheetTitle>Sidebar</m.SheetTitle>
-              <m.SheetDescription>Displays the mobile sidebar.</m.SheetDescription>
-            </m.SheetHeader>
-            <div className="flex h-full w-full flex-col">{children}</div>
-          </m.SheetContent>
-        </m.Sheet>
-      );
-    },
-  })),
-);
+function MobileSidebarDrawer({
+  open,
+  onOpenChange,
+  side,
+  dir,
+  children,
+  ...props
+}: MobileSidebarSheetProps) {
+  const { t } = useTranslation("shell");
+  const [state, setState] = React.useState<{
+    mod: SheetModule | null;
+    error: unknown | null;
+    attempt: number;
+  }>(() => ({
+    mod: cachedSheetModule,
+    error: null,
+    attempt: 0,
+  }));
+
+  const { mod, error, attempt } = state;
+
+  React.useEffect(() => {
+    if (mod || error) return;
+    let cancelled = false;
+    void loadMobileSidebarSheet().then(
+      (loaded) => {
+        if (!cancelled) {
+          setState({ mod: loaded, error: null, attempt });
+        }
+      },
+      (err: unknown) => {
+        if (!cancelled) {
+          setState({
+            mod: null,
+            error: err ?? new Error("Failed to load mobile sidebar"),
+            attempt,
+          });
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, error, mod]);
+
+  const handleClose = React.useCallback(() => {
+    onOpenChange(false);
+  }, [onOpenChange]);
+
+  const handleRetry = React.useCallback(() => {
+    setState((prev) => ({ mod: cachedSheetModule, error: null, attempt: prev.attempt + 1 }));
+  }, []);
+
+  if (error) {
+    return (
+      <MobileSidebarErrorFallback
+        error={error}
+        side={side}
+        onRetry={handleRetry}
+        onClose={handleClose}
+      />
+    );
+  }
+
+  if (!mod) {
+    return null;
+  }
+
+  const { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } = mod;
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange} {...props}>
+      <SheetContent
+        dir={dir}
+        data-sidebar="sidebar"
+        data-slot="sidebar"
+        data-mobile="true"
+        showCloseButton={false}
+        className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
+        style={
+          {
+            "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+          } as React.CSSProperties
+        }
+        side={side}
+      >
+        <SheetHeader className="sr-only">
+          <SheetTitle>{t("sidebar.mobileTitle")}</SheetTitle>
+          <SheetDescription>{t("sidebar.mobileDescription")}</SheetDescription>
+        </SheetHeader>
+        <div className="flex h-full w-full flex-col">{children}</div>
+      </SheetContent>
+    </Sheet>
+  );
+}
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -203,17 +361,15 @@ function Sidebar({
   if (isMobile) {
     if (!openMobile) return null;
     return (
-      <React.Suspense fallback={null}>
-        <LazyMobileSidebarSheet
-          open={openMobile}
-          onOpenChange={setOpenMobile}
-          side={side}
-          dir={dir}
-          {...props}
-        >
-          {children}
-        </LazyMobileSidebarSheet>
-      </React.Suspense>
+      <MobileSidebarDrawer
+        open={openMobile}
+        onOpenChange={setOpenMobile}
+        side={side}
+        dir={dir}
+        {...props}
+      >
+        {children}
+      </MobileSidebarDrawer>
     );
   }
 
@@ -714,5 +870,6 @@ export {
   SidebarRail,
   SidebarSeparator,
   SidebarTrigger,
+  setMobileSidebarSheetLoaderForTest,
   useSidebar,
 };

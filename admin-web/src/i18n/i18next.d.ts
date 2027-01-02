@@ -8303,6 +8303,8 @@ declare module "i18next" {
         "sidebar.backToConsole": string;
         "sidebar.expand": string;
         "sidebar.managedProjects": string;
+        "sidebar.mobileDescription": string;
+        "sidebar.mobileTitle": string;
         "sidebar.pendingTooltip": string;
         "sidebar.toggle": string;
         "tabs.scrollLeft": string;

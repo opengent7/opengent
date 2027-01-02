@@ -94,7 +94,7 @@ export function LoginPage({ redirectTo, ssoError, ssoTenant, ssoReturnTo }: Logi
       {(product) => (
         <Card>
           <CardHeader>
-            <CardTitle>{t("login.title")}</CardTitle>
+            <CardTitle id="login-heading">{t("login.title")}</CardTitle>
             <CardDescription>{t("login.description", { product })}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -106,6 +106,7 @@ export function LoginPage({ redirectTo, ssoError, ssoTenant, ssoReturnTo }: Logi
             <div data-slot="tabs" data-orientation="horizontal" className="flex flex-col gap-2">
               <div
                 role="tablist"
+                aria-labelledby="login-heading"
                 aria-orientation="horizontal"
                 data-slot="tabs-list"
                 data-variant="default"
