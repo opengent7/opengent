@@ -40,6 +40,8 @@ type Client struct {
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	ReuseConnections     bool
 
+	drainTimeout time.Duration
+
 	once   sync.Once
 	tr     atomic.Pointer[http.Transport]
 	client *http.Client
@@ -159,7 +161,29 @@ func (c *Client) http() *http.Client {
 	return c.client
 }
 
-const maxResponseDrainBytes = 4096
+const (
+	maxResponseDrainBytes   = 4096
+	defaultResponseDrainTTL = 250 * time.Millisecond
+)
+
+func (c *Client) responseDrainTimeout() time.Duration {
+	if c.drainTimeout > 0 {
+		return c.drainTimeout
+	}
+	return defaultResponseDrainTTL
+}
+
+func (c *Client) drainAndCloseResponse(resp *http.Response, drain bool, cancel context.CancelFunc) {
+	if drain && c.ReuseConnections && !c.closed.Load() && !resp.Close && resp.ContentLength != 0 {
+		timer := time.AfterFunc(c.responseDrainTimeout(), cancel)
+		_, _ = io.CopyN(io.Discard, resp.Body, maxResponseDrainBytes)
+		timer.Stop()
+	}
+	_ = resp.Body.Close()
+	if c.closed.Load() {
+		c.CloseIdleConnections()
+	}
+}
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any, want int) error {
 	var r io.Reader
@@ -170,7 +194,13 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		}
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://runtime-agent"+path, r)
+	reqCtx := ctx
+	var reqCancel context.CancelFunc
+	if c.ReuseConnections {
+		reqCtx, reqCancel = context.WithCancel(ctx)
+		defer reqCancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, "https://runtime-agent"+path, r)
 	if err != nil {
 		return err
 	}
@@ -189,13 +219,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 	}
 	drain := true
 	defer func() {
-		if drain {
-			_, _ = io.CopyN(io.Discard, resp.Body, maxResponseDrainBytes)
-		}
-		_ = resp.Body.Close()
-		if c.closed.Load() {
-			c.CloseIdleConnections()
-		}
+		c.drainAndCloseResponse(resp, drain, reqCancel)
 	}()
 	if path == "/v1/config" && resp.StatusCode == http.StatusNoContent {
 		return nil
@@ -457,7 +481,13 @@ func (e *DescriptorError) Error() string {
 func (e *DescriptorError) Unwrap() error { return e.err }
 
 func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://runtime-agent"+EnvironmentDescriptorPath, nil)
+	reqCtx := ctx
+	var reqCancel context.CancelFunc
+	if c.ReuseConnections {
+		reqCtx, reqCancel = context.WithCancel(ctx)
+		defer reqCancel()
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://runtime-agent"+EnvironmentDescriptorPath, nil)
 	if err != nil {
 		return "", err
 	}
@@ -473,13 +503,7 @@ func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
 	}
 	drain := true
 	defer func() {
-		if drain {
-			_, _ = io.CopyN(io.Discard, resp.Body, maxResponseDrainBytes)
-		}
-		_ = resp.Body.Close()
-		if c.closed.Load() {
-			c.CloseIdleConnections()
-		}
+		c.drainAndCloseResponse(resp, drain, reqCancel)
 	}()
 	if resp.StatusCode != http.StatusOK {
 		return "", &DescriptorError{Category: "status", Status: resp.StatusCode}

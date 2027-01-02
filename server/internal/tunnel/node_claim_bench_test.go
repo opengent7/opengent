@@ -170,8 +170,7 @@ func BenchmarkHubNodeClaimRenewalCycle(b *testing.B) {
 						done:   make(chan struct{}),
 						cancel: cancel,
 					}
-					h.install(s)
-					dones[i] = h.claim(ctx, nodeID, quiet)
+					dones[i], _ = h.activateNode(ctx, s, quiet)
 					cancels[i] = cancel
 				}
 				warmupDone := owners.startCycle(n)

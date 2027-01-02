@@ -11,10 +11,16 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/cache"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+var (
+	_ ConditionalOwnerStore = (*cache.Memory)(nil)
+	_ ConditionalOwnerStore = (*cache.Redis)(nil)
 )
 
 type serialOnlyNodeOwners struct {
-	*cache.Memory
+	mem         *cache.Memory
 	rtt         time.Duration
 	singleCalls atomic.Int64
 	deleteCalls atomic.Int64
@@ -28,7 +34,7 @@ type serialOnlyNodeOwners struct {
 
 func newSerialOnlyNodeOwners(rtt time.Duration) *serialOnlyNodeOwners {
 	return &serialOnlyNodeOwners{
-		Memory:    cache.NewMemory(),
+		mem:       cache.NewMemory(),
 		rtt:       rtt,
 		renewHits: make(map[string]int),
 	}
@@ -36,17 +42,17 @@ func newSerialOnlyNodeOwners(rtt time.Duration) *serialOnlyNodeOwners {
 
 func (o *serialOnlyNodeOwners) Get(ctx context.Context, key string) (string, bool, error) {
 	o.getCalls.Add(1)
-	return o.Memory.Get(ctx, key)
+	return o.mem.Get(ctx, key)
 }
 
 func (o *serialOnlyNodeOwners) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	o.setCalls.Add(1)
-	return o.Memory.Set(ctx, key, value, ttl)
+	return o.mem.Set(ctx, key, value, ttl)
 }
 
 func (o *serialOnlyNodeOwners) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
 	o.deleteCalls.Add(1)
-	return o.Memory.CompareAndDelete(ctx, key, value)
+	return o.mem.CompareAndDelete(ctx, key, value)
 }
 
 func (o *serialOnlyNodeOwners) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
@@ -68,7 +74,7 @@ func (o *serialOnlyNodeOwners) CompareAndExpire(ctx context.Context, key, value 
 			return false, ctx.Err()
 		}
 	}
-	ok, err := o.Memory.CompareAndExpire(ctx, key, value, ttl)
+	ok, err := o.mem.CompareAndExpire(ctx, key, value, ttl)
 	if err == nil && ok {
 		o.mu.Lock()
 		o.renewHits[key]++
@@ -95,6 +101,7 @@ func (o *serialOnlyNodeOwners) minRenewals(keys []string) int {
 type nodeBatchOwners struct {
 	*cache.Memory
 	setCalls    atomic.Int64
+	setNXCalls  atomic.Int64
 	singleCalls atomic.Int64
 	batchCalls  atomic.Int64
 	deleteCalls atomic.Int64
@@ -102,6 +109,10 @@ type nodeBatchOwners struct {
 	maxBatchLen atomic.Int64
 
 	mu        sync.Mutex
+	onGet     func(ctx context.Context, key string) (string, bool, error, bool)
+	onSet     func(ctx context.Context, key, value string, ttl time.Duration) (error, bool)
+	onSetNX   func(ctx context.Context, key, value string, ttl time.Duration) (bool, error, bool)
+	onDelete  func(ctx context.Context, key, value string) (bool, error, bool)
 	onBatch   func(ctx context.Context, keys []string, value string, ttl time.Duration) ([]bool, error, bool)
 	renewHits map[string]int
 }
@@ -115,16 +126,57 @@ func newNodeBatchOwners() *nodeBatchOwners {
 
 func (o *nodeBatchOwners) Get(ctx context.Context, key string) (string, bool, error) {
 	o.getCalls.Add(1)
+	o.mu.Lock()
+	hook := o.onGet
+	o.mu.Unlock()
+	if hook != nil {
+		v, ok, err, handled := hook(ctx, key)
+		if handled {
+			return v, ok, err
+		}
+	}
 	return o.Memory.Get(ctx, key)
 }
 
 func (o *nodeBatchOwners) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	o.setCalls.Add(1)
+	o.mu.Lock()
+	hook := o.onSet
+	o.mu.Unlock()
+	if hook != nil {
+		err, handled := hook(ctx, key, value, ttl)
+		if handled {
+			return err
+		}
+	}
 	return o.Memory.Set(ctx, key, value, ttl)
+}
+
+func (o *nodeBatchOwners) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	o.setNXCalls.Add(1)
+	o.mu.Lock()
+	hook := o.onSetNX
+	o.mu.Unlock()
+	if hook != nil {
+		ok, err, handled := hook(ctx, key, value, ttl)
+		if handled {
+			return ok, err
+		}
+	}
+	return o.Memory.SetNX(ctx, key, value, ttl)
 }
 
 func (o *nodeBatchOwners) CompareAndDelete(ctx context.Context, key, value string) (bool, error) {
 	o.deleteCalls.Add(1)
+	o.mu.Lock()
+	hook := o.onDelete
+	o.mu.Unlock()
+	if hook != nil {
+		ok, err, handled := hook(ctx, key, value)
+		if handled {
+			return ok, err
+		}
+	}
 	return o.Memory.CompareAndDelete(ctx, key, value)
 }
 
@@ -216,8 +268,7 @@ func TestHubNodeClaimBatchChunkingAndGoroutineBound(t *testing.T) {
 		keys[i] = ownerKey(nodeID)
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel}
-		h.install(s)
-		dones[i] = h.claimSession(ctx, s, quiet)
+		dones[i], _ = h.activateNode(ctx, s, quiet)
 		cancels[i] = cancel
 	}
 
@@ -288,8 +339,7 @@ func TestHubNodeClaimFallbackNonBatchOwnerStore(t *testing.T) {
 		keys[i] = ownerKey(nodeID)
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel}
-		h.install(s)
-		dones[i] = h.claimSession(ctx, s, quiet)
+		dones[i], _ = h.activateNode(ctx, s, quiet)
 		cancels[i] = cancel
 	}
 
@@ -344,13 +394,11 @@ func TestHubNodeClaimRecoveryWhenMissingAndRespectsForeignOwner(t *testing.T) {
 
 			ctxA, cancelA := context.WithCancel(context.Background())
 			sA := &session{nodeID: "nod_rec_a", done: make(chan struct{}), cancel: cancelA}
-			h.install(sA)
-			doneA := h.claimSession(ctxA, sA, quiet)
+			doneA, _ := h.activateNode(ctxA, sA, quiet)
 
 			ctxB, cancelB := context.WithCancel(context.Background())
 			sB := &session{nodeID: "nod_rec_b", done: make(chan struct{}), cancel: cancelB}
-			h.install(sB)
-			doneB := h.claimSession(ctxB, sB, quiet)
+			doneB, _ := h.activateNode(ctxB, sB, quiet)
 
 			t.Cleanup(func() {
 				h.mu.Lock()
@@ -404,8 +452,7 @@ func TestHubNodeClaimBatchErrorAndShortResultDoNotDisconnectNodes(t *testing.T) 
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &session{nodeID: "nod_err_1", done: make(chan struct{}), cancel: cancel}
-	h.install(s)
-	done := h.claimSession(ctx, s, quiet)
+	done, _ := h.activateNode(ctx, s, quiet)
 	t.Cleanup(func() {
 		h.mu.Lock()
 		delete(h.sessions, "nod_err_1")
@@ -467,8 +514,8 @@ func TestHubNodeClaimSingleDisconnectMidBatchDoesNotAbortChunk(t *testing.T) {
 		id := fmt.Sprintf("nod_mid_%03d", i)
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &session{nodeID: id, done: make(chan struct{}), cancel: cancel}
-		h.install(s)
-		recs[i] = rec{id: id, cancel: cancel, done: h.claimSession(ctx, s, quiet)}
+		done, _ := h.activateNode(ctx, s, quiet)
+		recs[i] = rec{id: id, cancel: cancel, done: done}
 	}
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -533,13 +580,11 @@ func TestHubNodeClaimSessionReplacementAndLastDisconnectAndCanceledCtx(t *testin
 		})
 		ctx1, cancel1 := context.WithCancel(context.Background())
 		s1 := &session{nodeID: "nod_rep_1", done: make(chan struct{}), cancel: cancel1}
-		h.install(s1)
-		done1 := h.claimSession(ctx1, s1, quiet)
+		done1, _ := h.activateNode(ctx1, s1, quiet)
 
 		ctx2, cancel2 := context.WithCancel(context.Background())
 		s2 := &session{nodeID: "nod_rep_1", done: make(chan struct{}), cancel: cancel2}
-		h.install(s2)
-		done2 := h.claimSession(ctx2, s2, quiet)
+		done2, _ := h.activateNode(ctx2, s2, quiet)
 
 		select {
 		case <-done1:
@@ -590,8 +635,7 @@ func TestHubNodeClaimSessionReplacementAndLastDisconnectAndCanceledCtx(t *testin
 
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &session{nodeID: "nod_last_1", done: make(chan struct{}), cancel: cancel}
-		h.install(s)
-		done := h.claimSession(ctx, s, quiet)
+		done, _ := h.activateNode(ctx, s, quiet)
 
 		select {
 		case <-entered:
@@ -649,8 +693,7 @@ func TestHubNodeClaimSessionReplacementAndLastDisconnectAndCanceledCtx(t *testin
 				for range 5 {
 					ctx, cancel := context.WithCancel(context.Background())
 					s := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel}
-					h.install(s)
-					done := h.claimSession(ctx, s, quiet)
+					done, _ := h.activateNode(ctx, s, quiet)
 					time.Sleep(15 * time.Millisecond)
 					h.mu.Lock()
 					if h.sessions[nodeID] == s {
@@ -665,4 +708,457 @@ func TestHubNodeClaimSessionReplacementAndLastDisconnectAndCanceledCtx(t *testin
 		wg.Wait()
 		waitGoroutinesReturn(t, baseG, 4)
 	})
+}
+
+func TestHubNodeDisconnectCompareAndDeleteSerializedWithReconnect(t *testing.T) {
+	owners := newNodeBatchOwners()
+	h := NewHub(HubConfig{
+		Logger:   quiet,
+		Owners:   owners,
+		Self:     "hub-b1",
+		OwnerTTL: time.Minute,
+	})
+
+	const nodeID = "nod_b1_race"
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	s1 := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel1}
+	done1, installed1 := h.activateNode(ctx1, s1, quiet)
+	if !installed1 || !h.Connected(nodeID) {
+		t.Fatal("initial node activation failed")
+	}
+
+	delEntered := make(chan struct{}, 1)
+	releaseDel := make(chan struct{})
+	var delStarted atomic.Bool
+	var setDuringDel atomic.Bool
+
+	owners.mu.Lock()
+	owners.onDelete = func(ctx context.Context, key, value string) (bool, error, bool) {
+		if key == ownerKey(nodeID) && delStarted.CompareAndSwap(false, true) {
+			delEntered <- struct{}{}
+			<-releaseDel
+			ok, err := owners.Memory.CompareAndDelete(ctx, key, value)
+			return ok, err, true
+		}
+		return false, nil, false
+	}
+	owners.onSet = func(_ context.Context, key, _ string, _ time.Duration) (error, bool) {
+		if key == ownerKey(nodeID) && delStarted.Load() {
+			select {
+			case <-releaseDel:
+			default:
+				setDuringDel.Store(true)
+			}
+		}
+		return nil, false
+	}
+	owners.mu.Unlock()
+
+	h.mu.Lock()
+	delete(h.sessions, nodeID)
+	h.mu.Unlock()
+	cancel1()
+
+	select {
+	case <-delEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old session did not enter CompareAndDelete")
+	}
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	s2 := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel2}
+	activated2 := make(chan (<-chan struct{}), 1)
+	go func() {
+		d2, ok := h.activateNode(ctx2, s2, quiet)
+		if !ok {
+			t.Error("reconnect activateNode failed")
+		}
+		activated2 <- d2
+	}()
+
+	select {
+	case <-activated2:
+		t.Fatal("reconnect activated while old CompareAndDelete was still in flight")
+	case <-time.After(60 * time.Millisecond):
+	}
+	if setDuringDel.Load() {
+		t.Fatal("reconnect ran Set concurrently with old CompareAndDelete")
+	}
+	if h.Connected(nodeID) {
+		t.Fatal("reconnect published session before old CompareAndDelete finished")
+	}
+
+	close(releaseDel)
+
+	select {
+	case <-done1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old session teardown did not complete")
+	}
+	var done2 <-chan struct{}
+	select {
+	case done2 = <-activated2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconnect activateNode did not complete after CompareAndDelete returned")
+	}
+	t.Cleanup(func() {
+		h.mu.Lock()
+		delete(h.sessions, nodeID)
+		h.mu.Unlock()
+		cancel2()
+		<-done2
+	})
+
+	if !h.Connected(nodeID) {
+		t.Fatal("reconnected session must be connected")
+	}
+	got, found, err := owners.Memory.Get(context.Background(), ownerKey(nodeID))
+	if err != nil || !found || got != "hub-b1" {
+		t.Fatalf("owner after serialized disconnect+reconnect = (%q, %v, %v), want (hub-b1, true, nil)", got, found, err)
+	}
+}
+
+func TestHubNodeConnectedFalseUntilInitialOwnerSetReturns(t *testing.T) {
+	owners := newNodeBatchOwners()
+	setEntered := make(chan struct{}, 1)
+	releaseSet := make(chan struct{})
+	owners.mu.Lock()
+	owners.onSet = func(ctx context.Context, key, value string, ttl time.Duration) (error, bool) {
+		select {
+		case setEntered <- struct{}{}:
+		default:
+		}
+		<-releaseSet
+		return owners.Memory.Set(ctx, key, value, ttl), true
+	}
+	owners.mu.Unlock()
+
+	h := NewHub(HubConfig{
+		Logger:   quiet,
+		Owners:   owners,
+		Self:     "hub-sf2",
+		OwnerTTL: time.Minute,
+	})
+
+	const nodeID = "nod_sf2_init"
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &session{
+		nodeID: nodeID,
+		send:   make(chan queuedControl, 1),
+		done:   make(chan struct{}),
+		cancel: cancel,
+	}
+	activated := make(chan (<-chan struct{}), 1)
+	go func() {
+		d, ok := h.activateNode(ctx, s, quiet)
+		if !ok {
+			t.Error("activateNode returned installed=false")
+		}
+		activated <- d
+	}()
+
+	select {
+	case <-setEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial Set did not start")
+	}
+
+	if h.Connected(nodeID) {
+		t.Fatal("Connected returned true before initial Owners.Set completed")
+	}
+	if err := h.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{}); !errors.Is(err, ErrNodeOffline) {
+		t.Fatalf("Send while initial Set blocked = %v, want ErrNodeOffline", err)
+	}
+
+	close(releaseSet)
+	var done <-chan struct{}
+	select {
+	case done = <-activated:
+	case <-time.After(2 * time.Second):
+		t.Fatal("activateNode did not finish after initial Set unblocked")
+	}
+	t.Cleanup(func() {
+		h.mu.Lock()
+		delete(h.sessions, nodeID)
+		h.mu.Unlock()
+		cancel()
+		<-done
+	})
+
+	if !h.Connected(nodeID) {
+		t.Fatal("Connected returned false after initial Set completed")
+	}
+	got, found, err := owners.Memory.Get(context.Background(), ownerKey(nodeID))
+	if err != nil || !found || got != "hub-sf2" {
+		t.Fatalf("initial owner = (%q, %v, %v), want (hub-sf2, true, nil)", got, found, err)
+	}
+}
+
+func TestHubNodeRecoveryOffloadedNoBatchStarvationAndImmediateTailDisconnect(t *testing.T) {
+	const (
+		missingCount = 300
+		healthyCount = 300
+		total        = missingCount + healthyCount
+	)
+	owners := newNodeBatchOwners()
+
+	releaseGet := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockGets := func() { releaseOnce.Do(func() { close(releaseGet) }) }
+
+	var (
+		blockedMu      sync.Mutex
+		blockedKeys    = make(map[string]struct{})
+		blockedNotify  = make(chan struct{}, 64)
+		inFlightGets   atomic.Int64
+		maxInFlightGet atomic.Int64
+	)
+
+	owners.mu.Lock()
+	owners.onGet = func(ctx context.Context, key string) (string, bool, error, bool) {
+		cur := inFlightGets.Add(1)
+		for {
+			prev := maxInFlightGet.Load()
+			if cur <= prev || maxInFlightGet.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlightGets.Add(-1)
+
+		blockedMu.Lock()
+		blockedKeys[key] = struct{}{}
+		blockedMu.Unlock()
+		select {
+		case blockedNotify <- struct{}{}:
+		default:
+		}
+
+		select {
+		case <-releaseGet:
+			v, ok, err := owners.Memory.Get(ctx, key)
+			return v, ok, err, true
+		case <-ctx.Done():
+			return "", false, ctx.Err(), true
+		}
+	}
+	owners.mu.Unlock()
+
+	h := NewHub(HubConfig{
+		Logger:   quiet,
+		Owners:   owners,
+		Self:     "hub-sf4",
+		OwnerTTL: 150 * time.Millisecond,
+	})
+
+	runtime.GC()
+	baseG := runtime.NumGoroutine()
+
+	type nodeRec struct {
+		id     string
+		key    string
+		cancel context.CancelFunc
+		done   <-chan struct{}
+	}
+	recs := make([]nodeRec, total)
+	healthyKeys := make([]string, 0, healthyCount)
+	for i := range total {
+		id := fmt.Sprintf("nod_sf4_%04d", i)
+		key := ownerKey(id)
+		ctx, cancel := context.WithCancel(context.Background())
+		s := &session{nodeID: id, done: make(chan struct{}), cancel: cancel}
+		done, ok := h.activateNode(ctx, s, quiet)
+		if !ok {
+			t.Fatalf("activateNode %s failed", id)
+		}
+		recs[i] = nodeRec{id: id, key: key, cancel: cancel, done: done}
+		if i >= missingCount {
+			healthyKeys = append(healthyKeys, key)
+		}
+	}
+
+	disconnected := make([]bool, total)
+	t.Cleanup(func() {
+		unblockGets()
+		h.mu.Lock()
+		for i, r := range recs {
+			if !disconnected[i] {
+				delete(h.sessions, r.id)
+			}
+		}
+		h.mu.Unlock()
+		for i, r := range recs {
+			if !disconnected[i] {
+				r.cancel()
+			}
+		}
+		for i, r := range recs {
+			if !disconnected[i] {
+				<-r.done
+			}
+		}
+	})
+
+	for i := range missingCount {
+		if _, err := owners.Memory.CompareAndDelete(context.Background(), recs[i].key, "hub-sf4"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for inFlightGets.Load() < nodeWatchRecoveryConcurrency {
+		if time.Now().After(deadline) {
+			t.Fatalf("recovery pool did not saturate to %d workers; inFlight=%d", nodeWatchRecoveryConcurrency, inFlightGets.Load())
+		}
+		select {
+		case <-blockedNotify:
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	if maxIn := maxInFlightGet.Load(); maxIn > nodeWatchRecoveryConcurrency {
+		t.Fatalf("recovery concurrency = %d, want <= %d", maxIn, nodeWatchRecoveryConcurrency)
+	}
+
+	healthyBefore := owners.minRenewals(healthyKeys)
+	deadline = time.Now().Add(3 * time.Second)
+	for owners.minRenewals(healthyKeys) < healthyBefore+3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("healthy nodes starved during slow recoveries: before=%d now=%d",
+				healthyBefore, owners.minRenewals(healthyKeys))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	tailIdx := -1
+	activeIdx := -1
+	blockedMu.Lock()
+	for i := range missingCount {
+		if _, inGet := blockedKeys[recs[i].key]; inGet {
+			if activeIdx == -1 {
+				activeIdx = i
+			}
+		} else if tailIdx == -1 {
+			tailIdx = i
+		}
+	}
+	blockedMu.Unlock()
+	if tailIdx == -1 || activeIdx == -1 {
+		t.Fatalf("failed to find queued tail (%d) and active (%d) missing nodes", tailIdx, activeIdx)
+	}
+
+	h.mu.Lock()
+	delete(h.sessions, recs[tailIdx].id)
+	h.mu.Unlock()
+	disconnected[tailIdx] = true
+	recs[tailIdx].cancel()
+	select {
+	case <-recs[tailIdx].done:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("queued tail node %s disconnect hung behind slow recovery workers", recs[tailIdx].id)
+	}
+
+	h.mu.Lock()
+	delete(h.sessions, recs[activeIdx].id)
+	h.mu.Unlock()
+	disconnected[activeIdx] = true
+	recs[activeIdx].cancel()
+	select {
+	case <-recs[activeIdx].done:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("active recovering node %s disconnect hung in blocked Get", recs[activeIdx].id)
+	}
+
+	unblockGets()
+
+	h.mu.Lock()
+	for i, r := range recs {
+		if !disconnected[i] {
+			delete(h.sessions, r.id)
+		}
+	}
+	h.mu.Unlock()
+	for i, r := range recs {
+		if !disconnected[i] {
+			disconnected[i] = true
+			r.cancel()
+		}
+	}
+	for _, r := range recs {
+		select {
+		case <-r.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("node disconnect teardown hung after unblocking recovery")
+		}
+	}
+	waitGoroutinesReturn(t, baseG, 4)
+}
+
+func TestHubNodeRecoveryUsesAtomicSetNXPreventingCrossHubOverwrite(t *testing.T) {
+	owners := newNodeBatchOwners()
+	const nodeID = "nod_sf5_toctou"
+	key := ownerKey(nodeID)
+
+	var injected atomic.Bool
+	setNXDone := make(chan bool, 1)
+
+	owners.mu.Lock()
+	owners.onGet = func(ctx context.Context, k string) (string, bool, error, bool) {
+		v, found, err := owners.Memory.Get(ctx, k)
+		if k == key && err == nil && !found && injected.CompareAndSwap(false, true) {
+			if serr := owners.Memory.Set(context.Background(), key, "hub-b", time.Minute); serr != nil {
+				t.Errorf("inject hub-b ownership: %v", serr)
+			}
+		}
+		return v, found, err, true
+	}
+	owners.onSetNX = func(ctx context.Context, k, value string, ttl time.Duration) (bool, error, bool) {
+		ok, err := owners.Memory.SetNX(ctx, k, value, ttl)
+		if k == key {
+			select {
+			case setNXDone <- ok:
+			default:
+			}
+		}
+		return ok, err, true
+	}
+	owners.mu.Unlock()
+
+	h := NewHub(HubConfig{
+		Logger:   quiet,
+		Owners:   owners,
+		Self:     "hub-a",
+		OwnerTTL: 90 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &session{nodeID: nodeID, done: make(chan struct{}), cancel: cancel}
+	done, ok := h.activateNode(ctx, s, quiet)
+	if !ok {
+		t.Fatal("activateNode failed")
+	}
+	t.Cleanup(func() {
+		h.mu.Lock()
+		delete(h.sessions, nodeID)
+		h.mu.Unlock()
+		cancel()
+		<-done
+	})
+
+	if deleted, err := owners.Memory.CompareAndDelete(context.Background(), key, "hub-a"); err != nil || !deleted {
+		t.Fatalf("delete key to trigger recovery: deleted=%v err=%v", deleted, err)
+	}
+
+	select {
+	case won := <-setNXDone:
+		if won {
+			t.Fatal("hub-a SetNX must return false when hub-b claimed ownership after Get")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hub-a did not attempt SetNX recovery")
+	}
+
+	got, found, err := owners.Memory.Get(context.Background(), key)
+	if err != nil || !found || got != "hub-b" {
+		t.Fatalf("owner after TOCTOU recovery = (%q, %v, %v), want (hub-b, true, nil)", got, found, err)
+	}
 }

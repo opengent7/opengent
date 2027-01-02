@@ -574,3 +574,146 @@ func TestClientCloseWhileInFlightReleasesSocketWithoutAbortingRPC(t *testing.T) 
 		t.Fatalf("concurrent Status/Close errors = %d, want 0", got)
 	}
 }
+
+func TestClientBoundedDrainDoesNotHangOnStalledChunkedResponses(t *testing.T) {
+	cert := runtimeTestCert(t, clock.Real{})
+
+	t.Run("StartSnapshot_out_nil_stalled_chunked", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		var dials atomic.Int64
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("partial-chunk"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		})
+		mux.HandleFunc("/v1/status", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, StatusResponse{Ready: true})
+		})
+		addr, _, _ := startSelfSignedRuntimeTLSServer(t, cert, mux)
+
+		client := &Client{
+			ReuseConnections: true,
+			drainTimeout:     80 * time.Millisecond,
+			Dial: func(ctx context.Context) (net.Conn, error) {
+				dials.Add(1)
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", addr)
+			},
+		}
+		t.Cleanup(client.Close)
+
+		start := time.Now()
+		if err := client.StartSnapshot(context.Background(), SnapshotRequest{}); err != nil {
+			t.Fatalf("StartSnapshot on stalled chunked server: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 600*time.Millisecond {
+			t.Fatalf("StartSnapshot hung during optional body drain: took %v", elapsed)
+		}
+		if _, err := client.Status(context.Background()); err != nil {
+			t.Fatalf("Status after stalled drain recovery: %v", err)
+		}
+		if got := dials.Load(); got != 2 {
+			t.Fatalf("dials = %d, want 2 (stalled connection must not be reused)", got)
+		}
+	})
+
+	t.Run("EnvironmentID_error_stalled_chunked", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		mux := http.NewServeMux()
+		mux.HandleFunc(EnvironmentDescriptorPath, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("stalled-error-body"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		})
+		addr, _, _ := startSelfSignedRuntimeTLSServer(t, cert, mux)
+
+		client := &Client{
+			ReuseConnections: true,
+			drainTimeout:     80 * time.Millisecond,
+			Dial: func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", addr)
+			},
+		}
+		t.Cleanup(client.Close)
+
+		start := time.Now()
+		_, err := client.EnvironmentID(context.Background())
+		elapsed := time.Since(start)
+		var derr *DescriptorError
+		if !errors.As(err, &derr) || derr.Category != "status" || derr.Status != http.StatusServiceUnavailable {
+			t.Fatalf("EnvironmentID err = %v, want status 503 DescriptorError", err)
+		}
+		if elapsed > 600*time.Millisecond {
+			t.Fatalf("EnvironmentID hung during error body drain: took %v", elapsed)
+		}
+	})
+
+	t.Run("NoReuseConnections_and_ConnectionClose_skip_drain_immediately", func(t *testing.T) {
+		for _, tc := range []struct {
+			name             string
+			reuseConnections bool
+			closeHeader      bool
+		}{
+			{name: "reuse_disabled", reuseConnections: false, closeHeader: false},
+			{name: "response_connection_close", reuseConnections: true, closeHeader: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				release := make(chan struct{})
+				t.Cleanup(func() { close(release) })
+
+				mux := http.NewServeMux()
+				mux.HandleFunc("/v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
+					if tc.closeHeader {
+						w.Header().Set("Connection", "close")
+					}
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte("partial-chunk"))
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+					select {
+					case <-release:
+					case <-r.Context().Done():
+					}
+				})
+				addr, _, _ := startSelfSignedRuntimeTLSServer(t, cert, mux)
+
+				client := &Client{
+					ReuseConnections: tc.reuseConnections,
+					drainTimeout:     2 * time.Second,
+					Dial: func(ctx context.Context) (net.Conn, error) {
+						var d net.Dialer
+						return d.DialContext(ctx, "tcp", addr)
+					},
+				}
+				t.Cleanup(client.Close)
+
+				start := time.Now()
+				if err := client.StartSnapshot(context.Background(), SnapshotRequest{}); err != nil {
+					t.Fatalf("StartSnapshot: %v", err)
+				}
+				if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+					t.Fatalf("expected immediate return without draining, took %v", elapsed)
+				}
+			})
+		}
+	})
+}
