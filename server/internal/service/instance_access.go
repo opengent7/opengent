@@ -261,13 +261,9 @@ func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken,
 	return s.authorize(ctx, identity, instanceID, wake)
 }
 
-type pgxPoolProvider interface {
-	Pool() *pgxpool.Pool
-}
-
 func storePool(st Store) *pgxpool.Pool {
-	if p, ok := st.(pgxPoolProvider); ok && p != nil {
-		return p.Pool()
+	if s, ok := st.(*store.Store); ok && s != nil {
+		return s.Pool()
 	}
 	return nil
 }
@@ -545,7 +541,7 @@ LIMIT 1`
 
 	accessBatchPlatformT3PolicySQL = `SELECT t3_policy FROM platform_settings WHERE id = 'default'`
 
-	accessBatchConsumeTicketSQL = `
+	accessBatchConsumeTicketSQL = `-- name: ConsumeGatewayTicket :one
 UPDATE gateway_tickets gt
 SET used_at = $5::timestamptz
 FROM agent_instances i
