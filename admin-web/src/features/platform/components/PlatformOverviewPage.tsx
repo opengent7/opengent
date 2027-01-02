@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   BoxIcon,
@@ -10,7 +10,7 @@ import {
   PackageIcon,
   UsersIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { runtimeCatalogQuery } from "~/api/runtimes";
@@ -29,6 +29,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/componen
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   agentsQuery,
+  platformKeys,
   platformOverviewQuery,
   type PlatformTrendDays,
   suspendedTenantsQuery,
@@ -65,8 +66,20 @@ export function PlatformOverviewPage({
   };
   const { timeZone } = useTimeZoneFormats();
 
+  const queryClient = useQueryClient();
   const overview = useQuery(platformOverviewQuery(timeZone, days));
-  const suspendedTenants = useQuery(suspendedTenantsQuery());
+  const hasOverviewData = Boolean(overview.data);
+  const hasSuspendedTenants = (overview.data?.counts.tenants_suspended ?? 0) > 0;
+  const suspendedTenants = useQuery({
+    ...suspendedTenantsQuery(),
+    enabled: hasSuspendedTenants,
+  });
+
+  useEffect(() => {
+    if (hasOverviewData && !hasSuspendedTenants) {
+      queryClient.removeQueries({ queryKey: platformKeys.suspendedTenants(), exact: true });
+    }
+  }, [hasOverviewData, hasSuspendedTenants, queryClient]);
   const runtimes = useQuery(runtimeCatalogQuery());
   const agents = useQuery(agentsQuery());
   const systemSettings = useQuery(systemSettingsQuery());
@@ -98,10 +111,15 @@ export function PlatformOverviewPage({
   const today = dailyItems.at(-1);
   const { wakeRate, avgWakeSeconds } = summarizeWakeStats(dailyItems);
 
-  const suspendedList = suspendedTenants.data?.items ?? [];
-  const suspendedTotal = counts?.tenants_suspended ?? suspendedTenants.data?.total ?? 0;
-  const alertsError = overview.error ?? runtimes.error ?? suspendedTenants.error ?? null;
-  const alertsReady = Boolean(overview.data && runtimes.data && suspendedTenants.data);
+  const suspendedList = hasSuspendedTenants ? (suspendedTenants.data?.items ?? []) : [];
+  const suspendedTotal = hasSuspendedTenants
+    ? (counts?.tenants_suspended ?? suspendedTenants.data?.total ?? 0)
+    : 0;
+  const suspendedError = hasSuspendedTenants ? suspendedTenants.error : null;
+  const alertsError = overview.error ?? runtimes.error ?? suspendedError ?? null;
+  const alertsReady = Boolean(
+    overview.data && runtimes.data && (!hasSuspendedTenants || suspendedTenants.data),
+  );
   const abnormalPoolTargets = Math.max(
     0,
     (targetStats?.pool_targets_total ?? 0) - (targetStats?.pool_targets_ready ?? 0),
@@ -184,10 +202,12 @@ export function PlatformOverviewPage({
     }
   }
 
-  const error = overview.error ?? suspendedTenants.error ?? runtimes.error ?? agents.error ?? null;
+  const error = overview.error ?? suspendedError ?? runtimes.error ?? agents.error ?? null;
   const retryAll = () => {
     void overview.refetch();
-    void suspendedTenants.refetch();
+    if (hasSuspendedTenants) {
+      void suspendedTenants.refetch();
+    }
     void runtimes.refetch();
     void agents.refetch();
   };
@@ -208,7 +228,7 @@ export function PlatformOverviewPage({
             active: counts?.tenants_active ?? 0,
             suspended: counts?.tenants_suspended ?? 0,
           })}
-          bad={(counts?.tenants_suspended ?? 0) > 0}
+          bad={hasSuspendedTenants}
           to="/platform/tenants"
         />
         <Metric
