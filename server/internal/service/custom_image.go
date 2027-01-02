@@ -126,6 +126,38 @@ func (a imageAccess) canManage(img sqlc.CustomImage) error {
 	return authz.CanProject(a.p, a.roles[img.ProjectID.String], authz.ProjectManageCustomImages)
 }
 
+func (a imageAccess) anyProjectAdmin() bool {
+	for _, role := range a.roles {
+		if role == authz.ProjectAdmin {
+			return true
+		}
+	}
+	return false
+}
+
+func (a imageAccess) canReadRevisions(img sqlc.CustomImage) error {
+	if !a.visible(img) {
+		return errs.NotFound("custom image")
+	}
+	if !a.adminOf(img) {
+		return a.canManage(img)
+	}
+	return nil
+}
+
+func listProjectRolesStep(ctx context.Context, tenantID, userID string, dst *[]sqlc.ListProjectRolesOfUserRow) func(q *sqlc.Queries) error {
+	return func(q *sqlc.Queries) error {
+		r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+			TenantID: tenantID, UserID: userID,
+		})
+		if err != nil {
+			return err
+		}
+		*dst = r
+		return nil
+	}
+}
+
 func (s *CustomImageService) loadImage(ctx context.Context, q *sqlc.Queries, a imageAccess, id string, forUpdate bool) (sqlc.CustomImage, error) {
 	var img sqlc.CustomImage
 	var err error
@@ -212,42 +244,40 @@ func renderSpec(spec domain.CustomImageSpec, secretScope string) (domain.Rendere
 }
 
 func (s *CustomImageService) Render(ctx context.Context, spec domain.CustomImageSpec) (RenderResult, error) {
-	var out RenderResult
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		if !a.tenantAdmin && !slices.Contains(mapValues(a.roles), authz.ProjectAdmin) {
-			return authz.CanTenant(a.p, authz.CustomImageManage)
-		}
-		scope, err := tenantSecretScanScope(ctx, q, a.tenantID)
-		if err != nil {
-			return err
-		}
-		out.SpecHash = spec.Hash()
-		r, violations, err := domain.RenderCustomImageWith(spec, scope)
-		switch {
-		case errors.Is(err, domain.ErrSpecViolations):
-			out.Violations = violations
-		case err != nil:
-			return err
-		default:
-			out.Valid, out.Dockerfile, out.ProfileScript = true, r.Dockerfile, r.ProfileScript
-		}
-		return nil
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return RenderResult{}, fmt.Errorf("render custom image spec: %w", err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+	if !tenantAdmin {
+		var roleRows []sqlc.ListProjectRolesOfUserRow
+		if err := withScopeReadBatch(ctx, s.store, readScope, listProjectRolesStep(ctx, sc.TenantID, p.UserID, &roleRows)); err != nil {
+			return RenderResult{}, fmt.Errorf("render custom image spec: %w", err)
+		}
+		a := imageAccessFromRoles(sc.TenantID, p, false, roleRows)
+		if !a.anyProjectAdmin() {
+			return RenderResult{}, fmt.Errorf("render custom image spec: %w", authz.CanTenant(p, authz.CustomImageManage))
+		}
+	}
+	policy, _, err := loadTenantImageSwitches(ctx, s.store, readScope)
+	if err != nil {
+		return RenderResult{}, fmt.Errorf("render custom image spec: %w", err)
+	}
+	out := RenderResult{SpecHash: spec.Hash()}
+	r, violations, err := domain.RenderCustomImageWith(spec, policy.SecretScanScope)
+	switch {
+	case errors.Is(err, domain.ErrSpecViolations):
+		out.Violations = violations
+	case err != nil:
+		return RenderResult{}, fmt.Errorf("render custom image spec: %w", err)
+	default:
+		out.Valid, out.Dockerfile, out.ProfileScript = true, r.Dockerfile, r.ProfileScript
 	}
 	if out.Violations == nil {
 		out.Violations = []domain.SpecViolation{}
 	}
 	return out, nil
-}
-
-func mapValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
 }
 
 func (s *CustomImageService) List(ctx context.Context, projectID string) ([]CustomImageView, error) {
@@ -669,39 +699,54 @@ func (s *CustomImageService) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *CustomImageService) revisionReader(ctx context.Context, q *sqlc.Queries, a imageAccess, id string) (sqlc.CustomImage, error) {
-	img, err := s.loadImage(ctx, q, a, id, false)
-	if err != nil {
-		return img, err
-	}
-	if !a.adminOf(img) {
-		return img, a.canManage(img)
-	}
-	return img, nil
-}
-
 func (s *CustomImageService) ListRevisions(ctx context.Context, id string) ([]CustomImageRevisionView, error) {
-	var out []CustomImageRevisionView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		if _, err := s.revisionReader(ctx, q, a, id); err != nil {
-			return err
-		}
-		rows, err := q.ListCustomImageRevisions(ctx, sqlc.ListCustomImageRevisionsParams{TenantID: a.tenantID, CustomImageID: id})
-		if err != nil {
-			return err
-		}
-		out = make([]CustomImageRevisionView, 0, len(rows))
-		for _, r := range rows {
-			v, err := imageRevisionView(r)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, fmt.Errorf("list revisions of %s: %w", id, err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		rows     []sqlc.CustomImageRevision
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	if !tenantAdmin {
+		steps = append(steps, listProjectRolesStep(ctx, sc.TenantID, p.UserID, &roleRows))
+	}
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "custom image")
+			}
+			a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+			return a.canReadRevisions(img)
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCustomImageRevisions(ctx, sqlc.ListCustomImageRevisionsParams{
+				TenantID:      sc.TenantID,
+				CustomImageID: id,
+			})
 			if err != nil {
 				return err
 			}
-			out = append(out, v)
-		}
-		return nil
-	})
-	if err != nil {
+			rows = r
+			return nil
+		},
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
 		return nil, fmt.Errorf("list revisions of %s: %w", id, err)
+	}
+
+	out := make([]CustomImageRevisionView, 0, len(rows))
+	for _, r := range rows {
+		v, err := imageRevisionView(r)
+		if err != nil {
+			return nil, fmt.Errorf("list revisions of %s: %w", id, err)
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -718,18 +763,56 @@ func getImageRevision(ctx context.Context, q *sqlc.Queries, tenantID, id string,
 }
 
 func (s *CustomImageService) GetRevision(ctx context.Context, id string, revision int32) (CustomImageRevisionView, error) {
-	var out CustomImageRevisionView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		if _, err := s.revisionReader(ctx, q, a, id); err != nil {
-			return err
-		}
-		r, err := getImageRevision(ctx, q, a.tenantID, id, revision, false)
-		if err != nil {
-			return err
-		}
-		out, err = imageRevisionView(r)
-		return err
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return CustomImageRevisionView{}, fmt.Errorf("get revision %s/%d: %w", id, revision, err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows    []sqlc.ListProjectRolesOfUserRow
+		rev         sqlc.CustomImageRevision
+		revNotFound bool
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	if !tenantAdmin {
+		steps = append(steps, listProjectRolesStep(ctx, sc.TenantID, p.UserID, &roleRows))
+	}
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "custom image")
+			}
+			a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+			return a.canReadRevisions(img)
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetCustomImageRevision(ctx, sqlc.GetCustomImageRevisionParams{
+				TenantID:      sc.TenantID,
+				CustomImageID: id,
+				Revision:      revision,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				revNotFound = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			rev = r
+			return nil
+		},
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return CustomImageRevisionView{}, fmt.Errorf("get revision %s/%d: %w", id, revision, err)
+	}
+	if revNotFound {
+		return CustomImageRevisionView{}, fmt.Errorf("get revision %s/%d: %w", id, revision, errs.NotFound("custom image revision"))
+	}
+
+	out, err := imageRevisionView(rev)
 	if err != nil {
 		return CustomImageRevisionView{}, fmt.Errorf("get revision %s/%d: %w", id, revision, err)
 	}
@@ -982,27 +1065,51 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 	if err != nil {
 		return nil, err
 	}
-	var page CustomImageBuildPage
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		img, err := s.loadImage(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		if err := a.canManage(img); err != nil {
-			return err
-		}
-		rows, err := q.ListCustomImageBuildsPage(ctx, sqlc.ListCustomImageBuildsPageParams{
-			TenantID: a.tenantID, CustomImageID: id, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
-		}
-		page, err = buildPageErr(rows, size,
-			func(r sqlc.ListCustomImageBuildsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			imageBuildPageView,
-		)
-		return err
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, fmt.Errorf("list builds of %s: %w", id, err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		rows     []sqlc.ListCustomImageBuildsPageRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	if !tenantAdmin {
+		steps = append(steps, listProjectRolesStep(ctx, sc.TenantID, p.UserID, &roleRows))
+	}
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "custom image")
+			}
+			a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+			if !a.visible(img) {
+				return errs.NotFound("custom image")
+			}
+			return a.canManage(img)
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCustomImageBuildsPage(ctx, sqlc.ListCustomImageBuildsPageParams{
+				TenantID: sc.TenantID, CustomImageID: id, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+			})
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		},
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return nil, fmt.Errorf("list builds of %s: %w", id, err)
+	}
+	page, err := buildPageErr(rows, size,
+		func(r sqlc.ListCustomImageBuildsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		imageBuildPageView,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list builds of %s: %w", id, err)
 	}
@@ -1010,15 +1117,67 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 }
 
 func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (CustomImageBuildView, error) {
-	var out CustomImageBuildView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		b, err := s.loadManagedBuild(ctx, q, a, buildID)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows      []sqlc.ListProjectRolesOfUserRow
+		b             sqlc.CustomImageBuild
+		buildNotFound bool
+	)
+	stage1 := make([]func(q *sqlc.Queries) error, 0, 2)
+	if !tenantAdmin {
+		stage1 = append(stage1, listProjectRolesStep(ctx, sc.TenantID, p.UserID, &roleRows))
+	}
+	stage1 = append(stage1, func(q *sqlc.Queries) error {
+		got, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: sc.TenantID, ID: buildID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			buildNotFound = true
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		out, err = imageBuildView(b)
-		return err
+		b = got
+		return nil
 	})
+	if err := withScopeReadBatch(ctx, s.store, readScope, stage1...); err != nil {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
+	}
+	if buildNotFound {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, errs.NotFound("custom image build"))
+	}
+
+	var (
+		img         sqlc.CustomImage
+		imgNotFound bool
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		got, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: b.CustomImageID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			imgNotFound = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		img = got
+		return nil
+	}); err != nil {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
+	}
+	a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+	if imgNotFound || !a.visible(img) {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, errs.NotFound("custom image build"))
+	}
+	if err := a.canManage(img); err != nil {
+		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
+	}
+	out, err := imageBuildView(b)
 	if err != nil {
 		return CustomImageBuildView{}, fmt.Errorf("get build %s: %w", buildID, err)
 	}

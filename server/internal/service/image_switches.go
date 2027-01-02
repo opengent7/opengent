@@ -41,6 +41,38 @@ func tenantImageSwitches(ctx context.Context, q *sqlc.Queries, tenantID string) 
 	return p, domain.EffectiveImageSwitches(settings, p), nil
 }
 
+func loadTenantImageSwitches(ctx context.Context, st Store, scope store.Scope) (domain.ImagePolicy, domain.ImageSwitches, error) {
+	var (
+		settings domain.ImageBuildSettings
+		t        sqlc.Tenant
+	)
+	if err := withScopeReadBatch(ctx, st, scope,
+		func(q *sqlc.Queries) error {
+			got, err := imageBuildSettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			settings = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.GetTenant(ctx, scope.TenantID)
+			if err != nil {
+				return err
+			}
+			t = got
+			return nil
+		},
+	); err != nil {
+		return domain.ImagePolicy{}, domain.ImageSwitches{}, err
+	}
+	p, err := domain.ParseImagePolicy(t.ImagePolicy)
+	if err != nil {
+		return domain.ImagePolicy{}, domain.ImageSwitches{}, err
+	}
+	return p, domain.EffectiveImageSwitches(settings, p), nil
+}
+
 func errSuperAdminReadOnly() error {
 	return errs.New(errs.CodePermissionDenied, "super admins have read-only access to custom images in tenant view").
 		WithDetails(map[string]any{"reason": "super_admin_read_only"})
