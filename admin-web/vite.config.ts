@@ -1,3 +1,4 @@
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 import babel, { defineRolldownBabelPreset } from "@rolldown/plugin-babel";
@@ -55,6 +56,22 @@ type BabelPlugin = Awaited<ReturnType<typeof babel>>;
 
 async function serveOnly(plugin: Promise<BabelPlugin>): Promise<Awaited<PluginOption>> {
   return { ...(await plugin), apply: "serve" as const };
+}
+
+function resolveVitestMaxWorkers(): number | undefined {
+  const raw = process.env.VITEST_MAX_WORKERS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      return parsed;
+    }
+  }
+  if (process.env.CI) {
+    return undefined;
+  }
+  const cpus =
+    typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return Math.max(2, Math.min(6, Math.floor(cpus / 2)));
 }
 
 export default defineConfig({
@@ -404,6 +421,7 @@ export default defineConfig({
   test: {
     pool: "vmThreads",
     vmMemoryLimit: "384Mb",
+    maxWorkers: resolveVitestMaxWorkers(),
     // external: i18next-icu ESM entry imports intl-messageformat CJS default export and needs Vite transform in Vitest.
     server: { deps: { inline: ["i18next-icu"] } },
     projects: [

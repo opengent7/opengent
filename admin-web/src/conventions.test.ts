@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { IntlMessageFormat } from "intl-messageformat";
 import ts from "typescript";
@@ -8,15 +10,62 @@ import pkg from "../package.json";
 import { LOCALES, LOCALE_STORAGE_KEY } from "./i18n/index";
 import { COLOR_THEMES, THEME_MODES, THEME_STORAGE_KEY } from "./theme/theme";
 
-const appSources = import.meta.glob<string>(
-  ["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./routeTree.gen.ts", "!./components/ui/**"],
-  { query: "?raw", import: "default", eager: true },
-);
+const SRC_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
-const allSources = import.meta.glob<string>(
-  ["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./routeTree.gen.ts"],
-  { query: "?raw", import: "default", eager: true },
-);
+function loadSourcesAndLocales(): {
+  allSources: Record<string, string>;
+  appSources: Record<string, string>;
+  localeSources: Record<string, Record<string, unknown>>;
+} {
+  const allEntries: [string, string][] = [];
+  const localeEntries: [string, Record<string, unknown>][] = [];
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      const rel = `./${path.relative(SRC_ROOT, full).split(path.sep).join("/")}`;
+      if (
+        (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) &&
+        !entry.name.endsWith(".test.ts") &&
+        !entry.name.endsWith(".test.tsx") &&
+        rel !== "./routeTree.gen.ts"
+      ) {
+        allEntries.push([rel, fs.readFileSync(full, "utf8")]);
+      } else if (rel.startsWith("./i18n/locales/") && entry.name.endsWith(".json")) {
+        localeEntries.push([
+          rel,
+          JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>,
+        ]);
+      }
+    }
+  };
+  walk(SRC_ROOT);
+
+  allEntries.sort((a, b) => a[0].localeCompare(b[0]));
+  localeEntries.sort((a, b) => a[0].localeCompare(b[0]));
+
+  const allSources: Record<string, string> = {};
+  const appSources: Record<string, string> = {};
+  for (const [rel, content] of allEntries) {
+    allSources[rel] = content;
+    if (!rel.startsWith("./components/ui/")) {
+      appSources[rel] = content;
+    }
+  }
+
+  const localeSources: Record<string, Record<string, unknown>> = {};
+  for (const [rel, parsed] of localeEntries) {
+    localeSources[rel] = parsed;
+  }
+
+  return { allSources, appSources, localeSources };
+}
+
+const { allSources, appSources, localeSources } = loadSourcesAndLocales();
 
 const FORBIDDEN_PACKAGES = [
   "lucide-react",
@@ -31,11 +80,6 @@ const FORBIDDEN_PACKAGES = [
   "@reduxjs/toolkit",
   "axios",
 ];
-
-const localeSources = import.meta.glob<Record<string, unknown>>("./i18n/locales/**/*.json", {
-  import: "default",
-  eager: true,
-});
 
 function readCssSources(): Record<string, string> {
   return {
@@ -64,16 +108,19 @@ function getSourceFile(file: string, source: string): ts.SourceFile {
 function stripComments(source: string): string {
   const cached = strippedCommentsCache.get(source);
   if (cached !== undefined) return cached;
-  let out = "";
+  if (!source.includes("//") && !source.includes("/*")) {
+    strippedCommentsCache.set(source, source);
+    return source;
+  }
+  const parts: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   let quote: string | null = null;
   while (i < source.length) {
     const ch = source[i]!;
     const next = source[i + 1];
     if (quote) {
-      out += ch;
       if (ch === "\\" && i + 1 < source.length) {
-        out += next!;
         i += 2;
         continue;
       }
@@ -83,25 +130,29 @@ function stripComments(source: string): string {
     }
     if (ch === "'" || ch === '"' || ch === "`") {
       quote = ch;
-      out += ch;
       i++;
       continue;
     }
     if (ch === "/" && next === "/") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
       i += 2;
       while (i < source.length && source[i] !== "\n") i++;
+      chunkStart = i;
       continue;
     }
     if (ch === "/" && next === "*") {
+      if (i > chunkStart) parts.push(source.slice(chunkStart, i));
       i += 2;
       while (i + 1 < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
       i += 2;
-      out += " ";
+      parts.push(" ");
+      chunkStart = i;
       continue;
     }
-    out += ch;
     i++;
   }
+  if (chunkStart < source.length) parts.push(source.slice(chunkStart));
+  const out = parts.join("");
   strippedCommentsCache.set(source, out);
   return out;
 }

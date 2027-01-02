@@ -177,6 +177,14 @@ export function parseOpenApiWriteOps(specText) {
 const GO_IDENT_START_RE = /^[\p{L}_]$/u;
 const GO_IDENT_CONT_RE = /^[\p{L}\p{Nd}_]$/u;
 
+function isAsciiGoIdentStart(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isAsciiGoIdentCont(code) {
+  return isAsciiGoIdentStart(code) || (code >= 48 && code <= 57);
+}
+
 function decodeGoInterpretedString(src, start) {
   let out = "";
   let i = start + 1;
@@ -337,16 +345,46 @@ function tokenizeGoSource(src) {
       i++;
       continue;
     }
+    const code = src.charCodeAt(i);
+    if (code < 128) {
+      if (isAsciiGoIdentStart(code)) {
+        const start = i;
+        i++;
+        while (i < n) {
+          const nextCode = src.charCodeAt(i);
+          if (nextCode < 128) {
+            if (!isAsciiGoIdentCont(nextCode)) break;
+            i++;
+          } else {
+            const nextCp = src.codePointAt(i);
+            const nextStr = String.fromCodePoint(nextCp);
+            if (!GO_IDENT_CONT_RE.test(nextStr)) break;
+            i += nextStr.length;
+          }
+        }
+        tokens.push({ type: "ident", value: src.slice(start, i) });
+        continue;
+      }
+      tokens.push({ type: "other", value: ch });
+      i++;
+      continue;
+    }
     const cp = src.codePointAt(i);
     const charStr = String.fromCodePoint(cp);
     if (GO_IDENT_START_RE.test(charStr)) {
       const start = i;
       i += charStr.length;
       while (i < n) {
-        const nextCp = src.codePointAt(i);
-        const nextStr = String.fromCodePoint(nextCp);
-        if (!GO_IDENT_CONT_RE.test(nextStr)) break;
-        i += nextStr.length;
+        const nextCode = src.charCodeAt(i);
+        if (nextCode < 128) {
+          if (!isAsciiGoIdentCont(nextCode)) break;
+          i++;
+        } else {
+          const nextCp = src.codePointAt(i);
+          const nextStr = String.fromCodePoint(nextCp);
+          if (!GO_IDENT_CONT_RE.test(nextStr)) break;
+          i += nextStr.length;
+        }
       }
       tokens.push({ type: "ident", value: src.slice(start, i) });
       continue;
