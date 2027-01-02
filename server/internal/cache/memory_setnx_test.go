@@ -43,6 +43,16 @@ func TestMemorySetNX(t *testing.T) {
 	if err != nil || !found || got != "hub-b" {
 		t.Fatalf("Get after expired SetNX = (%q, %v, %v), want (hub-b, true, nil)", got, found, err)
 	}
+	if got := m.nonEmptyShards.v.Load(); got != 1 {
+		t.Fatalf("nonEmptyShards after expired SetNX = %d, want 1", got)
+	}
+	deleted, err := m.CompareAndDelete(ctx, "owner:1", "hub-b")
+	if err != nil || !deleted {
+		t.Fatalf("CompareAndDelete = (%v, %v), want (true, nil)", deleted, err)
+	}
+	if got := m.nonEmptyShards.v.Load(); got != 0 {
+		t.Fatalf("nonEmptyShards after CompareAndDelete = %d, want 0", got)
+	}
 
 	concurrent := NewMemory()
 	var winners atomic.Int64

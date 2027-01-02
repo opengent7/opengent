@@ -11,18 +11,32 @@ func (m *Memory) SetNX(_ context.Context, key, value string, ttl time.Duration) 
 	}
 	s := m.shard(key)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := m.currentTime()
-	if _, ok := s.liveLocked(key, now); ok {
+	if _, ok := m.liveLocked(s, key, now); ok {
+		s.mu.Unlock()
 		return false, nil
 	}
+	wasEmpty := len(s.items) == 0
 	if s.items == nil {
 		s.items = make(map[string]item)
 		s.lastSweep = now
-		s.nextSweepAt = memoryShardSweepMinItems
+		s.hasSwept = true
+		s.emergencySweep = memoryShardEmergencySweepCap
+	} else if wasEmpty {
+		s.lastSweep = now
+		s.hasSwept = true
+		s.emergencySweep = memoryShardEmergencySweepCap
 	} else {
 		s.maybeSweepLocked(now)
 	}
 	s.items[key] = item{value: value, expires: now.Add(ttl)}
+	if wasEmpty {
+		s.nextSweepNano.Store(cacheNextSweepDueNano(now))
+		m.nonEmptyShards.v.Add(1)
+	} else if s.nextSweepNano.Load() == memoryEmptySweepNano {
+		s.nextSweepNano.Store(cacheNextSweepDueNano(now))
+	}
+	s.mu.Unlock()
+	m.maybeSweepColdShard(now)
 	return true, nil
 }
