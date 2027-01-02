@@ -772,6 +772,31 @@ func (q *Queries) GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSu
 	return i, err
 }
 
+const getSubscriptionAccountQuotaForUpdate = `-- name: GetSubscriptionAccountQuotaForUpdate :one
+SELECT observed_at, quota_snapshot, plan_type
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type GetSubscriptionAccountQuotaForUpdateParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetSubscriptionAccountQuotaForUpdateRow struct {
+	ObservedAt    pgtype.Timestamptz
+	QuotaSnapshot []byte
+	PlanType      string
+}
+
+func (q *Queries) GetSubscriptionAccountQuotaForUpdate(ctx context.Context, arg GetSubscriptionAccountQuotaForUpdateParams) (GetSubscriptionAccountQuotaForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getSubscriptionAccountQuotaForUpdate, arg.TenantID, arg.ID)
+	var i GetSubscriptionAccountQuotaForUpdateRow
+	err := row.Scan(&i.ObservedAt, &i.QuotaSnapshot, &i.PlanType)
+	return i, err
+}
+
 const listAllTenantsWithSubscriptionProviders = `-- name: ListAllTenantsWithSubscriptionProviders :many
 SELECT DISTINCT tenant_id FROM model_gateway_providers
 WHERE upstream_provider IN ('chatgpt', 'copilot')
@@ -1110,6 +1135,34 @@ func (q *Queries) UpdateSubscriptionAccountQuota(ctx context.Context, arg Update
 		&i.TosAcceptedAt,
 	)
 	return i, err
+}
+
+const updateSubscriptionAccountQuotaExec = `-- name: UpdateSubscriptionAccountQuotaExec :exec
+UPDATE model_gateway_accounts
+SET quota_snapshot = $1::jsonb,
+    observed_at = $2::timestamptz,
+    plan_type = CASE WHEN $3::text <> '' THEN $3::text ELSE plan_type END,
+    updated_at = now()
+WHERE tenant_id = $4 AND id = $5
+`
+
+type UpdateSubscriptionAccountQuotaExecParams struct {
+	QuotaSnapshot []byte
+	ObservedAt    pgtype.Timestamptz
+	PlanType      string
+	TenantID      string
+	ID            string
+}
+
+func (q *Queries) UpdateSubscriptionAccountQuotaExec(ctx context.Context, arg UpdateSubscriptionAccountQuotaExecParams) error {
+	_, err := q.db.Exec(ctx, updateSubscriptionAccountQuotaExec,
+		arg.QuotaSnapshot,
+		arg.ObservedAt,
+		arg.PlanType,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
 }
 
 const updateSubscriptionAccountTokenMeta = `-- name: UpdateSubscriptionAccountTokenMeta :one

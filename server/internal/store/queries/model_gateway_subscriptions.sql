@@ -135,6 +135,12 @@ LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.id = sqlc.arg('id')
 FOR UPDATE OF a;
 
+-- name: GetSubscriptionAccountQuotaForUpdate :one
+SELECT observed_at, quota_snapshot, plan_type
+FROM model_gateway_accounts
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+FOR UPDATE;
+
 -- name: UpdateSubscriptionAccountTokenMeta :one
 UPDATE model_gateway_accounts
 SET status = 'active',
@@ -156,6 +162,14 @@ SET quota_snapshot = sqlc.arg('quota_snapshot')::jsonb,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: UpdateSubscriptionAccountQuotaExec :exec
+UPDATE model_gateway_accounts
+SET quota_snapshot = sqlc.arg('quota_snapshot')::jsonb,
+    observed_at = sqlc.arg('observed_at')::timestamptz,
+    plan_type = CASE WHEN sqlc.arg('plan_type')::text <> '' THEN sqlc.arg('plan_type')::text ELSE plan_type END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: MarkSubscriptionAccountError :one
 UPDATE model_gateway_accounts

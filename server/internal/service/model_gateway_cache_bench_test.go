@@ -199,8 +199,7 @@ func BenchmarkPutCachedRoute(b *testing.B) {
 				}
 			}
 			for i := range capSize {
-				g, te := svc.epochs(keys[i].tenantID)
-				svc.putCachedRoute(keys[i], lightRoute, baseNow.Add(time.Minute+time.Duration(i)*time.Microsecond), baseNow, g, te)
+				svc.putCachedRoute(keys[i], lightRoute, baseNow.Add(time.Minute+time.Duration(i)*time.Microsecond), baseNow, svc.routeEpochs(keys[i].tenantID))
 			}
 			if got := len(svc.routeCache); got != capSize {
 				b.Fatalf("prefill routeCache len=%d, want %d", got, capSize)
@@ -210,9 +209,8 @@ func BenchmarkPutCachedRoute(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				k := keys[idx%ringSize]
-				g, te := svc.epochs(k.tenantID)
 				exp := baseNow.Add(time.Minute + time.Duration(capSize+i)*time.Microsecond)
-				svc.putCachedRoute(k, lightRoute, exp, baseNow, g, te)
+				svc.putCachedRoute(k, lightRoute, exp, baseNow, svc.routeEpochs(k.tenantID))
 				idx++
 			}
 		})
@@ -332,10 +330,11 @@ func BenchmarkInvalidateTenant(b *testing.B) {
 			}
 			refillTenant := func(ti int) {
 				tid := tenants[ti]
+				rep := svc.routeEpochs(tid)
 				g, te := svc.epochs(tid)
 				exp := baseNow.Add(10 * time.Minute)
 				for _, k := range byTenant[ti].routes {
-					svc.putCachedRoute(k, lightRoute, exp, baseNow, g, te)
+					svc.putCachedRoute(k, lightRoute, exp, baseNow, rep)
 				}
 				for _, k := range byTenant[ti].creds {
 					svc.putCachedCred(k, secretVal, "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
@@ -376,7 +375,7 @@ func BenchmarkInvalidateTenant(b *testing.B) {
 			for i := range n {
 				tid := tenants[i%numTenants]
 				g, te := svc.epochs(tid)
-				svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, lightRoute, exp, baseNow, g, te)
+				svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, lightRoute, exp, baseNow, svc.routeEpochs(tid))
 				svc.putCachedCred(modelCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mgw_%d", i%4), accountID: fmt.Sprintf("mga_%d", i)}, secretVal, "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
 				svc.putCachedProviderCred(providerCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mdp_%d", i)}, allowed, allowed, baseURL, true, secretVal, exp, baseNow, g, te)
 			}
@@ -505,7 +504,7 @@ func BenchmarkSweepExpiredIdle(b *testing.B) {
 			for i := range n {
 				tid := tenants[i%len(tenants)]
 				g, te := svc.epochs(tid)
-				svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, lightRoute, exp, baseNow, g, te)
+				svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, lightRoute, exp, baseNow, svc.routeEpochs(tid))
 				svc.putCachedCred(modelCredCacheKey{tenantID: tid, providerID: "mgw_1", accountID: fmt.Sprintf("mga_%d", i)}, secretVal, "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
 				svc.putCachedProviderCred(providerCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mdp_%d", i)}, allowed, allowed, baseURL, true, secretVal, exp, baseNow, g, te)
 			}
@@ -537,8 +536,7 @@ func BenchmarkConcurrentHotReadHeavyRoute18Core(b *testing.B) {
 			model:     "gpt-4o",
 		}
 		keys[i] = k
-		g, te := svc.epochs(k.tenantID)
-		svc.putCachedRoute(k, heavyRoute, exp, baseNow, g, te)
+		svc.putCachedRoute(k, heavyRoute, exp, baseNow, svc.routeEpochs(k.tenantID))
 	}
 	if got := len(svc.routeCache); got != capSize {
 		b.Fatalf("prefill routeCache len=%d, want %d", got, capSize)
@@ -631,7 +629,7 @@ func BenchmarkConcurrentMixedThrash18Core(b *testing.B) {
 	for i := range capSize {
 		exp := baseNow.Add(10*time.Minute + time.Duration(i)*time.Microsecond)
 		g, te := svc.epochs(routeKeys[i].tenantID)
-		svc.putCachedRoute(routeKeys[i], heavyRoute, exp, baseNow, g, te)
+		svc.putCachedRoute(routeKeys[i], heavyRoute, exp, baseNow, svc.routeEpochs(routeKeys[i].tenantID))
 		svc.putCachedCred(credKeys[i], secretVal, "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
 		svc.putCachedProviderCred(provKeys[i], allowed, allowed, baseURL, true, secretVal, exp, baseNow, g, te)
 	}
@@ -666,7 +664,7 @@ func BenchmarkConcurrentMixedThrash18Core(b *testing.B) {
 				pk := provKeys[idx]
 				g, te := svc.epochs(rk.tenantID)
 				exp := baseNow.Add(10*time.Minute + time.Duration(seq)*time.Microsecond)
-				svc.putCachedRoute(rk, heavyRoute, exp, baseNow, g, te)
+				svc.putCachedRoute(rk, heavyRoute, exp, baseNow, svc.routeEpochs(rk.tenantID))
 				svc.putCachedCred(ck, secretVal, "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
 				svc.putCachedProviderCred(pk, allowed, allowed, baseURL, true, secretVal, exp, baseNow, g, te)
 			default:

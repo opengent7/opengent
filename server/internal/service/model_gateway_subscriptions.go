@@ -773,8 +773,18 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 		return nil, err
 	}
 	now := s.now().UTC()
-	var out *GatewayAccount
+	var (
+		out            *GatewayAccount
+		routingChanged bool
+	)
 	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		prevRow, err := q.GetSubscriptionAccountQuotaForUpdate(ctx, sqlc.GetSubscriptionAccountQuotaForUpdateParams{
+			TenantID: tenantID,
+			ID:       accountID,
+		})
+		if err != nil {
+			return err
+		}
 		updated, err := q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
 			TenantID:      tenantID,
 			ID:            accountID,
@@ -802,11 +812,22 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 				return err
 			}
 		}
-		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
+		prevSnap := domain.ParseSubscriptionQuotaSnapshot(prevRow.QuotaSnapshot)
+		nextSnap := domain.ParseSubscriptionQuotaSnapshot(updated.QuotaSnapshot)
+		if updated.PlanType == prevRow.PlanType && subscriptionQuotaSnapshotsEqual(prevSnap, nextSnap) {
+			return nil
+		}
+		if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		routingChanged = true
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	invalidateModelGatewayCache(tenantID)
+	if routingChanged {
+		invalidateModelGatewayCache(tenantID)
+	}
 	return out, nil
 }
 

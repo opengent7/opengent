@@ -1177,12 +1177,15 @@ func (s *ModelVirtualKeyAuthService) handlePubSubNotification(payload []byte) {
 	if fn := s.testBeforeHandlePubSub; fn != nil {
 		fn()
 	}
-	msg := strings.TrimSpace(string(payload))
-	if msg == "" || msg == "*" {
+	scope, tenantID := parseModelGatewayCachePayload(payload)
+	if scope == modelGatewayCacheScopeRoute {
+		return
+	}
+	if tenantID == "" {
 		s.InvalidateAll()
 		return
 	}
-	s.InvalidateTenant(msg)
+	s.InvalidateTenant(tenantID)
 }
 
 func (s *ModelVirtualKeyAuthService) runPubSubLoop(ctx context.Context, bus pubsub.Bus, logger *slog.Logger, done chan struct{}) {

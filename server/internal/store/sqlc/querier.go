@@ -713,6 +713,7 @@ type Querier interface {
 	GetSnapshotRestoreGrantByOperation(ctx context.Context, arg GetSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error)
 	GetSubagent(ctx context.Context, arg GetSubagentParams) (Subagent, error)
 	GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSubscriptionAccountForUpdateParams) (GetSubscriptionAccountForUpdateRow, error)
+	GetSubscriptionAccountQuotaForUpdate(ctx context.Context, arg GetSubscriptionAccountQuotaForUpdateParams) (GetSubscriptionAccountQuotaForUpdateRow, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCredentialParams) (TargetK8sCredential, error)
 	// 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
@@ -1860,6 +1861,7 @@ type Querier interface {
 	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) (Subagent, error)
 	UpdateSubscriptionAccountQuota(ctx context.Context, arg UpdateSubscriptionAccountQuotaParams) (ModelGatewayAccount, error)
+	UpdateSubscriptionAccountQuotaExec(ctx context.Context, arg UpdateSubscriptionAccountQuotaExecParams) error
 	UpdateSubscriptionAccountTokenMeta(ctx context.Context, arg UpdateSubscriptionAccountTokenMetaParams) (ModelGatewayAccount, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	// scope: identity NodeService Hello 上报节点迁移协议版本、物理机标识与存储域。

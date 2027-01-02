@@ -1758,7 +1758,7 @@ func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
 	orig := makeOriginal()
 	rk := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "gpt-4o"}
 	g, te := creds.epochs("tnt_1")
-	creds.putCachedRoute(rk, orig, clk.Now().Add(5*time.Second), clk.Now(), g, te)
+	creds.putCachedRoute(rk, orig, clk.Now().Add(5*time.Second), clk.Now(), creds.routeEpochs("tnt_1"))
 
 	got1, _, ok := creds.getCachedRoute(rk, clk.Now())
 	if !ok {

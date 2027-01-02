@@ -1065,3 +1065,99 @@ func TestModelVirtualKeyAuthCorruptModelGatewaySettingsFallsBackToDefault(t *tes
 		t.Fatalf("default settings must not audit requests, got %d", st.auditInserts.Load())
 	}
 }
+
+func TestModelVirtualKeyAuthIgnoresRouteOnlyPubSubPayloads(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0)
+	keyA, tokA := st.addKey("tnt_a", "prj_a", "usr_a", now)
+	keyB, tokB := st.addKey("tnt_b", "prj_b", "usr_b", now)
+
+	bus := &vkTestBus{}
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
+	defer func() { _ = svc.Close() }()
+
+	var handled atomic.Int64
+	svc.testBeforeHandlePubSub = func() {
+		handled.Add(1)
+	}
+	svc.AttachPubSub(bus, slog.New(slog.DiscardHandler))
+	if err := svc.WaitPubSubReady(context.Background()); err != nil {
+		t.Fatalf("WaitPubSubReady: %v", err)
+	}
+
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tokA); err != nil {
+		t.Fatalf("cold auth A: %v", err)
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tokB); err != nil {
+		t.Fatalf("cold auth B: %v", err)
+	}
+	if got := st.dbAuthReads.Load(); got != 2 {
+		t.Fatalf("dbAuthReads = %d, want 2", got)
+	}
+
+	routePayloads := []string{"route:tnt_a", " route: tnt_a ", "route:", "route:*", "route: * "}
+	for _, payload := range routePayloads {
+		bus.publish(payload)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && handled.Load() < int64(len(routePayloads)) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := handled.Load(); got != int64(len(routePayloads)) {
+		t.Fatalf("handled = %d, want %d", got, len(routePayloads))
+	}
+
+	svc.cacheMu.Lock()
+	_, hasA := svc.cache[keyA]
+	_, hasB := svc.cache[keyB]
+	svc.cacheMu.Unlock()
+	if !hasA || !hasB {
+		t.Fatalf("route-only payloads must NOT evict vkCache: hasA=%v hasB=%v", hasA, hasB)
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tokA); err != nil {
+		t.Fatalf("warm auth A after route-only pubsub: %v", err)
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tokB); err != nil {
+		t.Fatalf("warm auth B after route-only pubsub: %v", err)
+	}
+	if got := st.dbAuthReads.Load(); got != 2 {
+		t.Fatalf("expected 0 DB reloads after route-only pubsub payloads, got reads=%d", got)
+	}
+
+	bus.publish("tnt_a")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.cacheMu.Lock()
+		_, stillA := svc.cache[keyA]
+		svc.cacheMu.Unlock()
+		if !stillA {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	svc.cacheMu.Lock()
+	_, hasA = svc.cache[keyA]
+	_, hasB = svc.cache[keyB]
+	svc.cacheMu.Unlock()
+	if hasA || !hasB {
+		t.Fatalf("plain tenant payload must evict tnt_a only: hasA=%v hasB=%v", hasA, hasB)
+	}
+
+	bus.publish("*")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.cacheMu.Lock()
+		n := len(svc.cache)
+		svc.cacheMu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	svc.cacheMu.Lock()
+	remaining := len(svc.cache)
+	svc.cacheMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("wildcard payload must evict all vkCache entries, remaining=%d", remaining)
+	}
+}

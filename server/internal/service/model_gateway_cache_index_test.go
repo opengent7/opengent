@@ -259,8 +259,9 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 		pk1 := providerCredCacheKey{tenantID: "tnt_a", providerID: "mdp_1"}
 		pk2 := providerCredCacheKey{tenantID: "tnt_b", providerID: "mdp_2"}
 
+		repA := svc.routeEpochs("tnt_a")
 		gA, tA := svc.epochs("tnt_a")
-		svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1"}, baseNow.Add(5*time.Second), baseNow, gA, tA)
+		svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1"}, baseNow.Add(5*time.Second), baseNow, repA)
 		svc.putCachedCred(ck1, []byte("sk-cred-v1"), "https://a", "sec1", baseNow, baseNow, baseNow.Add(5*time.Second), baseNow, gA, tA)
 		svc.putCachedProviderCred(pk1, []string{"prj_1"}, nil, baseURL, true, []byte("sk-prov-v1"), baseNow.Add(5*time.Second), baseNow, gA, tA)
 		assertCacheInvariants(t, svc)
@@ -272,7 +273,7 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 		oldProvSlice := svc.provCredCache[pk1].keyBytes
 		svc.provCredMu.RUnlock()
 
-		svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1-v2"}, baseNow.Add(8*time.Second), baseNow, gA, tA)
+		svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1-v2"}, baseNow.Add(8*time.Second), baseNow, repA)
 		svc.putCachedCred(ck1, []byte("sk-cred-v2"), "https://a", "sec1", baseNow, baseNow, baseNow.Add(8*time.Second), baseNow, gA, tA)
 		svc.putCachedProviderCred(pk1, []string{"prj_1"}, nil, baseURL, true, []byte("sk-prov-v2"), baseNow.Add(8*time.Second), baseNow, gA, tA)
 		assertAllBytesZero(t, "overwrite cred oldSlice", oldCredSlice)
@@ -286,8 +287,9 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 		v2ProvSlice := svc.provCredCache[pk1].keyBytes
 		svc.provCredMu.RUnlock()
 
+		repB := svc.routeEpochs("tnt_b")
 		gB, tB := svc.epochs("tnt_b")
-		svc.putCachedRoute(rk2, gateway.ModelRoute{RevisionID: "r2"}, baseNow.Add(6*time.Second), baseNow, gB, tB)
+		svc.putCachedRoute(rk2, gateway.ModelRoute{RevisionID: "r2"}, baseNow.Add(6*time.Second), baseNow, repB)
 		svc.putCachedCred(ck2, []byte("sk-cred-b"), "https://b", "sec2", baseNow, baseNow, baseNow.Add(6*time.Second), baseNow, gB, tB)
 		svc.putCachedProviderCred(pk2, []string{"prj_2"}, nil, baseURL, true, []byte("sk-prov-b"), baseNow.Add(6*time.Second), baseNow, gB, tB)
 		assertAllBytesZero(t, "evict cred v2Slice", v2CredSlice)
@@ -310,17 +312,17 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 
 	t.Run("overwrite existing key when full does not evict sibling entries", func(t *testing.T) {
 		svc := newTestCacheService(t, baseNow, 3)
-		g, te := svc.epochs("tnt_1")
+		rep := svc.routeEpochs("tnt_1")
 		kA := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "A"}
 		kB := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "B"}
 		kC := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "C"}
 
-		svc.putCachedRoute(kA, gateway.ModelRoute{RevisionID: "A1"}, baseNow.Add(2*time.Second), baseNow, g, te)
-		svc.putCachedRoute(kB, gateway.ModelRoute{RevisionID: "B1"}, baseNow.Add(4*time.Second), baseNow, g, te)
-		svc.putCachedRoute(kC, gateway.ModelRoute{RevisionID: "C1"}, baseNow.Add(6*time.Second), baseNow, g, te)
+		svc.putCachedRoute(kA, gateway.ModelRoute{RevisionID: "A1"}, baseNow.Add(2*time.Second), baseNow, rep)
+		svc.putCachedRoute(kB, gateway.ModelRoute{RevisionID: "B1"}, baseNow.Add(4*time.Second), baseNow, rep)
+		svc.putCachedRoute(kC, gateway.ModelRoute{RevisionID: "C1"}, baseNow.Add(6*time.Second), baseNow, rep)
 		assertCacheInvariants(t, svc)
 
-		svc.putCachedRoute(kA, gateway.ModelRoute{RevisionID: "A2"}, baseNow.Add(10*time.Second), baseNow, g, te)
+		svc.putCachedRoute(kA, gateway.ModelRoute{RevisionID: "A2"}, baseNow.Add(10*time.Second), baseNow, rep)
 		assertCacheInvariants(t, svc)
 		for _, tc := range []struct {
 			k    modelRouteCacheKey
@@ -333,7 +335,7 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 		}
 
 		kD := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "D"}
-		svc.putCachedRoute(kD, gateway.ModelRoute{RevisionID: "D1"}, baseNow.Add(8*time.Second), baseNow, g, te)
+		svc.putCachedRoute(kD, gateway.ModelRoute{RevisionID: "D1"}, baseNow.Add(8*time.Second), baseNow, rep)
 		assertCacheInvariants(t, svc)
 		if _, _, ok := svc.getCachedRoute(kB, baseNow); ok {
 			t.Fatal("kB (+4s) should have been evicted")
@@ -409,13 +411,13 @@ func TestCredentialCacheEvictionAndOverwriteBoundaryMatrix(t *testing.T) {
 		}
 
 		svc2 := newTestCacheService(t, baseNow, 2)
-		g2, te2 := svc2.epochs("tnt_1")
+		rep2 := svc2.routeEpochs("tnt_1")
 		rkFar1 := modelRouteCacheKey{tenantID: "tnt_1", projectID: "p", model: "y2500"}
 		rkFar2 := modelRouteCacheKey{tenantID: "tnt_1", projectID: "p", model: "y2400"}
 		rkFar3 := modelRouteCacheKey{tenantID: "tnt_1", projectID: "p", model: "y2600"}
-		svc2.putCachedRoute(rkFar1, gateway.ModelRoute{RevisionID: "2500"}, time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, g2, te2)
-		svc2.putCachedRoute(rkFar2, gateway.ModelRoute{RevisionID: "2400"}, time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, g2, te2)
-		svc2.putCachedRoute(rkFar3, gateway.ModelRoute{RevisionID: "2600"}, time.Date(2600, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, g2, te2)
+		svc2.putCachedRoute(rkFar1, gateway.ModelRoute{RevisionID: "2500"}, time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, rep2)
+		svc2.putCachedRoute(rkFar2, gateway.ModelRoute{RevisionID: "2400"}, time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, rep2)
+		svc2.putCachedRoute(rkFar3, gateway.ModelRoute{RevisionID: "2600"}, time.Date(2600, 1, 1, 0, 0, 0, 0, time.UTC), baseNow, rep2)
 		assertCacheInvariants(t, svc2)
 		if _, _, ok := svc2.getCachedRoute(rkFar2, baseNow); ok {
 			t.Fatal("y2400 should be evicted before y2500 even when >292y from base")
@@ -480,10 +482,11 @@ func TestCredentialCacheInvalidationGranularityAndZeroization(t *testing.T) {
 		var tntBSlices [][]byte
 
 		for _, tid := range []string{"tnt_a", "tnt_b"} {
+			rep := svc.routeEpochs(tid)
 			g, te := svc.epochs(tid)
 			for i := range 5 {
 				rk := modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}
-				svc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: tid}, baseNow.Add(10*time.Second), baseNow, g, te)
+				svc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: tid}, baseNow.Add(10*time.Second), baseNow, rep)
 
 				ck := modelCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mgw_%d", i%2), accountID: fmt.Sprintf("mga_%d", i), hasExpectedTime: i%2 == 0, expectedUnixNS: int64(i)}
 				svc.putCachedCred(ck, []byte("secret-"+tid), "d", "s", baseNow, baseNow, baseNow.Add(10*time.Second), baseNow, g, te)
@@ -624,10 +627,114 @@ func TestCredentialCacheInvalidationGranularityAndZeroization(t *testing.T) {
 		assertCacheInvariants(t, svc)
 	})
 
+	t.Run("InvalidateTenantRoutes isolates routeCache and preserves credCache and provCredCache", func(t *testing.T) {
+		svc := newTestCacheService(t, baseNow, 64)
+		var tntASlices [][]byte
+
+		for _, tid := range []string{"tnt_a", "tnt_b"} {
+			rep := svc.routeEpochs(tid)
+			g, te := svc.epochs(tid)
+			for i := range 3 {
+				rk := modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}
+				svc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: tid}, baseNow.Add(10*time.Second), baseNow, rep)
+
+				ck := modelCredCacheKey{tenantID: tid, providerID: "mgw_1", accountID: fmt.Sprintf("mga_%d", i)}
+				svc.putCachedCred(ck, []byte("secret-"+tid), "d", "s", baseNow, baseNow, baseNow.Add(10*time.Second), baseNow, g, te)
+				if tid == "tnt_a" {
+					svc.credMu.RLock()
+					tntASlices = append(tntASlices, svc.credCache[ck].secretBytes)
+					svc.credMu.RUnlock()
+				}
+
+				pk := providerCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mdp_%d", i)}
+				svc.putCachedProviderCred(pk, []string{"prj_1"}, nil, baseURL, true, []byte("prov-"+tid), baseNow.Add(10*time.Second), baseNow, g, te)
+				if tid == "tnt_a" {
+					svc.provCredMu.RLock()
+					tntASlices = append(tntASlices, svc.provCredCache[pk].keyBytes)
+					svc.provCredMu.RUnlock()
+				}
+			}
+		}
+		assertCacheInvariants(t, svc)
+
+		svc.InvalidateTenantRoutes("tnt_missing")
+		assertCacheInvariants(t, svc)
+
+		svc.InvalidateTenantRoutes("tnt_a")
+		assertCacheInvariants(t, svc)
+
+		for i := range 3 {
+			if _, _, ok := svc.getCachedRoute(modelRouteCacheKey{tenantID: "tnt_a", projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, baseNow); ok {
+				t.Fatalf("tnt_a route %d should be evicted", i)
+			}
+			if rt, _, ok := svc.getCachedRoute(modelRouteCacheKey{tenantID: "tnt_b", projectID: fmt.Sprintf("prj_%d", i), model: "gpt-4o"}, baseNow); !ok || rt.RevisionID != "tnt_b" {
+				t.Fatalf("tnt_b route %d should remain cached, got (%+v, %v)", i, rt, ok)
+			}
+			if val, _, _, _, _, _, ok := svc.getCachedCred(modelCredCacheKey{tenantID: "tnt_a", providerID: "mgw_1", accountID: fmt.Sprintf("mga_%d", i)}, baseNow); !ok || val != "secret-tnt_a" {
+				t.Fatalf("tnt_a cred %d should remain cached, got (%q, %v)", i, val, ok)
+			}
+			if _, _, _, _, val, _, ok := svc.getCachedProviderCred(providerCredCacheKey{tenantID: "tnt_a", providerID: fmt.Sprintf("mdp_%d", i)}, baseNow); !ok || val != "prov-tnt_a" {
+				t.Fatalf("tnt_a provCred %d should remain cached, got (%q, %v)", i, val, ok)
+			}
+		}
+		for i, sl := range tntASlices {
+			if string(sl) != "secret-tnt_a" && string(sl) != "prov-tnt_a" {
+				t.Fatalf("tnt_a secret slice[%d] unexpectedly modified: %q", i, string(sl))
+			}
+		}
+
+		svc.InvalidateTenantRoutes("")
+		assertCacheInvariants(t, svc)
+		if _, _, ok := svc.getCachedRoute(modelRouteCacheKey{tenantID: "tnt_b", projectID: "prj_0", model: "gpt-4o"}, baseNow); ok {
+			t.Fatal("tnt_b route should be evicted after InvalidateTenantRoutes('')")
+		}
+		if val, _, _, _, _, _, ok := svc.getCachedCred(modelCredCacheKey{tenantID: "tnt_a", providerID: "mgw_1", accountID: "mga_0"}, baseNow); !ok || val != "secret-tnt_a" {
+			t.Fatalf("tnt_a cred should still survive InvalidateTenantRoutes(''), got (%q, %v)", val, ok)
+		}
+		if _, _, _, _, val, _, ok := svc.getCachedProviderCred(providerCredCacheKey{tenantID: "tnt_a", providerID: "mdp_0"}, baseNow); !ok || val != "prov-tnt_a" {
+			t.Fatalf("tnt_a provCred should still survive InvalidateTenantRoutes(''), got (%q, %v)", val, ok)
+		}
+	})
+
+	t.Run("InvalidateTenantRoutes bounds routeEpochGen memory and clears on InvalidateAll", func(t *testing.T) {
+		svc := newTestCacheService(t, baseNow, 64)
+		svc.routeEpochMaxTenants = 8
+
+		g, te := svc.epochs("tnt_keep")
+		svc.putCachedCred(modelCredCacheKey{tenantID: "tnt_keep", providerID: "mgw_1", accountID: "mga_1"}, []byte("keep-cred"), "d", "s", baseNow, baseNow, baseNow.Add(10*time.Second), baseNow, g, te)
+		svc.putCachedProviderCred(providerCredCacheKey{tenantID: "tnt_keep", providerID: "mdp_1"}, []string{"prj_1"}, nil, baseURL, true, []byte("keep-prov"), baseNow.Add(10*time.Second), baseNow, g, te)
+
+		for i := range 50 {
+			tid := fmt.Sprintf("tnt_churn_%03d", i)
+			svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: "prj_1", model: "gpt-4o"}, gateway.ModelRoute{RevisionID: tid}, baseNow.Add(10*time.Second), baseNow, svc.routeEpochs(tid))
+			svc.InvalidateTenantRoutes(tid)
+			cur := svc.routeEpochGen.Load()
+			if cur == nil || cur.count.Load() > 8 {
+				t.Fatalf("step %d: routeEpochGen count exceeded cap 8: %+v", i, cur)
+			}
+		}
+		assertCacheInvariants(t, svc)
+
+		if val, _, _, _, _, _, ok := svc.getCachedCred(modelCredCacheKey{tenantID: "tnt_keep", providerID: "mgw_1", accountID: "mga_1"}, baseNow); !ok || val != "keep-cred" {
+			t.Fatalf("credCache must survive route epoch rotation, got (%q, %v)", val, ok)
+		}
+		if _, _, _, _, val, _, ok := svc.getCachedProviderCred(providerCredCacheKey{tenantID: "tnt_keep", providerID: "mdp_1"}, baseNow); !ok || val != "keep-prov" {
+			t.Fatalf("provCredCache must survive route epoch rotation, got (%q, %v)", val, ok)
+		}
+
+		svc.InvalidateAll()
+		if cur := svc.routeEpochGen.Load(); cur != nil && cur.count.Load() != 0 {
+			t.Fatalf("InvalidateAll must clear routeEpochGen tenants, count=%d", cur.count.Load())
+		}
+		assertCacheInvariants(t, svc)
+	})
+
 	t.Run("nil receiver and zero-value CredentialService safety", func(t *testing.T) {
 		var nilSvc *CredentialService
 		nilSvc.InvalidateAll()
+		nilSvc.InvalidateAllRoutes()
 		nilSvc.InvalidateTenant("tnt_1")
+		nilSvc.InvalidateTenantRoutes("tnt_1")
 		nilSvc.InvalidateCredential("tnt_1", "mgw_1", "mga_1")
 		nilSvc.sweepExpired(baseNow)
 		if err := nilSvc.Close(); err != nil {
@@ -648,10 +755,13 @@ func TestCredentialCacheInvalidationGranularityAndZeroization(t *testing.T) {
 		}
 		zeroSvc.sweepExpired(baseNow)
 		zeroSvc.InvalidateTenant("tnt_z")
+		zeroSvc.InvalidateTenantRoutes("tnt_z")
+		zeroSvc.InvalidateAllRoutes()
 		zeroSvc.InvalidateCredential("tnt_z", "mgw_z", "mga_z")
 
+		rep := zeroSvc.routeEpochs("tnt_z")
 		g, te := zeroSvc.epochs("tnt_z")
-		zeroSvc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: "z"}, baseNow.Add(5*time.Second), baseNow, g, te)
+		zeroSvc.putCachedRoute(rk, gateway.ModelRoute{RevisionID: "z"}, baseNow.Add(5*time.Second), baseNow, rep)
 		zeroSvc.putCachedCred(ck, []byte("z-secret"), "d", "s", baseNow, baseNow, baseNow.Add(5*time.Second), baseNow, g, te)
 		zeroSvc.putCachedProviderCred(pk, []string{"p"}, nil, baseURL, true, []byte("z-prov"), baseNow.Add(5*time.Second), baseNow, g, te)
 		assertCacheInvariants(t, zeroSvc)
@@ -663,6 +773,7 @@ func TestCredentialCacheExpiredReadAndPartialSweep(t *testing.T) {
 	baseURL, _ := url.Parse("https://api.openai.com/v1")
 
 	svc := newTestCacheService(t, baseNow, 32)
+	rep := svc.routeEpochs("tnt_1")
 	g, te := svc.epochs("tnt_1")
 
 	rk1 := modelRouteCacheKey{tenantID: "tnt_1", projectID: "p1", model: "m1"}
@@ -672,8 +783,8 @@ func TestCredentialCacheExpiredReadAndPartialSweep(t *testing.T) {
 	pk1 := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}
 	pk2 := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_2"}
 
-	svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1"}, baseNow.Add(2*time.Second), baseNow, g, te)
-	svc.putCachedRoute(rk2, gateway.ModelRoute{RevisionID: "r2"}, baseNow.Add(10*time.Second), baseNow, g, te)
+	svc.putCachedRoute(rk1, gateway.ModelRoute{RevisionID: "r1"}, baseNow.Add(2*time.Second), baseNow, rep)
+	svc.putCachedRoute(rk2, gateway.ModelRoute{RevisionID: "r2"}, baseNow.Add(10*time.Second), baseNow, rep)
 	svc.putCachedCred(ck1, []byte("short-cred"), "d", "s", baseNow, baseNow, baseNow.Add(2*time.Second), baseNow, g, te)
 	svc.putCachedCred(ck2, []byte("long-cred"), "d", "s", baseNow, baseNow, baseNow.Add(10*time.Second), baseNow, g, te)
 	svc.putCachedProviderCred(pk1, []string{"p1"}, nil, baseURL, true, []byte("short-prov"), baseNow.Add(2*time.Second), baseNow, g, te)
@@ -814,12 +925,13 @@ func TestCredentialCacheConcurrentReadWriteEvictInvalidateRaceStorm(t *testing.T
 				ti := int(state % numTenants)
 				ki := int((state >> 8) % keysPerTenant)
 				tid := tenants[ti]
+				rep := svc.routeEpochs(tid)
 				g, te := svc.epochs(tid)
 				ttl := time.Duration(1+int64(state%20)) * time.Second
 				exp := baseNow.Add(ttl)
 
 				rk := modelRouteCacheKey{tenantID: tid, projectID: fmt.Sprintf("prj_%d", ki), model: "gpt-4o"}
-				svc.putCachedRoute(rk, heavyRoute, exp, baseNow, g, te)
+				svc.putCachedRoute(rk, heavyRoute, exp, baseNow, rep)
 
 				ck := modelCredCacheKey{tenantID: tid, providerID: fmt.Sprintf("mgw_%d", ki%3), accountID: fmt.Sprintf("mga_%d", ki)}
 				svc.putCachedCred(ck, []byte(fmt.Sprintf("sk-cred-%s-%d", tid, ki)), "https://api.openai.com", "sec_1", baseNow, baseNow, exp, baseNow, g, te)
@@ -845,16 +957,20 @@ func TestCredentialCacheConcurrentReadWriteEvictInvalidateRaceStorm(t *testing.T
 				state ^= state >> 7
 				state ^= state << 17
 				tid := tenants[int(state%numTenants)]
-				switch state % 10 {
-				case 0, 1, 2, 3:
+				switch state % 12 {
+				case 0, 1, 2:
 					svc.InvalidateTenant(tid)
-				case 4, 5:
+				case 3, 4:
+					svc.InvalidateTenantRoutes(tid)
+				case 5, 6:
 					svc.InvalidateCredential(tid, fmt.Sprintf("mgw_%d", (state>>4)%3), fmt.Sprintf("mga_%d", (state>>8)%keysPerTenant))
-				case 6, 7:
+				case 7, 8:
 					svc.InvalidateCredential(tid, fmt.Sprintf("mgw_%d", (state>>4)%3), "")
-				case 8:
-					svc.sweepExpired(baseNow.Add(5 * time.Second))
 				case 9:
+					svc.sweepExpired(baseNow.Add(5 * time.Second))
+				case 10:
+					svc.InvalidateAllRoutes()
+				case 11:
 					svc.InvalidateAll()
 				}
 			}

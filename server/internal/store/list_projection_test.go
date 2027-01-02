@@ -470,4 +470,62 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 			t.Errorf("ListTenantSecrets should remain untouched (SELECT *), got %v", tenantSecretsCols)
 		}
 	})
+
+	t.Run("GetSubscriptionAccountQuotaForUpdate and UpdateSubscriptionAccountQuotaExec stay narrow without secret columns", func(t *testing.T) {
+		t.Parallel()
+		query := findNamedSQLQuery(t, "queries/model_gateway_subscriptions.sql", "GetSubscriptionAccountQuotaForUpdate")
+		cols := extractProjectedColumns(t, query)
+
+		if slices.Contains(cols, "*") {
+			t.Fatalf("GetSubscriptionAccountQuotaForUpdate must not use SELECT *:\n%s", query)
+		}
+		for _, forbidden := range []string{"value_enc", "secret_value_enc", "secret_id", "upstream_provider", "secret_bound_destination", "secret_aad_version"} {
+			if slices.Contains(cols, forbidden) {
+				t.Errorf("GetSubscriptionAccountQuotaForUpdate must omit column %q", forbidden)
+			}
+		}
+		lowerQuery := strings.ToLower(query)
+		if strings.Contains(lowerQuery, "join ") {
+			t.Errorf("GetSubscriptionAccountQuotaForUpdate must not join providers or secrets:\n%s", query)
+		}
+		if !strings.Contains(lowerQuery, "for update") {
+			t.Errorf("GetSubscriptionAccountQuotaForUpdate must keep FOR UPDATE locking:\n%s", query)
+		}
+
+		wantCols := []string{"observed_at", "quota_snapshot", "plan_type"}
+		if !slices.Equal(cols, wantCols) {
+			t.Errorf("GetSubscriptionAccountQuotaForUpdate columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
+		}
+
+		wideType := reflect.TypeOf(sqlc.GetSubscriptionAccountForUpdateRow{})
+		narrowType := reflect.TypeOf(sqlc.GetSubscriptionAccountQuotaForUpdateRow{})
+		if narrowType.NumField() != len(wantCols) {
+			t.Errorf("sqlc.GetSubscriptionAccountQuotaForUpdateRow field count = %d, want %d", narrowType.NumField(), len(wantCols))
+		}
+		if narrowType.NumField() >= wideType.NumField() {
+			t.Errorf("narrow quota row field count (%d) must be strictly less than GetSubscriptionAccountForUpdateRow (%d)", narrowType.NumField(), wideType.NumField())
+		}
+		for _, forbiddenField := range []string{"SecretValueEnc", "SecretID", "UpstreamProvider", "SecretBoundDestination", "SecretAadVersion"} {
+			if _, ok := narrowType.FieldByName(forbiddenField); ok {
+				t.Errorf("sqlc.GetSubscriptionAccountQuotaForUpdateRow must not contain field %q", forbiddenField)
+			}
+		}
+
+		execQuery := findNamedSQLQuery(t, "queries/model_gateway_subscriptions.sql", "UpdateSubscriptionAccountQuotaExec")
+		if !strings.HasPrefix(execQuery, "-- name: UpdateSubscriptionAccountQuotaExec :exec") {
+			t.Errorf("UpdateSubscriptionAccountQuotaExec must be :exec:\n%s", execQuery)
+		}
+		if strings.Contains(strings.ToLower(execQuery), "returning") {
+			t.Errorf("UpdateSubscriptionAccountQuotaExec must omit RETURNING:\n%s", execQuery)
+		}
+
+		fullLockQuery := findNamedSQLQuery(t, "queries/model_gateway_subscriptions.sql", "GetSubscriptionAccountForUpdate")
+		if !strings.Contains(fullLockQuery, "s.value_enc AS secret_value_enc") {
+			t.Errorf("GetSubscriptionAccountForUpdate should remain intact for token refresh:\n%s", fullLockQuery)
+		}
+		fullUpdateQuery := findNamedSQLQuery(t, "queries/model_gateway_subscriptions.sql", "UpdateSubscriptionAccountQuota")
+		if !strings.Contains(strings.ToLower(fullUpdateQuery), "returning *") {
+			t.Errorf("UpdateSubscriptionAccountQuota should remain intact for callers reading returned account:\n%s", fullUpdateQuery)
+		}
+	})
 }
