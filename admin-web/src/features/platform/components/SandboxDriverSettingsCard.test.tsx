@@ -326,3 +326,27 @@ it("aborts quarantine cache write and updateMultiCloudRollout if session epoch a
   expect(updateSpy).not.toHaveBeenCalled();
   expect(queryClient.getQueryData(platformKeys.multiCloudRollout())).toBeUndefined();
 });
+
+it("paginates >40 drivers at 20/page and filters across pages", async () => {
+  const user = userEvent.setup();
+  const drivers = Array.from({ length: 55 }, (_, i) => `drv-${String(i).padStart(3, "0")}`);
+  vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
+    hidden_drivers: [],
+    registered_drivers: drivers,
+  });
+  vi.spyOn(api.platform, "getMultiCloudRollout").mockResolvedValue({
+    rollout: "enabled",
+    quarantined_drivers: [],
+    transition_ledger_installed_at: "2026-12-27T12:00:00Z",
+    blockers: ZERO_BLOCKERS,
+  });
+
+  renderWithQueryClient(<SandboxDriverSettingsCard />);
+
+  expect(await screen.findByTestId("sandbox-driver-row-drv-000")).toBeVisible();
+  expect(screen.queryByTestId("sandbox-driver-row-drv-025")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
+  expect(await screen.findByTestId("sandbox-driver-row-drv-020")).toBeVisible();
+  expect(screen.queryByTestId("sandbox-driver-row-drv-000")).toBeNull();
+});

@@ -20,7 +20,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { desktopReleaseKeys } from "~/features/desktop-releases/api";
-import { DESKTOP_SEMVER_RE } from "~/features/desktop-releases/schema";
+import { DESKTOP_SEMVER_RE } from "~/features/desktop-releases/semver";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 

@@ -193,4 +193,40 @@ describe("config/ProvidersPage legacy notices", () => {
       }),
     });
   });
+
+  it("skips tenantProjectsQuery when providers have empty allowed_project_ids and paginates >30 models in ProviderDialog", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    renderPage({
+      instanceModelGateway: false,
+      listProviders: () =>
+        Promise.resolve({ items: [{ ...OPENAI_PROVIDER, allowed_project_ids: [] }] }),
+    });
+    expect(await screen.findByText("OpenAI 1")).toBeVisible();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(listProjects).toHaveBeenCalledTimes(0);
+
+    const manyModels = Array.from({ length: 45 }, (_, i) => ({
+      slug: `model-${String(i).padStart(3, "0")}`,
+      name: `Model ${String(i).padStart(3, "0")}`,
+    }));
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderDialog
+          tenant="acme"
+          initial={{ ...OPENAI_PROVIDER, models: manyModels }}
+          usedTypes={["openai"]}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByDisplayValue("model-000")).toBeVisible();
+    expect(dialog.queryByDisplayValue("model-025")).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "下一页" }));
+    expect(await dialog.findByDisplayValue("model-020")).toBeVisible();
+    expect(dialog.queryByDisplayValue("model-000")).toBeNull();
+  });
 });

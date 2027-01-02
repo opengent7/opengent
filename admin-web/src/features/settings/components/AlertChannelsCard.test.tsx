@@ -146,7 +146,7 @@ describe("AlertChannelsCard", () => {
     });
 
     await user.click(screen.getByRole("button", { name: i18n.t("settings:alerts.create") }));
-    await fillInput(user, screen.getByLabelText(i18n.t("settings:alerts.name")), "New Hook");
+    await fillInput(user, await screen.findByLabelText(i18n.t("settings:alerts.name")), "New Hook");
     await fillInput(
       user,
       screen.getByLabelText(i18n.t("settings:alerts.url")),

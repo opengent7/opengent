@@ -117,9 +117,9 @@ describe("RuntimeRolloutsSection rollback", () => {
     );
   });
 
-  it("loads full ASC multi-page history once and polls only active rollout IDs via getRollout until terminal", async () => {
+  it("cursor-paginates rollouts (page_size 50) and polls only active/rolling_back IDs via getRollout until terminal", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const page1Completed: Rollout[] = Array.from({ length: 5 }, (_, idx) => ({
+    const page1Completed: Rollout[] = Array.from({ length: 2 }, (_, idx) => ({
       ...COMPLETED_ROLLOUT,
       id: `rrl_old_${idx + 1}`,
     }));
@@ -151,13 +151,28 @@ describe("RuntimeRolloutsSection rollback", () => {
       };
     });
 
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
 
-    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(i18n.t("platform:rollouts.strategies.canary"))).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(1));
+    expect(listRollouts).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: { page_size: 50 },
+      }),
+    );
     expect(getRollout).not.toHaveBeenCalled();
 
+    const nextBtn = await screen.findByRole("button", { name: i18n.t("common:table.next") });
+    await user.click(nextBtn);
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(2));
+    expect(listRollouts).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: { page_size: 50, page_token: "p2" },
+      }),
+    );
+
+    expect(await screen.findByText(i18n.t("platform:rollouts.strategies.canary"))).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
     listRollouts.mockClear();
 
     await act(async () => {
@@ -199,5 +214,45 @@ describe("RuntimeRolloutsSection rollback", () => {
     });
     expect(getRollout).not.toHaveBeenCalled();
     expect(listRollouts).not.toHaveBeenCalled();
+  });
+
+  it("does not poll paused rollouts and refreshes the list page instead of N detail GETs when >5 active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pausedRollouts: Rollout[] = Array.from({ length: 10 }, (_, idx) => ({
+      ...ACTIVE_ROLLOUT,
+      id: `rrl_paused_${idx}`,
+      status: "paused",
+      pause_reason: "manual hold",
+    }));
+    const listRollouts = vi
+      .spyOn(api.runtimes, "listRollouts")
+      .mockResolvedValue({ items: pausedRollouts });
+    const getRollout = vi.spyOn(api.runtimes, "getRollout").mockResolvedValue(ACTIVE_ROLLOUT);
+
+    const { unmount } = renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(1));
+    listRollouts.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROLLOUT_POLL_INTERVAL_MS * 2 + 200);
+    });
+    expect(getRollout).not.toHaveBeenCalled();
+    expect(listRollouts).not.toHaveBeenCalled();
+    unmount();
+
+    const manyActive: Rollout[] = Array.from({ length: 6 }, (_, idx) => ({
+      ...ACTIVE_ROLLOUT,
+      id: `rrl_active_${idx}`,
+      status: "active",
+    }));
+    listRollouts.mockResolvedValue({ items: manyActive });
+    renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ROLLOUT_POLL_INTERVAL_MS + 200);
+    });
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(2));
+    expect(getRollout).not.toHaveBeenCalled();
   });
 });

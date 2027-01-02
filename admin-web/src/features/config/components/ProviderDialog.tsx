@@ -1,13 +1,19 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { PlusIcon, XIcon } from "~/components/icons";
-import { maskSecretLast4 } from "~/lib/format";
-import { useState } from "react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  XIcon,
+} from "~/components/icons";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { HelpTip } from "~/components/HelpTip";
@@ -31,11 +37,80 @@ import { legacyModelProviderDestinationChanged } from "~/features/model-gateway/
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { maskSecretLast4 } from "~/lib/format";
 
 type Provider = components["schemas"]["ModelProvider"];
 type Model = components["schemas"]["ProviderModel"];
+type ModelDraft = Model & { id: number };
+
 const TYPES = ["anthropic", "openai"] as const;
 const MODES = ["substitute", "direct"] as const;
+const MODEL_PAGINATION_THRESHOLD = 30;
+const MODELS_PER_PAGE = 20;
+const DEFAULT_MODELS: readonly Model[] = [{ slug: "", name: "" }];
+
+function modelsEqual(a: readonly Model[], b: readonly Model[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.slug !== y.slug || (x.name ?? "") !== (y.name ?? "")) return false;
+  }
+  return true;
+}
+
+function idsEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+type ProviderModelRowProps = {
+  row: ModelDraft;
+  position: number;
+  slugPlaceholder: string;
+  onChangeSlug: (id: number, slug: string) => void;
+  onChangeName: (id: number, name: string) => void;
+  onRemove: (id: number) => void;
+};
+
+const ProviderModelRow = memo(function ProviderModelRow({
+  row,
+  position,
+  slugPlaceholder,
+  onChangeSlug,
+  onChangeName,
+  onRemove,
+}: ProviderModelRowProps) {
+  const { t } = useTranslation(["config"]);
+  return (
+    <div className="flex gap-2">
+      <Input
+        aria-label={t("config:providers.modelSlug", { n: position })}
+        className="font-mono"
+        placeholder={slugPlaceholder}
+        value={row.slug}
+        onChange={(e) => onChangeSlug(row.id, e.target.value)}
+      />
+      <Input
+        aria-label={t("config:providers.modelName", { n: position })}
+        placeholder={t("config:providers.displayName")}
+        value={row.name ?? ""}
+        onChange={(e) => onChangeName(row.id, e.target.value)}
+      />
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={t("config:providers.removeModel", { n: position })}
+        onClick={() => onRemove(row.id)}
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+});
 
 type ProviderDialogProps = {
   tenant: string;
@@ -62,13 +137,22 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
   const apiKeySecrets = (secrets.data?.items ?? []).filter(
     (s) => s.scope === "tenant" && s.type === "api_key",
   );
-  const [models, setModels] = useState<Model[]>(initial?.models ?? [{ slug: "", name: "" }]);
+  const initialModels = initial?.models ?? DEFAULT_MODELS;
+  const [models, setModels] = useState<ModelDraft[]>(() =>
+    initialModels.map((m, idx) => ({ id: idx + 1, slug: m.slug, name: m.name })),
+  );
+  const [nextModelId, setNextModelId] = useState(initialModels.length + 1);
+  const modelSearchRef = useRef<SearchInputHandle>(null);
+  const [modelSearch, setModelSearch] = useState<string | undefined>();
+  const [hasModelSearchText, setHasModelSearchText] = useState(false);
+  const [modelPage, setModelPage] = useState(0);
   const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
   const [scopeValid, setScopeValid] = useState(true);
   const [mode, setMode] = useState<(typeof MODES)[number]>(
     initial?.credential_mode ?? "substitute",
   );
   const [error, setError] = useState<unknown>(null);
+
   const cleaned = models
     .filter((m) => m.slug.trim() !== "")
     .map((m) => ({ slug: m.slug.trim(), name: m.name?.trim() || undefined }));
@@ -82,6 +166,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
       : (!destinationChanged && initial !== null) || apiKey.trim() !== "";
   const valid =
     name.trim() !== "" && urlValid && cleaned.length > 0 && credentialValid && scopeValid;
+
   const save = useApiMutation({
     mutationFn: () => {
       const body = {
@@ -121,9 +206,45 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     baseURL !== (initial?.base_url ?? "") ||
     (keySource === "inline" ? apiKey !== "" : secretId !== (initial?.secret_id ?? "")) ||
     mode !== (initial?.credential_mode ?? "substitute") ||
-    JSON.stringify(models) !== JSON.stringify(initial?.models ?? [{ slug: "", name: "" }]) ||
-    JSON.stringify(projects) !== JSON.stringify(initial?.allowed_project_ids ?? []);
+    !modelsEqual(models, initialModels) ||
+    !idsEqual(projects, initial?.allowed_project_ids ?? []);
   const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
+
+  const paginateModels = models.length > MODEL_PAGINATION_THRESHOLD;
+  const modelNeedle = (paginateModels ? (modelSearch ?? "") : "").trim().toLowerCase();
+  const indexedModels = models.map((row, idx) => ({ row, position: idx + 1 }));
+  const filteredModels = modelNeedle
+    ? indexedModels.filter(
+        ({ row }) =>
+          row.slug.toLowerCase().includes(modelNeedle) ||
+          (row.name ?? "").toLowerCase().includes(modelNeedle),
+      )
+    : indexedModels;
+  const totalModelPages = Math.max(1, Math.ceil(filteredModels.length / MODELS_PER_PAGE));
+  const safeModelPage = paginateModels ? Math.min(modelPage, totalModelPages - 1) : 0;
+  const visibleModels = paginateModels
+    ? filteredModels.slice(safeModelPage * MODELS_PER_PAGE, (safeModelPage + 1) * MODELS_PER_PAGE)
+    : filteredModels;
+
+  const slugPlaceholder = type === "anthropic" ? "claude-sonnet-5-5" : "gpt-6";
+
+  const handleChangeSlug = (id: number, slug: string) => {
+    setModels((prev) => prev.map((x) => (x.id === id ? { ...x, slug } : x)));
+  };
+
+  const handleChangeName = (id: number, nextName: string) => {
+    setModels((prev) => prev.map((x) => (x.id === id ? { ...x, name: nextName } : x)));
+  };
+
+  const handleRemoveModel = (id: number) => {
+    setModels((prev) => prev.filter((x) => x.id !== id));
+  };
+
+  const resetModelSearch = () => {
+    modelSearchRef.current?.clear();
+    setModelSearch(undefined);
+    setModelPage(0);
+  };
 
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
@@ -301,49 +422,102 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 <HelpTip content={t("config:providers.modelsHelp")} />
               </div>
               <div className="flex flex-col gap-2">
-                {models.map((m, i) => (
-                  // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID，按位置对应输入框。
-                  <div key={i} className="flex gap-2">
-                    <Input
-                      aria-label={t("config:providers.modelSlug", { n: i + 1 })}
-                      className="font-mono"
-                      placeholder={type === "anthropic" ? "claude-sonnet-5-5" : "gpt-6"}
-                      value={m.slug}
-                      onChange={(e) =>
-                        setModels(
-                          models.map((x, j) => (j === i ? { ...x, slug: e.target.value } : x)),
-                        )
-                      }
-                    />
-                    <Input
-                      aria-label={t("config:providers.modelName", { n: i + 1 })}
-                      placeholder={t("config:providers.displayName")}
-                      value={m.name ?? ""}
-                      onChange={(e) =>
-                        setModels(
-                          models.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)),
-                        )
-                      }
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t("config:providers.removeModel", { n: i + 1 })}
-                      onClick={() => setModels(models.filter((_, j) => j !== i))}
-                    >
-                      <XIcon />
+                {paginateModels ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <DebouncedSearchInput
+                        ref={modelSearchRef}
+                        className="w-56"
+                        value={modelSearch}
+                        onCommit={(next) => {
+                          setModelSearch(next);
+                          setModelPage(0);
+                        }}
+                        onHasTextChange={setHasModelSearchText}
+                        placeholder={t("common:search.placeholderGeneric")}
+                        aria-label={t("common:search.placeholderGeneric")}
+                      />
+                      {hasModelSearchText || modelNeedle ? (
+                        <Button type="button" variant="ghost" size="sm" onClick={resetModelSearch}>
+                          <RotateCcwIcon data-icon="inline-start" />
+                          {t("common:actions.resetFilters")}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {t("common:table.showingOf", {
+                        shown: visibleModels.length,
+                        total: filteredModels.length,
+                      })}
+                    </span>
+                  </div>
+                ) : null}
+                {visibleModels.length === 0 && modelNeedle ? (
+                  <div className="flex flex-col items-center gap-2 rounded-lg border py-4 text-center text-xs text-muted-foreground">
+                    <span>{t("common:table.noMatch")}</span>
+                    <Button type="button" variant="outline" size="sm" onClick={resetModelSearch}>
+                      {t("common:actions.resetFilters")}
                     </Button>
                   </div>
-                ))}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  onClick={() => setModels([...models, { slug: "", name: "" }])}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  {t("config:providers.addModel")}
-                </Button>
+                ) : (
+                  visibleModels.map(({ row, position }) => (
+                    <ProviderModelRow
+                      key={row.id}
+                      row={row}
+                      position={position}
+                      slugPlaceholder={slugPlaceholder}
+                      onChangeSlug={handleChangeSlug}
+                      onChangeName={handleChangeName}
+                      onRemove={handleRemoveModel}
+                    />
+                  ))
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const id = nextModelId;
+                      setNextModelId(id + 1);
+                      setModels((prev) => [...prev, { id, slug: "", name: "" }]);
+                      if (models.length + 1 > MODEL_PAGINATION_THRESHOLD) {
+                        modelSearchRef.current?.clear();
+                        setModelSearch(undefined);
+                        setModelPage(Math.floor(models.length / MODELS_PER_PAGE));
+                      }
+                    }}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    {t("config:providers.addModel")}
+                  </Button>
+                  {paginateModels && totalModelPages > 1 ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safeModelPage <= 0}
+                        onClick={() => setModelPage(Math.max(0, safeModelPage - 1))}
+                      >
+                        <ChevronLeftIcon data-icon="inline-start" />
+                        {t("common:table.prev")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={safeModelPage >= totalModelPages - 1}
+                        onClick={() =>
+                          setModelPage(Math.min(totalModelPages - 1, safeModelPage + 1))
+                        }
+                      >
+                        {t("common:table.next")}
+                        <ChevronRightIcon data-icon="inline-end" />
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </FieldSet>
             <Field>

@@ -44,7 +44,7 @@ export function PlatformOverviewFeeds({
   const signups = useQuery(signupRequestsQuery("pending_approval"));
   const pendingSignups = (signups.data?.items ?? []).slice(0, FEED_LIMIT);
   const topRuntimes = runtimes.slice(0, FEED_LIMIT);
-  const catalogAgents = agents;
+  const catalogAgents = agents.slice(0, FEED_LIMIT);
 
   return (
     <div className="grid gap-6 @3xl:grid-cols-2 @5xl:grid-cols-3">

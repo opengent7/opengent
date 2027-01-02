@@ -113,23 +113,25 @@ describe("EgressPage", () => {
   });
 
   it("does not fetch or poll instances on Blocks tab until the instance picker opens", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({
       items: [{ id: "ins_1", name: "dev-box", state: "starting" }],
     } as never);
 
     setup({ tab: "blocks", status: "pending" });
+    const picker = await screen.findByRole("combobox", { name: "实例" });
+    expect(listInstances).not.toHaveBeenCalled();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
     expect(listInstances).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("combobox", { name: "实例" }));
+    fireEvent.click(picker);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
     });
-    expect(listInstances).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(listInstances).toHaveBeenCalledTimes(1));
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
@@ -138,7 +140,7 @@ describe("EgressPage", () => {
   });
 
   it("resolves the selected URL instance display name via instances.get while keeping instances.list at 0 calls when picker is closed", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
     const getInstance = vi.spyOn(api.instances, "get").mockResolvedValue({
       id: "ins_1",
@@ -148,20 +150,17 @@ describe("EgressPage", () => {
 
     setup({ tab: "blocks", status: "pending", instance: "ins_1" });
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(100);
-    });
+    await waitFor(() => expect(getInstance).toHaveBeenCalledTimes(1));
     expect(listInstances).not.toHaveBeenCalled();
-    expect(getInstance).toHaveBeenCalledTimes(1);
     expect(getInstance).toHaveBeenCalledWith(
       expect.objectContaining({
         path: { instance: "ins_1" },
         headers: { "X-OpenGent-Tenant": "acme" },
       }),
     );
-    expect(screen.getByRole("combobox", { name: /payments-worker \(ins_1\)/ })).toHaveTextContent(
-      "payments-worker (ins_1)",
-    );
+    expect(
+      await screen.findByRole("combobox", { name: /payments-worker \(ins_1\)/ }),
+    ).toHaveTextContent("payments-worker (ins_1)");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);

@@ -25,6 +25,20 @@ export const configKeys = {
 
 const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
+export const firstTenantProjectQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...tenantKeys.projects(tenant), "first"] as const,
+    queryFn: async ({ signal }) => {
+      const page = await api.projects.list({
+        query: { page_size: 1 },
+        headers: tenantHeaders(tenant),
+        signal,
+      });
+      return page.items[0] ?? null;
+    },
+    staleTime: 60_000,
+  });
+
 export const instanceClassesQuery = (tenant: string, projectId?: string) =>
   queryOptions({
     queryKey: projectId

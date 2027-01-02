@@ -106,3 +106,33 @@ it("allows denying without typing the plugin key when no tenant has connections"
     expect(deny).toHaveBeenCalledWith({ path: { plugin: "mgp_00000000000000000000000002" } }),
   );
 });
+
+it("paginates >20 plugins at 25/page and mounts ConfirmDialog only when opened", async () => {
+  const user = userEvent.setup();
+  const many = Array.from({ length: 60 }, (_, idx) => ({
+    ...CPA,
+    id: `mgp_${String(idx).padStart(26, "0")}`,
+    plugin_key: `plugin-${String(idx).padStart(3, "0")}`,
+    tenants_with_connections: 0,
+  }));
+  vi.spyOn(api.modelGatewayPlugins, "listPlatform").mockResolvedValue({ items: many } as never);
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        })
+      }
+    >
+      <PlatformModelGatewayPluginsSection />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByTestId("plugin-plugin-000")).toBeVisible();
+  expect(screen.queryByTestId("plugin-plugin-025")).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByTestId("plugin-plugin-025")).toBeVisible();
+  expect(screen.queryByTestId("plugin-plugin-000")).toBeNull();
+});

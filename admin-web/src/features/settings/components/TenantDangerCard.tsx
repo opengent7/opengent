@@ -1,39 +1,23 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
-import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import type { z } from "zod";
 
-import { setCurrentTenant } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
-import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { Button } from "~/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
-import { Textarea } from "~/components/ui/textarea";
-import { meKeys } from "~/features/auth/api";
-import { platformKeys } from "~/features/platform/api";
-import { useCancelTenantDeletion, useDeleteTenant } from "~/features/settings/api";
-import { deleteTenantSchema, deletionRemainingDays } from "~/features/settings/schema";
-import { tenantKeys } from "~/features/tenants/api";
-import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useCancelTenantDeletion } from "~/features/settings/api";
+import { deletionRemainingDays } from "~/features/settings/schema";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
+
+const loadDeleteTenantDialog = () =>
+  import("~/features/settings/components/DeleteTenantDialog").then((m) => ({
+    default: m.DeleteTenantDialog,
+  }));
 
 export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
   const { t } = useTranslation("settings");
@@ -65,18 +49,20 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
             {t("danger.cancel")}
           </Button>
         </CardFooter>
-        <ConfirmDialog
-          open={cancelOpen}
-          onOpenChange={setCancelOpen}
-          title={t("danger.cancelTitle")}
-          description={t("danger.cancelDescription")}
-          error={cancel.error ? <ErrorAlert error={cancel.error} /> : undefined}
-          confirmLabel={t("danger.cancel")}
-          onConfirm={async () => {
-            await cancel.mutateAsync();
-            await router.invalidate();
-          }}
-        />
+        {cancelOpen ? (
+          <ConfirmDialog
+            open
+            onOpenChange={setCancelOpen}
+            title={t("danger.cancelTitle")}
+            description={t("danger.cancelDescription")}
+            error={cancel.error ? <ErrorAlert error={cancel.error} /> : undefined}
+            confirmLabel={t("danger.cancel")}
+            onConfirm={async () => {
+              await cancel.mutateAsync();
+              await router.invalidate();
+            }}
+          />
+        ) : null}
       </Card>
     );
   }
@@ -91,115 +77,13 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
           {t("danger.delete")}
         </Button>
       </CardFooter>
-      {open ? <DeleteTenantDialog tenant={tenant} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <LazyDeferredDialog
+          load={loadDeleteTenantDialog}
+          onClose={() => setOpen(false)}
+          componentProps={{ tenant, onClose: () => setOpen(false) }}
+        />
+      ) : null}
     </Card>
-  );
-}
-
-type DeleteTenantDialogProps = TenantDangerCardProps & { onClose: () => void };
-
-function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
-  const { t } = useTranslation(["settings", "common"]);
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const schema = deleteTenantSchema(tenant.slug);
-  const form = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
-    mode: "all",
-    defaultValues: { confirm_slug: "", reason: "" },
-  });
-  const reasonInvalid = Boolean(
-    (form.formState.touchedFields.reason || form.formState.dirtyFields.reason) &&
-    form.formState.errors.reason,
-  );
-  const remove = useDeleteTenant(tenant, async (deleted) => {
-    queryClient.setQueryData(tenantKeys.detail(tenant.slug), deleted);
-    queryClient.setQueryData(tenantKeys.detail(tenant.id), deleted);
-    queryClient.removeQueries({ queryKey: tenantKeys.projects(tenant.slug) });
-    queryClient.removeQueries({ queryKey: tenantKeys.projects(tenant.id) });
-    setCurrentTenant(undefined);
-    queryClient.setQueryData<components["schemas"]["Me"]>(meKeys.me(), (me) =>
-      me
-        ? {
-            ...me,
-            tenants: me.tenants.map((item) =>
-              item.id === tenant.id ? { ...item, status: deleted.status } : item,
-            ),
-            last_tenant_id: me.last_tenant_id === tenant.id ? undefined : me.last_tenant_id,
-          }
-        : me,
-    );
-    await queryClient.invalidateQueries({ queryKey: platformKeys.tenants() });
-    await queryClient.invalidateQueries({ queryKey: meKeys.me() });
-    onClose();
-    await router.navigate({ to: "/", replace: true });
-    await router.invalidate();
-  });
-  const guard = useDirtyGuard({
-    dirty: form.formState.isDirty,
-    blocked: remove.isPending,
-    onClose,
-  });
-  return (
-    <Dialog open onOpenChange={guard.onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("settings:danger.delete")}</DialogTitle>
-          <DialogDescription>{t("settings:danger.description")}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={form.handleSubmit((values) => remove.mutate(values))}>
-          <FieldGroup>
-            <Field data-invalid={reasonInvalid || undefined}>
-              <FieldLabel htmlFor="delete-reason">
-                {t("settings:danger.reason")}
-                <span aria-hidden="true" className="text-destructive">
-                  {" "}
-                  *
-                </span>
-              </FieldLabel>
-              <Textarea
-                id="delete-reason"
-                maxLength={500}
-                required
-                aria-invalid={reasonInvalid || undefined}
-                {...form.register("reason")}
-              />
-              {reasonInvalid ? (
-                <FieldError>{t("settings:danger.reasonRequired")}</FieldError>
-              ) : null}
-            </Field>
-            <Field>
-              <div className="flex items-center justify-between gap-2">
-                <FieldLabel htmlFor="delete-slug">
-                  {t("common:confirm.typeToConfirm", { name: tenant.slug })}
-                </FieldLabel>
-                <CopyButton value={tenant.slug} label={tenant.slug} />
-              </div>
-              <Input id="delete-slug" autoComplete="off" {...form.register("confirm_slug")} />
-            </Field>
-            {remove.error ? <ErrorAlert error={remove.error} /> : null}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={remove.isPending}
-                onClick={guard.requestClose}
-              >
-                {t("common:actions.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                variant="destructive"
-                disabled={!form.formState.isValid || remove.isPending}
-              >
-                {remove.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("settings:danger.delete")}
-              </Button>
-            </DialogFooter>
-          </FieldGroup>
-        </form>
-      </DialogContent>
-      <ConfirmDialog {...guard.confirmProps} />
-    </Dialog>
   );
 }

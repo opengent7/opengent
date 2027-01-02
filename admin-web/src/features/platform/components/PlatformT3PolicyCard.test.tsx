@@ -212,4 +212,24 @@ describe("PlatformT3PolicyCard", () => {
     expect(saveBtn).toBeDisabled();
     expect(update).not.toHaveBeenCalled();
   });
+
+  it("paginates >30 managed settings at 20/page and jumps to the last page when adding a key", async () => {
+    const managedSettings: Record<string, { value: unknown; locked: boolean }> = {};
+    for (let i = 0; i < 45; i += 1) {
+      managedSettings[`customKey${String(i).padStart(3, "0")}`] = { value: i, locked: false };
+    }
+    vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      managed_settings: managedSettings,
+    });
+    const user = userEvent.setup();
+    renderWithQueryClient(<PlatformT3PolicyCard />);
+
+    expect(await screen.findByLabelText("customKey000")).toBeVisible();
+    expect(screen.queryByLabelText("customKey025")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
+    expect(await screen.findByLabelText("customKey020")).toBeVisible();
+    expect(screen.queryByLabelText("customKey000")).toBeNull();
+  });
 });

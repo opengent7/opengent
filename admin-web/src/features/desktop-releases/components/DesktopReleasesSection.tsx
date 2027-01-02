@@ -1,10 +1,8 @@
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MonitorDownIcon, PlusIcon, RotateCcwIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -35,10 +33,14 @@ import {
   desktopReleasePolicyQuery,
   desktopReleasesQuery,
 } from "~/features/desktop-releases/api";
-import { desktopPolicySchema } from "~/features/desktop-releases/schema";
+import {
+  type DesktopPolicyErrors,
+  validateDesktopPolicy,
+} from "~/features/desktop-releases/schema";
 import { useReportDirty } from "~/features/platform/components/SettingsCardForm";
 import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Release = components["schemas"]["DesktopRelease"];
@@ -98,23 +100,33 @@ function selectSuggestedVersions(versions: readonly string[], query: string): re
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDate } = useTimeZoneFormats();
-  const releases = useQuery(desktopReleasesQuery());
+  const [channelFilter, setChannelFilter] = useState<Release["channel"] | undefined>();
+  const [platformFilter, setPlatformFilter] = useState<Release["platform"] | undefined>();
+  const [cursor, setCursor] = useState<string | undefined>();
+  const releases = useQuery(desktopReleasesQuery(channelFilter, cursor));
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    releases.data?.next_page_token,
+    releases.isPlaceholderData,
+    { list: "desktop_releases", channel: channelFilter ?? "" },
+  );
   const policies = useQuery(desktopReleasePolicyQuery());
   const runtimes = useQuery(runtimeCatalogQuery());
   const runtimeMismatches = findDesktopPolicyMismatches(runtimes.data?.items, policies.data?.items);
-  const versionsByChannel = groupVersionsByChannel(releases.data);
+  const pageItems = releases.data?.items;
+  const versionsByChannel = groupVersionsByChannel(pageItems);
   const [creating, setCreating] = useState(false);
-  const [channelFilter, setChannelFilter] = useState<Release["channel"] | undefined>();
-  const [platformFilter, setPlatformFilter] = useState<Release["platform"] | undefined>();
   const hasFilters = Boolean(channelFilter || platformFilter);
-  const filteredReleases = releases.data?.filter((row) => {
-    if (channelFilter && row.channel !== channelFilter) return false;
-    if (platformFilter && row.platform !== platformFilter) return false;
-    return true;
-  });
+  const filteredReleases = pageItems
+    ? platformFilter
+      ? pageItems.filter((row) => row.platform === platformFilter)
+      : pageItems
+    : undefined;
   const resetFilters = () => {
     setChannelFilter(undefined);
     setPlatformFilter(undefined);
+    setCursor(undefined);
   };
   const columns: ColumnDef<Release>[] = [
     {
@@ -189,10 +201,11 @@ export function DesktopReleasesSection() {
             columns={columns}
             data={filteredReleases}
             isPending={releases.isPending}
-            isRefreshing={releases.isFetching && !releases.isPending}
+            isRefreshing={releases.isFetching && releases.isPlaceholderData}
             error={releases.error}
             onRetry={() => void releases.refetch()}
             getRowId={(row) => row.id}
+            pagination={pagination}
             toolbar={
               <div className="flex flex-wrap items-center gap-2">
                 <FilterSelect
@@ -203,7 +216,10 @@ export function DesktopReleasesSection() {
                     value: c,
                     label: t(`platform:desktop.channels.${c}`),
                   }))}
-                  onChange={(v) => setChannelFilter(v as Release["channel"] | undefined)}
+                  onChange={(v) => {
+                    setChannelFilter(v as Release["channel"] | undefined);
+                    setCursor(undefined);
+                  }}
                 />
                 <FilterSelect
                   label={t("platform:desktop.platform")}
@@ -268,19 +284,14 @@ export function DesktopReleasesSection() {
 function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: readonly string[] }) {
   const { t } = useTranslation(["platform", "common"]);
   const [filterQuery, setFilterQuery] = useState("");
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { isDirty, errors },
-  } = useForm<PolicyUpdate>({
-    resolver: zodResolver(desktopPolicySchema),
-    defaultValues: {
-      recommended_version: policy.recommended_version,
-      minimum_version: policy.minimum_version,
-    },
-  });
+  const [recommended, setRecommended] = useState(policy.recommended_version);
+  const [minimum, setMinimum] = useState(policy.minimum_version);
+  const [errors, setErrors] = useState<DesktopPolicyErrors>({});
+  const [submitted, setSubmitted] = useState(false);
+
+  const isDirty = recommended !== policy.recommended_version || minimum !== policy.minimum_version;
   useReportDirty(isDirty);
+
   const save = useApiMutation({
     mutationFn: (body: PolicyUpdate) =>
       api.desktopReleases.updatePolicy({ path: { channel: policy.channel }, body }),
@@ -288,24 +299,38 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
     success: t("platform:desktop.saved"),
     toastError: false,
   });
+
   const listId = `desktop-${policy.channel}-versions`;
   const needsFilter = versions.length > MAX_VERSION_SUGGESTIONS;
   const suggestedVersions = selectSuggestedVersions(versions, needsFilter ? filterQuery : "");
 
-  const recommendedReg = register("recommended_version", {
-    onChange: (event: { target: { value: string } }) => {
-      if (needsFilter) setFilterQuery(event.target.value);
-    },
-  });
-  const minimumReg = register("minimum_version", {
-    onChange: (event: { target: { value: string } }) => {
-      if (needsFilter) setFilterQuery(event.target.value);
-    },
-  });
+  const revalidateIfSubmitted = (nextRec: string, nextMin: string) => {
+    if (!submitted) return;
+    const res = validateDesktopPolicy({
+      recommended_version: nextRec,
+      minimum_version: nextMin,
+    });
+    setErrors(res.ok ? {} : res.errors);
+  };
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitted(true);
+    const res = validateDesktopPolicy({
+      recommended_version: recommended,
+      minimum_version: minimum,
+    });
+    if (!res.ok) {
+      setErrors(res.errors);
+      return;
+    }
+    setErrors({});
+    save.mutate(res.value);
+  };
 
   return (
     <form
-      onSubmit={handleSubmit((values) => save.mutate(values))}
+      onSubmit={handleSubmit}
       aria-label={t("platform:desktop.policyTitle", {
         channel: t(`platform:desktop.channels.${policy.channel}`),
       })}
@@ -329,14 +354,22 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
                 id={`desktop-${policy.channel}-recommended`}
                 list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.recommended_version)}
-                {...recommendedReg}
+                value={recommended}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setRecommended(next);
+                  if (needsFilter) setFilterQuery(next);
+                  revalidateIfSubmitted(next, minimum);
+                }}
                 onFocus={(e) => {
                   if (needsFilter) setFilterQuery(e.currentTarget.value);
                 }}
                 disabled={save.isPending}
                 className="font-mono"
               />
-              <FieldError errors={[errors.recommended_version]} />
+              {errors.recommended_version ? (
+                <FieldError>{errors.recommended_version}</FieldError>
+              ) : null}
             </Field>
             <Field data-invalid={Boolean(errors.minimum_version)}>
               <FieldLabel htmlFor={`desktop-${policy.channel}-minimum`}>
@@ -346,14 +379,20 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
                 id={`desktop-${policy.channel}-minimum`}
                 list={versions.length > 0 ? listId : undefined}
                 aria-invalid={Boolean(errors.minimum_version)}
-                {...minimumReg}
+                value={minimum}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setMinimum(next);
+                  if (needsFilter) setFilterQuery(next);
+                  revalidateIfSubmitted(recommended, next);
+                }}
                 onFocus={(e) => {
                   if (needsFilter) setFilterQuery(e.currentTarget.value);
                 }}
                 disabled={save.isPending}
                 className="font-mono"
               />
-              <FieldError errors={[errors.minimum_version]} />
+              {errors.minimum_version ? <FieldError>{errors.minimum_version}</FieldError> : null}
             </Field>
             {versions.length > 0 ? (
               <datalist id={listId}>
@@ -388,7 +427,10 @@ function ChannelPolicyForm({ policy, versions }: { policy: Policy; versions: rea
               variant="outline"
               disabled={save.isPending}
               onClick={() => {
-                reset();
+                setRecommended(policy.recommended_version);
+                setMinimum(policy.minimum_version);
+                setErrors({});
+                setSubmitted(false);
                 save.reset();
               }}
             >

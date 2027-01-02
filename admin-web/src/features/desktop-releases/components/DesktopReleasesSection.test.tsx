@@ -7,6 +7,7 @@ import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
+import { i18n } from "~/i18n";
 
 type Policy = components["schemas"]["DesktopChannelPolicy"];
 
@@ -273,4 +274,97 @@ it("caps datalist option DOM nodes to 50 for large release lists and filters dyn
     expect(values).toContain("1.2.99");
     expect(values.length).toBeLessThanOrEqual(50);
   });
+});
+
+it("cursor-paginates releases (page_size 50) and applies channel filter server-side", async () => {
+  const listSpy = vi.spyOn(api.desktopReleases, "list").mockImplementation(async (args) => {
+    const ch = args?.query?.channel;
+    const token = args?.query?.page_token;
+    if (ch === "beta") {
+      return {
+        items: [
+          {
+            id: "drl_beta_1",
+            version: "2.0.0-beta.1",
+            channel: "beta",
+            platform: "mac",
+            arch: "arm64",
+            staging_percentage: 100,
+            files: [],
+            sha256: "a".repeat(64),
+            created_by: "usr_super",
+            created_at: "2026-10-15T08:00:00Z",
+            updated_at: "2026-10-15T08:00:00Z",
+          },
+        ],
+      };
+    }
+    if (token === "cur_2") {
+      return {
+        items: [
+          {
+            id: "drl_p2",
+            version: "1.9.0",
+            channel: "stable",
+            platform: "mac",
+            arch: "arm64",
+            staging_percentage: 100,
+            files: [],
+            sha256: "a".repeat(64),
+            created_by: "usr_super",
+            created_at: "2026-10-14T08:00:00Z",
+            updated_at: "2026-10-14T08:00:00Z",
+          },
+        ],
+      };
+    }
+    return {
+      items: [
+        {
+          id: "drl_p1",
+          version: "1.10.0",
+          channel: "stable",
+          platform: "mac",
+          arch: "arm64",
+          staging_percentage: 100,
+          files: [],
+          sha256: "a".repeat(64),
+          created_by: "usr_super",
+          created_at: "2026-10-15T08:00:00Z",
+          updated_at: "2026-10-15T08:00:00Z",
+        },
+      ],
+      next_page_token: "cur_2",
+    };
+  });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: [] });
+
+  const user = userEvent.setup();
+  setup();
+  expect(await screen.findByText("1.10.0")).toBeVisible();
+  expect(listSpy).toHaveBeenCalledTimes(1);
+  expect(listSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      query: { page_size: 50 },
+    }),
+  );
+
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("1.9.0")).toBeVisible();
+  expect(listSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      query: { page_size: 50, page_token: "cur_2" },
+    }),
+  );
+
+  await user.click(screen.getByRole("combobox", { name: i18n.t("platform:desktop.channel") }));
+  await user.click(
+    await screen.findByRole("option", { name: i18n.t("platform:desktop.channels.beta") }),
+  );
+  expect(await screen.findByText("2.0.0-beta.1")).toBeVisible();
+  expect(listSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      query: { page_size: 50, channel: "beta" },
+    }),
+  );
 });

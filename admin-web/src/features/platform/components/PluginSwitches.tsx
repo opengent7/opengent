@@ -68,28 +68,32 @@ export function PluginTenantDefaultField({
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <HelpTip content={t("pluginDefault.help", { count })} />
       </div>
-      <ConfirmDialog
-        open={pending !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPending(null);
-            set.reset();
-          }
-        }}
-        title={t("pluginDefault.confirmTitle", { name })}
-        description={t(
-          pending === "enabled"
-            ? isNative
-              ? "pluginDefault.confirmEnableNative"
-              : "pluginDefault.confirmEnable"
-            : "pluginDefault.confirmDisable",
-          { name, count },
-        )}
-        error={set.error ? <ErrorAlert error={set.error} /> : null}
-        confirmLabel={t(pending === "enabled" ? "pluginDefault.enabled" : "pluginDefault.disabled")}
-        destructive={pending === "disabled"}
-        onConfirm={() => set.mutateAsync(pending ?? current)}
-      />
+      {pending ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setPending(null);
+              set.reset();
+            }
+          }}
+          title={t("pluginDefault.confirmTitle", { name })}
+          description={t(
+            pending === "enabled"
+              ? isNative
+                ? "pluginDefault.confirmEnableNative"
+                : "pluginDefault.confirmEnable"
+              : "pluginDefault.confirmDisable",
+            { name, count },
+          )}
+          error={set.error ? <ErrorAlert error={set.error} /> : null}
+          confirmLabel={t(
+            pending === "enabled" ? "pluginDefault.enabled" : "pluginDefault.disabled",
+          )}
+          destructive={pending === "disabled"}
+          onConfirm={() => set.mutateAsync(pending)}
+        />
+      ) : null}
     </Field>
   );
 }
@@ -138,15 +142,17 @@ export function PluginDedicatedManagementField({
         <FieldLabel htmlFor={id}>{t("dedicated.label")}</FieldLabel>
         <HelpTip content={t("dedicated.help", { count })} />
       </div>
-      <ConfirmDialog
-        open={confirmOff}
-        onOpenChange={setConfirmOff}
-        title={t("dedicated.confirmTitle", { name })}
-        description={t("dedicated.confirmDescription", { count })}
-        confirmLabel={t("dedicated.confirmLabel")}
-        destructive
-        onConfirm={() => set.mutateAsync(false)}
-      />
+      {confirmOff ? (
+        <ConfirmDialog
+          open
+          onOpenChange={setConfirmOff}
+          title={t("dedicated.confirmTitle", { name })}
+          description={t("dedicated.confirmDescription", { count })}
+          confirmLabel={t("dedicated.confirmLabel")}
+          destructive
+          onConfirm={() => set.mutateAsync(false)}
+        />
+      ) : null}
     </Field>
   );
 }

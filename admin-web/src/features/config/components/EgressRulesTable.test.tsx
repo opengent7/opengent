@@ -73,4 +73,17 @@ describe("EgressRulesTable & EgressRuleDialog project query gating", () => {
     expect(await screen.findByText("Core Platform")).toBeVisible();
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
   });
+
+  it("defers tenantProjectsQuery on tenant-wide view when all rules are tenant-scoped", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.egress, "listRules").mockResolvedValue({
+      items: [{ ...RULE, project_id: "" }],
+    } as never);
+
+    renderWithQueryClient(<EgressRulesTable tenant="acme" />);
+
+    expect(await screen.findByText("api.github.com")).toBeVisible();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(listProjects).toHaveBeenCalledTimes(0);
+  });
 });
