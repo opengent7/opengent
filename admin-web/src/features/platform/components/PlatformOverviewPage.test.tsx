@@ -306,4 +306,26 @@ describe("PlatformOverviewPage", () => {
     expect(screen.queryByText("全平台还没有实例。")).toBeNull();
     expect(screen.queryByLabelText("全平台实例状态分布")).toBeNull();
   });
+
+  it("caps the agent catalog feed to FEED_LIMIT (5) items for large catalogs", async () => {
+    setupPlatformOverviewMocks();
+    vi.spyOn(api.agents, "list").mockResolvedValue({
+      items: Array.from({ length: 25 }, (_, i) => ({
+        id: `agt_${i}`,
+        key: `agent-${String(i).padStart(2, "0")}`,
+        kind: "builtin" as const,
+        display_name: `Agent ${String(i).padStart(2, "0")}`,
+        t3_provider: "claude",
+        executable: "agent",
+        env_requirements: [],
+        auth_methods: ["api_key"],
+        enabled_by_default: true,
+      })),
+    });
+
+    renderPlatformOverview();
+    expect(await screen.findByText("Agent 00")).toBeVisible();
+    expect(screen.getByText("Agent 04")).toBeVisible();
+    expect(screen.queryByText("Agent 05")).toBeNull();
+  });
 });

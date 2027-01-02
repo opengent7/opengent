@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -21,10 +22,14 @@ import {
   ProviderAutoTestCard,
   ProviderStatus,
 } from "~/features/config/components/ProviderAutoTest";
-import { ProviderDialog } from "~/features/config/components/ProviderDialog";
 import { ProviderTestButton } from "~/features/config/components/ProviderTestButton";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+const loadProviderDialog = () =>
+  import("~/features/config/components/ProviderDialog").then((m) => ({
+    default: m.ProviderDialog,
+  }));
 
 type Provider = components["schemas"]["ModelProvider"];
 type ProvidersPageProps = { tenant: string };
@@ -66,7 +71,11 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
   const canGateway = useCan("model_gateway.manage");
   const tenantDetail = useQuery(tenantQuery(tenant));
   const query = useQuery(providersQuery(tenant));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const hasProjectRestrictions = Boolean(
+    query.data?.items.some((p) => p.allowed_project_ids.length > 0),
+  );
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: hasProjectRestrictions });
+  const projectsById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const settings = useQuery(providerSettingsQuery(tenant));
   const autoTest = settings.data?.auto_test ?? false;
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
@@ -128,7 +137,7 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       cell: ({ row }) => (
         <AllowedProjectsCell
           projectIds={row.original.allowed_project_ids}
-          projects={projects.data}
+          projectsById={projectsById}
         />
       ),
     },
@@ -272,24 +281,28 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
         }}
       />
       {editing ? (
-        <ProviderDialog
-          tenant={tenant}
-          initial={editing === "new" ? null : editing}
-          usedTypes={used}
+        <LazyDeferredDialog
+          load={loadProviderDialog}
           onClose={() => setEditing(null)}
+          componentProps={{
+            tenant,
+            initial: editing === "new" ? null : editing,
+            usedTypes: used,
+            onClose: () => setEditing(null),
+          }}
         />
       ) : null}
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("config:providers.deleteTitle")}
-        description={t("config:providers.deleteDescription", { name: deleting?.name ?? "" })}
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        onConfirm={async () => {
-          if (deleting) await remove.mutateAsync(deleting);
-        }}
-      />
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title={t("config:providers.deleteTitle")}
+          description={t("config:providers.deleteDescription", { name: deleting.name })}
+          confirmLabel={t("common:actions.delete")}
+          destructive
+          onConfirm={() => remove.mutateAsync(deleting)}
+        />
+      ) : null}
     </>
   );
 }

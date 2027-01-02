@@ -38,7 +38,10 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const { t } = useTranslation(["config", "nav", "common", "machines"]);
   const currentTenant = useCurrentTenant();
   const query = useQuery(instanceClassesQuery(tenant));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const hasProjectRestrictions = Boolean(
+    query.data?.items.some((c) => c.allowed_project_ids.length > 0),
+  );
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: hasProjectRestrictions });
   const projectsById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const [editing, setEditing] = useState<InstanceClass | "new" | null>(null);
   const [confirmingDefault, setConfirmingDefault] = useState<InstanceClass | null>(null);
@@ -220,30 +223,30 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
           }}
         />
       ) : null}
-      <ConfirmDialog
-        open={confirmingDefault !== null}
-        onOpenChange={(o) => !o && setConfirmingDefault(null)}
-        title={t("config:classes.makeDefaultTitle")}
-        description={t("config:classes.makeDefaultDescription", {
-          name: confirmingDefault?.name ?? "",
-          count: confirmingDefault?.allowed_project_ids.length ?? 0,
-        })}
-        confirmLabel={t("config:classes.makeDefault")}
-        onConfirm={async () => {
-          if (confirmingDefault) await makeDefault.mutateAsync(confirmingDefault);
-        }}
-      />
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("config:classes.deleteTitle")}
-        description={t("config:classes.deleteDescription", { name: deleting?.name ?? "" })}
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        onConfirm={async () => {
-          if (deleting) await remove.mutateAsync(deleting);
-        }}
-      />
+      {confirmingDefault ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setConfirmingDefault(null)}
+          title={t("config:classes.makeDefaultTitle")}
+          description={t("config:classes.makeDefaultDescription", {
+            name: confirmingDefault.name,
+            count: confirmingDefault.allowed_project_ids.length,
+          })}
+          confirmLabel={t("config:classes.makeDefault")}
+          onConfirm={() => makeDefault.mutateAsync(confirmingDefault)}
+        />
+      ) : null}
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title={t("config:classes.deleteTitle")}
+          description={t("config:classes.deleteDescription", { name: deleting.name })}
+          confirmLabel={t("common:actions.delete")}
+          destructive
+          onConfirm={() => remove.mutateAsync(deleting)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -29,7 +29,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { configKeys, egressRequestsQuery } from "~/features/config/api";
 import { classifyTarget, parsePorts } from "~/features/config/egress";
-import { useMemberNames } from "~/features/projects/api";
+import { projectQuery, useMemberNames } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -101,7 +101,11 @@ function EgressRequestsTableContent({
     query.isPlaceholderData,
     { list: "egress_requests", tenant, status, projectId: effectiveProjectId },
   );
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: !projectId });
+  const singleProject = useQuery({
+    ...projectQuery(tenant, projectId ?? ""),
+    enabled: Boolean(projectId),
+  });
   const members = useMemberNames(
     tenant,
     (query.data?.items ?? []).map((r) => r.requested_by),
@@ -110,6 +114,9 @@ function EgressRequestsTableContent({
     null,
   );
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  if (projectId && singleProject.data?.name) {
+    projectNameById.set(projectId, singleProject.data.name);
+  }
   const projectName = (id: string) => projectNameById.get(id) ?? id;
   const memberName = (id: string) => members.name(id);
   const columns: ColumnDef<Request>[] = [

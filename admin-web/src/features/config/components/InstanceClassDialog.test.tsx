@@ -6,6 +6,11 @@ import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
 import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
+import { InstanceClassesPage } from "~/features/config/components/InstanceClassesPage";
+
+vi.mock("~/features/shell/context", () => ({
+  useCurrentTenant: () => ({ id: "tnt_acme", slug: "acme", name: "Acme", status: "active" }),
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -256,4 +261,33 @@ it("evaluates dynamic sandbox driver limits from listSandboxDrivers when sandbox
 
   expect(await dialog.findByText(/资源在这些驱动的单实例上限内：E2B Unlimited/)).toBeVisible();
   expect(dialog.getByText(/资源超出这些驱动的单实例上限.*Small Quota Sandbox/)).toBeVisible();
+});
+
+it("skips api.projects.list in InstanceClassesPage when all classes have empty allowed_project_ids", async () => {
+  const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+    items: [
+      {
+        id: "cls_1",
+        key: "std",
+        name: "Standard 2c4g",
+        cpu_millis: 2000,
+        memory_bytes: 4 * 1024 ** 3,
+        disk_bytes: 20 * 1024 ** 3,
+        sandbox_level: "standard",
+        allowed_target_types: ["docker"],
+        allowed_project_ids: [],
+        default: true,
+      },
+    ],
+  } as never);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassesPage tenant="acme" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Standard 2c4g")).toBeVisible();
+  await new Promise((r) => setTimeout(r, 30));
+  expect(listProjects).not.toHaveBeenCalled();
 });

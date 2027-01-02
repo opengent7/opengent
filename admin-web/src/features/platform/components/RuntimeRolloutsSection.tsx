@@ -7,17 +7,19 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   activeRolloutsPollQuery,
   isRolloutActive,
+  isRolloutPolling,
+  ROLLOUT_DETAIL_POLL_THRESHOLD,
   rolloutsQuery,
   useRolloutMutations,
 } from "~/features/platform/api";
-import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
-import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 import { statusStyle, type Tone } from "~/lib/status";
@@ -58,6 +60,16 @@ const TONE_CLASS: Record<Tone, string> = {
   progress: "bg-info/10 text-info-foreground",
 };
 
+const loadRuntimeRolloutDialog = () =>
+  import("~/features/platform/components/RuntimeRolloutDialog").then((m) => ({
+    default: m.RuntimeRolloutDialog,
+  }));
+
+const loadReasonDialog = () =>
+  import("~/features/platform/components/ReasonDialog").then((m) => ({
+    default: m.ReasonDialog,
+  }));
+
 function canRollbackRollout(rollout: Rollout): boolean {
   if (rollout.rollback_status) return false;
   if (rollout.status === "cancelled") return (rollout.progress.applied ?? 0) > 0;
@@ -67,20 +79,37 @@ function canRollbackRollout(rollout: Rollout): boolean {
 export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
   const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useQuery(rolloutsQuery());
-  const baseActiveRollouts = (query.data ?? []).filter(isRolloutActive);
-  const activeRolloutIds = baseActiveRollouts.map((r) => r.id).toSorted();
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(rolloutsQuery(cursor));
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "runtime_rollouts" },
+  );
+  const pageItems = query.data?.items;
+  const basePollingRollouts = (pageItems ?? []).filter(isRolloutPolling);
+  const useDetailPoll =
+    !query.isPlaceholderData &&
+    basePollingRollouts.length > 0 &&
+    basePollingRollouts.length <= ROLLOUT_DETAIL_POLL_THRESHOLD;
+  const activeRolloutIds = useDetailPoll ? basePollingRollouts.map((r) => r.id).toSorted() : [];
   const activePoll = useQuery(
-    activeRolloutsPollQuery(activeRolloutIds, baseActiveRollouts, query.dataUpdatedAt),
+    activeRolloutsPollQuery(
+      activeRolloutIds,
+      useDetailPoll ? basePollingRollouts : undefined,
+      useDetailPoll ? query.dataUpdatedAt : undefined,
+    ),
   );
   const polledById =
-    activePoll.data && activePoll.dataUpdatedAt > query.dataUpdatedAt
+    useDetailPoll && activePoll.data && activePoll.dataUpdatedAt > query.dataUpdatedAt
       ? new Map(activePoll.data.map((r) => [r.id, r]))
       : null;
-  const rollouts = query.data
+  const rollouts = pageItems
     ? polledById
-      ? query.data.map((r) => polledById.get(r.id) ?? r)
-      : query.data
+      ? pageItems.map((r) => polledById.get(r.id) ?? r)
+      : pageItems
     : undefined;
   const mutations = useRolloutMutations();
   const [creating, setCreating] = useState(false);
@@ -324,36 +353,45 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
         columns={columns}
         data={rollouts}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && query.isPlaceholderData}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(r) => r.id}
+        pagination={pagination}
         empty={{ icon: PackageIcon, title: t("platform:rollouts.empty") }}
       />
       {creating ? (
-        <RuntimeRolloutDialog versions={versions} onClose={() => setCreating(false)} />
+        <LazyDeferredDialog
+          load={loadRuntimeRolloutDialog}
+          onClose={() => setCreating(false)}
+          componentProps={{ versions, onClose: () => setCreating(false) }}
+        />
       ) : null}
       {promoting ? (
-        <RuntimeRolloutDialog
-          versions={versions}
-          rollout={promoting}
+        <LazyDeferredDialog
+          load={loadRuntimeRolloutDialog}
           onClose={() => setPromoting(null)}
+          componentProps={{ versions, rollout: promoting, onClose: () => setPromoting(null) }}
         />
       ) : null}
       {rollingBack ? (
-        <ReasonDialog
-          title={t("platform:rollouts.rollbackTitle", { version: versionLabel(rollingBack) })}
-          description={t("platform:rollouts.rollbackDescription") + " " + defaultNotice}
-          label={t("platform:rollouts.rollbackReason")}
-          confirmLabel={t("platform:rollouts.rollback")}
-          optional
-          maxLength={500}
-          onConfirm={(reason) =>
-            mutations.rollback.mutateAsync({
-              id: rollingBack.id,
-              reason: reason || undefined,
-            })
-          }
+        <LazyDeferredDialog
+          load={loadReasonDialog}
           onClose={() => setRollingBack(null)}
+          componentProps={{
+            title: t("platform:rollouts.rollbackTitle", { version: versionLabel(rollingBack) }),
+            description: t("platform:rollouts.rollbackDescription") + " " + defaultNotice,
+            label: t("platform:rollouts.rollbackReason"),
+            confirmLabel: t("platform:rollouts.rollback"),
+            optional: true,
+            maxLength: 500,
+            onConfirm: (reason: string) =>
+              mutations.rollback.mutateAsync({
+                id: rollingBack.id,
+                reason: reason || undefined,
+              }),
+            onClose: () => setRollingBack(null),
+          }}
         />
       ) : null}
       {cancelling ? (

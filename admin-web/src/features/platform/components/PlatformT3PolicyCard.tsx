@@ -1,11 +1,18 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { PlusIcon, Trash2Icon } from "~/components/icons";
-import { memo, useState } from "react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+} from "~/components/icons";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -57,6 +64,8 @@ const RUNTIME_MODES: readonly T3RuntimeMode[] = [
 ];
 
 const POLICY_CLIENTS: readonly T3PolicyClient[] = ["desktop", "local-browser", "remote"];
+const MANAGED_SETTINGS_PAGINATION_THRESHOLD = 30;
+const MANAGED_SETTINGS_PER_PAGE = 20;
 
 type ParsedSetting = ReturnType<typeof parseT3ManagedSettingDraft>;
 
@@ -258,15 +267,43 @@ const PlatformManagedSettingsSection = memo(function PlatformManagedSettingsSect
   onUpdateLocked,
   onRemove,
 }: PlatformManagedSettingsSectionProps) {
-  const { t } = useTranslation(["platform", "agents"]);
+  const { t } = useTranslation(["platform", "agents", "common"]);
   const [pendingKey, setPendingKey] = useState("");
+  const searchInputRef = useRef<SearchInputHandle>(null);
+  const [search, setSearch] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const [page, setPage] = useState(0);
   const usedKeys = new Set(entries.map((e) => e.key));
   const remainingKeys = allowedKeys.filter((k) => !usedKeys.has(k));
   const selectedAddKey =
     pendingKey && remainingKeys.includes(pendingKey) ? pendingKey : (remainingKeys[0] ?? "");
 
-  const settingLabel = (key: string) =>
-    t(`agents:t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key });
+  const settingLabel = (key: string): string =>
+    String(t(`agents:t3ManagedSettings.keys.${key}.label` as never, { defaultValue: key }));
+
+  const paginate = entries.length > MANAGED_SETTINGS_PAGINATION_THRESHOLD;
+  const needle = (paginate ? (search ?? "") : "").trim().toLowerCase();
+  const filteredEntries = needle
+    ? entries.filter(
+        (entry) =>
+          entry.key.toLowerCase().includes(needle) ||
+          settingLabel(entry.key).toLowerCase().includes(needle),
+      )
+    : entries;
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / MANAGED_SETTINGS_PER_PAGE));
+  const safePage = paginate ? Math.min(page, totalPages - 1) : 0;
+  const visibleEntries = paginate
+    ? filteredEntries.slice(
+        safePage * MANAGED_SETTINGS_PER_PAGE,
+        (safePage + 1) * MANAGED_SETTINGS_PER_PAGE,
+      )
+    : filteredEntries;
+
+  const resetSearch = () => {
+    searchInputRef.current?.clear();
+    setSearch(undefined);
+    setPage(0);
+  };
 
   return (
     <AdvancedSection
@@ -303,6 +340,11 @@ const PlatformManagedSettingsSection = memo(function PlatformManagedSettingsSect
               if (!selectedAddKey) return;
               onAddKey(selectedAddKey, maxRuntimeMode);
               setPendingKey("");
+              if (entries.length + 1 > MANAGED_SETTINGS_PAGINATION_THRESHOLD) {
+                searchInputRef.current?.clear();
+                setSearch(undefined);
+                setPage(Math.floor(entries.length / MANAGED_SETTINGS_PER_PAGE));
+              }
             }}
           >
             <PlusIcon data-icon="inline-start" />
@@ -319,17 +361,80 @@ const PlatformManagedSettingsSection = memo(function PlatformManagedSettingsSect
         </p>
       ) : (
         <div className="flex flex-col gap-2">
-          {entries.map((entry) => (
-            <PlatformManagedSettingRow
-              key={entry.key}
-              entry={entry}
-              maxRuntimeMode={maxRuntimeMode}
-              saving={saving}
-              onUpdateValue={onUpdateValue}
-              onUpdateLocked={onUpdateLocked}
-              onRemove={onRemove}
-            />
-          ))}
+          {paginate ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <DebouncedSearchInput
+                  ref={searchInputRef}
+                  className="w-64"
+                  value={search}
+                  onCommit={(next) => {
+                    setSearch(next);
+                    setPage(0);
+                  }}
+                  onHasTextChange={setHasSearchText}
+                  placeholder={t("common:search.placeholderGeneric")}
+                  aria-label={t("common:search.placeholderGeneric")}
+                />
+                {hasSearchText || needle ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={resetSearch}>
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+              </div>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("common:table.showingOf", {
+                  shown: visibleEntries.length,
+                  total: filteredEntries.length,
+                })}
+              </span>
+            </div>
+          ) : null}
+          {visibleEntries.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-lg border py-6 text-center text-xs text-muted-foreground">
+              <span>{t("common:table.noMatch")}</span>
+              <Button type="button" variant="outline" size="sm" onClick={resetSearch}>
+                {t("common:actions.resetFilters")}
+              </Button>
+            </div>
+          ) : (
+            visibleEntries.map((entry) => (
+              <PlatformManagedSettingRow
+                key={entry.key}
+                entry={entry}
+                maxRuntimeMode={maxRuntimeMode}
+                saving={saving}
+                onUpdateValue={onUpdateValue}
+                onUpdateLocked={onUpdateLocked}
+                onRemove={onRemove}
+              />
+            ))
+          )}
+          {paginate && totalPages > 1 ? (
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={safePage <= 0}
+                onClick={() => setPage(Math.max(0, safePage - 1))}
+              >
+                <ChevronLeftIcon data-icon="inline-start" />
+                {t("common:table.prev")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+              >
+                {t("common:table.next")}
+                <ChevronRightIcon data-icon="inline-end" />
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </AdvancedSection>

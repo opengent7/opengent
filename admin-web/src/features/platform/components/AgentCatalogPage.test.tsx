@@ -703,4 +703,34 @@ describe("AgentCatalogPage", () => {
     expect(rangeInput).toHaveValue(val);
     expect(tableRenderCounter.versionsTableRenders).toBe(rendersAfterMount);
   });
+
+  it("switches to searchable OptionSelect when >30 agents and caps AddVersionDialog datalist to 50 options", async () => {
+    const manyAgents: Agent[] = Array.from({ length: 35 }, (_, i) => ({
+      ...CLAUDE,
+      id: `agt_${i}`,
+      key: i === 0 ? "claude-code" : `agent-${String(i).padStart(2, "0")}`,
+      display_name: i === 0 ? "Claude Code" : `Agent ${String(i).padStart(2, "0")}`,
+    }));
+    const manyRuntimes: Runtime[] = Array.from({ length: 120 }, (_, i) => ({
+      ...DEFAULT_RUNTIME,
+      id: `rtv_${i}`,
+      version: `v0.1.${i}`,
+      is_default: i === 0,
+      installed_clis: { "claude-code": `2.1.${i}` },
+    }));
+    mockCatalog({ agents: manyAgents, runtimes: manyRuntimes });
+
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    expect(
+      await screen.findByRole("combobox", { name: i18n.t("nav:items.agentCatalog") }),
+    ).toBeVisible();
+    expect(screen.queryByRole("tablist")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
+    const dialog = await screen.findByRole("dialog");
+    const datalist = dialog.querySelector("datalist");
+    expect(datalist?.querySelectorAll("option")).toHaveLength(50);
+  });
 });

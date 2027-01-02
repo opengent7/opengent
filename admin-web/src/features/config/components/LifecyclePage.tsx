@@ -34,6 +34,7 @@ import {
 import {
   configKeys,
   effectivePolicyQuery,
+  firstTenantProjectQuery,
   instanceClassesQuery,
   lifecyclePoliciesQuery,
 } from "~/features/config/api";
@@ -128,8 +129,8 @@ function selectNormalizedTargets<T extends { items: components["schemas"]["Targe
   return { ...data, items: data.items.map(normalizeTarget) };
 }
 
-function useScopeNames(tenant: string) {
-  const projects = useQuery(tenantProjectsQuery(tenant));
+function useScopeNames(tenant: string, enableProjects = true) {
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: enableProjects });
   const targets = useQuery({ ...targetsQuery(tenant), select: selectNormalizedTargets });
   const classes = useQuery(instanceClassesQuery(tenant));
   const projectIndex = getScopeIndex(projects.data);
@@ -142,6 +143,7 @@ function useScopeNames(tenant: string) {
     projectById: projectIndex.byId,
     targetById: targetIndex.byId,
     classById: classIndex.byId,
+    projectsLoading: projects.isFetching,
   };
 }
 
@@ -164,7 +166,7 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
     onSuccess: () => setDraft(null),
   });
   const value = draft?.settings ?? saved?.settings ?? {};
-  const firstProject = useQuery(tenantProjectsQuery(tenant)).data?.[0]?.id;
+  const firstProject = useQuery(firstTenantProjectQuery(tenant)).data?.id;
   const effective = useQuery({
     ...effectivePolicyQuery(tenant, { project_id: firstProject ?? "" }),
     enabled: Boolean(firstProject),
@@ -218,9 +220,11 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
 function OverridesCard({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(lifecyclePoliciesQuery(tenant));
-  const names = useScopeNames(tenant);
   const [editing, setEditing] = useState<Policy | "new" | null>(null);
   const [deleting, setDeleting] = useState<Policy | null>(null);
+  const rows = query.data?.items.filter((p) => LEVELS.includes(p.level as Level));
+  const hasProjectOverrides = Boolean(rows?.some((p) => p.level === "project"));
+  const names = useScopeNames(tenant, hasProjectOverrides || editing !== null);
   const remove = useApiMutation({
     mutationFn: (p: Policy) =>
       api.lifecyclePolicies.delete({
@@ -240,7 +244,6 @@ function OverridesCard({ tenant }: TenantScopedProps) {
     return byId.get(p.scope_id) ?? p.scope_id;
   };
   const tenantSettings = query.data?.items.find((p) => p.level === "tenant")?.settings;
-  const rows = query.data?.items.filter((p) => LEVELS.includes(p.level as Level));
   const columns: ColumnDef<Policy>[] = [
     {
       id: "level",
@@ -314,19 +317,19 @@ function OverridesCard({ tenant }: TenantScopedProps) {
           onClose={() => setEditing(null)}
         />
       ) : null}
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("config:lifecycle.removeTitle")}
-        description={t("config:lifecycle.removeDescription", {
-          scope: deleting ? scopeName(deleting) : "",
-        })}
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        onConfirm={async () => {
-          if (deleting) await remove.mutateAsync(deleting);
-        }}
-      />
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title={t("config:lifecycle.removeTitle")}
+          description={t("config:lifecycle.removeDescription", {
+            scope: scopeName(deleting),
+          })}
+          confirmLabel={t("common:actions.delete")}
+          destructive
+          onConfirm={() => remove.mutateAsync(deleting)}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -443,11 +446,19 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
 
 function EffectiveCard({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
-  const names = useScopeNames(tenant);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const firstProject = useQuery(firstTenantProjectQuery(tenant));
+  const names = useScopeNames(tenant, projectPickerOpen);
   const [project, setProject] = useState<string | undefined>();
   const [target, setTarget] = useState<string | undefined>();
   const [cls, setCls] = useState<string | undefined>();
-  const chosen = project ?? names.projects[0]?.value;
+  const chosen = project ?? names.projects[0]?.value ?? firstProject.data?.id;
+  const projectOptions =
+    names.projects.length > 0
+      ? names.projects
+      : firstProject.data
+        ? [{ value: firstProject.data.id, label: firstProject.data.name }]
+        : [];
   const query = useQuery({
     ...effectivePolicyQuery(tenant, {
       project_id: chosen ?? "",
@@ -469,8 +480,12 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
             <OptionSelect
               label={t("config:lifecycle.levels.project")}
               value={chosen}
-              options={names.projects}
+              options={projectOptions}
               onChange={setProject}
+              onOpenChange={(open) => {
+                if (open) setProjectPickerOpen(true);
+              }}
+              loading={projectPickerOpen && names.projectsLoading}
             />
           </Field>
           <Field>

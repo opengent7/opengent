@@ -1,4 +1,4 @@
-import { collect, type components, OpenGentApiError } from "@opengent/sdk";
+import { type components, OpenGentApiError } from "@opengent/sdk";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { runtimeCatalogQuery, runtimeCatalogKey } from "~/api/runtimes";
@@ -25,6 +25,7 @@ export const platformKeys = {
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
+  rolloutsPage: (cursor?: string) => [...platformKeys.rollouts(), "page", cursor ?? ""] as const,
   rolloutsActive: (ids: readonly string[]) =>
     [...platformKeys.rollouts(), "active", ids.join(",")] as const,
   cliOverrides: () => [...platformKeys.all, "runtime-cli-overrides"] as const,
@@ -459,6 +460,8 @@ export const multiCloudRolloutQuery = () =>
   });
 
 export const ROLLOUT_POLL_INTERVAL_MS = 15_000;
+export const ROLLOUT_PAGE_SIZE = 50;
+export const ROLLOUT_DETAIL_POLL_THRESHOLD = 5;
 
 export function isRolloutActive(rollout: components["schemas"]["RuntimeRollout"]): boolean {
   return (
@@ -468,14 +471,30 @@ export function isRolloutActive(rollout: components["schemas"]["RuntimeRollout"]
   );
 }
 
-export const rolloutsQuery = () =>
+export function isRolloutPolling(rollout: components["schemas"]["RuntimeRollout"]): boolean {
+  return rollout.status === "active" || rollout.rollback_status === "rolling_back";
+}
+
+export const rolloutsQuery = (cursor?: string) =>
   queryOptions({
-    queryKey: platformKeys.rollouts(),
+    queryKey: platformKeys.rolloutsPage(cursor),
     queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
-      ),
-    refetchInterval: false,
+      api.runtimes.listRollouts({
+        query: {
+          page_size: ROLLOUT_PAGE_SIZE,
+          ...(cursor ? { page_token: cursor } : {}),
+        },
+        signal,
+      }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => {
+      const pollingCount = (q.state.data?.items ?? []).filter(isRolloutPolling).length;
+      return backoffPollInterval(
+        pollingCount > ROLLOUT_DETAIL_POLL_THRESHOLD ? ROLLOUT_POLL_INTERVAL_MS : false,
+        q,
+      );
+    },
   });
 
 export const activeRolloutsPollQuery = (
@@ -500,7 +519,7 @@ export const activeRolloutsPollQuery = (
           ? q.state.data
           : initialData;
       return backoffPollInterval(
-        latest?.some(isRolloutActive) ? ROLLOUT_POLL_INTERVAL_MS : false,
+        latest?.some(isRolloutPolling) ? ROLLOUT_POLL_INTERVAL_MS : false,
         q,
       );
     },

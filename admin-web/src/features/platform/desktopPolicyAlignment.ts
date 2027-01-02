@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 
-import { compareSemver, DESKTOP_SEMVER_RE } from "~/features/desktop-releases/schema";
+import { compareSemver, DESKTOP_SEMVER_RE } from "~/features/desktop-releases/semver";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type DesktopChannelPolicy = components["schemas"]["DesktopChannelPolicy"];

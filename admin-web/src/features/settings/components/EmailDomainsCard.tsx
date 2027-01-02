@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeftIcon, ChevronRightIcon, InfoIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
@@ -26,12 +25,12 @@ import {
   ssoQuery,
   useDomainMutations,
 } from "~/features/settings/api";
+import { isValidEmailDomain } from "~/features/settings/schema";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { prevOf, useCursorPage } from "~/hooks/useCursorPage";
 
 type Domain = components["schemas"]["TenantDomain"];
 type EmailDomainsCardProps = { tenantId: string; tenantSlug?: string };
-const domainSchema = z.hostname().refine((v) => v.includes("."));
 
 function AddDomainForm({ tenantId }: { tenantId: string }) {
   const { t } = useTranslation(["settings", "common"]);
@@ -46,7 +45,7 @@ function AddDomainForm({ tenantId }: { tenantId: string }) {
     toastError: false,
   });
   const trimmedDomain = domain.trim().toLowerCase();
-  const domainValid = domainSchema.safeParse(trimmedDomain).success;
+  const domainValid = isValidEmailDomain(trimmedDomain);
   const domainInvalid = trimmedDomain !== "" && !domainValid;
   return (
     <FieldGroup>

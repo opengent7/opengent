@@ -300,4 +300,50 @@ describe("EgressRequestsTable", () => {
       await waitFor(() => expect(screen.getByText(label)).toBeVisible());
     }
   });
+
+  it("skips api.projects.list and uses api.projects.get when projectId is provided", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    const getProject = vi.spyOn(api.projects, "get").mockResolvedValue({
+      id: "prj_1",
+      name: "Core Platform",
+      slug: "core",
+    } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] });
+    vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({
+      items: [
+        {
+          id: "egr_1",
+          project_id: "prj_1",
+          domain: "api.stripe.com",
+          cidr: "",
+          ports: [443],
+          private: false,
+          reason: "billing",
+          status: "pending",
+          decision_reason: "",
+          requested_by: "usr_1",
+          created_at: "2026-10-10T00:00:00Z",
+        },
+      ],
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Toaster>
+          <EgressRequestsTable
+            tenant="acme"
+            projectId="prj_1"
+            status="pending"
+            onStatusChange={vi.fn()}
+            canDecide={false}
+          />
+        </Toaster>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("api.stripe.com")).toBeVisible();
+    await waitFor(() => expect(getProject).toHaveBeenCalledTimes(1));
+    expect(listProjects).not.toHaveBeenCalled();
+  });
 });

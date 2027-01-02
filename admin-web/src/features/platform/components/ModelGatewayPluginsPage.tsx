@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { BlocksIcon } from "~/components/icons";
-import { useState } from "react";
+import { BlocksIcon, ChevronLeftIcon, ChevronRightIcon, RotateCcwIcon } from "~/components/icons";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -39,9 +40,29 @@ import {
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
+const PLUGIN_PAGINATION_THRESHOLD = 20;
+const PLUGINS_PER_PAGE = 25;
+
+const pluginHaystackCache = new WeakMap<PlatformPlugin, string>();
+
+function getPluginBaseHaystack(plugin: PlatformPlugin): string {
+  let hay = pluginHaystackCache.get(plugin);
+  if (hay === undefined) {
+    hay =
+      `${plugin.plugin_key} ${plugin.manifest.plugin_kind} ${plugin.platform_status}`.toLowerCase();
+    pluginHaystackCache.set(plugin, hay);
+  }
+  return hay;
+}
+
 export function PlatformModelGatewayPluginsSection() {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "common"]);
   const query = useQuery(platformGatewayPluginsQuery());
+  const searchInputRef = useRef<SearchInputHandle>(null);
+  const [search, setSearch] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const [page, setPage] = useState(0);
+
   if (query.isPending) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true" data-testid="plugins-loading">
@@ -59,23 +80,99 @@ export function PlatformModelGatewayPluginsSection() {
           <EmptyMedia variant="icon">
             <BlocksIcon />
           </EmptyMedia>
-          <EmptyTitle>{t("pluginCatalog.empty.title")}</EmptyTitle>
-          <EmptyDescription>{t("pluginCatalog.empty.description")}</EmptyDescription>
+          <EmptyTitle>{t("modelGateway:pluginCatalog.empty.title")}</EmptyTitle>
+          <EmptyDescription>{t("modelGateway:pluginCatalog.empty.description")}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
   }
+
+  const sorted = [...query.data.items].sort(
+    (a, b) =>
+      Number(a.manifest.plugin_kind !== "native") - Number(b.manifest.plugin_kind !== "native"),
+  );
+  const paginate = sorted.length > PLUGIN_PAGINATION_THRESHOLD;
+  const needle = (paginate ? (search ?? "") : "").trim().toLowerCase();
+  const filtered = needle
+    ? sorted.filter((p) => {
+        if (getPluginBaseHaystack(p).includes(needle)) return true;
+        return t(`modelGateway:plugins.${p.plugin_key}`).toLowerCase().includes(needle);
+      })
+    : sorted;
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PLUGINS_PER_PAGE));
+  const safePage = paginate ? Math.min(page, totalPages - 1) : 0;
+  const visible = paginate
+    ? filtered.slice(safePage * PLUGINS_PER_PAGE, (safePage + 1) * PLUGINS_PER_PAGE)
+    : filtered;
+
+  const resetSearch = () => {
+    searchInputRef.current?.clear();
+    setSearch(undefined);
+    setPage(0);
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      {[...query.data.items]
-        .sort(
-          (a, b) =>
-            Number(a.manifest.plugin_kind !== "native") -
-            Number(b.manifest.plugin_kind !== "native"),
-        )
-        .map((p) => (
-          <PlatformPluginCard key={p.id} plugin={p} />
-        ))}
+      {paginate ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <DebouncedSearchInput
+              ref={searchInputRef}
+              className="w-64"
+              value={search}
+              onCommit={(next) => {
+                setSearch(next);
+                setPage(0);
+              }}
+              onHasTextChange={setHasSearchText}
+              placeholder={t("common:search.placeholderGeneric")}
+              aria-label={t("common:search.placeholderGeneric")}
+            />
+            {hasSearchText || needle ? (
+              <Button variant="ghost" size="sm" onClick={resetSearch}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("common:table.showingOf", { shown: visible.length, total: filtered.length })}
+          </span>
+        </div>
+      ) : null}
+      {visible.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-lg border py-8 text-center text-xs text-muted-foreground">
+          <span>{t("common:table.noMatch")}</span>
+          <Button variant="outline" size="sm" onClick={resetSearch}>
+            {t("common:actions.resetFilters")}
+          </Button>
+        </div>
+      ) : (
+        visible.map((p) => <PlatformPluginCard key={p.id} plugin={p} />)
+      )}
+      {paginate && totalPages > 1 ? (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={safePage <= 0}
+            onClick={() => setPage(Math.max(0, safePage - 1))}
+          >
+            <ChevronLeftIcon data-icon="inline-start" />
+            {t("common:table.prev")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={safePage >= totalPages - 1}
+            onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+          >
+            {t("common:table.next")}
+            <ChevronRightIcon data-icon="inline-end" />
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -160,37 +257,39 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
           compact
         />
       </CardContent>
-      <ConfirmDialog
-        open={confirm !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setConfirm(null);
-            set.reset();
+      {confirm ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setConfirm(null);
+              set.reset();
+            }
+          }}
+          title={t(
+            confirm === "deny"
+              ? "modelGateway:pluginCatalog.confirm.denyTitle"
+              : "modelGateway:pluginCatalog.confirm.allowTitle",
+            { name },
+          )}
+          description={
+            confirm === "deny"
+              ? hasConnections
+                ? t("modelGateway:pluginCatalog.confirm.denyDescription", { name, tenants })
+                : t("gatewaySwitches:pluginDeny.descriptionNoConnections", { name })
+              : t("modelGateway:pluginCatalog.confirm.allowDescription", { name })
           }
-        }}
-        title={t(
-          confirm === "deny"
-            ? "modelGateway:pluginCatalog.confirm.denyTitle"
-            : "modelGateway:pluginCatalog.confirm.allowTitle",
-          { name },
-        )}
-        description={
-          confirm === "deny"
-            ? hasConnections
-              ? t("modelGateway:pluginCatalog.confirm.denyDescription", { name, tenants })
-              : t("gatewaySwitches:pluginDeny.descriptionNoConnections", { name })
-            : t("modelGateway:pluginCatalog.confirm.allowDescription", { name })
-        }
-        error={set.error ? <ErrorAlert error={set.error} /> : null}
-        confirmLabel={t(
-          confirm === "deny"
-            ? "modelGateway:pluginCatalog.actions.deny"
-            : "modelGateway:pluginCatalog.actions.allow",
-        )}
-        destructive={confirm === "deny"}
-        typeToConfirm={confirm === "deny" && hasConnections ? plugin.plugin_key : undefined}
-        onConfirm={() => set.mutateAsync(confirm ?? "allow")}
-      />
+          error={set.error ? <ErrorAlert error={set.error} /> : null}
+          confirmLabel={t(
+            confirm === "deny"
+              ? "modelGateway:pluginCatalog.actions.deny"
+              : "modelGateway:pluginCatalog.actions.allow",
+          )}
+          destructive={confirm === "deny"}
+          typeToConfirm={confirm === "deny" && hasConnections ? plugin.plugin_key : undefined}
+          onConfirm={() => set.mutateAsync(confirm)}
+        />
+      ) : null}
     </Card>
   );
 }

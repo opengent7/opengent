@@ -2,19 +2,19 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRoundIcon, PlusIcon } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
-import { SearchInput } from "~/components/SearchInput";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { configKeys, secretsQuery } from "~/features/config/api";
 import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
-import { SecretDialog } from "~/features/config/components/SecretDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatRelative, maskSecretLast4 } from "~/lib/format";
@@ -23,36 +23,59 @@ type Secret = components["schemas"]["Secret"];
 
 type SecretsTableProps = { tenant: string; scope: "tenant" | "project"; projectId?: string };
 
+const loadSecretDialog = () =>
+  import("~/features/config/components/SecretDialog").then((m) => ({
+    default: m.SecretDialog,
+  }));
+
+const secretHaystackCache = new WeakMap<Secret, string>();
+
+function getSecretHaystack(secret: Secret): string {
+  let hay = secretHaystackCache.get(secret);
+  if (hay === undefined) {
+    hay = [secret.name, secret.env_name, secret.file_name, secret.description]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    secretHaystackCache.set(secret, hay);
+  }
+  return hay;
+}
+
 export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(secretsQuery(tenant, { scope, project_id: projectId }));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const scopedRows = query.data?.items.filter(
+    (s) => s.scope === scope && (scope === "tenant" || s.project_id === projectId),
+  );
+  const needProjects =
+    scope === "tenant" &&
+    !projectId &&
+    Boolean(scopedRows?.some((s) => s.allowed_project_ids.length > 0));
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: needProjects });
   const projectsById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const [editing, setEditing] = useState<Secret | "new" | null>(null);
   const [deleting, setDeleting] = useState<Secret | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const deferredSearch = useDeferredValue(searchText);
-  const needle = deferredSearch.trim().toLowerCase();
+  const searchInputRef = useRef<SearchInputHandle>(null);
+  const [committedSearch, setCommittedSearch] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const needle = (committedSearch ?? "").trim().toLowerCase();
   const remove = useApiMutation({
     mutationFn: (s: Secret) =>
       api.secrets.delete({ headers: { "X-OpenGent-Tenant": tenant }, path: { secret: s.id } }),
     invalidate: [configKeys.secrets(tenant), configKeys.providers(tenant)],
     success: t("config:secrets.deleted"),
   });
-  const scopedRows = query.data?.items.filter(
-    (s) => s.scope === scope && (scope === "tenant" || s.project_id === projectId),
-  );
   const rows = scopedRows
     ? needle
-      ? scopedRows.filter((s) =>
-          [s.name, s.env_name, s.file_name, s.description]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase()
-            .includes(needle),
-        )
+      ? scopedRows.filter((s) => getSecretHaystack(s).includes(needle))
       : scopedRows
     : undefined;
+
+  const resetSearch = () => {
+    searchInputRef.current?.clear();
+    setCommittedSearch(undefined);
+  };
 
   const columns: ColumnDef<Secret>[] = [
     {
@@ -162,10 +185,14 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         getRowId={(s) => s.id}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <SearchInput
-              value={searchText}
-              onChange={setSearchText}
+            <DebouncedSearchInput
+              ref={searchInputRef}
+              className="w-64"
+              value={committedSearch}
+              onCommit={setCommittedSearch}
+              onHasTextChange={setHasSearchText}
               placeholder={t("config:secrets.searchPlaceholder")}
+              aria-label={t("config:secrets.searchPlaceholder")}
             />
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
@@ -173,8 +200,8 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
             </Button>
           </div>
         }
-        hasFilters={Boolean(needle)}
-        onResetFilters={() => setSearchText("")}
+        hasFilters={Boolean(hasSearchText || needle)}
+        onResetFilters={resetSearch}
         empty={{
           icon: KeyRoundIcon,
           title: t("config:secrets.empty"),
@@ -182,25 +209,29 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         }}
       />
       {editing ? (
-        <SecretDialog
-          tenant={tenant}
-          scope={scope}
-          projectId={projectId}
-          initial={editing === "new" ? null : editing}
+        <LazyDeferredDialog
+          load={loadSecretDialog}
           onClose={() => setEditing(null)}
+          componentProps={{
+            tenant,
+            scope,
+            projectId,
+            initial: editing === "new" ? null : editing,
+            onClose: () => setEditing(null),
+          }}
         />
       ) : null}
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title={t("config:secrets.deleteTitle")}
-        description={t("config:secrets.deleteDescription", { name: deleting?.name ?? "" })}
-        confirmLabel={t("common:actions.delete")}
-        destructive
-        onConfirm={async () => {
-          if (deleting) await remove.mutateAsync(deleting);
-        }}
-      />
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title={t("config:secrets.deleteTitle")}
+          description={t("config:secrets.deleteDescription", { name: deleting.name })}
+          confirmLabel={t("common:actions.delete")}
+          destructive
+          onConfirm={() => remove.mutateAsync(deleting)}
+        />
+      ) : null}
     </>
   );
 }

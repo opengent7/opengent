@@ -1,57 +1,51 @@
 import type { components } from "@opengent/sdk";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PlusIcon, ShieldAlertIcon, TriangleAlertIcon } from "~/components/icons";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  ShieldAlertIcon,
+} from "~/components/icons";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
 import { AdvancedSection } from "~/components/AdvancedSection";
-import { ErrorAlert } from "~/components/ErrorAlert";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
-import { getSessionEpoch } from "~/features/auth/session";
 import { isBuiltinDriver } from "~/features/machines/api";
 import {
   multiCloudRolloutQuery,
   platformKeys,
   sandboxDriverSettingsQuery,
 } from "~/features/platform/api";
+import type { QuarantineActionTarget } from "~/features/platform/components/QuarantineDriverDialog";
 import {
   QuerySettingsCard,
   SettingsCardForm,
 } from "~/features/platform/components/SettingsCardForm";
-import {
-  applyQuarantineEdits,
-  isValidSandboxDriverKey,
-  normalizeDriverList,
-  sameDriverList,
-} from "~/features/platform/multiCloud";
+import { isValidSandboxDriverKey, normalizeDriverList } from "~/features/platform/multiCloud";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { sameSet } from "~/lib/utils";
 
 type Settings = components["schemas"]["SandboxDriverSettings"];
 
-type QuarantineActionTarget = {
-  driver: string;
-  wantQuarantined: boolean;
-  baseline: string[];
-};
+const DRIVER_PAGINATION_THRESHOLD = 40;
+const DRIVERS_PER_PAGE = 20;
+
+const loadQuarantineDriverDialog = () =>
+  import("~/features/platform/components/QuarantineDriverDialog").then((m) => ({
+    default: m.QuarantineDriverDialog,
+  }));
 
 export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
@@ -76,6 +70,79 @@ export function SandboxDriverSettingsCard() {
   );
 }
 
+type ManualQuarantineSectionProps = {
+  clearedTarget: { driver: string; seq: number } | null;
+  onQuarantineCustom: (driver: string) => void;
+};
+
+const ManualQuarantineSection = memo(function ManualQuarantineSection({
+  clearedTarget,
+  onQuarantineCustom,
+}: ManualQuarantineSectionProps) {
+  const { t } = useTranslation(["platform"]);
+  const [customDriver, setCustomDriver] = useState("");
+  const [lastSeenClearedSeq, setLastSeenClearedSeq] = useState(0);
+
+  if (clearedTarget && clearedTarget.seq !== lastSeenClearedSeq) {
+    setLastSeenClearedSeq(clearedTarget.seq);
+    if (customDriver.trim() === clearedTarget.driver) {
+      setCustomDriver("");
+    }
+  }
+
+  const trimmedCustom = customDriver.trim();
+  const customValid = trimmedCustom !== "" && isValidSandboxDriverKey(trimmedCustom);
+  const customInvalid = trimmedCustom !== "" && !customValid;
+
+  const openCustomQuarantine = () => {
+    if (!customValid) return;
+    onQuarantineCustom(trimmedCustom);
+  };
+
+  return (
+    <AdvancedSection
+      title={t("platform:sandboxDrivers.manualQuarantineTitle")}
+      description={t("platform:sandboxDrivers.manualQuarantineDescription")}
+      testId="sandbox-manual-quarantine"
+    >
+      <Field data-invalid={customInvalid}>
+        <FieldLabel htmlFor="custom-quarantine-driver">
+          {t("platform:multiCloud.quarantine.customLabel")}
+        </FieldLabel>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="custom-quarantine-driver"
+            className="max-w-xs font-mono"
+            maxLength={32}
+            placeholder={t("platform:multiCloud.quarantine.customPlaceholder")}
+            value={customDriver}
+            onChange={(e) => setCustomDriver(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                openCustomQuarantine();
+              }
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!customValid}
+            onClick={openCustomQuarantine}
+          >
+            <PlusIcon data-icon="inline-start" />
+            {t("platform:sandboxDrivers.quarantineAction")}
+          </Button>
+        </div>
+        {customInvalid ? (
+          <FieldError>{t("platform:multiCloud.quarantine.customInvalid")}</FieldError>
+        ) : null}
+      </Field>
+    </AdvancedSection>
+  );
+});
+
 type SandboxDriverSettingsFormProps = {
   settings: Settings;
   onReload?: () => void;
@@ -89,22 +156,31 @@ export function SandboxDriverSettingsForm({
   quarantinedDrivers,
   quarantineAvailable = false,
 }: SandboxDriverSettingsFormProps) {
-  const { t, i18n } = useTranslation(["platform", "machines", "settings"]);
+  const { t, i18n } = useTranslation(["platform", "machines", "settings", "common"]);
   const extensions = (settings.extension_drivers ?? []).filter((d) => !isBuiltinDriver(d.key));
   const [hidden, setHidden] = useState<string[]>(settings.hidden_drivers);
   const [extensionHidden, setExtensionHidden] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(extensions.map((driver) => [driver.key, driver.hidden])),
   );
-  const [customDriver, setCustomDriver] = useState("");
   const [quarantineTarget, setQuarantineTarget] = useState<QuarantineActionTarget | null>(null);
+  const [clearedTarget, setClearedTarget] = useState<{ driver: string; seq: number } | null>(null);
+  const searchInputRef = useRef<SearchInputHandle>(null);
+  const [search, setSearch] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const [page, setPage] = useState(0);
 
   const serverQuarantined = normalizeDriverList(quarantinedDrivers ?? []);
-  const registered = [
-    ...new Set([...(settings.registered_drivers ?? []), ...extensions.map((driver) => driver.key)]),
-  ];
+  const quarantinedSet = new Set(serverQuarantined);
+  const hiddenSet = new Set(hidden);
+  const extensionByKey = new Map(extensions.map((item) => [item.key, item]));
+  const registeredSet = new Set([
+    ...(settings.registered_drivers ?? []),
+    ...extensions.map((driver) => driver.key),
+  ]);
+  const registered = Array.from(registeredSet);
   const allDrivers = [
     ...registered,
-    ...serverQuarantined.filter((driver) => !registered.includes(driver)),
+    ...serverQuarantined.filter((driver) => !registeredSet.has(driver)),
   ];
 
   const revisionValid = Number.isSafeInteger(settings.revision) && (settings.revision ?? -1) >= 0;
@@ -112,12 +188,8 @@ export function SandboxDriverSettingsForm({
     settings.hidden_drivers.some((key) => !isBuiltinDriver(key)) ||
     (settings.revision !== undefined && !revisionValid);
   const dirty =
-    [...hidden].sort().join(",") !== [...settings.hidden_drivers].sort().join(",") ||
+    !sameSet(hidden, settings.hidden_drivers) ||
     extensions.some((driver) => Boolean(extensionHidden[driver.key]) !== driver.hidden);
-
-  const trimmedCustom = customDriver.trim();
-  const customValid = trimmedCustom !== "" && isValidSandboxDriverKey(trimmedCustom);
-  const customInvalid = trimmedCustom !== "" && !customValid;
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -161,13 +233,33 @@ export function SandboxDriverSettingsForm({
     save.reset();
   };
 
-  const openCustomQuarantine = () => {
-    if (!customValid) return;
+  const handleQuarantineCustom = (driver: string) => {
     setQuarantineTarget({
-      driver: trimmedCustom,
+      driver,
       wantQuarantined: true,
       baseline: serverQuarantined,
     });
+  };
+
+  const paginate = allDrivers.length > DRIVER_PAGINATION_THRESHOLD;
+  const needle = (paginate ? (search ?? "") : "").trim().toLowerCase();
+  const filteredDrivers = needle
+    ? allDrivers.filter(
+        (driver) =>
+          driver.toLowerCase().includes(needle) ||
+          driverLabel(driver).toLowerCase().includes(needle),
+      )
+    : allDrivers;
+  const totalPages = Math.max(1, Math.ceil(filteredDrivers.length / DRIVERS_PER_PAGE));
+  const safePage = paginate ? Math.min(page, totalPages - 1) : 0;
+  const visibleDrivers = paginate
+    ? filteredDrivers.slice(safePage * DRIVERS_PER_PAGE, (safePage + 1) * DRIVERS_PER_PAGE)
+    : filteredDrivers;
+
+  const resetSearch = () => {
+    searchInputRef.current?.clear();
+    setSearch(undefined);
+    setPage(0);
   };
 
   return (
@@ -196,335 +288,193 @@ export function SandboxDriverSettingsForm({
             <p className="text-sm text-muted-foreground">{t("platform:sandboxDrivers.empty")}</p>
           ) : (
             <div className="flex flex-col gap-2">
-              {allDrivers.map((driver) => {
-                const id = `sandbox-driver-${driver}`;
-                const label = driverLabel(driver);
-                const isRegistered = registered.includes(driver);
-                const extension = extensions.find((item) => item.key === driver);
-                const isHidden = extension
-                  ? Boolean(extensionHidden[driver])
-                  : hidden.includes(driver);
-                const isQuarantined = serverQuarantined.includes(driver);
-                const unavailable =
-                  incompatible ||
-                  (!isBuiltinDriver(driver) && (!extension?.registered || !revisionValid));
-
-                return (
-                  <div
-                    key={driver}
-                    data-testid={`sandbox-driver-row-${driver}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/30 px-3.5 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isRegistered ? (
-                        <FieldLabel htmlFor={id} className="text-sm font-medium">
-                          {label}
-                        </FieldLabel>
-                      ) : (
-                        <span className="text-sm font-medium">{label}</span>
-                      )}
-                      {label !== driver ? (
-                        <span className="font-mono text-xs text-muted-foreground">{driver}</span>
-                      ) : null}
-                      {isQuarantined ? (
-                        <Badge variant="ghost" className="bg-error/10 text-error-foreground">
-                          {t("platform:multiCloud.quarantine.quarantinedTag")}
-                        </Badge>
-                      ) : isRegistered && isHidden ? (
-                        <Badge variant="outline">
-                          {t("platform:sandboxDrivers.newConnectionsPaused")}
-                        </Badge>
-                      ) : null}
-                      {isRegistered && unavailable ? (
-                        <span className="text-xs text-muted-foreground">
-                          {t(
-                            extension?.registered === false
-                              ? "machines:sandbox.unregistered"
-                              : "machines:sandbox.unsupported",
-                          )}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {isRegistered ? (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">
-                            {t("platform:sandboxDrivers.allowNewConnections")}
-                          </span>
-                          <Switch
-                            id={id}
-                            checked={!isHidden}
-                            disabled={conflict || unavailable || save.isPending}
-                            onCheckedChange={(on) =>
-                              extension
-                                ? setExtensionHidden((prev) => ({ ...prev, [driver]: !on }))
-                                : setHidden(
-                                    on ? hidden.filter((d) => d !== driver) : [...hidden, driver],
-                                  )
-                            }
-                          />
-                        </div>
-                      ) : null}
-                      {quarantineAvailable ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant={isQuarantined ? "outline" : "destructive-outline"}
-                          onClick={() =>
-                            setQuarantineTarget({
-                              driver,
-                              wantQuarantined: !isQuarantined,
-                              baseline: serverQuarantined,
-                            })
-                          }
-                        >
-                          <ShieldAlertIcon data-icon="inline-start" />
-                          {t(
-                            isQuarantined
-                              ? "platform:sandboxDrivers.unquarantineAction"
-                              : "platform:sandboxDrivers.quarantineAction",
-                          )}
-                        </Button>
-                      ) : null}
-                    </div>
+              {paginate ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DebouncedSearchInput
+                      ref={searchInputRef}
+                      className="w-64"
+                      value={search}
+                      onCommit={(next) => {
+                        setSearch(next);
+                        setPage(0);
+                      }}
+                      onHasTextChange={setHasSearchText}
+                      placeholder={t("common:search.placeholderGeneric")}
+                      aria-label={t("common:search.placeholderGeneric")}
+                    />
+                    {hasSearchText || needle ? (
+                      <Button type="button" variant="ghost" size="sm" onClick={resetSearch}>
+                        <RotateCcwIcon data-icon="inline-start" />
+                        {t("common:actions.resetFilters")}
+                      </Button>
+                    ) : null}
                   </div>
-                );
-              })}
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("common:table.showingOf", {
+                      shown: visibleDrivers.length,
+                      total: filteredDrivers.length,
+                    })}
+                  </span>
+                </div>
+              ) : null}
+              {visibleDrivers.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-lg border py-6 text-center text-xs text-muted-foreground">
+                  <span>{t("common:table.noMatch")}</span>
+                  <Button type="button" variant="outline" size="sm" onClick={resetSearch}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                </div>
+              ) : (
+                visibleDrivers.map((driver) => {
+                  const id = `sandbox-driver-${driver}`;
+                  const label = driverLabel(driver);
+                  const isRegistered = registeredSet.has(driver);
+                  const extension = extensionByKey.get(driver);
+                  const isHidden = extension
+                    ? Boolean(extensionHidden[driver])
+                    : hiddenSet.has(driver);
+                  const isQuarantined = quarantinedSet.has(driver);
+                  const unavailable =
+                    incompatible ||
+                    (!isBuiltinDriver(driver) && (!extension?.registered || !revisionValid));
+
+                  return (
+                    <div
+                      key={driver}
+                      data-testid={`sandbox-driver-row-${driver}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/30 px-3.5 py-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isRegistered ? (
+                          <FieldLabel htmlFor={id} className="text-sm font-medium">
+                            {label}
+                          </FieldLabel>
+                        ) : (
+                          <span className="text-sm font-medium">{label}</span>
+                        )}
+                        {label !== driver ? (
+                          <span className="font-mono text-xs text-muted-foreground">{driver}</span>
+                        ) : null}
+                        {isQuarantined ? (
+                          <Badge variant="ghost" className="bg-error/10 text-error-foreground">
+                            {t("platform:multiCloud.quarantine.quarantinedTag")}
+                          </Badge>
+                        ) : isRegistered && isHidden ? (
+                          <Badge variant="outline">
+                            {t("platform:sandboxDrivers.newConnectionsPaused")}
+                          </Badge>
+                        ) : null}
+                        {isRegistered && unavailable ? (
+                          <span className="text-xs text-muted-foreground">
+                            {t(
+                              extension?.registered === false
+                                ? "machines:sandbox.unregistered"
+                                : "machines:sandbox.unsupported",
+                            )}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {isRegistered ? (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">
+                              {t("platform:sandboxDrivers.allowNewConnections")}
+                            </span>
+                            <Switch
+                              id={id}
+                              checked={!isHidden}
+                              disabled={conflict || unavailable || save.isPending}
+                              onCheckedChange={(on) =>
+                                extension
+                                  ? setExtensionHidden((prev) => ({ ...prev, [driver]: !on }))
+                                  : setHidden((prev) =>
+                                      on ? prev.filter((d) => d !== driver) : [...prev, driver],
+                                    )
+                              }
+                            />
+                          </div>
+                        ) : null}
+                        {quarantineAvailable ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={isQuarantined ? "outline" : "destructive-outline"}
+                            onClick={() =>
+                              setQuarantineTarget({
+                                driver,
+                                wantQuarantined: !isQuarantined,
+                                baseline: serverQuarantined,
+                              })
+                            }
+                          >
+                            <ShieldAlertIcon data-icon="inline-start" />
+                            {t(
+                              isQuarantined
+                                ? "platform:sandboxDrivers.unquarantineAction"
+                                : "platform:sandboxDrivers.quarantineAction",
+                            )}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              {paginate && totalPages > 1 ? (
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage <= 0}
+                    onClick={() => setPage(Math.max(0, safePage - 1))}
+                  >
+                    <ChevronLeftIcon data-icon="inline-start" />
+                    {t("common:table.prev")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+                  >
+                    {t("common:table.next")}
+                    <ChevronRightIcon data-icon="inline-end" />
+                  </Button>
+                </div>
+              ) : null}
             </div>
           )}
 
           <p className="text-xs text-muted-foreground">{t("platform:sandboxDrivers.effect")}</p>
 
           {quarantineAvailable ? (
-            <AdvancedSection
-              title={t("platform:sandboxDrivers.manualQuarantineTitle")}
-              description={t("platform:sandboxDrivers.manualQuarantineDescription")}
-              testId="sandbox-manual-quarantine"
-            >
-              <Field data-invalid={customInvalid}>
-                <FieldLabel htmlFor="custom-quarantine-driver">
-                  {t("platform:multiCloud.quarantine.customLabel")}
-                </FieldLabel>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    id="custom-quarantine-driver"
-                    className="max-w-xs font-mono"
-                    maxLength={32}
-                    placeholder={t("platform:multiCloud.quarantine.customPlaceholder")}
-                    value={customDriver}
-                    onChange={(e) => setCustomDriver(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        openCustomQuarantine();
-                      }
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!customValid}
-                    onClick={openCustomQuarantine}
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    {t("platform:sandboxDrivers.quarantineAction")}
-                  </Button>
-                </div>
-                {customInvalid ? (
-                  <FieldError>{t("platform:multiCloud.quarantine.customInvalid")}</FieldError>
-                ) : null}
-              </Field>
-            </AdvancedSection>
+            <ManualQuarantineSection
+              clearedTarget={clearedTarget}
+              onQuarantineCustom={handleQuarantineCustom}
+            />
           ) : null}
         </FieldGroup>
       </SettingsCardForm>
 
       {quarantineTarget ? (
-        <QuarantineDriverDialog
-          target={quarantineTarget}
-          driverDisplayName={driverLabel(quarantineTarget.driver)}
-          onSaved={() => {
-            if (quarantineTarget.driver === trimmedCustom) setCustomDriver("");
-          }}
+        <LazyDeferredDialog
+          load={loadQuarantineDriverDialog}
           onClose={() => setQuarantineTarget(null)}
+          componentProps={{
+            target: quarantineTarget,
+            driverDisplayName: driverLabel(quarantineTarget.driver),
+            onSaved: () =>
+              setClearedTarget((prev) => ({
+                driver: quarantineTarget.driver,
+                seq: (prev?.seq ?? 0) + 1,
+              })),
+            onClose: () => setQuarantineTarget(null),
+          }}
         />
       ) : null}
     </>
-  );
-}
-
-function QuarantineDriverDialog({
-  target,
-  driverDisplayName,
-  onSaved,
-  onClose,
-}: {
-  target: QuarantineActionTarget;
-  driverDisplayName: string;
-  onSaved: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation(["platform", "common"]);
-  const queryClient = useQueryClient();
-  const [reason, setReason] = useState("");
-  const [reviewedBaseline, setReviewedBaseline] = useState(() =>
-    normalizeDriverList(target.baseline),
-  );
-  const [externalConflict, setExternalConflict] = useState<"changed" | "alreadyApplied" | null>(
-    null,
-  );
-
-  const edits: Readonly<Record<string, boolean>> = { [target.driver]: target.wantQuarantined };
-  const trimmedReason = reason.trim();
-  const normalizedNext = applyQuarantineEdits(reviewedBaseline, edits);
-  const added = normalizedNext.filter((d) => !reviewedBaseline.includes(d));
-  const removed = reviewedBaseline.filter((d) => !normalizedNext.includes(d));
-  const hasEffectiveDiff = added.length > 0 || removed.length > 0;
-
-  const mutation = useApiMutation({
-    mutationFn: async () => {
-      const epoch = getSessionEpoch();
-      const latest = await api.platform.getMultiCloudRollout({});
-      if (getSessionEpoch() !== epoch) return { status: "stale" as const };
-      queryClient.setQueryData(platformKeys.multiCloudRollout(), latest);
-      const latestDrivers = normalizeDriverList(latest.quarantined_drivers);
-      if (!sameDriverList(latestDrivers, reviewedBaseline)) {
-        return { status: "conflict" as const, latestDrivers };
-      }
-      const finalDrivers = applyQuarantineEdits(latestDrivers, edits);
-      if (getSessionEpoch() !== epoch) return { status: "stale" as const };
-      const updated = await api.platform.updateMultiCloudRollout({
-        headers: { "Idempotency-Key": crypto.randomUUID() },
-        body: { quarantined_drivers: finalDrivers, reason: trimmedReason },
-      });
-      if (getSessionEpoch() !== epoch) return { status: "stale" as const };
-      queryClient.setQueryData(platformKeys.multiCloudRollout(), updated);
-      return {
-        status: "saved" as const,
-        latestDrivers: normalizeDriverList(updated.quarantined_drivers),
-      };
-    },
-    toastError: false,
-    onSuccess: (res) => {
-      if (res.status === "stale") return;
-      if (res.status === "conflict") {
-        setReviewedBaseline(res.latestDrivers);
-        const rebased = applyQuarantineEdits(res.latestDrivers, edits);
-        if (sameDriverList(rebased, res.latestDrivers)) {
-          setExternalConflict("alreadyApplied");
-          onSaved();
-        } else {
-          setExternalConflict("changed");
-        }
-        return;
-      }
-      toast.add({ type: "success", title: t("platform:multiCloud.quarantine.saved") });
-      onSaved();
-      onClose();
-    },
-  });
-
-  const currentListLabel =
-    reviewedBaseline.length > 0
-      ? reviewedBaseline.join(", ")
-      : t("platform:multiCloud.quarantine.noneLabel");
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {t(
-              target.wantQuarantined
-                ? "platform:sandboxDrivers.quarantineSingleTitle"
-                : "platform:sandboxDrivers.unquarantineSingleTitle",
-              { driver: driverDisplayName },
-            )}
-          </DialogTitle>
-          <DialogDescription>
-            {t(
-              target.wantQuarantined
-                ? "platform:sandboxDrivers.quarantineSingleDescription"
-                : "platform:sandboxDrivers.unquarantineSingleDescription",
-              { driver: driverDisplayName },
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (trimmedReason && hasEffectiveDiff && !mutation.isPending) mutation.mutate();
-          }}
-        >
-          <FieldGroup>
-            {mutation.error ? <ErrorAlert error={mutation.error} /> : null}
-            {externalConflict === "changed" ? (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>{t("platform:multiCloud.quarantine.conflictTitle")}</AlertTitle>
-                <AlertDescription>
-                  {t("platform:multiCloud.quarantine.conflictDescription", {
-                    current: currentListLabel,
-                  })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            {externalConflict === "alreadyApplied" ? (
-              <Alert>
-                <TriangleAlertIcon />
-                <AlertTitle>{t("platform:multiCloud.quarantine.conflictTitle")}</AlertTitle>
-                <AlertDescription>
-                  {t("platform:multiCloud.quarantine.conflictNoDiff", {
-                    current: currentListLabel,
-                  })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            {!hasEffectiveDiff ? (
-              <p className="text-xs text-muted-foreground">
-                {t("platform:multiCloud.quarantine.unchanged")}
-              </p>
-            ) : null}
-            <Field>
-              <FieldLabel htmlFor="quarantine-reason">
-                {t("platform:multiCloud.reasonLabel")}
-              </FieldLabel>
-              <Textarea
-                id="quarantine-reason"
-                rows={3}
-                maxLength={500}
-                placeholder={t("platform:multiCloud.quarantine.reasonPlaceholder")}
-                disabled={mutation.isPending || !hasEffectiveDiff}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </Field>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={mutation.isPending}
-                onClick={onClose}
-              >
-                {t("common:actions.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                variant={added.length > 0 ? "destructive" : "default"}
-                disabled={!trimmedReason || !hasEffectiveDiff || mutation.isPending}
-              >
-                {mutation.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t(
-                  target.wantQuarantined
-                    ? "platform:sandboxDrivers.quarantineAction"
-                    : "platform:sandboxDrivers.unquarantineAction",
-                )}
-              </Button>
-            </DialogFooter>
-          </FieldGroup>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -2,7 +2,6 @@ import type { components } from "@opengent/sdk";
 import { InfoIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { z } from "zod";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -26,7 +25,9 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Rollout = components["schemas"]["RuntimeRollout"];
-const percent = z.number().int().min(1).max(100);
+function isValidPercent(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= 100;
+}
 const strategies = ["on_next_start", "when_idle", "scheduled", "canary"] as const;
 type RuntimeRolloutDialogProps = { versions: Runtime[]; onClose: () => void; rollout?: Rollout };
 
@@ -43,9 +44,8 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
   const [gateVersion, setGateVersion] = useState<string>();
   const [reason, setReason] = useState("");
   const minCanary = rollout ? rollout.canary_percent + 1 : 1;
-  const canaryValid =
-    percent.safeParse(canary).success && (!rollout || canary > rollout.canary_percent);
-  const thresholdValid = percent.safeParse(threshold).success;
+  const canaryValid = isValidPercent(canary) && (!rollout || canary > rollout.canary_percent);
+  const thresholdValid = isValidPercent(threshold);
   const selectedRuntime = published.find((rt) => rt.id === version);
   const promotesDefault = Boolean(!rollout && selectedRuntime && !selectedRuntime.is_default);
   const valid = rollout

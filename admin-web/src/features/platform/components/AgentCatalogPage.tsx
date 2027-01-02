@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BotIcon,
@@ -21,6 +21,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
+import { LazyDeferredDialog, LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VendorLogo } from "~/components/VendorLogo";
@@ -37,14 +38,6 @@ import {
   CardTitle,
 } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,14 +59,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import {
-  BINARY_PLATFORMS,
-  type BinaryPlatform,
-  type BinaryRow,
-  buildPackages,
-  describePackages,
-  type PackagesForm,
-} from "~/features/agents/packages";
+import { describePackages } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   agentPackageSettingsQuery,
@@ -84,15 +70,9 @@ import {
   platformKeys,
 } from "~/features/platform/api";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
-import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
-import {
-  type CliOverrideDriver,
-  RuntimeCliOverridesSection,
-} from "~/features/platform/components/RuntimeCliOverridesSection";
-import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
+import type { CliOverrideDriver } from "~/features/platform/components/RuntimeCliOverridesSection";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
-import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Agent = components["schemas"]["AgentDefinition"];
@@ -103,7 +83,28 @@ type AutoPublishMode = NonNullable<components["schemas"]["AgentVersionPolicy"]["
 type ResolutionOutcome = components["schemas"]["AgentVersionResolutionOutcome"];
 type TenantPreview = components["schemas"]["AgentTenantResolutionPreview"];
 
-const SEMVER_RE = /^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const AGENT_TABS_PICKER_THRESHOLD = 30;
+
+const loadRuntimeCliOverridesSection = () =>
+  import("~/features/platform/components/RuntimeCliOverridesSection").then((m) => ({
+    default: m.RuntimeCliOverridesSection,
+  }));
+const loadEditAgentDisplayNameDialog = () =>
+  import("~/features/platform/components/EditAgentDisplayNameDialog").then((m) => ({
+    default: m.EditAgentDisplayNameDialog,
+  }));
+const loadAddAgentVersionDialog = () =>
+  import("~/features/platform/components/AddAgentVersionDialog").then((m) => ({
+    default: m.AddAgentVersionDialog,
+  }));
+const loadUploadArtifactDialog = () =>
+  import("~/features/platform/components/UploadArtifactDialog").then((m) => ({
+    default: m.UploadArtifactDialog,
+  }));
+const loadReasonDialog = () =>
+  import("~/features/platform/components/ReasonDialog").then((m) => ({
+    default: m.ReasonDialog,
+  }));
 
 const CAN = {
   verify: ["discovered", "testing"],
@@ -143,8 +144,8 @@ export function AgentCatalogPage({
   const defaultRuntime = (runtimes.data?.items ?? []).find((r) => r.is_default);
   const items = (agents.data?.items ?? []) as Agent[];
   const requested = selectedAgent ?? localAgent;
-  const activeKey =
-    (requested && items.some((a) => a.key === requested) ? requested : items[0]?.key) ?? "";
+  const activeAgent = (requested ? items.find((a) => a.key === requested) : undefined) ?? items[0];
+  const activeKey = activeAgent?.key ?? "";
 
   const handleTabChange = (next: string) => {
     setLocalAgent(next);
@@ -164,8 +165,33 @@ export function AgentCatalogPage({
         <Skeleton className="h-64" />
       ) : agents.isError ? (
         <ErrorAlert error={agents.error} onRetry={() => void agents.refetch()} />
-      ) : items.length === 0 ? (
+      ) : !activeAgent ? (
         <p className="text-sm text-muted-foreground">{t("agents:empty")}</p>
+      ) : items.length > AGENT_TABS_PICKER_THRESHOLD ? (
+        <div className="flex flex-col gap-6">
+          <OptionSelect
+            searchable
+            label={t("nav:items.agentCatalog")}
+            className="w-full sm:w-80"
+            value={activeKey}
+            options={items.map((a) => ({
+              value: a.key,
+              label:
+                a.kind === "acp" ? `${a.display_name} (${t("agents:kinds.acp")})` : a.display_name,
+            }))}
+            onChange={handleTabChange}
+          />
+          <AgentTabPanel
+            key={activeAgent.key}
+            agent={activeAgent}
+            defaultRuntime={defaultRuntime}
+            runtimes={runtimes.data?.items ?? []}
+            cliSource={packageSettings.data?.cli_source ?? "image"}
+            status={status}
+            channel={channel}
+            onFilterChange={onFilterChange}
+          />
+        </div>
       ) : (
         <Tabs value={activeKey} onValueChange={(v) => handleTabChange(String(v))}>
           <TabsList variant="line">
@@ -179,20 +205,22 @@ export function AgentCatalogPage({
               </TabsTrigger>
             ))}
           </TabsList>
-          {items.map((a) => (
-            <TabsContent key={a.key} value={a.key} className="flex flex-col gap-6 pt-4">
-              <AgentTabPanel
-                key={a.key}
-                agent={a}
-                defaultRuntime={defaultRuntime}
-                runtimes={runtimes.data?.items ?? []}
-                cliSource={packageSettings.data?.cli_source ?? "image"}
-                status={status}
-                channel={channel}
-                onFilterChange={onFilterChange}
-              />
-            </TabsContent>
-          ))}
+          <TabsContent
+            key={activeAgent.key}
+            value={activeAgent.key}
+            className="flex flex-col gap-6 pt-4"
+          >
+            <AgentTabPanel
+              key={activeAgent.key}
+              agent={activeAgent}
+              defaultRuntime={defaultRuntime}
+              runtimes={runtimes.data?.items ?? []}
+              cliSource={packageSettings.data?.cli_source ?? "image"}
+              status={status}
+              channel={channel}
+              onFilterChange={onFilterChange}
+            />
+          </TabsContent>
         </Tabs>
       )}
     </div>
@@ -293,26 +321,24 @@ function AgentCliDeliveryCard({
           )}
         </CardContent>
       </Card>
-      <ConfirmDialog
-        open={pendingMode !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingMode(null);
-            update.reset();
-          }
-        }}
-        title={t("platform:agents.cliSource.confirmTitle")}
-        description={
-          pendingMode
-            ? t("platform:agents.cliSource.confirmDescription", {
-                mode: t(`platform:agents.cliSource.modes.${pendingMode}`),
-              })
-            : ""
-        }
-        error={update.error ? <ErrorAlert error={update.error} /> : null}
-        confirmLabel={t("platform:agents.cliSource.confirmAction")}
-        onConfirm={() => update.mutateAsync(pendingMode ?? mode)}
-      />
+      {pendingMode ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setPendingMode(null);
+              update.reset();
+            }
+          }}
+          title={t("platform:agents.cliSource.confirmTitle")}
+          description={t("platform:agents.cliSource.confirmDescription", {
+            mode: t(`platform:agents.cliSource.modes.${pendingMode}`),
+          })}
+          error={update.error ? <ErrorAlert error={update.error} /> : null}
+          confirmLabel={t("platform:agents.cliSource.confirmAction")}
+          onConfirm={() => update.mutateAsync(pendingMode)}
+        />
+      ) : null}
     </>
   );
 }
@@ -755,12 +781,15 @@ function AgentTabPanel({
       {overrideDriver ? (
         <Card>
           <CardContent>
-            <RuntimeCliOverridesSection
-              filterDriver={overrideDriver}
-              title={t("platform:agents.overrides.title")}
-              description={t("platform:agents.overrides.description")}
-              invalidateKeys={[catalogKeys.resolutionPreviewAll(agent.key)]}
-              npmPackage={agent.npm_package ?? null}
+            <LazyPanelBoundary
+              load={loadRuntimeCliOverridesSection}
+              componentProps={{
+                filterDriver: overrideDriver,
+                title: t("platform:agents.overrides.title"),
+                description: t("platform:agents.overrides.description"),
+                invalidateKeys: [catalogKeys.resolutionPreviewAll(agent.key)],
+                npmPackage: agent.npm_package ?? null,
+              }}
             />
           </CardContent>
         </Card>
@@ -787,120 +816,51 @@ function AgentTabPanel({
         />
       ) : null}
       {renaming ? (
-        <EditAgentDisplayNameDialog agent={agent} onClose={() => setRenaming(false)} />
+        <LazyDeferredDialog
+          load={loadEditAgentDisplayNameDialog}
+          onClose={() => setRenaming(false)}
+          componentProps={{ agent, onClose: () => setRenaming(false) }}
+        />
       ) : null}
       {adding ? (
-        <AddVersionDialog
-          agent={agent}
-          runtimes={runtimes}
-          defaultAttachPackages={cliSource === "managed"}
+        <LazyDeferredDialog
+          load={loadAddAgentVersionDialog}
           onClose={() => setAdding(false)}
+          componentProps={{
+            agent,
+            runtimes,
+            defaultAttachPackages: cliSource === "managed",
+            onClose: () => setAdding(false),
+          }}
         />
       ) : null}
       {uploading ? (
-        <UploadArtifactDialog
-          agentKey={agent.key}
-          agentName={agent.display_name}
-          version={uploading.version}
+        <LazyDeferredDialog
+          load={loadUploadArtifactDialog}
           onClose={() => setUploading(null)}
+          componentProps={{
+            agentKey: agent.key,
+            agentName: agent.display_name,
+            version: uploading.version,
+            onClose: () => setUploading(null),
+          }}
         />
       ) : null}
       {blocking ? (
-        <ReasonDialog
-          title={t("platform:agents.blockTitle", { version: blocking.version })}
-          description={t("platform:agents.blockDescription")}
-          label={t("platform:reason")}
-          confirmLabel={t("platform:agents.block")}
-          onConfirm={(reason) => block.mutateAsync({ version: blocking, reason })}
+        <LazyDeferredDialog
+          load={loadReasonDialog}
           onClose={() => setBlocking(null)}
+          componentProps={{
+            title: t("platform:agents.blockTitle", { version: blocking.version }),
+            description: t("platform:agents.blockDescription"),
+            label: t("platform:reason"),
+            confirmLabel: t("platform:agents.block"),
+            onConfirm: (reason: string) => block.mutateAsync({ version: blocking, reason }),
+            onClose: () => setBlocking(null),
+          }}
         />
       ) : null}
     </div>
-  );
-}
-
-function EditAgentDisplayNameDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
-  const { t } = useTranslation(["platform", "common"]);
-  const [name, setName] = useState(agent.display_name);
-  const [touched, setTouched] = useState(false);
-  const trimmed = name.trim();
-  const runeCount = Array.from(trimmed).length;
-  const valid = runeCount >= 1 && runeCount <= 100;
-  const invalid = touched && !valid;
-  const changed = trimmed !== agent.display_name;
-
-  const save = useApiMutation({
-    mutationFn: () =>
-      api.agents.update({
-        path: { agent: agent.key },
-        body: { display_name: trimmed },
-      }),
-    invalidate: [catalogKeys.agents()],
-    success: t("platform:agents.rename.saved", { name: trimmed }),
-    toastError: false,
-    onSuccess: onClose,
-  });
-
-  const guard = useDirtyGuard({
-    dirty: name !== agent.display_name,
-    blocked: save.isPending,
-    onClose,
-  });
-
-  return (
-    <Dialog open onOpenChange={guard.onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("platform:agents.rename.title")}</DialogTitle>
-          <DialogDescription>
-            {t("platform:agents.rename.description", { key: agent.key })}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setTouched(true);
-            if (valid && changed && !save.isPending) save.mutate(undefined);
-          }}
-        >
-          <FieldGroup>
-            {save.error ? <ErrorAlert error={save.error} /> : null}
-            <Field data-invalid={invalid}>
-              <FieldLabel htmlFor="agent-display-name">
-                {t("platform:agents.rename.label")}
-              </FieldLabel>
-              <Input
-                id="agent-display-name"
-                aria-invalid={invalid}
-                value={name}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setTouched(true);
-                }}
-                onBlur={() => setTouched(true)}
-              />
-              {invalid ? <FieldError>{t("platform:agents.rename.invalid")}</FieldError> : null}
-            </Field>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={save.isPending}
-                onClick={guard.requestClose}
-              >
-                {t("common:actions.cancel")}
-              </Button>
-              <Button type="submit" disabled={!valid || !changed || save.isPending}>
-                {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("common:actions.save")}
-              </Button>
-            </DialogFooter>
-          </FieldGroup>
-        </form>
-      </DialogContent>
-      <ConfirmDialog {...guard.confirmProps} />
-    </Dialog>
   );
 }
 
@@ -1333,360 +1293,5 @@ function OutcomeBadge({ outcome }: { outcome: ResolutionOutcome }) {
         </span>
       ) : null}
     </div>
-  );
-}
-
-const EMPTY_ROW: BinaryRow = { url: "", checksum: "", command: "" };
-
-function AddVersionDialog({
-  agent,
-  runtimes,
-  defaultAttachPackages,
-  onClose,
-}: {
-  agent: Agent;
-  runtimes: Runtime[];
-  defaultAttachPackages: boolean;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation(["platform", "agents", "common"]);
-  const queryClient = useQueryClient();
-  const acp = agent.kind === "acp";
-  const npmPackage = agent.acp?.npm_package ?? agent.npm_package;
-  const binaryOnly = !acp && !npmPackage;
-  const [version, setVersion] = useState("");
-  const [runtime, setRuntime] = useState("");
-  const [publishStable, setPublishStable] = useState(false);
-  const [attachPackages, setAttachPackages] = useState(acp || defaultAttachPackages);
-  const [dist, setDist] = useState<PackagesForm["kind"]>(
-    binaryOnly || !npmPackage ? "binary" : "npm",
-  );
-  const [npm, setNpm] = useState("");
-  const [npmTouched, setNpmTouched] = useState(false);
-  const [integrity, setIntegrity] = useState("");
-  const [binary, setBinary] = useState<Record<BinaryPlatform, BinaryRow>>({
-    "linux-x64": EMPTY_ROW,
-    "linux-arm64": EMPTY_ROW,
-  });
-  const [stepDone, setStepDone] = useState<{
-    version: string;
-    created: boolean;
-    verified: boolean;
-  } | null>(null);
-
-  const effectiveDist: PackagesForm["kind"] = binaryOnly ? "binary" : dist;
-  const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
-  const npmSpec = npmTouched ? npm : npmPackage && version ? `${npmPackage}@${version}` : npm;
-  const includePackages = acp || attachPackages;
-  const packages = includePackages
-    ? buildPackages(
-        effectiveDist === "npm"
-          ? { kind: "npm", npm: npmSpec, integrity }
-          : { kind: "binary", binary },
-        version,
-        npmPackage,
-      )
-    : undefined;
-  const hasPackageInput =
-    npmTouched ||
-    integrity !== "" ||
-    BINARY_PLATFORMS.some(
-      (p) => binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
-    );
-  const valid = validVersion && (packages === undefined || packages.ok);
-  const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
-    setBinary((b) => ({ ...b, [platform]: { ...b[platform], [field]: value.trim() } }));
-
-  const invalidateVersionViews = () => {
-    void queryClient.invalidateQueries({ queryKey: catalogKeys.versions(agent.key) });
-    void queryClient.invalidateQueries({ queryKey: catalogKeys.resolutionPreviewAll(agent.key) });
-  };
-
-  const add = useApiMutation({
-    mutationFn: async () => {
-      let progress = stepDone?.created ? stepDone : { version, created: false, verified: false };
-      if (!progress.created) {
-        await api.agents.createVersion({
-          path: { agent: agent.key },
-          body: {
-            version: progress.version,
-            compatible_runtime: runtime || undefined,
-            packages: packages?.ok ? packages.value : undefined,
-          },
-        });
-        progress = { ...progress, created: true };
-        setStepDone(progress);
-        invalidateVersionViews();
-      }
-      if (!acp && publishStable) {
-        if (!progress.verified) {
-          await api.agents.verifyVersion({
-            path: { agent: agent.key, version: progress.version },
-          });
-          progress = { ...progress, verified: true };
-          setStepDone(progress);
-          invalidateVersionViews();
-        }
-        await api.agents.publishVersion({
-          path: { agent: agent.key, version: progress.version },
-          body: { channel: "stable" },
-        });
-      }
-    },
-    invalidate: [catalogKeys.versions(agent.key), catalogKeys.resolutionPreviewAll(agent.key)],
-    success:
-      !acp && publishStable
-        ? t("platform:agents.addedAndPublished", { version })
-        : t("platform:agents.added", { version }),
-    onSuccess: onClose,
-    toastError: false,
-  });
-
-  const runtimeOptions = runtimes
-    .filter((r) => r.status === "published" || r.status === "testing")
-    .map((r) => `>=${r.version.replace(/^v/, "")}`);
-  const runtimeListId = `agent-runtime-list-${agent.key}`;
-
-  const creationLocked = Boolean(stepDone?.created);
-  const fieldsDisabled = creationLocked || add.isPending;
-  const dirty =
-    !creationLocked &&
-    (version !== "" ||
-      runtime !== "" ||
-      npm !== "" ||
-      integrity !== "" ||
-      BINARY_PLATFORMS.some(
-        (p) =>
-          binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
-      ));
-  const guard = useDirtyGuard({ dirty, blocked: add.isPending, onClose });
-
-  return (
-    <Dialog open onOpenChange={guard.onOpenChange}>
-      <DialogContent
-        className={
-          includePackages
-            ? "max-h-[85vh] overflow-y-auto sm:max-w-xl"
-            : "max-h-[85vh] overflow-y-auto sm:max-w-md"
-        }
-      >
-        <DialogHeader>
-          <DialogTitle>
-            {t("platform:agents.addVersionTitle", { name: agent.display_name })}
-          </DialogTitle>
-        </DialogHeader>
-        <FieldGroup>
-          {add.error ? <ErrorAlert error={add.error} /> : null}
-          {creationLocked ? (
-            <Alert>
-              <InfoIcon />
-              <AlertDescription>
-                {stepDone?.verified
-                  ? t("platform:agents.retryPublishNotice", { version: stepDone.version })
-                  : t("platform:agents.retryVerifyPublishNotice", { version: stepDone?.version })}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          <Field data-invalid={version !== "" && !validVersion}>
-            <FieldLabel htmlFor="agent-version">{t("agents:fields.version")}</FieldLabel>
-            <Input
-              id="agent-version"
-              className="font-mono"
-              placeholder="2.1.340"
-              disabled={fieldsDisabled}
-              value={version}
-              onChange={(e) => setVersion(e.target.value.trim())}
-            />
-            {version !== "" && !validVersion ? (
-              <FieldDescription>{t("platform:agents.validation.semver")}</FieldDescription>
-            ) : null}
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="agent-runtime">{t("agents:fields.runtime")}</FieldLabel>
-            <Input
-              id="agent-runtime"
-              list={runtimeOptions.length > 0 ? runtimeListId : undefined}
-              className="font-mono"
-              placeholder=">=0.3.0"
-              disabled={fieldsDisabled}
-              value={runtime}
-              onChange={(e) => setRuntime(e.target.value)}
-            />
-            {runtimeOptions.length > 0 ? (
-              <datalist id={runtimeListId}>
-                {runtimeOptions.map((opt) => (
-                  <option key={opt} value={opt} />
-                ))}
-              </datalist>
-            ) : null}
-            <FieldDescription>{t("platform:agents.runtimeHelp")}</FieldDescription>
-          </Field>
-          {acp ? null : (
-            <>
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="agent-publish-stable"
-                  disabled={fieldsDisabled}
-                  checked={publishStable}
-                  onCheckedChange={(checked) => setPublishStable(checked === true)}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="agent-publish-stable">
-                    {t("platform:agents.publishStableNow")}
-                  </FieldLabel>
-                  <FieldDescription>{t("platform:agents.publishStableNowHelp")}</FieldDescription>
-                </FieldContent>
-              </Field>
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="agent-attach-packages"
-                  disabled={fieldsDisabled}
-                  checked={attachPackages}
-                  onCheckedChange={(checked) => setAttachPackages(checked === true)}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="agent-attach-packages">
-                    {t("platform:agents.packages.optionalToggle")}
-                  </FieldLabel>
-                  <FieldDescription>
-                    {t("platform:agents.packages.optionalToggleHelp")}
-                  </FieldDescription>
-                </FieldContent>
-              </Field>
-            </>
-          )}
-          {includePackages ? (
-            <>
-              <Field>
-                <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>
-                <OptionSelect
-                  label={t("platform:agents.packages.distribution")}
-                  disabled={fieldsDisabled || binaryOnly}
-                  value={effectiveDist}
-                  options={[
-                    ...(binaryOnly
-                      ? []
-                      : [{ value: "npm", label: t("platform:agents.packages.npm") }]),
-                    { value: "binary", label: t("platform:agents.packages.binary") },
-                  ]}
-                  onChange={(v) => setDist(v === "npm" ? "npm" : "binary")}
-                />
-                {binaryOnly ? (
-                  <FieldDescription>
-                    {t("platform:runtimes.cliOverrides.binaryOnlyHint")}
-                  </FieldDescription>
-                ) : null}
-              </Field>
-              {effectiveDist === "npm" ? (
-                <>
-                  <Field>
-                    <FieldLabel htmlFor="agent-npm">
-                      {t("platform:agents.packages.npmSpec")}
-                    </FieldLabel>
-                    <Input
-                      id="agent-npm"
-                      className="font-mono"
-                      disabled={fieldsDisabled}
-                      placeholder={`${npmPackage ?? "package"}@${version || "x.y.z"}`}
-                      value={npmSpec}
-                      onChange={(e) => {
-                        setNpmTouched(true);
-                        setNpm(e.target.value.trim());
-                      }}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="agent-integrity">
-                      {t("platform:agents.packages.integrity")}
-                    </FieldLabel>
-                    <Input
-                      id="agent-integrity"
-                      className="font-mono"
-                      disabled={fieldsDisabled}
-                      placeholder="sha512-…"
-                      value={integrity}
-                      onChange={(e) => setIntegrity(e.target.value.trim())}
-                    />
-                    <FieldDescription>
-                      {t("platform:agents.packages.integrityHelp")}
-                    </FieldDescription>
-                  </Field>
-                </>
-              ) : (
-                BINARY_PLATFORMS.map((platform) => (
-                  <div key={platform} className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3">
-                    <span className="font-mono text-xs font-medium text-foreground">
-                      {platform}
-                    </span>
-                    <Field>
-                      <FieldLabel htmlFor={`agent-bin-${platform}-url`}>
-                        {t("platform:agents.packages.urlLabel")}
-                      </FieldLabel>
-                      <Input
-                        id={`agent-bin-${platform}-url`}
-                        className="font-mono"
-                        disabled={fieldsDisabled}
-                        placeholder="https://…"
-                        aria-label={t("platform:agents.packages.url", { platform })}
-                        value={binary[platform].url}
-                        onChange={(e) => setRow(platform, "url", e.target.value)}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor={`agent-bin-${platform}-checksum`}>
-                        {t("platform:agents.packages.checksumLabel")}
-                      </FieldLabel>
-                      <Input
-                        id={`agent-bin-${platform}-checksum`}
-                        className="font-mono"
-                        disabled={fieldsDisabled}
-                        placeholder={t("platform:agents.packages.checksumPlaceholder")}
-                        aria-label={t("platform:agents.packages.checksum", { platform })}
-                        value={binary[platform].checksum ?? ""}
-                        onChange={(e) => setRow(platform, "checksum", e.target.value)}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor={`agent-bin-${platform}-command`}>
-                        {t("platform:agents.packages.commandLabel")}
-                      </FieldLabel>
-                      <Input
-                        id={`agent-bin-${platform}-command`}
-                        className="font-mono"
-                        disabled={fieldsDisabled}
-                        placeholder={agent.key === "antigravity" ? "antigravity" : "bin/agent"}
-                        aria-label={t("platform:agents.packages.command", { platform })}
-                        value={binary[platform].command}
-                        onChange={(e) => setRow(platform, "command", e.target.value)}
-                      />
-                    </Field>
-                  </div>
-                ))
-              )}
-              {packages && !packages.ok && (validVersion || hasPackageInput) ? (
-                <FieldError>{t(`platform:agents.packages.errors.${packages.error}`)}</FieldError>
-              ) : null}
-            </>
-          ) : null}
-        </FieldGroup>
-        <DialogFooter>
-          <Button variant="outline" disabled={add.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={(!creationLocked && !valid) || add.isPending}
-            onClick={() => add.mutate()}
-          >
-            {add.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {creationLocked
-              ? stepDone?.verified
-                ? t("platform:agents.retryPublish")
-                : t("platform:agents.retryVerifyPublish")
-              : t("common:actions.add")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-      <ConfirmDialog {...guard.confirmProps} />
-    </Dialog>
   );
 }
