@@ -4942,11 +4942,7 @@ func evalStripSQLCommentsAndStrings(src string) string {
 			b.WriteByte(src[i])
 			i++
 			for i < len(src) {
-				if src[i] == ';' {
-					b.WriteByte(' ')
-				} else {
-					b.WriteByte(src[i])
-				}
+				b.WriteByte(src[i])
 				if src[i] == '"' {
 					if i+1 < len(src) && src[i+1] == '"' {
 						b.WriteByte(src[i+1])
@@ -5216,11 +5212,12 @@ func evalSplitTopLevelSQLCommas(expr string) []string {
 	depth := 0
 	start := 0
 	for i := 0; i < len(expr); i++ {
-		if expr[i] == '\'' {
+		if expr[i] == '\'' || expr[i] == '"' {
+			q := expr[i]
 			i++
 			for i < len(expr) {
-				if expr[i] == '\'' {
-					if i+1 < len(expr) && expr[i+1] == '\'' {
+				if expr[i] == q {
+					if i+1 < len(expr) && expr[i+1] == q {
 						i += 2
 						continue
 					}
@@ -5241,6 +5238,38 @@ func evalSplitTopLevelSQLCommas(expr string) []string {
 	}
 	parts = append(parts, strings.TrimSpace(expr[start:]))
 	return parts
+}
+
+func evalSplitSQLStatements(sql string) []string {
+	var stmts []string
+	start := 0
+	for i := 0; i < len(sql); i++ {
+		if sql[i] == '\'' || sql[i] == '"' {
+			q := sql[i]
+			i++
+			for i < len(sql) {
+				if sql[i] == q {
+					if i+1 < len(sql) && sql[i+1] == q {
+						i += 2
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if sql[i] == ';' {
+			if s := strings.TrimSpace(sql[start:i]); s != "" {
+				stmts = append(stmts, s)
+			}
+			start = i + 1
+		}
+	}
+	if s := strings.TrimSpace(sql[start:]); s != "" {
+		stmts = append(stmts, s)
+	}
+	return stmts
 }
 
 var (
@@ -5538,11 +5567,16 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 	if !evalPgCompositeFKSetNullColRE.MatchString(upCode) {
 		failures = append(failures, "migration missing composite FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE SET NULL (project_id)")
 	}
-	alterWebhookTableRE := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)(?:\s*\*)?([^;]*)`)
+	upStmts := evalSplitSQLStatements(upCode)
+	alterWebhookTableRE := regexp.MustCompile(`(?is)^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)(?:\s*\*)?([\s\S]*)$`)
 	rlsActionRE := regexp.MustCompile(`(?is)^\s*(ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\s*$`)
 	rlsEnabledEffective := false
 	rlsForcedEffective := false
-	for _, m := range alterWebhookTableRE.FindAllStringSubmatch(upCode, -1) {
+	for _, stmt := range upStmts {
+		m := alterWebhookTableRE.FindStringSubmatch(stmt)
+		if len(m) < 2 {
+			continue
+		}
 		for _, actPart := range evalSplitTopLevelSQLCommas(m[1]) {
 			am := rlsActionRE.FindStringSubmatch(actPart)
 			if len(am) < 2 {
@@ -5624,7 +5658,13 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 		return sqlClauseTok{raw: raw, upper: strings.ToUpper(raw), start: start, end: pos}, pos, true
 	}
 
-	policies := evalPgPolicyStmtRE.FindAllString(upCode, -1)
+	policyStmtHeadRE := regexp.MustCompile(`(?is)^\s*(?:CREATE|ALTER|DROP)\s+POLICY\b`)
+	var policies []string
+	for _, stmt := range upStmts {
+		if policyStmtHeadRE.MatchString(stmt) {
+			policies = append(policies, stmt)
+		}
+	}
 	if len(policies) == 0 {
 		failures = append(failures, "migration missing CREATE POLICY statement for webhook_endpoints")
 	} else {
@@ -5759,6 +5799,9 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 
 			st := activeTargetPolicies[pKey]
 			if verb == "CREATE" {
+				if _, dup := activeTargetPolicies[pKey]; dup {
+					failures = append(failures, "duplicate active CREATE POLICY name ON webhook_endpoints")
+				}
 				st = policyState{
 					restrictive: parsedRestrictive,
 					cmd:         parsedCmd,
