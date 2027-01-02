@@ -1,15 +1,18 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -831,19 +834,157 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 	return out, nil
 }
 
+const externalSweepConcurrency = 16
+
+type subscriptionRefreshKey struct {
+	svc       *ModelGatewayService
+	tenantID  string
+	accountID string
+}
+
+type subscriptionRefreshGate struct {
+	sem  chan struct{}
+	refs int
+}
+
+var (
+	subscriptionRefreshMu    sync.Mutex
+	subscriptionRefreshGates = map[subscriptionRefreshKey]*subscriptionRefreshGate{}
+)
+
+func acquireSubscriptionRefreshGate(ctx context.Context, s *ModelGatewayService, tenantID, accountID string) (func(), error) {
+	key := subscriptionRefreshKey{svc: s, tenantID: tenantID, accountID: accountID}
+	subscriptionRefreshMu.Lock()
+	gate := subscriptionRefreshGates[key]
+	if gate == nil {
+		gate = &subscriptionRefreshGate{sem: make(chan struct{}, 1)}
+		subscriptionRefreshGates[key] = gate
+	}
+	gate.refs++
+	subscriptionRefreshMu.Unlock()
+
+	releaseRef := func() {
+		subscriptionRefreshMu.Lock()
+		gate.refs--
+		if gate.refs == 0 && subscriptionRefreshGates[key] == gate {
+			delete(subscriptionRefreshGates, key)
+		}
+		subscriptionRefreshMu.Unlock()
+	}
+
+	select {
+	case gate.sem <- struct{}{}:
+		return func() {
+			<-gate.sem
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
+func pgTimestamptzEqual(a, b pgtype.Timestamptz) bool {
+	if a.Valid != b.Valid {
+		return false
+	}
+	if !a.Valid {
+		return true
+	}
+	return a.Time.Equal(b.Time)
+}
+
 func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx context.Context, tenantID, accountID, reason string) (string, error) {
 	tr := s.subTransport()
 	if tr == nil {
 		return "", errGatewayTestUnavailable
 	}
-	var outJSON string
-	var permanentGone bool
+	unlock, err := acquireSubscriptionRefreshGate(ctx, s, tenantID, accountID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
 	var (
-		providerID string
-		revokedErr error
-		changed    bool
+		providerID            string
+		upstreamProvider      string
+		initialSecretID       string
+		initialTokenVersion   int64
+		initialTokenExpiresAt pgtype.Timestamptz
+		initialSecretEnc      []byte
+		curPlain              []byte
+		outJSON               string
+		skip                  bool
+		alreadyFresh          bool
 	)
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	defer func() { clear(curPlain) }()
+
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if err := requireNativeSubscriptionProvidersD129(ctx, q, tenantID); err != nil {
+			return err
+		}
+		row, err := q.GetSubscriptionAccountForUpdate(ctx, sqlc.GetSubscriptionAccountForUpdateParams{
+			TenantID: tenantID, ID: accountID,
+		})
+		if err != nil {
+			return err
+		}
+		providerID = row.ProviderID
+		if row.Status != domain.AccountStatusActive || !row.SecretID.Valid || row.UpstreamProvider != domain.UpstreamChatGPT {
+			skip = true
+			return nil
+		}
+		if reason == chatgpt.RefreshReasonExpiry && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(s.now().UTC().Add(5*time.Minute)) {
+			plain, oerr := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
+			if oerr == nil {
+				outJSON = string(plain)
+				clear(plain)
+			}
+			alreadyFresh = true
+			return nil
+		}
+		plain, err := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
+		if err != nil {
+			return err
+		}
+		curPlain = plain
+		upstreamProvider = row.UpstreamProvider
+		initialSecretID = row.SecretID.String
+		initialTokenVersion = row.TokenVersion
+		initialTokenExpiresAt = row.TokenExpiresAt
+		initialSecretEnc = bytes.Clone(row.SecretValueEnc)
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	if skip || alreadyFresh {
+		return outJSON, nil
+	}
+
+	req := gateway.SubscriptionRefreshTokenRequest{
+		UpstreamProvider: upstreamProvider,
+		CredentialJSON:   string(curPlain),
+		Reason:           reason,
+	}
+	clear(curPlain)
+	resp, rerr := tr.RefreshSubscriptionToken(ctx, req)
+	if rerr != nil {
+		return "", rerr
+	}
+	if !resp.OK && !resp.PermanentGone {
+		return "", errors.New("subscription token refresh failed")
+	}
+
+	var (
+		permanentGone bool
+		revokedErr    error
+		changed       bool
+	)
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		changed = false
+		permanentGone = false
+		revokedErr = nil
+		outJSON = ""
 		if err := q.LockSubscriptionAccountRefresh(ctx, sqlc.LockSubscriptionAccountRefreshParams{
 			TenantID: tenantID, AccountID: accountID,
 		}); err != nil {
@@ -862,7 +1003,11 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		if row.Status != domain.AccountStatusActive || !row.SecretID.Valid || row.UpstreamProvider != domain.UpstreamChatGPT {
 			return nil
 		}
-		if reason == chatgpt.RefreshReasonExpiry && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(s.now().UTC().Add(5*time.Minute)) {
+		concurrentlyRefreshed := row.TokenVersion != initialTokenVersion ||
+			row.SecretID.String != initialSecretID ||
+			!bytes.Equal(row.SecretValueEnc, initialSecretEnc) ||
+			!pgTimestamptzEqual(row.TokenExpiresAt, initialTokenExpiresAt)
+		if concurrentlyRefreshed {
 			plain, oerr := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
 			if oerr == nil {
 				outJSON = string(plain)
@@ -870,35 +1015,17 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 			}
 			return nil
 		}
-		plain, err := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
-		if err != nil {
-			return err
-		}
-		curJSON := string(plain)
-		clear(plain)
-
-		resp, rerr := tr.RefreshSubscriptionToken(ctx, gateway.SubscriptionRefreshTokenRequest{
-			UpstreamProvider: row.UpstreamProvider,
-			CredentialJSON:   curJSON,
-			Reason:           reason,
-		})
-		if rerr != nil {
-			return rerr
-		}
 		if !resp.OK {
-			if resp.PermanentGone {
-				if err := s.markSubscriptionAccountErrorTx(ctx, q, tenantID, row.ProviderID, accountID, string(errs.CodeUpstreamAccountRevoked)); err != nil {
-					return err
-				}
-				if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
-					return err
-				}
-				changed = true
-				permanentGone = true
-				revokedErr = errs.New(errs.CodeUpstreamAccountRevoked, "subscription refresh token permanently rejected")
-				return nil
+			if err := s.markSubscriptionAccountErrorTx(ctx, q, tenantID, row.ProviderID, accountID, string(errs.CodeUpstreamAccountRevoked)); err != nil {
+				return err
 			}
-			return errors.New("subscription token refresh failed")
+			if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
+				return err
+			}
+			changed = true
+			permanentGone = true
+			revokedErr = errs.New(errs.CodeUpstreamAccountRevoked, "subscription refresh token permanently rejected")
+			return nil
 		}
 		last4 := subscriptionCredentialLast4(row.UpstreamProvider, resp.CredentialJSON)
 		subBoundDest := row.SecretBoundDestination
@@ -920,6 +1047,19 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 			TokenExpiresAt:     tokenExp,
 		}); err != nil {
 			return err
+		}
+		if s.audit != nil {
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID:     tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "subscription-refresher",
+				Action:       "refreshModelAccountCredential",
+				ResourceType: "model_gateway_account",
+				ResourceID:   accountID,
+				Params:       map[string]any{"provider_id": row.ProviderID, "last4": last4, "reason": reason},
+			}); err != nil {
+				return err
+			}
 		}
 		if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
 			return err
@@ -1036,14 +1176,24 @@ func (s *ModelGatewayService) SweepSubscriptionSignins(ctx context.Context) erro
 	if tr == nil || len(waiting) == 0 {
 		return nil
 	}
+	var g errgroup.Group
+	g.SetLimit(externalSweepConcurrency)
 	for _, item := range waiting {
+		if ctx.Err() != nil {
+			break
+		}
 		interval := time.Duration(max(item.PollIntervalSec, 5)) * time.Second
 		if item.UpdatedAt.Valid && now.Sub(item.UpdatedAt.Time) < interval {
 			continue
 		}
-		s.pollSingleDeviceSignin(ctx, tr, item.TenantID, item.ID, now)
+		row := item
+		g.Go(func() error {
+			s.pollSingleDeviceSignin(ctx, tr, row.TenantID, row.ID, now)
+			return nil
+		})
 	}
-	return nil
+	_ = g.Wait()
+	return ctx.Err()
 }
 
 func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr SubscriptionTransport, tenantID, signinID string, now time.Time) {
@@ -1254,13 +1404,23 @@ func (s *ModelGatewayService) SweepSubscriptionTokenRefreshes(ctx context.Contex
 	}); err != nil {
 		return err
 	}
+	var g errgroup.Group
+	g.SetLimit(externalSweepConcurrency)
 	for _, item := range due {
+		if ctx.Err() != nil {
+			break
+		}
 		if item.UpstreamProvider != domain.UpstreamChatGPT {
 			continue
 		}
-		_, _ = s.refreshSubscriptionAccountTokenInternal(ctx, item.TenantID, item.ID, chatgpt.RefreshReasonExpiry)
+		row := item
+		g.Go(func() error {
+			_, _ = s.refreshSubscriptionAccountTokenInternal(ctx, row.TenantID, row.ID, chatgpt.RefreshReasonExpiry)
+			return nil
+		})
 	}
-	return nil
+	_ = g.Wait()
+	return ctx.Err()
 }
 
 func (s *ModelGatewayService) SweepSubscriptionQuotaRefreshes(ctx context.Context) error {
@@ -1280,8 +1440,18 @@ func (s *ModelGatewayService) SweepSubscriptionQuotaRefreshes(ctx context.Contex
 	}); err != nil {
 		return err
 	}
+	var g errgroup.Group
+	g.SetLimit(externalSweepConcurrency)
 	for _, item := range due {
-		_, _ = s.refreshAccountUsageInternal(ctx, item.TenantID, item.ProviderID, item.ID, false)
+		if ctx.Err() != nil {
+			break
+		}
+		row := item
+		g.Go(func() error {
+			_, _ = s.refreshAccountUsageInternal(ctx, row.TenantID, row.ProviderID, row.ID, false)
+			return nil
+		})
 	}
-	return nil
+	_ = g.Wait()
+	return ctx.Err()
 }

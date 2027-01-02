@@ -123,6 +123,17 @@ func (db *reliabilityDB) Exec(_ context.Context, query string, args ...any) (pgc
 		db.audits = append(db.audits, args)
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}
+	if strings.Contains(query, "CreateNotificationsBatch") {
+		idsList := args[0].([]string)
+		userIDs := args[1].([]string)
+		titles := args[4].([]string)
+		bodies := args[5].([]string)
+		dataList := args[6].([][]byte)
+		for i := range userIDs {
+			db.notifications = append(db.notifications, []any{idsList[i], userIDs[i], args[2], args[3], titles[i], bodies[i], dataList[i], args[7]})
+		}
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
 	if strings.Contains(query, "CreateNotification") {
 		db.notifications = append(db.notifications, args)
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
@@ -744,6 +755,26 @@ func (db *pgTxSimDB) Exec(_ context.Context, query string, args ...any) (pgconn.
 			return pgconn.CommandTag{}, errors.New("simulated audit insert failure")
 		}
 		db.stagedAudits = append(db.stagedAudits, args)
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
+	if strings.Contains(query, "CreateNotificationsBatch") {
+		idsList := args[0].([]string)
+		userIDs := args[1].([]string)
+		titles := args[4].([]string)
+		bodies := args[5].([]string)
+		dataList := args[6].([][]byte)
+		for _, uid := range userIDs {
+			db.store.mu.Lock()
+			nerr := db.store.failNotifUsers[uid]
+			db.store.mu.Unlock()
+			if nerr != nil {
+				db.aborted = true
+				return pgconn.CommandTag{}, nerr
+			}
+		}
+		for i := range userIDs {
+			db.stagedNotifications = append(db.stagedNotifications, []any{idsList[i], userIDs[i], args[2], args[3], titles[i], bodies[i], dataList[i], args[7]})
+		}
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}
 	if strings.Contains(query, "CreateNotification") {

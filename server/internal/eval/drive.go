@@ -534,6 +534,10 @@ func (s *Service) StepAsyncDrive(ctx context.Context, tenantID, trialID string) 
 	return 0, nil
 }
 
+type evalTrialDriveBatchEnqueuer interface {
+	EnqueueEvalTrialDrives(ctx context.Context, tenantIDs, trialIDs []string) error
+}
+
 func (s *Service) SweepPendingAsyncDrives(ctx context.Context, now time.Time) error {
 	if s.driveQueue == nil {
 		return nil
@@ -549,6 +553,18 @@ func (s *Service) SweepPendingAsyncDrives(ctx context.Context, now time.Time) er
 		return nil
 	}); err != nil {
 		return fmt.Errorf("list pending async eval trials: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if batcher, ok := s.driveQueue.(evalTrialDriveBatchEnqueuer); ok {
+		tenantIDs := make([]string, len(rows))
+		trialIDs := make([]string, len(rows))
+		for i, row := range rows {
+			tenantIDs[i] = row.TenantID
+			trialIDs[i] = row.ID
+		}
+		return batcher.EnqueueEvalTrialDrives(ctx, tenantIDs, trialIDs)
 	}
 	var firstErr error
 	for _, row := range rows {

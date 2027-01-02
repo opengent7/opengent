@@ -533,15 +533,27 @@ func TestModelSweepersReadBatch_SweepModelSyncNonEmptyCandidates(t *testing.T) {
 			}
 
 			wantPairs := []string{"tnt_a/mgw_1", "tnt_b/mgw_2"}
-			if got := tester.callsSnapshot(); !reflect.DeepEqual(got, wantPairs) {
-				t.Fatalf("tester calls = %v, want %v", got, wantPairs)
+			gotTesterCalls := tester.callsSnapshot()
+			slices.Sort(gotTesterCalls)
+			if !reflect.DeepEqual(gotTesterCalls, wantPairs) {
+				t.Fatalf("tester calls = %v, want %v", gotTesterCalls, wantPairs)
 			}
-			if !reflect.DeepEqual(db.syncedProviders, wantPairs) {
-				t.Fatalf("syncedProviders = %v, want %v", db.syncedProviders, wantPairs)
+			db.mu.Lock()
+			gotSynced := append([]string(nil), db.syncedProviders...)
+			db.mu.Unlock()
+			slices.Sort(gotSynced)
+			if !reflect.DeepEqual(gotSynced, wantPairs) {
+				t.Fatalf("syncedProviders = %v, want %v", gotSynced, wantPairs)
 			}
 			wantTxScopes := []store.Scope{{TenantID: "tnt_a"}, {TenantID: "tnt_b"}}
-			if !reflect.DeepEqual(base.withTxScopes, wantTxScopes) {
-				t.Fatalf("withTxScopes = %+v, want %+v", base.withTxScopes, wantTxScopes)
+			base.mu.Lock()
+			gotTxScopes := append([]store.Scope(nil), base.withTxScopes...)
+			base.mu.Unlock()
+			slices.SortFunc(gotTxScopes, func(a, b store.Scope) int {
+				return strings.Compare(a.TenantID, b.TenantID)
+			})
+			if !reflect.DeepEqual(gotTxScopes, wantTxScopes) {
+				t.Fatalf("withTxScopes = %+v, want %+v", gotTxScopes, wantTxScopes)
 			}
 			if got := db.auditInserts.Load(); got != 2 {
 				t.Fatalf("auditInserts = %d, want 2", got)
@@ -562,9 +574,9 @@ func TestModelSweepersReadBatch_SweepModelSyncNonEmptyCandidates(t *testing.T) {
 			}
 
 			results[mode.name] = outcome{
-				testerCalls:     tester.callsSnapshot(),
-				syncedProviders: append([]string(nil), db.syncedProviders...),
-				txScopes:        append([]store.Scope(nil), base.withTxScopes...),
+				testerCalls:     gotTesterCalls,
+				syncedProviders: gotSynced,
+				txScopes:        gotTxScopes,
 				auditInserts:    db.auditInserts.Load(),
 			}
 		})

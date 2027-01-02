@@ -440,6 +440,20 @@ func (d *periodicSweeperFakeDB) QueryRow(_ context.Context, sql string, args ...
 	case strings.Contains(sql, "name: GetTenantSecurityPolicy :one"):
 		return periodicSweeperBytesRow{raw: []byte(`{"model_gateway_subscription_providers":true}`)}
 
+	case strings.Contains(sql, "name: GetSubscriptionAccountForUpdate :one"):
+		if len(args) != 2 {
+			return periodicSweeperErrRow{err: fmt.Errorf("GetSubscriptionAccountForUpdate args len=%d, want 2", len(args))}
+		}
+		tid, _ := args[0].(string)
+		aid, _ := args[1].(string)
+
+		d.mu.Lock()
+		d.tokenLockCalls = append(d.tokenLockCalls, periodicSweeperSubCall{tenantID: tid, accountID: aid})
+		d.events = append(d.events, "lock_token_refresh:"+tid+":"+aid)
+		d.mu.Unlock()
+
+		return periodicSweeperErrRow{err: pgx.ErrNoRows}
+
 	case strings.Contains(sql, "name: GetModelGatewayAccountCredential :one"):
 		if len(args) != 3 {
 			return periodicSweeperErrRow{err: fmt.Errorf("GetModelGatewayAccountCredential args len=%d, want 3", len(args))}
@@ -1293,18 +1307,28 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 				wantTokenLocks := []periodicSweeperSubCall{
 					{tenantID: "tnt_1", accountID: "mga_chatgpt"},
 				}
-				if !reflect.DeepEqual(db.tokenLockCalls, wantTokenLocks) {
-					t.Fatalf("token refresh calls = %+v, want %+v", db.tokenLockCalls, wantTokenLocks)
+				db.mu.Lock()
+				gotTokenLocks := append([]periodicSweeperSubCall(nil), db.tokenLockCalls...)
+				gotQuotaCreds := append([]periodicSweeperSubCall(nil), db.quotaCredCalls...)
+				db.mu.Unlock()
+				if !reflect.DeepEqual(gotTokenLocks, wantTokenLocks) {
+					t.Fatalf("token refresh calls = %+v, want %+v", gotTokenLocks, wantTokenLocks)
 				}
 
 				wantQuotaCreds := []periodicSweeperSubCall{
 					{tenantID: "tnt_1", providerID: "mgp_1", accountID: "mga_chatgpt"},
 					{tenantID: "tnt_2", providerID: "mgp_2", accountID: "mga_copilot"},
 				}
-				if !reflect.DeepEqual(db.quotaCredCalls, wantQuotaCreds) {
-					t.Fatalf("quota refresh calls = %+v, want %+v", db.quotaCredCalls, wantQuotaCreds)
+				slices.SortFunc(gotQuotaCreds, func(a, b periodicSweeperSubCall) int {
+					return strings.Compare(a.tenantID+":"+a.accountID, b.tenantID+":"+b.accountID)
+				})
+				if !reflect.DeepEqual(gotQuotaCreds, wantQuotaCreds) {
+					t.Fatalf("quota refresh calls = %+v, want %+v", gotQuotaCreds, wantQuotaCreds)
 				}
 
+				base.mu.Lock()
+				gotScopes := append([]store.Scope(nil), base.withScopeScopes...)
+				base.mu.Unlock()
 				if mode.batch {
 					wantBatchScopes := []store.Scope{
 						{Platform: true, ReadOnly: true},
@@ -1318,8 +1342,11 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 						{TenantID: "tnt_1"},
 						{TenantID: "tnt_2"},
 					}
-					if !reflect.DeepEqual(base.withScopeScopes, wantTenantScopes) {
-						t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantTenantScopes)
+					slices.SortFunc(gotScopes, func(a, b store.Scope) int {
+						return strings.Compare(a.TenantID, b.TenantID)
+					})
+					if !reflect.DeepEqual(gotScopes, wantTenantScopes) {
+						t.Fatalf("withScopeScopes = %+v, want %+v", gotScopes, wantTenantScopes)
 					}
 				} else {
 					wantScopes := []store.Scope{
@@ -1329,14 +1356,22 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 						{TenantID: "tnt_1"},
 						{TenantID: "tnt_2"},
 					}
-					if !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
-						t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantScopes)
+					if len(gotScopes) != len(wantScopes) {
+						t.Fatalf("withScopeScopes = %+v, want %+v", gotScopes, wantScopes)
+					}
+					tail := append([]store.Scope(nil), gotScopes[3:]...)
+					slices.SortFunc(tail, func(a, b store.Scope) int {
+						return strings.Compare(a.TenantID, b.TenantID)
+					})
+					normalized := append(append([]store.Scope(nil), gotScopes[:3]...), tail...)
+					if !reflect.DeepEqual(normalized, wantScopes) {
+						t.Fatalf("withScopeScopes = %+v, want %+v", normalized, wantScopes)
 					}
 				}
 
 				results = append(results, summary{
-					tokenLocks: db.tokenLockCalls,
-					quotaCreds: db.quotaCredCalls,
+					tokenLocks: gotTokenLocks,
+					quotaCreds: gotQuotaCreds,
 				})
 			})
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -183,21 +184,28 @@ func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time)
 	}); err != nil {
 		return fmt.Errorf("list due model sync: %w", err)
 	}
+	var g errgroup.Group
+	g.SetLimit(externalSweepConcurrency)
 	for _, d := range due {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			break
 		}
-		res, err := s.syncProvider(ctx, d.TenantID, d.ID, store.Scope{TenantID: d.TenantID}, true)
-		if err != nil {
-			if errs.From(err).Code != errs.CodeNotFound {
-				s.log().WarnContext(ctx, "model sync failed", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
+		row := d
+		g.Go(func() error {
+			res, err := s.syncProvider(ctx, row.TenantID, row.ID, store.Scope{TenantID: row.TenantID}, true)
+			if err != nil {
+				if errs.From(err).Code != errs.CodeNotFound {
+					s.log().WarnContext(ctx, "model sync failed", "tenant_id", row.TenantID, "provider_id", row.ID, "error", err)
+				}
+				return nil
 			}
-			continue
-		}
-		s.log().InfoContext(ctx, "model sync", "tenant_id", d.TenantID, "provider_id", d.ID, "result", res.Result,
-			"addable", len(res.Addable), "disabled", len(res.Disabled))
+			s.log().InfoContext(ctx, "model sync", "tenant_id", row.TenantID, "provider_id", row.ID, "result", res.Result,
+				"addable", len(res.Addable), "disabled", len(res.Disabled))
+			return nil
+		})
 	}
-	return nil
+	_ = g.Wait()
+	return ctx.Err()
 }
 
 func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id string, scope store.Scope, system bool) (*ModelSyncView, error) {

@@ -129,8 +129,10 @@ func (s *sweeperFleetStore) WithScope(_ context.Context, _ store.Scope, fn func(
 	return fn(sqlc.New(s))
 }
 
-func (s *sweeperFleetStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
-	s.txCalls.Add(1)
+func (s *sweeperFleetStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	if !scope.ReadOnly {
+		s.txCalls.Add(1)
+	}
 	return fn(sqlc.New(s), nil)
 }
 

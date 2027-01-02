@@ -138,13 +138,16 @@ func SendAlertChannel(
 		}
 		body := formatPlainTextAlert(payload)
 		subject := fmt.Sprintf("[OpenGent][%s] %s", strings.ToUpper(payload.Severity), payload.Title)
-		sent := 0
-		failed := 0
-		for _, to := range cfg.Recipients {
-			if serr := mailer.Send(ctx, Message{To: to, Subject: subject, Body: body}); serr != nil {
-				failed++
-			} else {
-				sent++
+		var sent, failed int
+		if bm, ok := mailer.(BatchMailer); ok {
+			sent, failed, _ = bm.SendMany(ctx, cfg.Recipients, subject, body)
+		} else {
+			for _, to := range cfg.Recipients {
+				if serr := mailer.Send(ctx, Message{To: to, Subject: subject, Body: body}); serr != nil {
+					failed++
+				} else {
+					sent++
+				}
 			}
 		}
 		if failed > 0 {
