@@ -29,8 +29,12 @@ describe("InstanceLogsCard", () => {
     expect(screen.getByText(i18n.t("instances:logs.notRunning"))).toBeVisible();
   });
 
-  it("virtualizes large log output and copies full logs lazily on click", async () => {
-    const lines = Array.from({ length: 200 }, (_, i) => `log-line-${String(i).padStart(3, "0")}`);
+  it("bounds initial rendered log payload while preserving wrapping, expands progressively to all lines, and copies full logs lazily", async () => {
+    const pad = "x".repeat(50 * 1024);
+    const lines = Array.from(
+      { length: 200 },
+      (_, i) => `log-line-${String(i).padStart(3, "0")} ${pad}`,
+    );
     vi.spyOn(api.instances, "getLogs").mockResolvedValue({
       lines,
       truncated: false,
@@ -43,8 +47,12 @@ describe("InstanceLogsCard", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("instances:logs.load") }));
 
     const pre = await screen.findByLabelText(i18n.t("instances:logs.title"));
-    expect(pre.textContent).toContain("log-line-000");
-    expect(pre.textContent).not.toContain("log-line-199");
+    expect(pre.className).toContain("whitespace-pre-wrap");
+    expect(pre.className).toContain("break-all");
+    expect(pre.className).not.toMatch(/\bwhitespace-pre\b(?!-)/);
+    expect(pre.textContent).toContain("log-line-199");
+    expect(pre.textContent).not.toContain("log-line-000");
+    expect(pre.textContent!.length).toBeLessThan(200_000);
     expect(writeText).not.toHaveBeenCalled();
 
     const copyBtn = screen.getByRole("button", {
@@ -52,9 +60,21 @@ describe("InstanceLogsCard", () => {
     });
     fireEvent.click(copyBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(lines.join("\n")));
+
+    let clicks = 0;
+    while (screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })) {
+      await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+      clicks += 1;
+      if (clicks > 10) break;
+    }
+    expect(clicks).toBeGreaterThan(0);
+    expect(clicks).toBeLessThanOrEqual(8);
+    expect(pre.textContent).toContain("log-line-000");
+    expect(pre.textContent).toContain("log-line-199");
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
   });
 
-  it("renders short logs directly without virtualization spacers", async () => {
+  it("renders short logs directly with wrapping and without Show more", async () => {
     vi.spyOn(api.instances, "getLogs").mockResolvedValue({
       lines: ["alpha", "beta"],
       truncated: false,
@@ -67,6 +87,8 @@ describe("InstanceLogsCard", () => {
 
     const pre = await screen.findByLabelText(i18n.t("instances:logs.title"));
     expect(pre.textContent).toBe("alpha\nbeta");
-    expect(pre.querySelectorAll('[aria-hidden="true"]')).toHaveLength(0);
+    expect(pre.className).toContain("whitespace-pre-wrap");
+    expect(pre.className).toContain("break-all");
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
   });
 });

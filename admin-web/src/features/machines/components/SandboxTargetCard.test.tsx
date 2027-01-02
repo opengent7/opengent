@@ -508,16 +508,21 @@ it("unifies behavior, platform entry, migration, and egress into one save, hides
   await waitFor(() => expect(screen.queryByText(i18n.t("machines:sandbox.stale"))).toBeNull());
 });
 
-it("virtualizes large template lists inside a bounded scroll container", () => {
-  const templates = Array.from({ length: 200 }, (_, i) => ({
-    name: `tpl-${i}`,
-    image: `registry.example.com/runtime:${i}`,
-    status: "ready" as const,
-    cpu_count: 2,
-    memory_mb: 4096,
-    error: "",
-    updated_at: "2026-12-01T00:00:00Z",
-  }));
+it("paginates and searches large template lists while preserving multiline failure messages", async () => {
+  const templates = Array.from({ length: 60 }, (_, i) => {
+    const failed = i % 3 === 0 || i === 59;
+    return {
+      name: `tpl-${String(i).padStart(3, "0")}`,
+      image: `registry.example.com/team/very-long-runtime-repository-path/runtime:${i}`,
+      status: (failed ? "failed" : "ready") as "failed" | "ready",
+      cpu_count: 2,
+      memory_mb: 4096,
+      error: failed
+        ? `build failed for tpl-${String(i).padStart(3, "0")}\nstep 2: layer pull error\ncode=502`
+        : "",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+  });
   const target = makeSandboxTarget({
     id: "tgt_many_tpl",
     name: "e2b-many",
@@ -529,13 +534,49 @@ it("virtualizes large template lists inside a bounded scroll container", () => {
     relay_selectable: false,
   });
 
+  const user = userEvent.setup();
   const view = wrap(<SandboxTargetCard tenant="acme" target={target} />);
   const list = view.container.querySelector("ul")!;
-  expect(list.className).toContain("max-h-96");
-  expect(list.className).toContain("overflow-y-auto");
-  const renderedItems = list.querySelectorAll("li:not([aria-hidden='true'])");
-  expect(renderedItems.length).toBeGreaterThan(0);
-  expect(renderedItems.length).toBeLessThan(40);
-  expect(screen.getByText("registry.example.com/runtime:0")).toBeVisible();
-  expect(screen.queryByText("registry.example.com/runtime:199")).toBeNull();
+  expect(list.querySelectorAll('li[aria-hidden="true"]')).toHaveLength(0);
+  expect(list.querySelectorAll("li")).toHaveLength(20);
+  expect(
+    screen.getByText("registry.example.com/team/very-long-runtime-repository-path/runtime:0"),
+  ).toBeVisible();
+  expect(
+    screen.queryByText("registry.example.com/team/very-long-runtime-repository-path/runtime:59"),
+  ).toBeNull();
+
+  const firstAlert = screen.getAllByRole("alert")[0]!;
+  expect(firstAlert.textContent).toBe(
+    "build failed for tpl-000\nstep 2: layer pull error\ncode=502",
+  );
+  expect(firstAlert.className).toContain("whitespace-pre-wrap");
+
+  const nextButton = screen.getByRole("button", { name: i18n.t("common:table.next") });
+  await user.click(nextButton);
+  await user.click(nextButton);
+  expect(
+    await screen.findByText(
+      "registry.example.com/team/very-long-runtime-repository-path/runtime:59",
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText(/build failed for tpl-059[\s\S]*step 2: layer pull error[\s\S]*code=502/),
+  ).toBeVisible();
+  expect(nextButton).toBeDisabled();
+
+  const prevButton = screen.getByRole("button", { name: i18n.t("common:table.prev") });
+  await user.click(prevButton);
+  expect(
+    await screen.findByText(
+      "registry.example.com/team/very-long-runtime-repository-path/runtime:20",
+    ),
+  ).toBeVisible();
+
+  const searchInput = screen.getByPlaceholderText(i18n.t("common:search.placeholderGeneric"));
+  await fillInput(user, searchInput, "tpl-059");
+  await waitFor(() => expect(view.container.querySelectorAll("ul > li")).toHaveLength(1));
+  expect(
+    screen.getByText("registry.example.com/team/very-long-runtime-repository-path/runtime:59"),
+  ).toBeVisible();
 });

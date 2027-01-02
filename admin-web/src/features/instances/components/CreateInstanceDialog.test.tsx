@@ -1502,4 +1502,147 @@ describe("CreateInstanceWorkspace", () => {
       "true",
     );
   });
+
+  it("keeps selected size and machine (including synthetic default and Auto) visible and checked under non-matching search queries", async () => {
+    const user = userEvent.setup();
+    const classes = Array.from({ length: 40 }, (_, i) => ({
+      id: `cls_${i}`,
+      key: `size-${String(i).padStart(3, "0")}`,
+      name: `Size ${String(i).padStart(3, "0")}`,
+      cpu_millis: 2000,
+      memory_bytes: 4 * 1024 ** 3,
+      disk_bytes: 20 * 1024 ** 3,
+      sandbox_level: "standard",
+      allowed_target_types: ["docker"],
+      allowed_project_ids: [],
+      default: false,
+    }));
+    const targets = Array.from({ length: 40 }, (_, i) => ({
+      id: `tgt_${String(i).padStart(3, "0")}`,
+      name: `machine-${String(i).padStart(3, "0")}`,
+      type: "docker",
+      status: "ready",
+      role: "instances",
+    }));
+
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: classes } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: targets } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rt_1", version: "2.4.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [],
+      can_choose: false,
+      can_choose_standard: false,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const classGroup = await screen.findByRole("radiogroup", {
+      name: i18n.t("instances:create.classLabel"),
+    });
+    const targetGroup = screen.getByRole("radiogroup", {
+      name: i18n.t("instances:create.targetLabel"),
+    });
+    const classSearch = screen.getByPlaceholderText(i18n.t("common:search.placeholderGeneric"));
+    const targetSearch = screen.getByPlaceholderText(i18n.t("machines:searchTargetsPlaceholder"));
+
+    await fillInput(user, classSearch, "zzz-no-match");
+    await fillInput(user, targetSearch, "zzz-no-match");
+    await waitFor(() => expect(within(classGroup).getAllByRole("radio")).toHaveLength(1));
+    expect(
+      within(classGroup).getByRole("radio", {
+        name: new RegExp(i18n.t("instances:create.classDefault")),
+      }),
+    ).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(within(targetGroup).getAllByRole("radio")).toHaveLength(1));
+    expect(
+      within(targetGroup).getByRole("radio", {
+        name: new RegExp(i18n.t("instances:create.targetAuto")),
+      }),
+    ).toHaveAttribute("aria-checked", "true");
+
+    await user.clear(classSearch);
+    await user.clear(targetSearch);
+    await fillInput(user, classSearch, "size-035");
+    await user.click(await within(classGroup).findByRole("radio", { name: /Size 035/ }));
+    await fillInput(user, targetSearch, "machine-035");
+    await user.click(await within(targetGroup).findByRole("radio", { name: /machine-035/ }));
+
+    await user.clear(classSearch);
+    await fillInput(user, classSearch, "zzz-no-match");
+    await waitFor(() => expect(within(classGroup).getAllByRole("radio")).toHaveLength(1));
+    expect(within(classGroup).getByRole("radio", { name: /Size 035/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.clear(targetSearch);
+    await fillInput(user, targetSearch, "zzz-no-match");
+    await waitFor(() => expect(within(targetGroup).getAllByRole("radio")).toHaveLength(1));
+    expect(within(targetGroup).getByRole("radio", { name: /machine-035/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.clear(classSearch);
+    await fillInput(user, classSearch, "size-00");
+    await waitFor(() =>
+      expect(within(classGroup).getByRole("radio", { name: /Size 000/ })).toBeVisible(),
+    );
+    expect(within(classGroup).getByRole("radio", { name: /Size 035/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.clear(targetSearch);
+    await fillInput(user, targetSearch, "machine-00");
+    await waitFor(() =>
+      expect(within(targetGroup).getByRole("radio", { name: /machine-000/ })).toBeVisible(),
+    );
+    expect(within(targetGroup).getByRole("radio", { name: /machine-035/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
+  it("assigns unique name input IDs when two CreateInstanceWorkspace forms are mounted simultaneously", async () => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [],
+      can_choose: false,
+      can_choose_standard: false,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+        <CreateInstanceWorkspace tenant="beta" tenantId="tnt_beta" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const inputs = await screen.findAllByLabelText(i18n.t("instances:fields.name"));
+    expect(inputs).toHaveLength(2);
+    const id0 = inputs[0]!.getAttribute("id");
+    const id1 = inputs[1]!.getAttribute("id");
+    expect(id0).toBeTruthy();
+    expect(id1).toBeTruthy();
+    expect(id0).not.toBe(id1);
+  });
 });

@@ -10,7 +10,6 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/componen
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
 import { instanceLogsQuery } from "~/features/instances/api";
-import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Instance = components["schemas"]["Instance"];
@@ -18,9 +17,28 @@ type Instance = components["schemas"]["Instance"];
 type InstanceLogsCardProps = { tenant: string; instance: Instance };
 
 const TAIL = 200;
-const LOG_LINE_HEIGHT = 20;
-const LOG_VIEWPORT_HEIGHT = 384;
-const LOG_VIRTUAL_THRESHOLD = 50;
+const LOG_CHUNK_MAX_LINES = 50;
+const LOG_CHUNK_MAX_CHARS = 128 * 1024;
+
+function computeTailStartIndex(
+  lines: readonly string[],
+  endExclusive: number,
+  maxLines: number,
+  maxChars: number,
+): number {
+  if (endExclusive <= 0) return 0;
+  let idx = endExclusive - 1;
+  let lineCount = 1;
+  let charCount = lines[idx]!.length;
+  while (idx > 0 && lineCount < maxLines) {
+    const nextLen = lines[idx - 1]!.length + 1;
+    if (charCount + nextLen > maxChars) break;
+    idx -= 1;
+    lineCount += 1;
+    charCount += nextLen;
+  }
+  return idx;
+}
 
 function LazyCopyButton({ getValue, label }: { getValue: () => string; label: string }) {
   const { t } = useTranslation("common");
@@ -67,39 +85,70 @@ function LazyCopyButton({ getValue, label }: { getValue: () => string; label: st
 }
 
 function LogViewer({ lines, label }: { lines: readonly string[]; label: string }) {
-  const {
-    range,
-    ref: scroller,
-    enabled,
-  } = useRowWindow<HTMLPreElement>(
+  const { t } = useTranslation("common");
+  const initialStart = computeTailStartIndex(
+    lines,
     lines.length,
-    LOG_LINE_HEIGHT,
-    LOG_VIEWPORT_HEIGHT,
-    LOG_VIRTUAL_THRESHOLD,
+    LOG_CHUNK_MAX_LINES,
+    LOG_CHUNK_MAX_CHARS,
   );
-  if (!enabled) {
-    return (
+  const [windowState, setWindowState] = useState<{
+    linesRef: readonly string[];
+    startIndex: number;
+    step: number;
+  }>({
+    linesRef: lines,
+    startIndex: initialStart,
+    step: 1,
+  });
+
+  let activeStart = windowState.startIndex;
+  let activeStep = windowState.step;
+  if (windowState.linesRef !== lines) {
+    activeStart = initialStart;
+    activeStep = 1;
+    setWindowState({ linesRef: lines, startIndex: initialStart, step: 1 });
+  }
+
+  const visibleLines = activeStart > 0 ? lines.slice(activeStart) : lines;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {activeStart > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const factor = Math.min(2 ** activeStep, 64);
+              const nextStart = computeTailStartIndex(
+                lines,
+                activeStart,
+                LOG_CHUNK_MAX_LINES * factor,
+                LOG_CHUNK_MAX_CHARS * factor,
+              );
+              setWindowState({
+                linesRef: lines,
+                startIndex: nextStart,
+                step: activeStep + 1,
+              });
+            }}
+          >
+            {t("actions.showMore")}
+          </Button>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("table.showingOf", { shown: visibleLines.length, total: lines.length })}
+          </span>
+        </div>
+      ) : null}
       <pre
         aria-label={label}
         className="max-h-96 overflow-auto rounded-md bg-muted/60 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all"
       >
-        {lines.join("\n")}
+        {visibleLines.join("\n")}
       </pre>
-    );
-  }
-  return (
-    <pre
-      ref={scroller}
-      tabIndex={0}
-      aria-label={label}
-      className="max-h-96 overflow-auto rounded-md bg-muted/60 p-3 font-mono text-xs leading-5 whitespace-pre"
-    >
-      {range.topSpacer > 0 ? <div aria-hidden="true" style={{ height: range.topSpacer }} /> : null}
-      <div>{lines.slice(range.startIndex, range.endIndex).join("\n")}</div>
-      {range.bottomSpacer > 0 ? (
-        <div aria-hidden="true" style={{ height: range.bottomSpacer }} />
-      ) : null}
-    </pre>
+    </div>
   );
 }
 

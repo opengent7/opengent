@@ -16,7 +16,14 @@ import {
   ShuffleIcon,
   XIcon,
 } from "~/components/icons";
-import { memo, type ReactNode, useDeferredValue, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  type ReactNode,
+  useDeferredValue,
+  useId,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -259,6 +266,7 @@ const InstanceNameField = memo(function InstanceNameField({
   disabled: boolean;
 }) {
   const { t } = useTranslation("instances");
+  const nameInputId = useId();
   const name = useSyncExternalStore(nameStore.subscribe, nameStore.get, nameStore.get);
   const trimmedName = name.trim();
   const nameValid = trimmedName.length >= 1 && trimmedName.length <= 100;
@@ -266,12 +274,12 @@ const InstanceNameField = memo(function InstanceNameField({
   return (
     <Field data-invalid={name.length > 0 && !nameValid}>
       <div className="flex items-center gap-1.5">
-        <FieldLabel htmlFor="create-instance-name">{t("fields.name")}</FieldLabel>
+        <FieldLabel htmlFor={nameInputId}>{t("fields.name")}</FieldLabel>
         <HelpTip content={t("create.nameHelp")} />
       </div>
       <div className="flex items-center gap-2">
         <Input
-          id="create-instance-name"
+          id={nameInputId}
           maxLength={100}
           placeholder={t("create.namePlaceholder")}
           disabled={disabled}
@@ -590,9 +598,11 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
   }
 
   const defaultLabel = t("instances:create.classDefault");
-  const showSyntheticDefault =
+  const defaultMatchesQuery =
     !hasDefaultClassCard &&
     (!normalizedQuery || defaultLabel.toLowerCase().includes(normalizedQuery));
+  const showSyntheticDefault =
+    !hasDefaultClassCard && (defaultMatchesQuery || instanceClass === DEFAULT_VALUE);
   const filteredClasses = normalizedQuery
     ? classItems.filter((cls) => {
         const hay = `${cls.name} ${cls.key} ${cls.sandbox_level ?? ""}`.toLowerCase();
@@ -606,15 +616,21 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
   const slicedClasses = filteredClasses.slice(0, classSlotLimit);
   const selectedOutsideSlice =
     radioClassValue !== DEFAULT_VALUE && !slicedClasses.some((c) => c.key === radioClassValue)
-      ? filteredClasses.find((c) => c.key === radioClassValue)
+      ? classItems.find((c) => c.key === radioClassValue)
       : undefined;
   const cappedClasses = selectedOutsideSlice
     ? [...slicedClasses, selectedOutsideSlice]
     : slicedClasses;
-  const totalFilteredCount = filteredClasses.length + (showSyntheticDefault ? 1 : 0);
+  const selectedInFiltered = Boolean(
+    selectedOutsideSlice && filteredClasses.includes(selectedOutsideSlice),
+  );
+  const totalFilteredCount = filteredClasses.length + (defaultMatchesQuery ? 1 : 0);
+  const shownMatchingCount =
+    slicedClasses.length + (selectedInFiltered ? 1 : 0) + (defaultMatchesQuery ? 1 : 0);
   const shownCount = cappedClasses.length + (showSyntheticDefault ? 1 : 0);
-  const hiddenCount = totalFilteredCount - shownCount;
+  const hiddenCount = Math.max(0, totalFilteredCount - shownMatchingCount);
   const showSearch = classItems.length > CLASS_PREVIEW_LIMIT || Boolean(classSearch);
+  const noSearchMatches = Boolean(normalizedQuery) && totalFilteredCount === 0;
 
   return (
     <Card>
@@ -659,7 +675,7 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
                 ) : null}
               </InputGroup>
             ) : null}
-            {shownCount === 0 ? (
+            {noSearchMatches ? (
               <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-4">
                 <FieldDescription>
                   {t("instances:create.emptyDependency", {
@@ -677,7 +693,8 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
                   </Button>
                 ) : null}
               </div>
-            ) : (
+            ) : null}
+            {shownCount > 0 ? (
               <RadioCardGroup
                 aria-label={t("instances:create.classLabel")}
                 value={radioClassValue}
@@ -750,7 +767,7 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
                   );
                 })}
               </RadioCardGroup>
-            )}
+            ) : null}
             {hiddenCount > 0 || effectiveExtra > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
                 {hiddenCount > 0 ? (
@@ -766,7 +783,7 @@ const ClassSelectorCard = memo(function ClassSelectorCard({
                 ) : null}
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {t("common:table.showingOf", {
-                    shown: shownCount,
+                    shown: shownMatchingCount,
                     total: totalFilteredCount,
                   })}
                 </span>
@@ -825,6 +842,7 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
   onAllowTargetFallbackChange: (next: boolean) => void;
 }) {
   const { t, i18n } = useTranslation(["instances", "machines", "common"]);
+  const fallbackSwitchId = useId();
   const [targetSearch, setTargetSearch] = useState("");
   const deferredTargetSearch = useDeferredValue(targetSearch);
   const [extraTargets, setExtraTargets] = useState(0);
@@ -860,7 +878,8 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
   }
 
   const autoLabel = t("instances:create.targetAuto");
-  const showAutoCard = !normalizedQuery || autoLabel.toLowerCase().includes(normalizedQuery);
+  const autoMatchesQuery = !normalizedQuery || autoLabel.toLowerCase().includes(normalizedQuery);
+  const showAutoCard = autoMatchesQuery || targetId === DEFAULT_VALUE;
   let filteredTargets: readonly Target[];
   if (!normalizedQuery) {
     filteredTargets = readyTargets;
@@ -885,15 +904,21 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
   const slicedTargets = filteredTargets.slice(0, targetSlotLimit);
   const selectedOutsideSlice =
     targetId !== DEFAULT_VALUE && !slicedTargets.some((x) => x.id === targetId)
-      ? filteredTargets.find((x) => x.id === targetId)
+      ? readyTargets.find((x) => x.id === targetId)
       : undefined;
   const cappedTargets = selectedOutsideSlice
     ? [...slicedTargets, selectedOutsideSlice]
     : slicedTargets;
-  const totalFilteredCount = filteredTargets.length + (showAutoCard ? 1 : 0);
+  const selectedInFiltered = Boolean(
+    selectedOutsideSlice && filteredTargets.includes(selectedOutsideSlice),
+  );
+  const totalFilteredCount = filteredTargets.length + (autoMatchesQuery ? 1 : 0);
+  const shownMatchingCount =
+    slicedTargets.length + (selectedInFiltered ? 1 : 0) + (autoMatchesQuery ? 1 : 0);
   const shownCount = cappedTargets.length + (showAutoCard ? 1 : 0);
-  const hiddenCount = totalFilteredCount - shownCount;
+  const hiddenCount = Math.max(0, totalFilteredCount - shownMatchingCount);
   const showSearch = readyTargets.length + 1 > TARGET_PREVIEW_LIMIT || Boolean(targetSearch);
+  const noSearchMatches = Boolean(normalizedQuery) && totalFilteredCount === 0;
 
   return (
     <Card>
@@ -941,7 +966,7 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
                     ) : null}
                   </InputGroup>
                 ) : null}
-                {shownCount === 0 ? (
+                {noSearchMatches ? (
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-4">
                     <FieldDescription>
                       {t("instances:create.emptyDependency", {
@@ -959,7 +984,8 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
                       </Button>
                     ) : null}
                   </div>
-                ) : (
+                ) : null}
+                {shownCount > 0 ? (
                   <RadioCardGroup
                     aria-label={t("instances:create.targetLabel")}
                     value={targetId}
@@ -1018,7 +1044,7 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
                       );
                     })}
                   </RadioCardGroup>
-                )}
+                ) : null}
                 {hiddenCount > 0 || effectiveExtra > 0 ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {hiddenCount > 0 ? (
@@ -1034,7 +1060,7 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
                     ) : null}
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {t("common:table.showingOf", {
-                        shown: shownCount,
+                        shown: shownMatchingCount,
                         total: totalFilteredCount,
                       })}
                     </span>
@@ -1071,14 +1097,14 @@ const TargetSelectorCard = memo(function TargetSelectorCard({
             >
               <Field orientation="horizontal">
                 <Switch
-                  id="create-instance-allow-target-fallback"
+                  id={fallbackSwitchId}
                   checked={allowTargetFallback}
                   disabled={disabled}
                   onCheckedChange={onAllowTargetFallbackChange}
                 />
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-1.5">
-                    <FieldLabel htmlFor="create-instance-allow-target-fallback">
+                    <FieldLabel htmlFor={fallbackSwitchId}>
                       {t("instances:create.allowTargetFallbackLabel")}
                     </FieldLabel>
                     <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />

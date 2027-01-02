@@ -1,8 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PencilIcon } from "~/components/icons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PencilIcon,
+  SearchIcon,
+  XIcon,
+} from "~/components/icons";
 import { maskSecretLast4 } from "~/lib/format";
-import { Fragment, useState } from "react";
+import { Fragment, useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -19,6 +25,12 @@ import {
   CardTitle,
 } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
@@ -59,7 +71,6 @@ import {
   type SandboxRevision,
 } from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
@@ -618,79 +629,165 @@ export function PlatformEntryEditor({
   );
 }
 
-const TEMPLATE_ROW_HEIGHT = 60;
-const TEMPLATE_VIEWPORT_HEIGHT = 384;
-const TEMPLATE_VIRTUAL_THRESHOLD = 50;
+const TEMPLATE_PAGE_SIZE = 20;
 
-type SandboxTemplatesProps = { templates: Array<components["schemas"]["SandboxTemplate"]> };
+type SandboxTemplate = components["schemas"]["SandboxTemplate"];
+type IndexedSandboxTemplate = { template: SandboxTemplate; haystack: string };
+
+const sandboxTemplateIndexCache = new WeakMap<
+  readonly SandboxTemplate[],
+  IndexedSandboxTemplate[]
+>();
+
+function getIndexedSandboxTemplates(
+  templates: readonly SandboxTemplate[],
+): IndexedSandboxTemplate[] {
+  const cached = sandboxTemplateIndexCache.get(templates);
+  if (cached) return cached;
+  const entries = templates.map((template) => ({
+    template,
+    haystack:
+      `${template.name} ${template.image} ${template.status} ${template.error ?? ""}`.toLowerCase(),
+  }));
+  sandboxTemplateIndexCache.set(templates, entries);
+  return entries;
+}
+
+type SandboxTemplatesProps = { templates: Array<SandboxTemplate> };
 
 function SandboxTemplates({ templates }: SandboxTemplatesProps) {
-  const { t } = useTranslation("machines");
+  const { t } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const {
-    range,
-    ref: scrollerRef,
-    enabled: isVirtualized,
-  } = useRowWindow<HTMLUListElement>(
-    templates.length,
-    TEMPLATE_ROW_HEIGHT,
-    TEMPLATE_VIEWPORT_HEIGHT,
-    TEMPLATE_VIRTUAL_THRESHOLD,
-  );
-  const visibleTemplates = isVirtualized
-    ? templates.slice(range.startIndex, range.endIndex)
-    : templates;
+  const [searchText, setSearchText] = useState("");
+  const deferredSearch = useDeferredValue(searchText);
+  const [page, setPage] = useState(0);
+  const [prevSearchScope, setPrevSearchScope] = useState("");
+
+  const needle = deferredSearch.trim().toLowerCase();
+  const urgentNeedle = searchText.trim().toLowerCase();
+  if (prevSearchScope !== urgentNeedle) {
+    setPrevSearchScope(urgentNeedle);
+    if (page !== 0) setPage(0);
+  }
+
+  let filteredTemplates: readonly SandboxTemplate[];
+  if (!needle) {
+    filteredTemplates = templates;
+  } else {
+    const indexed = getIndexedSandboxTemplates(templates);
+    const matched: SandboxTemplate[] = [];
+    for (const entry of indexed) {
+      if (entry.haystack.includes(needle)) matched.push(entry.template);
+    }
+    filteredTemplates = matched;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filteredTemplates.length / TEMPLATE_PAGE_SIZE));
+  const currentPage = Math.min(prevSearchScope === urgentNeedle ? page : 0, totalPages - 1);
+  const startIndex = currentPage * TEMPLATE_PAGE_SIZE;
+  const visibleTemplates =
+    filteredTemplates.length > TEMPLATE_PAGE_SIZE
+      ? filteredTemplates.slice(startIndex, startIndex + TEMPLATE_PAGE_SIZE)
+      : filteredTemplates;
+  const showControls = templates.length > TEMPLATE_PAGE_SIZE || Boolean(searchText);
+
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-xs font-medium">{t("sandbox.templates")}</p>
-      <ul
-        ref={scrollerRef}
-        className={
-          isVirtualized
-            ? "flex max-h-96 flex-col divide-y overflow-y-auto border-y text-xs"
-            : "flex flex-col divide-y border-y text-xs"
-        }
-      >
-        {isVirtualized && range.topSpacer > 0 ? (
-          <li
-            aria-hidden="true"
-            className="shrink-0 border-0 p-0"
-            style={{ height: range.topSpacer }}
+      <p className="text-xs font-medium">{t("machines:sandbox.templates")}</p>
+      {showControls ? (
+        <InputGroup className="max-w-sm">
+          <InputGroupInput
+            placeholder={t("common:search.placeholderGeneric")}
+            aria-label={t("common:search.placeholderGeneric")}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
           />
-        ) : null}
-        {visibleTemplates.map((tpl) => (
-          <li
-            key={tpl.name}
-            className="flex shrink-0 flex-col gap-1 px-3 py-2"
-            style={isVirtualized ? { minHeight: TEMPLATE_ROW_HEIGHT } : undefined}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono break-all">{tpl.image}</span>
-              <StatusBadge kind="template" status={tpl.status} />
-            </div>
-            <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
-              <span>
-                {tpl.cpu_count === 0 && tpl.memory_mb === 0
-                  ? t("sandbox.imageSync")
-                  : t("sandbox.templateResources", { cpu: tpl.cpu_count, memory: tpl.memory_mb })}
-              </span>
-              <span>{formatDateTime(tpl.updated_at)}</span>
-            </div>
-            {tpl.error ? (
-              <p role="alert" className="break-all text-destructive">
-                {tpl.error}
-              </p>
-            ) : null}
-          </li>
-        ))}
-        {isVirtualized && range.bottomSpacer > 0 ? (
-          <li
-            aria-hidden="true"
-            className="shrink-0 border-0 p-0"
-            style={{ height: range.bottomSpacer }}
-          />
-        ) : null}
-      </ul>
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          {searchText ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label={t("common:actions.clear")}
+                onClick={() => setSearchText("")}
+              >
+                <XIcon />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+      ) : null}
+      {visibleTemplates.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed p-3">
+          <p className="text-xs text-muted-foreground">{t("common:table.noMatch")}</p>
+          {searchText ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setSearchText("")}>
+              {t("common:actions.clear")}
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <ul className="flex flex-col divide-y border-y text-xs">
+          {visibleTemplates.map((tpl) => (
+            <li key={tpl.name} className="flex flex-col gap-1 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono break-all">{tpl.image}</span>
+                <StatusBadge kind="template" status={tpl.status} />
+              </div>
+              <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
+                <span>
+                  {tpl.cpu_count === 0 && tpl.memory_mb === 0
+                    ? t("machines:sandbox.imageSync")
+                    : t("machines:sandbox.templateResources", {
+                        cpu: tpl.cpu_count,
+                        memory: tpl.memory_mb,
+                      })}
+                </span>
+                <span>{formatDateTime(tpl.updated_at)}</span>
+              </div>
+              {tpl.error ? (
+                <p role="alert" className="break-all whitespace-pre-wrap text-destructive">
+                  {tpl.error}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {totalPages > 1 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {t("common:table.showingOf", {
+              shown: visibleTemplates.length,
+              total: filteredTemplates.length,
+            })}{" "}
+            ({currentPage + 1} / {totalPages})
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={currentPage === 0}
+              onClick={() => setPage(currentPage - 1)}
+            >
+              <ChevronLeftIcon data-icon="inline-start" />
+              {t("common:table.prev")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={currentPage >= totalPages - 1}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              {t("common:table.next")}
+              <ChevronRightIcon data-icon="inline-end" />
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

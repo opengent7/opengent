@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { InstanceAction } from "~/features/instances/actions";
@@ -35,6 +35,7 @@ const loadUpgradeInstanceDialog = () =>
   }));
 
 type Instance = components["schemas"]["Instance"];
+type Target = components["schemas"]["Target"];
 
 const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?: boolean }>> = {
   stop: { destructive: true },
@@ -49,36 +50,28 @@ const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?:
 const KEEP_AWAKE_HOURS = [1, 4, 8, 24, 49, 0] as const;
 const DEFAULT_TARGET = "__default__";
 
-type InstanceTargetSelectFieldProps = {
-  tenant: string;
-  projectId: string;
-  action: "rebuild" | "restore";
-  currentTargetId?: string;
-  value: string;
-  onChange: (targetId: string) => void;
-};
-
-function selectNormalizedTargets<T extends { items: components["schemas"]["Target"][] }>(data: T) {
+function selectNormalizedTargets<T extends { items: Target[] }>(data: T) {
   return { ...data, items: data.items.map(normalizeTarget) };
 }
 
+type InstanceTargetSelectFieldProps = {
+  action: "rebuild" | "restore";
+  readyTargets: readonly Target[];
+  currentTargetId?: string;
+  value: string;
+  unavailable: boolean;
+  onChange: (targetId: string) => void;
+};
+
 function InstanceTargetSelectField({
-  tenant,
-  projectId,
   action,
+  readyTargets,
   currentTargetId,
   value,
+  unavailable,
   onChange,
 }: InstanceTargetSelectFieldProps) {
   const { t, i18n } = useTranslation(["instances", "machines"]);
-  const targets = useQuery({
-    ...targetsQuery(tenant, projectId),
-    select: selectNormalizedTargets,
-    retry: false,
-  });
-  const readyTargets = (targets.data?.items ?? []).filter(
-    (target) => target.status === "ready" && target.role !== "builder",
-  );
   const defaultLabel =
     action === "rebuild"
       ? t("instances:targetSelect.keepCurrent")
@@ -100,7 +93,7 @@ function InstanceTargetSelectField({
   ];
 
   return (
-    <Field>
+    <Field data-invalid={unavailable}>
       <FieldLabel>{t("instances:targetSelect.label")}</FieldLabel>
       <OptionSelect
         label={t("instances:targetSelect.label")}
@@ -108,8 +101,80 @@ function InstanceTargetSelectField({
         options={items}
         onChange={(v) => onChange(v === DEFAULT_TARGET ? "" : v)}
       />
+      {unavailable ? (
+        <div className="flex flex-col items-start gap-2">
+          <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+          <Button type="button" size="sm" variant="outline" onClick={() => onChange("")}>
+            {defaultLabel}
+          </Button>
+        </div>
+      ) : null}
       <FieldDescription>{t("instances:targetSelect.hint")}</FieldDescription>
     </Field>
+  );
+}
+
+function TargetActionConfirmDialog({
+  tenant,
+  action,
+  inst,
+  opts,
+  destructive,
+  description,
+  onClose,
+  onRun,
+}: {
+  tenant: string;
+  action: "rebuild" | "restore";
+  inst: Instance;
+  opts: RunOptions;
+  destructive: boolean;
+  description: string;
+  onClose: () => void;
+  onRun: (action: InstanceAction, inst: Instance, opts: RunOptions) => Promise<unknown>;
+}) {
+  const { t } = useTranslation("instances");
+  const [targetId, setTargetId] = useState("");
+  const targets = useQuery({
+    ...targetsQuery(tenant, inst.project_id),
+    select: selectNormalizedTargets,
+    retry: false,
+  });
+  const readyTargets = (targets.data?.items ?? []).filter(
+    (target) => target.status === "ready" && target.role !== "builder",
+  );
+  const selectedTargetPending = Boolean(targetId) && targets.isPending;
+  const selectedTargetUnavailable =
+    Boolean(targetId) &&
+    !targets.isPending &&
+    (!targets.isSuccess || !readyTargets.some((target) => target.id === targetId));
+  const confirmDisabled = selectedTargetPending || selectedTargetUnavailable;
+
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title={t(`actions.${action}.title` as never)}
+      description={description}
+      confirmLabel={t(`actions.${action}.label` as never)}
+      confirmDisabled={confirmDisabled}
+      destructive={destructive}
+      onConfirm={() => {
+        if (confirmDisabled) {
+          return Promise.reject(new Error("Selected machine is unavailable"));
+        }
+        return onRun(action, inst, targetId ? { ...opts, targetId } : opts);
+      }}
+    >
+      <InstanceTargetSelectField
+        action={action}
+        readyTargets={readyTargets}
+        currentTargetId={inst.target_id}
+        value={targetId}
+        unavailable={selectedTargetUnavailable}
+        onChange={setTargetId}
+      />
+    </ConfirmDialog>
   );
 }
 
@@ -122,10 +187,8 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
     opts: RunOptions;
   } | null>(null);
   const [hours, setHours] = useState<number>(8);
-  const [targetId, setTargetId] = useState("");
 
   const request = (action: InstanceAction, inst: Instance, opts: RunOptions = {}) => {
-    setTargetId("");
     if (
       action === "upgrade" ||
       CONFIRM[action] ||
@@ -139,7 +202,6 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
 
   const close = () => {
     setPending(null);
-    setTargetId("");
   };
   let dialog = null;
   if (pending && pending.action === "keepAwake") {
@@ -229,13 +291,29 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
         }}
       />
     );
-  } else if (pending) {
+  } else if (pending && (pending.action === "rebuild" || pending.action === "restore")) {
     const c = CONFIRM[pending.action]!;
     const { action, inst, opts } = pending;
-    const isTargetAction = action === "rebuild" || action === "restore";
     const description = opts.snapshotId
       ? t("instances:actions.rebuild.descriptionFrom", { name: inst.name })
       : t(`instances:actions.${action}.description` as never, { name: inst.name });
+    dialog = (
+      <TargetActionConfirmDialog
+        key={`${action}:${inst.id}:${opts.snapshotId ?? ""}`}
+        tenant={tenant}
+        action={action}
+        inst={inst}
+        opts={opts}
+        destructive={c.destructive}
+        description={description}
+        onClose={close}
+        onRun={run}
+      />
+    );
+  } else if (pending) {
+    const c = CONFIRM[pending.action]!;
+    const { action, inst, opts } = pending;
+    const description = t(`instances:actions.${action}.description` as never, { name: inst.name });
     dialog = (
       <ConfirmDialog
         open
@@ -245,21 +323,8 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
         confirmLabel={t(`instances:actions.${action}.label` as never)}
         destructive={c.destructive}
         typeToConfirm={c.typeName ? inst.name : undefined}
-        onConfirm={() =>
-          run(action, inst, isTargetAction && targetId ? { ...opts, targetId } : opts)
-        }
-      >
-        {isTargetAction ? (
-          <InstanceTargetSelectField
-            tenant={tenant}
-            projectId={inst.project_id}
-            action={action}
-            currentTargetId={inst.target_id}
-            value={targetId}
-            onChange={setTargetId}
-          />
-        ) : null}
-      </ConfirmDialog>
+        onConfirm={() => run(action, inst, opts)}
+      />
     );
   }
   return { request, run, dialog };
