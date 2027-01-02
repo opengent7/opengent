@@ -121,6 +121,22 @@ SET route_group_ids = sqlc.arg('route_group_ids'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL;
 
+-- name: UpdateModelVirtualKeyBindingsBatch :exec
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg('ids')::text[]) AS id,
+        unnest(sqlc.arg('route_group_ids_json')::text[]) AS route_group_ids_json,
+        unnest(sqlc.arg('model_patterns_json')::text[]) AS model_patterns_json
+)
+UPDATE model_virtual_keys k
+SET route_group_ids = ARRAY(SELECT jsonb_array_elements_text(req.route_group_ids_json::jsonb)),
+    model_patterns = ARRAY(SELECT jsonb_array_elements_text(req.model_patterns_json::jsonb)),
+    updated_at = now()
+FROM req
+WHERE k.tenant_id = sqlc.arg('tenant_id')
+  AND k.id = req.id
+  AND k.revoked_at IS NULL;
+
 -- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = sqlc.arg('now'), revoked_reason = sqlc.arg('reason'),
     revoked_by = sqlc.narg('revoked_by'), updated_at = sqlc.arg('now')

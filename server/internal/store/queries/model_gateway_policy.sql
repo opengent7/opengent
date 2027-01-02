@@ -61,6 +61,23 @@ SET name        = $3,
 WHERE tenant_id = $1 AND id = $2
 RETURNING *;
 
+-- name: UpdateModelGatewayPoliciesBatch :exec
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg('ids')::text[]) AS id,
+        unnest(sqlc.arg('enableds')::boolean[]) AS enabled,
+        unnest(sqlc.arg('conditions_list')::text[]) AS conditions,
+        unnest(sqlc.arg('actions_list')::text[]) AS actions
+)
+UPDATE model_gateway_policies p
+SET enabled    = req.enabled,
+    conditions = req.conditions::jsonb,
+    actions    = req.actions::jsonb,
+    updated_at = now()
+FROM req
+WHERE p.tenant_id = sqlc.arg('tenant_id')
+  AND p.id = req.id;
+
 -- name: DeleteModelGatewayPolicy :execrows
 DELETE FROM model_gateway_policies
 WHERE tenant_id = $1 AND id = $2;

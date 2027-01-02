@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -125,9 +126,33 @@ type fakeDetachDB struct {
 
 func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	switch {
+	case strings.Contains(sql, "-- name: DeleteModelRouteMembersByGroups"):
+		for _, gid := range args[1].([]string) {
+			d.members[gid] = nil
+		}
 	case strings.Contains(sql, "DELETE FROM model_route_members"):
 		gid := args[1].(string)
 		d.members[gid] = nil
+	case strings.Contains(sql, "-- name: CreateModelRouteMembersMultiGroupBatch"):
+		ids := args[0].([]string)
+		tid := args[1].(string)
+		gids := args[2].([]string)
+		pids := args[3].([]string)
+		models := args[4].([]string)
+		refs := args[5].([]string)
+		protos := args[6].([]string)
+		prios := args[7].([]int32)
+		weights := args[8].([]int32)
+		enableds := args[9].([]bool)
+		efforts := args[10].([]string)
+		for i := range ids {
+			d.members[gids[i]] = append(d.members[gids[i]], sqlc.ModelRouteMember{
+				ID: ids[i], TenantID: tid, RouteGroupID: gids[i],
+				ProviderID: pids[i], BackendModel: models[i], BackendRouteRef: refs[i],
+				Protocol: protos[i], Priority: prios[i], Weight: weights[i],
+				Enabled: enableds[i], ReasoningEffort: efforts[i],
+			})
+		}
 	case strings.Contains(sql, "-- name: CreateModelRouteMembersBatch"):
 		ids := args[0].([]string)
 		tid := args[1].(string)
@@ -148,6 +173,23 @@ func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.
 				Enabled: enableds[i], ReasoningEffort: efforts[i],
 			})
 		}
+	case strings.Contains(sql, "-- name: CreateModelRouteRevisionsBatch"):
+		ids := args[0].([]string)
+		tid := args[1].(string)
+		gids := args[2].([]string)
+		revNos := args[3].([]int32)
+		strats := args[4].([]string)
+		members := args[5].([]string)
+		pubBy := args[6].(pgtype.Text)
+		pubAt := args[7].(pgtype.Timestamptz)
+		for i := range ids {
+			r := sqlc.ModelRouteRevision{
+				ID: ids[i], TenantID: tid, RouteGroupID: gids[i], RevisionNo: revNos[i],
+				StrategySnapshot: []byte(strats[i]), MembersSnapshot: []byte(members[i]),
+				PublishedBy: pubBy, PublishedAt: pubAt,
+			}
+			d.revisions[r.ID] = r
+		}
 	case strings.Contains(sql, "INSERT INTO model_route_members"):
 		gid := args[2].(string)
 		d.members[gid] = append(d.members[gid], sqlc.ModelRouteMember{
@@ -156,6 +198,10 @@ func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.
 			Protocol: args[6].(string), Priority: args[7].(int32), Weight: args[8].(int32),
 			Enabled: args[9].(bool), ReasoningEffort: args[10].(string),
 		})
+	case strings.Contains(sql, "-- name: InsertAuditLogsBatch"):
+		if actions, ok := args[7].([]string); ok {
+			d.audits = append(d.audits, actions...)
+		}
 	case strings.Contains(sql, "INSERT INTO audit_logs"):
 		if action, ok := args[7].(string); ok {
 			d.audits = append(d.audits, action)
@@ -250,6 +296,102 @@ func scanRouteGroup(g sqlc.ModelRouteGroup, dest []any) {
 
 func (d *fakeDetachDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	switch {
+	case strings.Contains(sql, "-- name: ListModelRouteGroupsForUpdateByIDs"):
+		gids := args[1].([]string)
+		var items []sqlc.ModelRouteGroup
+		for _, gid := range gids {
+			if g, ok := d.groups[gid]; ok {
+				items = append(items, *g)
+			}
+		}
+		return &fakeGroupRows{items: items}, nil
+	case strings.Contains(sql, "-- name: ListModelRouteMembersByGroups"):
+		gids := args[1].([]string)
+		var items []sqlc.ModelRouteMember
+		for _, gid := range gids {
+			items = append(items, d.members[gid]...)
+		}
+		return &fakeMemberRows{items: items}, nil
+	case strings.Contains(sql, "-- name: ListModelRouteRevisionsByIDs"):
+		rids := args[1].([]string)
+		var items []sqlc.ModelRouteRevision
+		for _, rid := range rids {
+			if r, ok := d.revisions[rid]; ok {
+				items = append(items, r)
+			}
+		}
+		return &t3StructRows[sqlc.ModelRouteRevision]{rows: items}, nil
+	case strings.Contains(sql, "-- name: NextModelRouteRevisionNosByGroups"):
+		gids := args[1].([]string)
+		var items []sqlc.NextModelRouteRevisionNosByGroupsRow
+		for _, gid := range gids {
+			var maxNo int32
+			for _, r := range d.revisions {
+				if r.RouteGroupID == gid && r.RevisionNo > maxNo {
+					maxNo = r.RevisionNo
+				}
+			}
+			if maxNo > 0 {
+				items = append(items, sqlc.NextModelRouteRevisionNosByGroupsRow{
+					RouteGroupID:   gid,
+					NextRevisionNo: maxNo + 1,
+				})
+			}
+		}
+		return &t3StructRows[sqlc.NextModelRouteRevisionNosByGroupsRow]{rows: items}, nil
+	case strings.Contains(sql, "-- name: UpdateModelRouteGroupsDraftBatch"):
+		gids := args[1].([]string)
+		expVers := args[2].([]int64)
+		deltas := args[3].([]int32)
+		setStrats := args[4].([]bool)
+		strats := args[5].([]string)
+		setStatuses := args[6].([]bool)
+		statuses := args[7].([]string)
+		setRefs := args[8].([]bool)
+		refs := args[9].([]string)
+		setCRs := args[12].([]bool)
+		crs := args[13].([]string)
+		var items []sqlc.ModelRouteGroup
+		for i, gid := range gids {
+			g, ok := d.groups[gid]
+			if !ok || g.DraftVersion != expVers[i] {
+				continue
+			}
+			if setStrats[i] {
+				g.Strategy = strats[i]
+			}
+			if setStatuses[i] {
+				g.Status = statuses[i]
+			}
+			if setRefs[i] {
+				g.ManualMemberRef = refs[i]
+			}
+			if setCRs[i] {
+				g.ContentRouting = []byte(crs[i])
+			}
+			g.DraftVersion += int64(deltas[i])
+			items = append(items, *g)
+		}
+		return &fakeGroupRows{items: items}, nil
+	case strings.Contains(sql, "-- name: PublishModelRouteGroupsBatch"):
+		pubAt := args[0].(pgtype.Timestamptz)
+		gids := args[2].([]string)
+		expVers := args[3].([]int64)
+		revIDs := args[4].([]string)
+		var items []sqlc.ModelRouteGroup
+		for i, gid := range gids {
+			g, ok := d.groups[gid]
+			if !ok || g.DraftVersion != expVers[i] {
+				continue
+			}
+			g.PublishedRevisionID = text(revIDs[i])
+			g.PublishedAt = pubAt
+			g.Status = domain.RouteGroupPublished
+			g.DraftVersion++
+			g.PublishedDraftVersion = pgtype.Int8{Int64: g.DraftVersion, Valid: true}
+			items = append(items, *g)
+		}
+		return &fakeGroupRows{items: items}, nil
 	case strings.Contains(sql, "-- name: ListPublishedModelRouteRevisions"):
 		var items []sqlc.ModelRouteRevision
 		for _, g := range d.groups {
@@ -613,22 +755,69 @@ func TestDetachFromRouteGroupsTxScenarios(t *testing.T) {
 		}
 	}
 
-	if db.groups["mrg_1_multi"].Status != domain.RouteGroupPublished || len(db.members["mrg_1_multi"]) != 1 || db.members["mrg_1_multi"][0].ProviderID != "mgw_keep" {
+	if db.groups["mrg_1_multi"].Status != domain.RouteGroupPublished || db.groups["mrg_1_multi"].DraftVersion != 4 || len(db.members["mrg_1_multi"]) != 1 || db.members["mrg_1_multi"][0].ProviderID != "mgw_keep" {
 		t.Fatalf("mrg_1_multi unexpected state: group=%+v members=%+v", db.groups["mrg_1_multi"], db.members["mrg_1_multi"])
 	}
 	if db.groups["mrg_1_multi"].PublishedRevisionID.String == "mrr_1" {
 		t.Fatal("mrg_1_multi must advance published_revision_id to new revision")
 	}
-	if db.groups["mrg_2_single"].Status != domain.RouteGroupDisabled || len(db.members["mrg_2_single"]) != 0 {
-		t.Fatalf("mrg_2_single must be disabled with 0 members: group=%+v members=%+v", db.groups["mrg_2_single"], db.members["mrg_2_single"])
+	if db.groups["mrg_2_single"].Status != domain.RouteGroupDisabled || db.groups["mrg_2_single"].DraftVersion != 4 || len(db.members["mrg_2_single"]) != 0 {
+		t.Fatalf("mrg_2_single must be disabled with draft_version=4 and 0 members: group=%+v members=%+v", db.groups["mrg_2_single"], db.members["mrg_2_single"])
 	}
-	if db.groups["mrg_3_manual"].Status != domain.RouteGroupDisabled || db.groups["mrg_3_manual"].ManualMemberRef != "" || len(db.members["mrg_3_manual"]) != 1 {
-		t.Fatalf("mrg_3_manual must be disabled with manual_member_ref cleared and surviving member kept: group=%+v members=%+v", db.groups["mrg_3_manual"], db.members["mrg_3_manual"])
+	if db.groups["mrg_3_manual"].Status != domain.RouteGroupDisabled || db.groups["mrg_3_manual"].DraftVersion != 4 || db.groups["mrg_3_manual"].ManualMemberRef != "" || len(db.members["mrg_3_manual"]) != 1 {
+		t.Fatalf("mrg_3_manual must be disabled with draft_version=4, manual_member_ref cleared and surviving member kept: group=%+v members=%+v", db.groups["mrg_3_manual"], db.members["mrg_3_manual"])
 	}
-	if db.groups["mrg_4_draft"].Status != domain.RouteGroupDraft || len(db.members["mrg_4_draft"]) != 0 {
-		t.Fatalf("mrg_4_draft must stay draft with 0 members: group=%+v members=%+v", db.groups["mrg_4_draft"], db.members["mrg_4_draft"])
+	if db.groups["mrg_4_draft"].Status != domain.RouteGroupDraft || db.groups["mrg_4_draft"].DraftVersion != 2 || len(db.members["mrg_4_draft"]) != 0 {
+		t.Fatalf("mrg_4_draft must stay draft with draft_version=2 and 0 members: group=%+v members=%+v", db.groups["mrg_4_draft"], db.members["mrg_4_draft"])
 	}
-	if db.groups["mrg_5_stale_pub"].Status != domain.RouteGroupPublished || db.groups["mrg_5_stale_pub"].PublishedRevisionID.String == "mrr_5" {
-		t.Fatalf("mrg_5_stale_pub must republish a fresh revision without mgw_del: %+v", db.groups["mrg_5_stale_pub"])
+	if db.groups["mrg_5_stale_pub"].Status != domain.RouteGroupPublished || db.groups["mrg_5_stale_pub"].DraftVersion != 4 || db.groups["mrg_5_stale_pub"].PublishedRevisionID.String == "mrr_5" {
+		t.Fatalf("mrg_5_stale_pub must republish a fresh revision with draft_version=4 without mgw_del: %+v", db.groups["mrg_5_stale_pub"])
 	}
+}
+
+func TestRouteGroupDraftBatchBuilderCASAndValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects duplicate group IDs before querying", func(t *testing.T) {
+		t.Parallel()
+		b := newRouteGroupDraftBatchBuilder("ten_1", 2)
+		if err := b.add("mrg_a", 1, routeGroupDraftUpdate{SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("first add failed: %v", err)
+		}
+		err := b.add("mrg_a", 1, routeGroupDraftUpdate{SetStatus: true, Status: domain.RouteGroupDraft})
+		if err == nil || errs.From(err).Code != errs.CodeInvalidArgument {
+			t.Fatalf("expected invalid argument on duplicate id, got %v", err)
+		}
+	})
+
+	t.Run("returns version conflict on partial hit or missing row", func(t *testing.T) {
+		t.Parallel()
+		db := &fakeDetachDB{
+			groups: map[string]*sqlc.ModelRouteGroup{
+				"mrg_ok":    {ID: "mrg_ok", TenantID: "ten_1", Status: domain.RouteGroupPublished, DraftVersion: 3},
+				"mrg_stale": {ID: "mrg_stale", TenantID: "ten_1", Status: domain.RouteGroupPublished, DraftVersion: 5},
+			},
+		}
+		q := sqlc.New(db)
+		b := newRouteGroupDraftBatchBuilder("ten_1", 2)
+		if err := b.add("mrg_ok", 3, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_ok: %v", err)
+		}
+		if err := b.add("mrg_stale", 4, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_stale: %v", err)
+		}
+		_, err := b.execute(context.Background(), q)
+		if err == nil || errs.From(err).Code != errs.CodeConflict {
+			t.Fatalf("expected conflict on stale expected_version, got %v", err)
+		}
+
+		bMissing := newRouteGroupDraftBatchBuilder("ten_1", 1)
+		if err := bMissing.add("mrg_missing", 1, routeGroupDraftUpdate{VersionDelta: 1, SetStatus: true, Status: domain.RouteGroupDisabled}); err != nil {
+			t.Fatalf("add mrg_missing: %v", err)
+		}
+		_, err = bMissing.execute(context.Background(), q)
+		if err == nil || errs.From(err).Code != errs.CodeConflict {
+			t.Fatalf("expected conflict on missing row, got %v", err)
+		}
+	})
 }

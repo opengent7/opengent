@@ -201,6 +201,7 @@ type Querier interface {
 	CreateApiToken(ctx context.Context, arg CreateApiTokenParams) (ApiToken, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateAutoModelRouteGroup(ctx context.Context, arg CreateAutoModelRouteGroupParams) (ModelRouteGroup, error)
+	CreateAutoModelRouteGroupsBatch(ctx context.Context, arg CreateAutoModelRouteGroupsBatchParams) ([]ModelRouteGroup, error)
 	CreateBoundInstanceTunnelToken(ctx context.Context, arg CreateBoundInstanceTunnelTokenParams) (InstanceTunnelToken, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
 	CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlassGrantParams) (BreakGlassGrant, error)
@@ -249,7 +250,9 @@ type Querier interface {
 	CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error)
 	CreateModelRouteMember(ctx context.Context, arg CreateModelRouteMemberParams) error
 	CreateModelRouteMembersBatch(ctx context.Context, arg CreateModelRouteMembersBatchParams) error
+	CreateModelRouteMembersMultiGroupBatch(ctx context.Context, arg CreateModelRouteMembersMultiGroupBatchParams) error
 	CreateModelRouteRevision(ctx context.Context, arg CreateModelRouteRevisionParams) (ModelRouteRevision, error)
+	CreateModelRouteRevisionsBatch(ctx context.Context, arg CreateModelRouteRevisionsBatchParams) error
 	CreateModelVirtualKey(ctx context.Context, arg CreateModelVirtualKeyParams) (ModelVirtualKey, error)
 	CreateNativeAuthCode(ctx context.Context, arg CreateNativeAuthCodeParams) error
 	CreateNodeMigrationLease(ctx context.Context, arg CreateNodeMigrationLeaseParams) (NodeMigrationLease, error)
@@ -377,6 +380,7 @@ type Querier interface {
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteModelRouteGroup(ctx context.Context, arg DeleteModelRouteGroupParams) (int64, error)
 	DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRouteMembersParams) error
+	DeleteModelRouteMembersByGroups(ctx context.Context, arg DeleteModelRouteMembersByGroupsParams) error
 	// 按小时整删重算（同一事务），避免维度演进留下旧行或重跑放大。
 	DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error)
 	// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
@@ -1030,6 +1034,7 @@ type Querier interface {
 	ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error)
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
 	ListModelRouteGroups(ctx context.Context, arg ListModelRouteGroupsParams) ([]ModelRouteGroup, error)
+	ListModelRouteGroupsForUpdateByIDs(ctx context.Context, arg ListModelRouteGroupsForUpdateByIDsParams) ([]ModelRouteGroup, error)
 	ListModelRouteMembers(ctx context.Context, arg ListModelRouteMembersParams) ([]ModelRouteMember, error)
 	ListModelRouteMembersByGroups(ctx context.Context, arg ListModelRouteMembersByGroupsParams) ([]ModelRouteMember, error)
 	ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error)
@@ -1297,6 +1302,7 @@ type Querier interface {
 	LockModelKeyServiceAccount(ctx context.Context, arg LockModelKeyServiceAccountParams) (LockModelKeyServiceAccountRow, error)
 	// 串行化同一路由组的发布、修改、删除与冷却重置（与 store.WithAdvisoryLock 共享同一锁键）。
 	LockModelRouteGroup(ctx context.Context, arg LockModelRouteGroupParams) error
+	LockModelRouteGroupsBatch(ctx context.Context, arg LockModelRouteGroupsBatchParams) error
 	// 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
 	LockModelVirtualKeyQuota(ctx context.Context, arg LockModelVirtualKeyQuotaParams) error
 	LockNodeMigrationLeaseByID(ctx context.Context, arg LockNodeMigrationLeaseByIDParams) (NodeMigrationLease, error)
@@ -1465,6 +1471,7 @@ type Querier interface {
 	NextCustomImageRevision(ctx context.Context, arg NextCustomImageRevisionParams) (int32, error)
 	NextModelGatewayManagedRefSeq(ctx context.Context, arg NextModelGatewayManagedRefSeqParams) (int32, error)
 	NextModelRouteRevisionNo(ctx context.Context, arg NextModelRouteRevisionNoParams) (int32, error)
+	NextModelRouteRevisionNosByGroups(ctx context.Context, arg NextModelRouteRevisionNosByGroupsParams) ([]NextModelRouteRevisionNosByGroupsRow, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
 	// 发布闸门实际切换时通知所有在线事件流发出 resync，携带本次切换水位 seq 供已在 Open 阶段发出同轮 resync 的流去重。
 	NotifyEnvironmentRolloutChanged(ctx context.Context) error
@@ -1533,6 +1540,7 @@ type Querier interface {
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
+	PublishModelRouteGroupsBatch(ctx context.Context, arg PublishModelRouteGroupsBatchParams) ([]ModelRouteGroup, error)
 	QueueEvalTrialDrive(ctx context.Context, arg QueueEvalTrialDriveParams) (EvalTrial, error)
 	// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
@@ -1825,12 +1833,15 @@ type Querier interface {
 	UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error)
 	UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error)
 	UpdateModelGatewayManagedRef(ctx context.Context, arg UpdateModelGatewayManagedRefParams) (int64, error)
+	UpdateModelGatewayPoliciesBatch(ctx context.Context, arg UpdateModelGatewayPoliciesBatchParams) error
 	UpdateModelGatewayPolicy(ctx context.Context, arg UpdateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
 	UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
 	UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateModelRouteGroupDraftParams) (ModelRouteGroup, error)
+	UpdateModelRouteGroupsDraftBatch(ctx context.Context, arg UpdateModelRouteGroupsDraftBatchParams) ([]ModelRouteGroup, error)
 	UpdateModelVirtualKey(ctx context.Context, arg UpdateModelVirtualKeyParams) (ModelVirtualKey, error)
 	UpdateModelVirtualKeyBindings(ctx context.Context, arg UpdateModelVirtualKeyBindingsParams) error
+	UpdateModelVirtualKeyBindingsBatch(ctx context.Context, arg UpdateModelVirtualKeyBindingsBatchParams) error
 	UpdateMultiCloudRollout(ctx context.Context, rollout string) (UpdateMultiCloudRolloutRow, error)
 	// 调用方已由认证节点 ID 解析租户，并持有心跳更新取得的节点行锁。
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
