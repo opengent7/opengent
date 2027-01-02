@@ -344,13 +344,13 @@ func (h *accountingSlogHandler) Handle(_ context.Context, r slog.Record) error {
 		return nil
 	}
 	if r.Level == slog.LevelWarn && r.Message == "egress block logs dropped" {
-		h.warnLogs.Add(1)
 		r.Attrs(func(a slog.Attr) bool {
 			if a.Key == "total_dropped" {
 				h.warnTotal.Store(a.Value.Uint64())
 			}
 			return true
 		})
+		h.warnLogs.Add(1)
 	}
 	return nil
 }
@@ -389,6 +389,11 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 		case <-closeDone:
 		case <-time.After(time.Second):
 			t.Fatal("Close() did not complete promptly")
+		}
+		select {
+		case <-r.async.doneCh:
+		case <-time.After(time.Second):
+			t.Fatal("worker did not finish shutdown")
 		}
 
 		logged := r.Logged()
@@ -457,6 +462,52 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 		}
 	})
 
+	t.Run("periodic_warn_period_elapsed_during_hung_shutdown_skips_warn", func(t *testing.T) {
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		h := &accountingSlogHandler{
+			onFirst: func() {
+				close(firstStarted)
+				<-releaseFirst
+			},
+		}
+		const (
+			budget        = 20 * time.Millisecond
+			dropLogPeriod = 10 * time.Millisecond
+		)
+		r := newAsyncLogReporterWithOptions(t.Context(), slog.New(h), 16, budget, dropLogPeriod)
+
+		const total = 64
+		for i := range total {
+			r.Blocked(BlockEvent{Host: fmt.Sprintf("warn-past-deadline-%d.example.com", i), Reason: ReasonDNSNotAllowed})
+		}
+		<-firstStarted
+
+		closeStart := time.Now()
+		r.Close()
+		if elapsed := time.Since(closeStart); elapsed > 65*time.Millisecond {
+			t.Fatalf("Close() waited %v with %v budget", elapsed, budget)
+		}
+
+		time.Sleep(35 * time.Millisecond)
+		close(releaseFirst)
+		select {
+		case <-r.async.doneCh:
+		case <-time.After(time.Second):
+			t.Fatal("worker did not exit after handler returned")
+		}
+
+		if got := h.warnLogs.Load(); got != 0 {
+			t.Fatalf("warnLogs = %d, want 0 (periodic warning must not bypass expired shutdown deadline)", got)
+		}
+		if got := r.Logged(); got != 1 {
+			t.Fatalf("Logged() = %d, want 1", got)
+		}
+		if got := r.Dropped(); got != total-1 {
+			t.Fatalf("Dropped() = %d, want %d", got, total-1)
+		}
+	})
+
 	t.Run("burst_then_idle_fires_periodic_drop_warning_before_close", func(t *testing.T) {
 		firstStarted := make(chan struct{})
 		releaseFirst := make(chan struct{})
@@ -519,6 +570,11 @@ func TestLogReporterExactShutdownAccountingAndConcurrentLifecycle(t *testing.T) 
 		wg.Wait()
 		closeWg.Wait()
 		r.Close()
+		select {
+		case <-r.async.doneCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not exit after concurrent Close()")
+		}
 
 		const wantTotal = producers * perProducer
 		if got := r.Logged() + r.Dropped(); got != wantTotal {

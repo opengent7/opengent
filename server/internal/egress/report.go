@@ -139,6 +139,9 @@ func (a *asyncBlockLogger) run(stopCtx func() bool) {
 	defer stopWarnTimer()
 
 	maybeReportOrArm := func() {
+		if a.isClosing() {
+			return
+		}
 		curDropped := a.dropped.Load()
 		if curDropped <= reportedDropped {
 			stopWarnTimer()
@@ -177,6 +180,10 @@ func (a *asyncBlockLogger) run(stopCtx func() bool) {
 			}
 			logBlockedEvent(a.logger, e)
 			a.logged.Add(1)
+			if a.isClosing() {
+				a.drainOnShutdown(nil, reportedDropped)
+				return
+			}
 			maybeReportOrArm()
 		case <-warnCh:
 			warnCh = nil
