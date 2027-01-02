@@ -84,9 +84,9 @@ func effectiveLifecycle(ctx context.Context, q *sqlc.Queries, tenantID string, r
 	return domain.MergeLifecycle(layers), nil
 }
 
-func instancePolicyRef(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (PolicyRef, error) {
-	ref := PolicyRef{ProjectID: inst.ProjectID, InstanceID: inst.ID, TargetID: inst.TargetID.String}
-	c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: inst.TenantID, Key: inst.InstanceClass})
+func instancePolicyRefValues(ctx context.Context, q *sqlc.Queries, tenantID, projectID, targetID, instanceClass, instanceID string) (PolicyRef, error) {
+	ref := PolicyRef{ProjectID: projectID, InstanceID: instanceID, TargetID: targetID}
+	c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: tenantID, Key: instanceClass})
 	switch {
 	case err == nil:
 		ref.ClassID = c.ID
@@ -96,12 +96,20 @@ func instancePolicyRef(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return ref, nil
 }
 
-func instanceLifecycle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (domain.Lifecycle, error) {
-	ref, err := instancePolicyRef(ctx, q, inst)
+func instancePolicyRef(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (PolicyRef, error) {
+	return instancePolicyRefValues(ctx, q, inst.TenantID, inst.ProjectID, inst.TargetID.String, inst.InstanceClass, inst.ID)
+}
+
+func instanceLifecycleValues(ctx context.Context, q *sqlc.Queries, tenantID, projectID, targetID, instanceClass, instanceID string) (domain.Lifecycle, error) {
+	ref, err := instancePolicyRefValues(ctx, q, tenantID, projectID, targetID, instanceClass, instanceID)
 	if err != nil {
 		return domain.Lifecycle{}, err
 	}
-	return effectiveLifecycle(ctx, q, inst.TenantID, ref)
+	return effectiveLifecycle(ctx, q, tenantID, ref)
+}
+
+func instanceLifecycle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (domain.Lifecycle, error) {
+	return instanceLifecycleValues(ctx, q, inst.TenantID, inst.ProjectID, inst.TargetID.String, inst.InstanceClass, inst.ID)
 }
 
 const sweeperConcurrency = 32
@@ -177,15 +185,15 @@ func (r *tenantLifecycleResolver) parsedLayer(key lifecycleLayerKey, row sqlc.Li
 	return layer, nil
 }
 
-func (r *tenantLifecycleResolver) forInstance(inst sqlc.AgentInstance) (domain.Lifecycle, error) {
-	classID := r.classIDByKey[inst.InstanceClass]
+func (r *tenantLifecycleResolver) forInstanceValues(tenantID, projectID, targetID, instanceClass, instanceID string) (domain.Lifecycle, error) {
+	classID := r.classIDByKey[instanceClass]
 	instScopeID := ""
-	if _, ok := r.rawPolicies[lifecycleLayerKey{level: domain.PolicyInstance, scopeID: inst.ID}]; ok {
-		instScopeID = inst.ID
+	if _, ok := r.rawPolicies[lifecycleLayerKey{level: domain.PolicyInstance, scopeID: instanceID}]; ok {
+		instScopeID = instanceID
 	}
 	scopeKey := lifecycleScopeKey{
-		projectID:  inst.ProjectID,
-		targetID:   inst.TargetID.String,
+		projectID:  projectID,
+		targetID:   targetID,
 		classID:    classID,
 		instanceID: instScopeID,
 	}
@@ -201,11 +209,11 @@ func (r *tenantLifecycleResolver) forInstance(inst sqlc.AgentInstance) (domain.L
 		var scopeID string
 		switch lv {
 		case domain.PolicyTenant:
-			scopeID = inst.TenantID
+			scopeID = tenantID
 		case domain.PolicyProject:
-			scopeID = inst.ProjectID
+			scopeID = projectID
 		case domain.PolicyTarget:
-			scopeID = inst.TargetID.String
+			scopeID = targetID
 		case domain.PolicyInstanceClass:
 			scopeID = classID
 		case domain.PolicyInstance:
@@ -230,6 +238,10 @@ func (r *tenantLifecycleResolver) forInstance(inst sqlc.AgentInstance) (domain.L
 	r.merged[scopeKey] = pol
 	r.mu.Unlock()
 	return pol, nil
+}
+
+func (r *tenantLifecycleResolver) forInstance(inst sqlc.AgentInstance) (domain.Lifecycle, error) {
+	return r.forInstanceValues(inst.TenantID, inst.ProjectID, inst.TargetID.String, inst.InstanceClass, inst.ID)
 }
 
 type tenantLifecycleCache struct {

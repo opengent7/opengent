@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -30,12 +31,20 @@ func applySandboxSwitches(upgradeApply *string, cur domain.SandboxSwitches, para
 	return out, nil
 }
 
-func sandboxImageOf(inst sqlc.AgentInstance) domain.SandboxImage {
+func sandboxImageOfValues(image, runtimeVersionID string, sandboxImage, sandboxRuntimeVersionID, pendingRuntimeVersionID pgtype.Text, pendingImage []byte) domain.SandboxImage {
 	return domain.SandboxImage{
-		Image: inst.Image, RuntimeVersionID: inst.RuntimeVersionID,
-		SandboxImage: inst.SandboxImage.String, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String,
-		PendingRuntime: inst.PendingRuntimeVersionID.Valid, PendingImage: len(inst.PendingImage) > 0,
+		Image: image, RuntimeVersionID: runtimeVersionID,
+		SandboxImage: sandboxImage.String, SandboxRuntimeVersionID: sandboxRuntimeVersionID.String,
+		PendingRuntime: pendingRuntimeVersionID.Valid, PendingImage: len(pendingImage) > 0,
 	}
+}
+
+func sandboxImageOfRow(inst sqlc.GetInstanceViewRow) domain.SandboxImage {
+	return sandboxImageOfValues(inst.Image, inst.RuntimeVersionID, inst.SandboxImage, inst.SandboxRuntimeVersionID, inst.PendingRuntimeVersionID, inst.PendingImage)
+}
+
+func sandboxImageOf(inst sqlc.AgentInstance) domain.SandboxImage {
+	return sandboxImageOfValues(inst.Image, inst.RuntimeVersionID, inst.SandboxImage, inst.SandboxRuntimeVersionID, inst.PendingRuntimeVersionID, inst.PendingImage)
 }
 
 func tenantSandboxUpgradeApply(ctx context.Context, q *sqlc.Queries, tenantID string) (string, error) {

@@ -13,7 +13,7 @@ import (
 )
 
 func (v InstanceView) PolicyApplication() *PolicyApplicationView {
-	return policyApplicationView(v.row)
+	return policyApplicationViewFromRow(v.row)
 }
 
 func legacyMCPLimitations(names []string) []domain.MCPLimitation {
@@ -30,17 +30,21 @@ func legacyMCPLimitations(names []string) []domain.MCPLimitation {
 	return out
 }
 
-func policyInputsRequireRestart(inst sqlc.AgentInstance) bool {
+func policyInputsRequireRestartFromRow(inst sqlc.GetInstanceViewRow) bool {
 	return inst.CapabilityRestartRequiredAt.Valid || inst.ModelRestartRequiredAt.Valid
 }
 
-func policyInputsPending(inst sqlc.AgentInstance) bool {
-	return policyInputsRequireRestart(inst) ||
+func policyInputsRequireRestart(inst sqlc.AgentInstance) bool {
+	return policyInputsRequireRestartFromRow(instanceViewRowFromAgentInstance(inst))
+}
+
+func policyInputsPendingFromRow(inst sqlc.GetInstanceViewRow) bool {
+	return policyInputsRequireRestartFromRow(inst) ||
 		(inst.CapabilityDesiredRevision != 0 && inst.CapabilityDesiredRevision != inst.CapabilitySyncRevision)
 }
 
-func currentPolicyReceipt(inst sqlc.AgentInstance, r *domain.PolicyReceipt) bool {
-	if r == nil || policyInputsPending(inst) || r.ProjectionVersion != domain.ManagedProjectionVersion ||
+func currentPolicyReceiptFromRow(inst sqlc.GetInstanceViewRow, r *domain.PolicyReceipt) bool {
+	if r == nil || policyInputsPendingFromRow(inst) || r.ProjectionVersion != domain.ManagedProjectionVersion ||
 		r.PolicyGeneration <= 0 || r.PolicyGeneration != inst.PolicyGeneration ||
 		r.ConfigSeq <= 0 || r.ConfigSeq != inst.T3MigrationConfigSeq ||
 		!inst.RuntimeRunOpID.Valid || r.RunOpID == "" || strings.TrimSpace(r.RunOpID) != r.RunOpID || strings.HasPrefix(r.RunOpID, oginit.BootRunPrefix) ||
@@ -53,6 +57,10 @@ func currentPolicyReceipt(inst sqlc.AgentInstance, r *domain.PolicyReceipt) bool
 	}
 	_, err := hex.DecodeString(r.NormalizedDigest)
 	return err == nil
+}
+
+func currentPolicyReceipt(inst sqlc.AgentInstance, r *domain.PolicyReceipt) bool {
+	return currentPolicyReceiptFromRow(instanceViewRowFromAgentInstance(inst), r)
 }
 
 func receiptView(r domain.PolicyReceipt) *PolicyApplicationView {
@@ -76,16 +84,20 @@ func receiptView(r domain.PolicyReceipt) *PolicyApplicationView {
 	return &PolicyApplicationView{State: state, PolicyReceipt: r}
 }
 
-func policyApplicationView(inst sqlc.AgentInstance) *PolicyApplicationView {
-	if inst.PolicyRemotePending || inst.PolicyRestartRequiredAt.Valid || policyInputsPending(inst) ||
+func policyApplicationViewFromRow(inst sqlc.GetInstanceViewRow) *PolicyApplicationView {
+	if inst.PolicyRemotePending || inst.PolicyRestartRequiredAt.Valid || policyInputsPendingFromRow(inst) ||
 		(inst.DesiredManagedPolicyDigest != "" && inst.DesiredManagedPolicyDigest != inst.AppliedManagedPolicyDigest) {
 		return &PolicyApplicationView{State: "pending"}
 	}
 	var receipt domain.PolicyReceipt
-	if inst.State != string(domain.StateRunning) || json.Unmarshal(inst.PolicyReceipt, &receipt) != nil || !currentPolicyReceipt(inst, &receipt) || inst.PolicyReceiptSeq != receipt.ConfigSeq {
+	if inst.State != string(domain.StateRunning) || json.Unmarshal(inst.PolicyReceipt, &receipt) != nil || !currentPolicyReceiptFromRow(inst, &receipt) || inst.PolicyReceiptSeq != receipt.ConfigSeq {
 		return &PolicyApplicationView{State: "unknown"}
 	}
 	return receiptView(receipt)
+}
+
+func policyApplicationView(inst sqlc.AgentInstance) *PolicyApplicationView {
+	return policyApplicationViewFromRow(instanceViewRowFromAgentInstance(inst))
 }
 
 func previewPolicyApplication(inst sqlc.AgentInstance, st *runtimeagent.StatusResponse, desired runtimeagent.Expanded) *PolicyApplicationView {

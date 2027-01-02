@@ -548,6 +548,7 @@ type Querier interface {
 	// scope: identity 隧道连接按证书中的实例 ID 校验状态与当前证书序列号。
 	GetInstanceTunnelIdentity(ctx context.Context, id string) (GetInstanceTunnelIdentityRow, error)
 	GetInstanceTunnelRenewal(ctx context.Context, arg GetInstanceTunnelRenewalParams) (GetInstanceTunnelRenewalRow, error)
+	GetInstanceView(ctx context.Context, arg GetInstanceViewParams) (GetInstanceViewRow, error)
 	GetInstruction(ctx context.Context, arg GetInstructionParams) (Instruction, error)
 	// scope: credential 接受邀请时按邀请令牌摘要定位所属租户。
 	// FOR UPDATE 防止同一令牌被并发使用两次。
@@ -963,6 +964,7 @@ type Querier interface {
 	// scope: identity 批量校验已连接实例隧道的当前状态、证书序列号与拓扑绑定。
 	ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error)
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
+	ListInstanceViewsPage(ctx context.Context, arg ListInstanceViewsPageParams) ([]ListInstanceViewsPageRow, error)
 	// scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
 	ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error)
 	ListInstancesByIDs(ctx context.Context, arg ListInstancesByIDsParams) ([]AgentInstance, error)

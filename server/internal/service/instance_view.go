@@ -48,7 +48,7 @@ type InstanceView struct {
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
 
-	row sqlc.AgentInstance
+	row sqlc.GetInstanceViewRow
 }
 
 type OperationView struct {
@@ -76,7 +76,68 @@ type OperationView struct {
 	FinishedAt        *time.Time
 }
 
-func newInstanceView(i sqlc.AgentInstance) InstanceView {
+func instanceViewRowFromAgentInstance(i sqlc.AgentInstance) sqlc.GetInstanceViewRow {
+	return sqlc.GetInstanceViewRow{
+		ID:                           i.ID,
+		TenantID:                     i.TenantID,
+		ProjectID:                    i.ProjectID,
+		OwnerID:                      i.OwnerID,
+		Name:                         i.Name,
+		State:                        i.State,
+		DesiredState:                 i.DesiredState,
+		TargetID:                     i.TargetID,
+		NodeID:                       i.NodeID,
+		InstanceClass:                i.InstanceClass,
+		CpuMillis:                    i.CpuMillis,
+		MemoryBytes:                  i.MemoryBytes,
+		DiskBytes:                    i.DiskBytes,
+		RuntimeVersionID:             i.RuntimeVersionID,
+		Image:                        i.Image,
+		StatusReason:                 i.StatusReason,
+		StatusMessage:                i.StatusMessage,
+		DeleteAfter:                  i.DeleteAfter,
+		Pinned:                       i.Pinned,
+		LastActiveAt:                 i.LastActiveAt,
+		StateChangedAt:               i.StateChangedAt,
+		CreatedAt:                    i.CreatedAt,
+		UpdatedAt:                    i.UpdatedAt,
+		KeepAwakeUntil:               i.KeepAwakeUntil,
+		ArchiveExpiresAt:             i.ArchiveExpiresAt,
+		PendingRuntimeVersionID:      i.PendingRuntimeVersionID,
+		CustomImageID:                i.CustomImageID,
+		CustomImageBuildID:           i.CustomImageBuildID,
+		PendingImage:                 i.PendingImage,
+		ImageWarning:                 i.ImageWarning,
+		SessionDeadline:              i.SessionDeadline,
+		SessionCheckedAt:             i.SessionCheckedAt,
+		SandboxImage:                 i.SandboxImage,
+		SandboxRuntimeVersionID:      i.SandboxRuntimeVersionID,
+		EgressWarning:                i.EgressWarning,
+		RebuildWarning:               i.RebuildWarning,
+		ModelRestartRequiredAt:       i.ModelRestartRequiredAt,
+		AgentVersions:                i.AgentVersions,
+		EnvironmentIDStatus:          i.EnvironmentIDStatus,
+		Revision:                     i.Revision,
+		CapabilityRestartRequiredAt:  i.CapabilityRestartRequiredAt,
+		McpGatewayUnsupportedServers: i.McpGatewayUnsupportedServers,
+		CapabilitySyncRevision:       i.CapabilitySyncRevision,
+		RuntimeRunOpID:               i.RuntimeRunOpID,
+		ResolvedAgentVersions:        i.ResolvedAgentVersions,
+		DesiredManagedPolicyDigest:   i.DesiredManagedPolicyDigest,
+		AppliedManagedPolicyDigest:   i.AppliedManagedPolicyDigest,
+		PolicyRestartRequiredAt:      i.PolicyRestartRequiredAt,
+		T3MigrationConfigSeq:         i.T3MigrationConfigSeq,
+		T3MigrationObservedRunOpID:   i.T3MigrationObservedRunOpID,
+		T3MigrationBootEpoch:         i.T3MigrationBootEpoch,
+		PolicyGeneration:             i.PolicyGeneration,
+		PolicyRemotePending:          i.PolicyRemotePending,
+		PolicyReceipt:                i.PolicyReceipt,
+		PolicyReceiptSeq:             i.PolicyReceiptSeq,
+		CapabilityDesiredRevision:    i.CapabilityDesiredRevision,
+	}
+}
+
+func newInstanceViewFromRow(i sqlc.GetInstanceViewRow) InstanceView {
 	v := InstanceView{
 		ID: i.ID, Revision: i.Revision, ProjectID: i.ProjectID, OwnerID: i.OwnerID, Name: i.Name,
 		State: i.State, DesiredState: i.DesiredState, InstanceClass: i.InstanceClass,
@@ -114,6 +175,10 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 		v.DeleteAfter = utcTimePtr(i.DeleteAfter)
 	}
 	return v
+}
+
+func newInstanceView(i sqlc.AgentInstance) InstanceView {
+	return newInstanceViewFromRow(instanceViewRowFromAgentInstance(i))
 }
 
 func newInstanceViews(rows []sqlc.AgentInstance) []InstanceView {

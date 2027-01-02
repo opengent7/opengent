@@ -528,4 +528,144 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 			t.Errorf("UpdateSubscriptionAccountQuota should remain intact for callers reading returned account:\n%s", fullUpdateQuery)
 		}
 	})
+
+	t.Run("GetInstanceView and ListInstanceViewsPage omit snapshot_key and unused internal columns while keeping GetInstance and ListInstancesPage intact", func(t *testing.T) {
+		t.Parallel()
+		wantCols := []string{
+			"id", "tenant_id", "project_id", "owner_id", "name", "state", "desired_state",
+			"target_id", "node_id", "instance_class", "cpu_millis", "memory_bytes", "disk_bytes",
+			"runtime_version_id", "image", "status_reason", "status_message", "delete_after",
+			"pinned", "last_active_at", "state_changed_at", "created_at", "updated_at",
+			"keep_awake_until", "archive_expires_at", "pending_runtime_version_id",
+			"custom_image_id", "custom_image_build_id", "pending_image", "image_warning",
+			"session_deadline", "session_checked_at", "sandbox_image", "sandbox_runtime_version_id",
+			"egress_warning", "rebuild_warning", "model_restart_required_at", "agent_versions",
+			"environment_id_status", "revision", "capability_restart_required_at",
+			"mcp_gateway_unsupported_servers", "capability_sync_revision", "runtime_run_op_id",
+			"resolved_agent_versions", "desired_managed_policy_digest", "applied_managed_policy_digest",
+			"policy_restart_required_at", "t3_migration_config_seq", "t3_migration_observed_run_op_id",
+			"t3_migration_boot_epoch", "policy_generation", "policy_remote_pending",
+			"policy_receipt", "policy_receipt_seq", "capability_desired_revision",
+		}
+		forbiddenCols := []string{
+			"snapshot_key", "t3_recorded_migrations", "capability_desired_digest",
+			"capability_desired_grants", "capability_applied_grants",
+			"delivered_direct_mcp_env_keys", "tunnel_cert_serial", "tunnel_cert_v1_serial",
+			"sandbox_runtime", "actual_state", "actual_detail", "sandbox_level",
+			"session_revoke_version", "actual_state_changed_at", "node_recovery_attempts",
+			"node_recovery_not_before", "reclaim_notice_ref", "reclaim_notice_day",
+			"reclaim_notice_at", "archive_snapshot_id", "next_scheduled_run_at",
+			"data_generation", "platform_entry", "session_warned_at",
+			"model_platform_restarted_at", "environment_id_run_op_id",
+			"capability_platform_restarted_at", "delivered_direct_mcp_run_op_id",
+			"last_ensure_op_id", "data_class", "policy_platform_restarted_at",
+			"last_runtime_rollout_id", "runtime_version_mutation_seq",
+			"t3_migration_max_seen_boot_id", "t3_migration_unverified_runtime_id",
+			"capability_revocation_pending", "data_owner_op_id", "data_dispatched",
+			"data_verified", "active_migration_id", "pending_clear_rollback_migration_id",
+			"winning_create_attempt_seq", "creation_closed", "clean_freeze_active",
+			"clean_freeze_fence_seq", "last_authorized_run_fence_seq",
+			"last_allocated_data_generation", "preallocated_generation",
+			"fresh_create_allowed_generation", "fresh_create_prior_target_id",
+			"fresh_create_prior_generation", "reconciled_awaiting_fresh_generation",
+			"dirty_since_verified_snapshot", "verified_clean_snapshot_id",
+			"verified_clean_data_generation", "verified_clean_at",
+			"verified_clean_boot_marker", "verified_clean_origin_migration_id",
+		}
+		forbiddenFields := []string{
+			"SnapshotKey", "T3RecordedMigrations", "CapabilityDesiredDigest",
+			"CapabilityDesiredGrants", "CapabilityAppliedGrants",
+			"DeliveredDirectMcpEnvKeys", "TunnelCertSerial", "TunnelCertV1Serial",
+		}
+
+		wideType := reflect.TypeOf(sqlc.AgentInstance{})
+		getRowType := reflect.TypeOf(sqlc.GetInstanceViewRow{})
+		listRowType := reflect.TypeOf(sqlc.ListInstanceViewsPageRow{})
+
+		if len(wantCols)+len(forbiddenCols) != wideType.NumField() {
+			t.Errorf("audited column partition (%d projected + %d excluded = %d) must equal AgentInstance field count (%d)",
+				len(wantCols), len(forbiddenCols), len(wantCols)+len(forbiddenCols), wideType.NumField())
+		}
+
+		for _, tc := range []struct {
+			name    string
+			rowType reflect.Type
+		}{
+			{name: "GetInstanceView", rowType: getRowType},
+			{name: "ListInstanceViewsPage", rowType: listRowType},
+		} {
+			query := findNamedSQLQuery(t, "queries/instances.sql", tc.name)
+			cols := extractProjectedColumns(t, query)
+
+			if slices.Contains(cols, "*") || strings.Contains(query, "SELECT *") || strings.Contains(query, "SELECT i.*") {
+				t.Fatalf("%s must not use SELECT * or SELECT i.*:\n%s", tc.name, query)
+			}
+			for _, forbidden := range forbiddenCols {
+				if slices.Contains(cols, forbidden) {
+					t.Errorf("%s must omit excluded column %q", tc.name, forbidden)
+				}
+			}
+			if !slices.Equal(cols, wantCols) {
+				t.Errorf("%s columns = %v (count=%d), want %v (count=%d)", tc.name, cols, len(cols), wantCols, len(wantCols))
+			}
+			if tc.rowType.NumField() != len(wantCols) {
+				t.Errorf("%s row struct field count = %d, want %d", tc.name, tc.rowType.NumField(), len(wantCols))
+			}
+			if tc.rowType.NumField() >= wideType.NumField() {
+				t.Errorf("%s row struct field count (%d) must be strictly less than AgentInstance (%d)", tc.name, tc.rowType.NumField(), wideType.NumField())
+			}
+			for _, fieldName := range forbiddenFields {
+				if _, ok := tc.rowType.FieldByName(fieldName); ok {
+					t.Errorf("%s row struct must not contain field %q", tc.name, fieldName)
+				}
+			}
+		}
+
+		if getRowType.NumField() != listRowType.NumField() {
+			t.Fatalf("GetInstanceViewRow (%d) and ListInstanceViewsPageRow (%d) must have identical field counts", getRowType.NumField(), listRowType.NumField())
+		}
+		for i := range getRowType.NumField() {
+			gf, lf := getRowType.Field(i), listRowType.Field(i)
+			if gf.Name != lf.Name || gf.Type != lf.Type {
+				t.Errorf("field[%d] mismatch between GetInstanceViewRow (%s %v) and ListInstanceViewsPageRow (%s %v)", i, gf.Name, gf.Type, lf.Name, lf.Type)
+			}
+		}
+
+		getViewQuery := findNamedSQLQuery(t, "queries/instances.sql", "GetInstanceView")
+		if !strings.Contains(getViewQuery, "WHERE i.tenant_id = $1 AND i.id = $2 AND i.state <> 'purged'") {
+			t.Errorf("GetInstanceView must preserve exact GetInstance WHERE predicate:\n%s", getViewQuery)
+		}
+		if strings.Contains(getViewQuery, "data_class") {
+			t.Errorf("GetInstanceView must not filter by data_class:\n%s", getViewQuery)
+		}
+
+		listViewsQuery := findNamedSQLQuery(t, "queries/instances.sql", "ListInstanceViewsPage")
+		for _, clause := range []string{
+			"WHERE i.tenant_id = sqlc.arg('tenant_id')",
+			"AND i.state <> 'purged'",
+			"AND i.data_class = 'durable'",
+			"AND (sqlc.narg('project_id')::text IS NULL OR i.project_id = sqlc.narg('project_id'))",
+			"AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))",
+			"AND (sqlc.narg('states')::text[] IS NULL OR i.state = ANY (sqlc.narg('states')::text[]))",
+			"AND (sqlc.narg('target_id')::text IS NULL OR i.target_id = sqlc.narg('target_id'))",
+			"OR (i.pending_image IS NOT NULL AND i.pending_image ->> 'custom_image_id' = sqlc.narg('custom_image_id'))",
+			"AND (sqlc.narg('admin_user_id')::text IS NULL",
+			"OR (i.created_at, i.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))",
+			"ORDER BY i.created_at, i.id",
+			"LIMIT sqlc.arg('page_limit')",
+		} {
+			if !strings.Contains(listViewsQuery, clause) {
+				t.Errorf("ListInstanceViewsPage missing required predicate/clause %q:\n%s", clause, listViewsQuery)
+			}
+		}
+
+		getFullQuery := findNamedSQLQuery(t, "queries/instances.sql", "GetInstance")
+		if !slices.Equal(extractProjectedColumns(t, getFullQuery), []string{"*"}) {
+			t.Errorf("GetInstance must remain untouched (SELECT *):\n%s", getFullQuery)
+		}
+		listFullQuery := findNamedSQLQuery(t, "queries/instances.sql", "ListInstancesPage")
+		if !slices.Equal(extractProjectedColumns(t, listFullQuery), []string{"*"}) {
+			t.Errorf("ListInstancesPage must remain untouched (SELECT i.*):\n%s", listFullQuery)
+		}
+	})
 }

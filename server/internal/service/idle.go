@@ -60,9 +60,9 @@ func NewIdleService(s Store, q *lifecycle.Queue, a ActivityReader, rec *audit.Re
 
 func (s *IdleService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
-func idleSince(inst sqlc.AgentInstance) time.Time {
-	t := inst.StateChangedAt.Time
-	for _, v := range []pgtype.Timestamptz{inst.LastActiveAt, inst.KeepAwakeUntil} {
+func idleSinceValues(stateChangedAt, lastActiveAt, keepAwakeUntil pgtype.Timestamptz) time.Time {
+	t := stateChangedAt.Time
+	for _, v := range []pgtype.Timestamptz{lastActiveAt, keepAwakeUntil} {
 		if v.Valid && v.Time.After(t) {
 			t = v.Time
 		}
@@ -70,12 +70,20 @@ func idleSince(inst sqlc.AgentInstance) time.Time {
 	return t.UTC()
 }
 
-func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
-	if inst.State != string(domain.StateRunning) || policy.IdleTimeoutMinutes == domain.NeverHibernate {
+func idleSince(inst sqlc.AgentInstance) time.Time {
+	return idleSinceValues(inst.StateChangedAt, inst.LastActiveAt, inst.KeepAwakeUntil)
+}
+
+func hibernateAtValues(state string, stateChangedAt, lastActiveAt, keepAwakeUntil pgtype.Timestamptz, policy domain.Lifecycle) *time.Time {
+	if state != string(domain.StateRunning) || policy.IdleTimeoutMinutes == domain.NeverHibernate {
 		return nil
 	}
-	at := idleSince(inst).Add(time.Duration(policy.IdleTimeoutMinutes) * time.Minute)
+	at := idleSinceValues(stateChangedAt, lastActiveAt, keepAwakeUntil).Add(time.Duration(policy.IdleTimeoutMinutes) * time.Minute)
 	return &at
+}
+
+func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
+	return hibernateAtValues(inst.State, inst.StateChangedAt, inst.LastActiveAt, inst.KeepAwakeUntil, policy)
 }
 
 const scheduledWakeLead = 3 * time.Minute

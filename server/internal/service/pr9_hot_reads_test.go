@@ -213,6 +213,12 @@ func (d *pr9LifecycleDB) Query(_ context.Context, query string, args ...any) (pg
 	switch {
 	case strings.Contains(query, "-- name: ListInstancesPage "):
 		return newPR9StructRows(d.instances), nil
+	case strings.Contains(query, "-- name: ListInstanceViewsPage "):
+		out := make([]sqlc.ListInstanceViewsPageRow, len(d.instances))
+		for i, inst := range d.instances {
+			out[i] = sqlc.ListInstanceViewsPageRow(instanceViewRowFromAgentInstance(inst))
+		}
+		return newPR9StructRows(out), nil
 	case strings.Contains(query, "-- name: ListInstanceClasses "):
 		return newPR9StructRows(d.classes), nil
 	case strings.Contains(query, "-- name: ListLifecyclePolicies "):
@@ -266,6 +272,14 @@ func (d *pr9LifecycleDB) QueryRow(_ context.Context, query string, args ...any) 
 		for _, inst := range d.instances {
 			if inst.ID == id {
 				return pr9StructRow[sqlc.AgentInstance]{item: inst}
+			}
+		}
+		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+	case strings.Contains(query, "-- name: GetInstanceView "):
+		id := args[1].(string)
+		for _, inst := range d.instances {
+			if inst.ID == id {
+				return pr9StructRow[sqlc.GetInstanceViewRow]{item: instanceViewRowFromAgentInstance(inst)}
 			}
 		}
 		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
@@ -414,7 +428,7 @@ func TestTenantLifecycleResolverParityAndBatching(t *testing.T) {
 
 	q := sqlc.New(db)
 	for _, inst := range db.instances {
-		if !lifecycleRelevant(inst) {
+		if !lifecycleRelevant(instanceViewRowFromAgentInstance(inst)) {
 			continue
 		}
 		refPol, err := instanceLifecycle(context.Background(), q, inst)
@@ -493,7 +507,8 @@ func TestListAndGetSnapshotSingleRepeatableReadROTX(t *testing.T) {
 	require.Equal(t, int64(1), st.txCount.Load(), "ListSnapshot must run in 1 TX")
 	require.True(t, st.scopes[0].ReadOnly && st.scopes[0].RepeatableRead, "ListSnapshot must use ReadOnly + RepeatableRead")
 	require.Equal(t, int64(1), st.queryCount("GetEnvironmentIDRolloutState"))
-	require.Equal(t, int64(1), st.queryCount("ListInstancesPage"))
+	require.Equal(t, int64(1), st.queryCount("ListInstanceViewsPage"))
+	require.Equal(t, int64(0), st.queryCount("ListInstancesPage"))
 	require.Equal(t, int64(1), st.queryCount("ListInstanceClasses"))
 	require.Equal(t, int64(1), st.queryCount("ListLifecyclePolicies"))
 	require.Equal(t, int64(0), st.queryCount("ListLifecyclePolicyLayers"))
@@ -505,6 +520,8 @@ func TestListAndGetSnapshotSingleRepeatableReadROTX(t *testing.T) {
 	require.Equal(t, "ins_000", getSnap.Instance.ID)
 	require.Equal(t, int64(1), st.txCount.Load(), "GetSnapshot must run in 1 TX")
 	require.True(t, st.scopes[0].ReadOnly && st.scopes[0].RepeatableRead, "GetSnapshot must use ReadOnly + RepeatableRead")
+	require.Equal(t, int64(1), st.queryCount("GetInstanceView"))
+	require.Equal(t, int64(0), st.queryCount("GetInstance"))
 	require.Equal(t, int64(1), st.queryCount("GetEnvironmentIDRolloutState"))
 
 	emptyDB := &pr9LifecycleDB{rollout: domain.EnvironmentIDRolloutComplete}
