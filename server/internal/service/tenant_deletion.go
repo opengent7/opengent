@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -183,16 +184,16 @@ func (s *TenantDeletionService) SweepDeletions(ctx context.Context, now time.Tim
 
 func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error {
 	scope := store.Scope{TenantID: t.ID}
-	var remaining int
+	var insts []sqlc.AgentInstance
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		insts, err := q.ListUnpurgedTenantInstances(ctx, t.ID)
-		remaining = len(insts)
+		var err error
+		insts, err = q.ListUnpurgedTenantInstances(ctx, t.ID)
 		return err
 	}); err != nil {
 		return err
 	}
-	if remaining > 0 {
-		return s.purgeInstances(ctx, t)
+	if len(insts) > 0 {
+		return s.purgeInstances(ctx, t, insts)
 	}
 	var snapshots []string
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -202,11 +203,11 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 	}); err != nil {
 		return err
 	}
-	for _, id := range snapshots {
+	if len(snapshots) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.snapshots.RemoveSystem(ctx, t.ID, id, "tenant deleted"); err != nil {
+		if err := s.snapshots.RemoveSystemBatch(ctx, t.ID, snapshots, "tenant deleted"); err != nil {
 			return err
 		}
 	}
@@ -254,16 +255,13 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 	return err
 }
 
-func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenant) error {
-	var insts []sqlc.AgentInstance
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
-		var err error
-		insts, err = q.ListUnpurgedTenantInstances(ctx, t.ID)
-		return err
-	}); err != nil {
-		return err
-	}
-	for _, inst := range insts {
+const tenantPurgeInstanceConcurrency = 8
+
+func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenant, insts []sqlc.AgentInstance) error {
+	purgeOne := func(inst sqlc.AgentInstance) {
+		if ctx.Err() != nil {
+			return
+		}
 		err := s.store.WithScopeTx(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: t.ID, ID: inst.ID})
 			if err != nil {
@@ -279,10 +277,27 @@ func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenan
 			}
 			return err
 		})
-		if err != nil {
+		if err != nil && s.logger != nil {
 			s.logger.WarnContext(ctx, "purge instance of deleted tenant", "tenant_id", t.ID, "instance_id", inst.ID, "error", err)
 		}
 	}
+	if len(insts) == 1 {
+		purgeOne(insts[0])
+		return nil
+	}
+	var eg errgroup.Group
+	eg.SetLimit(tenantPurgeInstanceConcurrency)
+	for _, inst := range insts {
+		if ctx.Err() != nil {
+			break
+		}
+		target := inst
+		eg.Go(func() error {
+			purgeOne(target)
+			return nil
+		})
+	}
+	_ = eg.Wait()
 	return nil
 }
 
@@ -294,35 +309,61 @@ func (s *TenantDeletionService) notifyAdmins(ctx context.Context, q *sqlc.Querie
 	if err != nil {
 		return nil, err
 	}
+	if len(admins) == 0 {
+		return []pendingNotice{}, nil
+	}
 	data := map[string]any{"Tenant": t.Name}
 	if t.DeleteAfter.Valid {
 		data["DeleteAfter"] = t.DeleteAfter.Time.UTC().Format("2006-01-02 15:04 UTC")
 	}
+	type renderedText struct {
+		title string
+		body  string
+	}
+	rendered := make(map[string]renderedText, 2)
+	emptyJSON := []byte(`{}`)
+	rows := make([]notificationBatchRow, 0, len(admins))
 	out := make([]pendingNotice, 0, len(admins))
 	for _, a := range admins {
 		locale := i18n.Resolve(a.Locale.String)
-		title, body, err := s.notifier.Render(key, locale, data)
-		if err != nil {
-			return nil, err
+		rt, ok := rendered[locale]
+		if !ok {
+			title, body, err := s.notifier.Render(key, locale, data)
+			if err != nil {
+				return nil, err
+			}
+			rt = renderedText{title: title, body: body}
+			rendered[locale] = rt
 		}
-		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-			ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(t.ID), Type: "tenant." + key,
-			Title: title, Body: body, Data: []byte(`{}`), CreatedAt: ts(now),
-		}); err != nil {
-			return nil, err
-		}
+		rows = append(rows, notificationBatchRow{
+			id:     ids.New(ids.Notification),
+			userID: a.ID,
+			title:  rt.title,
+			body:   rt.body,
+			data:   emptyJSON,
+		})
 		out = append(out, pendingNotice{to: a.Email, locale: locale, key: key, data: data})
+	}
+	if err := createNotificationsBatch(ctx, q, text(t.ID), "tenant."+key, ts(now), rows); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func (s *TenantDeletionService) send(ctx context.Context, mails []pendingNotice) {
-	if !s.notifier.MailEnabled() {
+	if len(mails) == 0 || !s.notifier.MailEnabled() {
 		return
 	}
-	for _, m := range mails {
-		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
-			s.logger.DebugContext(ctx, "tenant deletion mail not sent", "error", err)
+	msgs := make([]notify.TemplateMessage, len(mails))
+	for i, m := range mails {
+		msgs[i] = notify.TemplateMessage{
+			To:     m.to,
+			Locale: m.locale,
+			Key:    m.key,
+			Data:   m.data,
 		}
+	}
+	if err := s.notifier.SendTemplateMany(ctx, msgs); err != nil && s.logger != nil {
+		s.logger.DebugContext(ctx, "tenant deletion mail not sent", "error", err)
 	}
 }

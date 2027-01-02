@@ -280,7 +280,15 @@ func TestNotificationMailFailureIsLoggedOnceWithoutRollingBack(t *testing.T) {
 		before := len(logs.String())
 		r := c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_mcp_endpoint": true}, bearer(w.adminA))
 		expect(t, r, http.StatusOK, "")
-		out := logs.String()[before:]
+		deadline := time.Now().Add(5 * time.Second)
+		var out string
+		for {
+			out = logs.String()[before:]
+			if strings.Contains(out, "tenant policy notification mail not sent") || !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		failures := strings.Count(out, "test mail unavailable")
 		if failures == 0 || strings.Count(out, "tenant policy notification mail not sent") != failures {
 			t.Errorf("each mail failure must be logged once by the tenant service: %s", out)

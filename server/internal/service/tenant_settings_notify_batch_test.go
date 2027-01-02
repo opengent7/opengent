@@ -495,3 +495,154 @@ func TestNotifyPolicyBatchErrors(t *testing.T) {
 		}
 	})
 }
+
+type gatedBatchMailer struct {
+	mu          sync.Mutex
+	started     chan struct{}
+	startOnce   sync.Once
+	gate        chan struct{}
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	batches     int
+	recipients  int
+	err         error
+}
+
+func (m *gatedBatchMailer) Send(_ context.Context, _ notify.Message) error { return nil }
+
+func (m *gatedBatchMailer) SendMany(ctx context.Context, recipients []string, _, _ string) (int, int, error) {
+	cur := m.inFlight.Add(1)
+	for {
+		prev := m.maxInFlight.Load()
+		if cur <= prev || m.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer m.inFlight.Add(-1)
+	if m.started != nil {
+		m.startOnce.Do(func() { close(m.started) })
+	}
+	if m.gate != nil {
+		select {
+		case <-m.gate:
+		case <-ctx.Done():
+			return 0, len(recipients), ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	m.batches++
+	m.recipients += len(recipients)
+	err := m.err
+	m.mu.Unlock()
+	if err != nil {
+		return 0, len(recipients), err
+	}
+	return len(recipients), 0, nil
+}
+
+func TestDispatchPolicyNotificationsAsyncBoundaryMatrix(t *testing.T) {
+	tr := i18n.MustNew()
+
+	t.Run("NonBlockingAndSurvivesCallerCancelAndCleansTracker", func(t *testing.T) {
+		gate := make(chan struct{})
+		started := make(chan struct{})
+		bm := &gatedBatchMailer{gate: gate, started: started}
+		svc := &TenantService{
+			notifier: notify.New(bm, tr, "https://console.example.test"),
+			logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		shared := map[string]any{"Tenant": "Acme", "URL": "https://console.example.test/", "OwnerApproval": true}
+		mails := make([]pendingNotice, 20)
+		for i := range mails {
+			loc := "en-US"
+			if i%2 == 1 {
+				loc = "zh-CN"
+			}
+			mails[i] = pendingNotice{
+				to: fmt.Sprintf("u%02d@example.test", i), locale: loc, key: "break_glass_policy_changed", data: shared,
+			}
+		}
+
+		reqCtx, cancelReq := context.WithCancel(t.Context())
+		start := time.Now()
+		svc.dispatchPolicyNotifications(reqCtx, "tnt_async", mails)
+		if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+			t.Fatalf("dispatchPolicyNotifications blocked for %v", elapsed)
+		}
+		cancelReq()
+
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("async mailer never started")
+		}
+
+		shortCtx, shortCancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer shortCancel()
+		if err := svc.WaitPolicyNotifications(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitPolicyNotifications(shortCtx) = %v, want DeadlineExceeded while gated", err)
+		}
+
+		close(gate)
+		if err := svc.WaitPolicyNotifications(t.Context()); err != nil {
+			t.Fatalf("WaitPolicyNotifications: %v", err)
+		}
+		bm.mu.Lock()
+		gotBatches, gotRecipients := bm.batches, bm.recipients
+		bm.mu.Unlock()
+		if gotBatches != 2 || gotRecipients != 20 {
+			t.Fatalf("got batches=%d recipients=%d, want 2/20", gotBatches, gotRecipients)
+		}
+		policyMailDispatcher.mu.Lock()
+		_, stillTracked := policyMailDispatcher.active[svc]
+		policyMailDispatcher.mu.Unlock()
+		if stillTracked {
+			t.Fatal("tracker entry must be cleaned up after completion")
+		}
+	})
+
+	t.Run("EmptyMailsOrNilNotifierOrNilLoggerSafe", func(t *testing.T) {
+		svc := &TenantService{notifier: notify.New(&gatedBatchMailer{err: errors.New("smtp err")}, tr, "https://x"), logger: nil}
+		svc.dispatchPolicyNotifications(t.Context(), "tnt_1", nil)
+		if err := svc.WaitPolicyNotifications(t.Context()); err != nil {
+			t.Fatalf("WaitPolicyNotifications(empty): %v", err)
+		}
+		svc.dispatchPolicyNotifications(t.Context(), "tnt_1", []pendingNotice{{
+			to: "u@example.test", locale: "en-US", key: "break_glass_policy_changed",
+			data: map[string]any{"Tenant": "Acme", "URL": "https://x", "OwnerApproval": true},
+		}})
+		if err := svc.WaitPolicyNotifications(t.Context()); err != nil {
+			t.Fatalf("WaitPolicyNotifications(nil logger): %v", err)
+		}
+	})
+
+	t.Run("BoundedConcurrencyAndMultiBatchFlush", func(t *testing.T) {
+		gate := make(chan struct{})
+		bm := &gatedBatchMailer{gate: gate}
+		svc := &TenantService{
+			notifier: notify.New(bm, tr, "https://console.example.test"),
+			logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		notice := []pendingNotice{{
+			to: "u@example.test", locale: "en-US", key: "break_glass_policy_changed",
+			data: map[string]any{"Tenant": "Acme", "URL": "https://x", "OwnerApproval": true},
+		}}
+		for range 8 {
+			svc.dispatchPolicyNotifications(t.Context(), "tnt_bound", notice)
+		}
+		time.Sleep(30 * time.Millisecond)
+		if got := bm.maxInFlight.Load(); got > policyMailAsyncConcurrency {
+			t.Fatalf("maxInFlight = %d, exceeds concurrency cap %d", got, policyMailAsyncConcurrency)
+		}
+		close(gate)
+		if err := svc.WaitPolicyNotifications(t.Context()); err != nil {
+			t.Fatalf("WaitPolicyNotifications: %v", err)
+		}
+		bm.mu.Lock()
+		gotBatches := bm.batches
+		bm.mu.Unlock()
+		if gotBatches != 8 {
+			t.Fatalf("batches = %d, want 8", gotBatches)
+		}
+	})
+}

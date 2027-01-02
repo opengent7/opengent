@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -664,14 +666,129 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			s.logger.WarnContext(reconcileCtx, "auto-group reconciliation after security policy update failed", "tenant_id", v.ID, "error", rerr)
 		}
 	}
-	if s.notifier.MailEnabled() {
-		for _, m := range mails {
-			if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
-				s.logger.WarnContext(ctx, "tenant policy notification mail not sent", "tenant_id", v.ID, "error", err)
-			}
+	s.dispatchPolicyNotifications(ctx, v.ID, mails)
+	return v, nil
+}
+
+const (
+	policyMailAsyncTimeout     = 60 * time.Second
+	policyMailAsyncConcurrency = 4
+	policyMailMaxPending       = 64
+)
+
+type policyMailWaiter struct {
+	pending int
+	done    chan struct{}
+}
+
+type policyMailTracker struct {
+	mu           sync.Mutex
+	active       map[*TenantService]*policyMailWaiter
+	totalPending int
+	sem          chan struct{}
+}
+
+var policyMailDispatcher = &policyMailTracker{
+	active: make(map[*TenantService]*policyMailWaiter),
+	sem:    make(chan struct{}, policyMailAsyncConcurrency),
+}
+
+func (d *policyMailTracker) start(s *TenantService) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.totalPending >= policyMailMaxPending {
+		return false
+	}
+	d.totalPending++
+	w := d.active[s]
+	if w == nil {
+		w = &policyMailWaiter{done: make(chan struct{})}
+		d.active[s] = w
+	}
+	w.pending++
+	return true
+}
+
+func (d *policyMailTracker) finish(s *TenantService) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.totalPending > 0 {
+		d.totalPending--
+	}
+	w := d.active[s]
+	if w == nil {
+		return
+	}
+	w.pending--
+	if w.pending == 0 {
+		close(w.done)
+		delete(d.active, s)
+	}
+}
+
+func (d *policyMailTracker) wait(ctx context.Context, s *TenantService) error {
+	for {
+		d.mu.Lock()
+		w := d.active[s]
+		var ch <-chan struct{}
+		if w != nil {
+			ch = w.done
+		}
+		d.mu.Unlock()
+		if ch == nil {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
-	return v, nil
+}
+
+func (s *TenantService) WaitPolicyNotifications(ctx context.Context) error {
+	return policyMailDispatcher.wait(ctx, s)
+}
+
+func (s *TenantService) dispatchPolicyNotifications(ctx context.Context, tenantID string, mails []pendingNotice) {
+	if len(mails) == 0 || !s.notifier.MailEnabled() {
+		return
+	}
+	notifier := s.notifier
+	logger := s.logger
+	if !policyMailDispatcher.start(s) {
+		if logger != nil {
+			logger.WarnContext(ctx, "tenant policy notification mail queue full", "tenant_id", tenantID, "recipients", len(mails))
+		}
+		return
+	}
+	msgs := make([]notify.TemplateMessage, len(mails))
+	for i, m := range mails {
+		msgs[i] = notify.TemplateMessage{
+			To:     m.to,
+			Locale: m.locale,
+			Key:    m.key,
+			Data:   m.data,
+		}
+	}
+	baseCtx := context.WithoutCancel(ctx)
+	go func() {
+		defer policyMailDispatcher.finish(s)
+		sendCtx, cancel := context.WithTimeout(baseCtx, policyMailAsyncTimeout)
+		defer cancel()
+		select {
+		case policyMailDispatcher.sem <- struct{}{}:
+			defer func() { <-policyMailDispatcher.sem }()
+		case <-sendCtx.Done():
+			if logger != nil {
+				logger.WarnContext(sendCtx, "tenant policy notification mail not sent", "tenant_id", tenantID, "error", sendCtx.Err())
+			}
+			return
+		}
+		if err := notifier.SendTemplateMany(sendCtx, msgs); err != nil && logger != nil {
+			logger.WarnContext(sendCtx, "tenant policy notification mail not sent", "tenant_id", tenantID, "error", err)
+		}
+	}()
 }
 
 const notificationBatchSize = 500

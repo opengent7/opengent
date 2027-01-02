@@ -163,6 +163,9 @@ func TestCreateNotificationsBatchTenantRLSAndSetSecurityPolicyPG18(t *testing.T)
 	if err != nil {
 		t.Fatalf("SetSecurityPolicy under tenant RLS (>500 members): %v", err)
 	}
+	if err := svc.WaitPolicyNotifications(ctx); err != nil {
+		t.Fatalf("WaitPolicyNotifications: %v", err)
+	}
 
 	if got := len(mailer.snapshot()); got != len(activeMembers) {
 		t.Fatalf("post-commit mails sent = %d, want %d", got, len(activeMembers))
@@ -274,6 +277,9 @@ func TestCreateNotificationsBatchTenantRLSAndSetSecurityPolicyPG18(t *testing.T)
 	}, SecurityPolicyOptions{AllowMCP: &allowMCP})
 	if errs.From(err).Code != errs.CodeInvalidState {
 		t.Fatalf("SetSecurityPolicy weaker-class rollback err = %v, want InvalidState", err)
+	}
+	if err := svc.WaitPolicyNotifications(ctx); err != nil {
+		t.Fatalf("WaitPolicyNotifications after rollback: %v", err)
 	}
 	if got := len(mailer.snapshot()); got != mailsBeforeRollback {
 		t.Fatalf("mails sent after rolled-back SetSecurityPolicy = %d, want %d", got, mailsBeforeRollback)

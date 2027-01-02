@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -23,6 +24,10 @@ import (
 type ProjectSnapshotCleaner interface {
 	RemoveSystem(ctx context.Context, tenantID, snapshotID, reason string) error
 	CollectInstancePacks(ctx context.Context, tenantID, instanceID string) error
+}
+
+type projectBatchSnapshotCleaner interface {
+	removeSystemBatch(ctx context.Context, tenantID string, snapIDs []string, reason string) (map[string]struct{}, error)
 }
 
 type ProjectService struct {
@@ -599,13 +604,48 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 			invalidateModelGatewayCache(deletedTenantID)
 			return nil
 		}
-		for _, snapID := range snapIDs {
-			if err := s.snapshots.RemoveSystem(ctx, tenantID, snapID, "project_deleted"); err != nil {
-				return fmt.Errorf("project %s: %w", projectID, err)
+		var collected map[string]struct{}
+		batchCleaner, hasBatch := s.snapshots.(projectBatchSnapshotCleaner)
+		if len(snapIDs) > 0 {
+			if hasBatch {
+				var err error
+				collected, err = batchCleaner.removeSystemBatch(ctx, tenantID, snapIDs, "project_deleted")
+				if err != nil {
+					return fmt.Errorf("project %s: %w", projectID, err)
+				}
+			} else {
+				for _, snapID := range snapIDs {
+					if err := s.snapshots.RemoveSystem(ctx, tenantID, snapID, "project_deleted"); err != nil {
+						return fmt.Errorf("project %s: %w", projectID, err)
+					}
+				}
 			}
 		}
+		remainingPackInst := make([]string, 0, len(packInst))
 		for _, instID := range packInst {
-			if err := s.snapshots.CollectInstancePacks(ctx, tenantID, instID); err != nil {
+			if _, done := collected[instID]; !done {
+				remainingPackInst = append(remainingPackInst, instID)
+			}
+		}
+		if len(remainingPackInst) == 1 || (!hasBatch && len(remainingPackInst) > 1) {
+			for _, instID := range remainingPackInst {
+				if err := s.snapshots.CollectInstancePacks(ctx, tenantID, instID); err != nil {
+					return fmt.Errorf("project %s: %w", projectID, err)
+				}
+			}
+		} else if len(remainingPackInst) > 1 {
+			eg, gctx := errgroup.WithContext(ctx)
+			eg.SetLimit(snapshotRemoveBatchConcurrency)
+			for _, instID := range remainingPackInst {
+				id := instID
+				eg.Go(func() error {
+					if err := gctx.Err(); err != nil {
+						return err
+					}
+					return s.snapshots.CollectInstancePacks(gctx, tenantID, id)
+				})
+			}
+			if err := eg.Wait(); err != nil {
 				return fmt.Errorf("project %s: %w", projectID, err)
 			}
 		}
