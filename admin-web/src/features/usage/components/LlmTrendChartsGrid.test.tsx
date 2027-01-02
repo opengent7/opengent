@@ -1,9 +1,10 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   bucketTrendSeries,
   buildLlmTrendSeries,
+  formatCompactCurrencyAxis,
   formatTrendBucketLabel,
   formatTrendBucketShort,
   LlmTrendChartsGrid,
@@ -102,10 +103,7 @@ function makeHourlyApiSeries(count: number, startUtc = Date.UTC(2026, 9, 6, 0, 0
 
 function stubChartRect(width = 480, height = 224) {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (
-      this.getAttribute("data-slot") === "chart" ||
-      this.classList.contains("recharts-responsive-container")
-    ) {
+    if (this.getAttribute("data-slot") === "chart") {
       return {
         width,
         height,
@@ -267,7 +265,7 @@ describe("LlmTrendChartsGrid rendering and animation behavior", () => {
     const dailyCharts = Array.from(dailyContainer.querySelectorAll('[data-slot="chart"]'));
     expect(dailyCharts).toHaveLength(3);
     for (const chart of dailyCharts) {
-      expect(chart.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(MAX_CHART_BUCKETS);
+      expect(chart.querySelectorAll("[data-chart-bar]")).toHaveLength(MAX_CHART_BUCKETS);
     }
     unmountDaily();
 
@@ -285,7 +283,7 @@ describe("LlmTrendChartsGrid rendering and animation behavior", () => {
     const hourlyCharts = Array.from(hourlyContainer.querySelectorAll('[data-slot="chart"]'));
     expect(hourlyCharts).toHaveLength(3);
     for (const chart of hourlyCharts) {
-      expect(chart.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(MAX_CHART_BUCKETS);
+      expect(chart.querySelectorAll("[data-chart-bar]")).toHaveLength(MAX_CHART_BUCKETS);
     }
     unmountHourly();
   });
@@ -319,13 +317,122 @@ describe("LlmTrendChartsGrid rendering and animation behavior", () => {
     const charts = Array.from(container.querySelectorAll('[data-slot="chart"]'));
     expect(charts).toHaveLength(2);
     for (const chart of charts) {
-      const bars = Array.from(chart.querySelectorAll(".recharts-bar-rectangle path"));
+      const bars = Array.from(chart.querySelectorAll("[data-chart-bar]"));
       expect(bars).toHaveLength(14);
       for (const bar of bars) {
         expect(Number(bar.getAttribute("height"))).toBeGreaterThan(0);
       }
     }
     unmount();
+  });
+
+  it("shows full bucket range and formatted currency value on hover and keyboard focus", () => {
+    stubChartRect(480, 224);
+    const { container, unmount } = render(
+      <LlmTrendChartsGrid
+        daily={makeDailyApiSeries(365)}
+        hourly={undefined}
+        effectiveGranularity="day"
+        costVisible={true}
+        isPending={false}
+        locale="en-US"
+        tz="UTC"
+      />,
+    );
+
+    const charts = Array.from(container.querySelectorAll('[data-slot="chart"]'));
+    expect(charts).toHaveLength(3);
+    const costChart = charts[2]!;
+    const svg = costChart.querySelector("svg")!;
+
+    fireEvent.focus(svg);
+    const tooltip = costChart.querySelector("[data-chart-tooltip]") as HTMLElement | null;
+    expect(tooltip).not.toBeNull();
+    expect(tooltip?.textContent).toContain("–");
+    expect(tooltip?.textContent).toContain("$");
+
+    fireEvent.keyDown(svg, { key: "End" });
+    expect(costChart.querySelector("[data-chart-tooltip]")?.textContent).toContain("12/31");
+
+    fireEvent.blur(svg);
+    expect(costChart.querySelector("[data-chart-tooltip]")).toBeNull();
+    unmount();
+  });
+
+  it("formats compact currency Y-axis ticks for large values while preserving sub-cent precision and exact tooltip amounts", () => {
+    expect(formatCompactCurrencyAxis(0, "en-US")).toBe("$0");
+    expect(formatCompactCurrencyAxis(0.0004, "en-US")).toBe("$0.0004");
+    expect(formatCompactCurrencyAxis(50_000, "en-US")).toBe("$50K");
+    expect(formatCompactCurrencyAxis(1_200_000, "en-US")).toBe("$1.2M");
+    expect(formatCompactCurrencyAxis(1_000_000_000, "en-US")).toBe("$1B");
+    expect(formatCompactCurrencyAxis(0.0004, "zh-CN")).toContain("0.0004");
+    expect(formatCompactCurrencyAxis(1_000_000_000, "zh-CN")).toMatch(/亿|B/);
+
+    stubChartRect(310, 224);
+    const largeCostSeries = makeDailyApiSeries(3).map((d, i) => ({
+      ...d,
+      cost: {
+        estimated: [
+          {
+            currency: "USD" as const,
+            amount: i === 2 ? "1000000000.00" : "250000000.00",
+            request_count: 15,
+          },
+        ],
+        unpriced_request_count: 0,
+      },
+    }));
+
+    const { container: largeView, unmount: unmountLarge } = render(
+      <LlmTrendChartsGrid
+        daily={largeCostSeries}
+        hourly={undefined}
+        effectiveGranularity="day"
+        costVisible={true}
+        isPending={false}
+        locale="en-US"
+        tz="UTC"
+      />,
+    );
+    const largeCostChart = largeView.querySelectorAll('[data-slot="chart"]')[2]!;
+    const largeYTicks = Array.from(
+      largeCostChart.querySelectorAll('[data-chart-axis="y"] [data-chart-tick]'),
+    ).map((el) => el.textContent ?? "");
+    expect(largeYTicks.some((t) => t.includes("B") || t.includes("M"))).toBe(true);
+    expect(largeYTicks.every((t) => !t.includes("1,000,000,000"))).toBe(true);
+
+    const largeSvg = largeCostChart.querySelector("svg")!;
+    fireEvent.focus(largeSvg);
+    fireEvent.keyDown(largeSvg, { key: "End" });
+    expect(largeCostChart.querySelector("[data-chart-tooltip]")?.textContent).toContain(
+      "$1,000,000,000.00",
+    );
+    unmountLarge();
+
+    const tinyCostSeries = makeDailyApiSeries(2).map((d) => ({
+      ...d,
+      cost: {
+        estimated: [{ currency: "USD" as const, amount: "0.0004", request_count: 1 }],
+        unpriced_request_count: 0,
+      },
+    }));
+    const { container: tinyView, unmount: unmountTiny } = render(
+      <LlmTrendChartsGrid
+        daily={tinyCostSeries}
+        hourly={undefined}
+        effectiveGranularity="day"
+        costVisible={true}
+        isPending={false}
+        locale="en-US"
+        tz="UTC"
+      />,
+    );
+    const tinyCostChart = tinyView.querySelectorAll('[data-slot="chart"]')[2]!;
+    const tinyYTicks = Array.from(
+      tinyCostChart.querySelectorAll('[data-chart-axis="y"] [data-chart-tick]'),
+    ).map((el) => el.textContent ?? "");
+    expect(tinyYTicks.some((t) => t.includes("$0.0004"))).toBe(true);
+    unmountTiny();
   });
 
   it("keeps trend series data stable without rebuilding across containerWidth resize events", () => {
