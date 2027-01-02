@@ -64,7 +64,8 @@ func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {
 }
 
 func MatchRuleWithIndex(rules []domain.ContentRoutingRule, f Features) (Decision, int, bool) {
-	lowerUser := strings.ToLower(f.LastUserText)
+	var lowerUser string
+	lowered := false
 	for i, r := range rules {
 		if r.HasTools != nil && *r.HasTools != f.HasTools {
 			continue
@@ -79,6 +80,10 @@ func MatchRuleWithIndex(rules []domain.ContentRoutingRule, f Features) (Decision
 			continue
 		}
 		if len(r.Keywords) > 0 {
+			if !lowered {
+				lowerUser = strings.ToLower(f.LastUserText)
+				lowered = true
+			}
 			matchedKW := false
 			for _, kw := range r.Keywords {
 				if strings.Contains(lowerUser, strings.ToLower(kw)) {

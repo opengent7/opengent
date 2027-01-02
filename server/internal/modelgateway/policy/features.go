@@ -3,7 +3,9 @@ package policy
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -58,25 +60,28 @@ type lastUserTracker struct {
 	bestRun    []lastUserRef
 	bestRunBuf [4]lastUserRef
 
-	irChars           int
-	chatPreSysCount   int
-	respInstrLen      int
-	respHasExactInstr bool
-	respPreSysCount   int
-	geminiHasSnakeKey bool
-	geminiHasCamelSys bool
-	geminiCamelSysLen int
-	geminiSnakeSysLen int
-	geminiRespDelta   int
+	irChars                    int
+	chatPreSysCount            int
+	respInstrLen               int
+	respHasExactInstr          bool
+	respPreSysCount            int
+	geminiHasSnakeKey          bool
+	geminiHasCamelSys          bool
+	geminiCamelSysLen          int
+	geminiSnakeSysLen          int
+	geminiRespDelta            int
+	geminiDeferredRespSpans    []wire.Span
+	geminiDeferredRespSpansBuf [4]wire.Span
 }
 
 func (t *lastUserTracker) init() {
 	t.enabled = true
 	t.curRun = t.curRunBuf[:0]
 	t.bestRun = t.bestRunBuf[:0]
+	t.geminiDeferredRespSpans = t.geminiDeferredRespSpansBuf[:0]
 }
 
-func (t *lastUserTracker) finalizeContentRoute(proto wire.Protocol, src []byte, f Features) ContentRouteDetail {
+func (t *lastUserTracker) finalizeContentRoute(proto wire.Protocol, src []byte, f Features, maxLastUserBytes int) ContentRouteDetail {
 	irChars := t.irChars
 	switch proto {
 	case wire.Responses:
@@ -94,17 +99,26 @@ func (t *lastUserTracker) finalizeContentRoute(proto wire.Protocol, src []byte, 
 		} else {
 			irChars += t.geminiSnakeSysLen
 		}
-		if t.geminiRespDelta != 0 && (t.geminiHasSnakeKey || geminiHasOuterSnakeKey(src)) {
-			irChars -= t.geminiRespDelta
+		if (t.geminiRespDelta != 0 || len(t.geminiDeferredRespSpans) > 0) && (t.geminiHasSnakeKey || geminiHasOuterSnakeKey(src)) {
+			delta := t.geminiRespDelta
+			for _, sp := range t.geminiDeferredRespSpans {
+				normLen, _ := geminiNormalizedJSONLen(src[sp.Start:sp.End], false)
+				delta += (sp.End - sp.Start) - normLen
+			}
+			irChars -= delta
 		}
 	}
 	crChars := f.MessageChars
 	if irChars > crChars {
 		crChars = irChars
 	}
+	var lastUserText string
+	if maxLastUserBytes != 0 {
+		lastUserText = decodeLastUserText(proto, src, t, maxLastUserBytes)
+	}
 	return ContentRouteDetail{
 		MessageChars: crChars,
-		LastUserText: decodeLastUserText(proto, src, t),
+		LastUserText: lastUserText,
 	}
 }
 
@@ -116,24 +130,32 @@ func (t *lastUserTracker) flushResponsesRun() {
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
-	f, _, ok := extractFeaturesInternal(proto, body, false)
+	f, _, ok := extractFeaturesInternal(proto, body, false, 0)
 	return f, ok
 }
 
 func ExtractFeaturesWithLastUser(proto wire.Protocol, body []byte) (Features, ContentRouteDetail, bool) {
-	return extractFeaturesInternal(proto, body, true)
+	return extractFeaturesInternal(proto, body, true, -1)
+}
+
+func ExtractFeaturesForContentRoute(proto wire.Protocol, body []byte, maxLastUserBytes int) (Features, ContentRouteDetail, bool) {
+	return extractFeaturesInternal(proto, body, true, maxLastUserBytes)
 }
 
 func ExtractFeaturesFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (Features, bool) {
-	f, _, ok := extractFeaturesFromFieldsInternal(proto, src, fields, false)
+	f, _, ok := extractFeaturesFromFieldsInternal(proto, src, fields, false, 0)
 	return f, ok
 }
 
 func ExtractFeaturesFromFieldsWithLastUser(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (Features, ContentRouteDetail, bool) {
-	return extractFeaturesFromFieldsInternal(proto, src, fields, true)
+	return extractFeaturesFromFieldsInternal(proto, src, fields, true, -1)
 }
 
-func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool) (Features, ContentRouteDetail, bool) {
+func ExtractFeaturesFromFieldsForContentRoute(proto wire.Protocol, src []byte, fields []wire.TopLevelField, maxLastUserBytes int) (Features, ContentRouteDetail, bool) {
+	return extractFeaturesFromFieldsInternal(proto, src, fields, true, maxLastUserBytes)
+}
+
+func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool, maxLastUserBytes int) (Features, ContentRouteDetail, bool) {
 	n := len(body)
 	pos := wire.SkipJSONSpace(body, 0)
 	if pos >= n || body[pos] != '{' {
@@ -241,7 +263,7 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 			}
 			var cr ContentRouteDetail
 			if tr != nil {
-				cr = tr.finalizeContentRoute(proto, body, f)
+				cr = tr.finalizeContentRoute(proto, body, f, maxLastUserBytes)
 			}
 			return f, cr, true
 		}
@@ -249,7 +271,7 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 	}
 }
 
-func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields []wire.TopLevelField, wantLastUser bool) (Features, ContentRouteDetail, bool) {
+func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields []wire.TopLevelField, wantLastUser bool, maxLastUserBytes int) (Features, ContentRouteDetail, bool) {
 	var f Features
 	var tr *lastUserTracker
 	if wantLastUser {
@@ -309,7 +331,7 @@ func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields [
 	}
 	var cr ContentRouteDetail
 	if tr != nil {
-		cr = tr.finalizeContentRoute(proto, src, f)
+		cr = tr.finalizeContentRoute(proto, src, f, maxLastUserBytes)
 	}
 	return f, cr, true
 }
@@ -1590,12 +1612,16 @@ func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTr
 			if outChars != nil {
 				var respChars, delta int
 				var respNonSpace, respCamelChanged bool
+				var deferSpan wire.Span
 				if respSpan.End > respSpan.Start {
-					respChars, respNonSpace, delta, respCamelChanged = geminiFunctionResponseTextLen(b[respSpan.Start:respSpan.End], !hasExactResp)
+					respChars, respNonSpace, delta, respCamelChanged, deferSpan = geminiFunctionResponseTextLen(b, respSpan, !hasExactResp)
 					if tr != nil {
 						tr.geminiRespDelta += delta
 						if respCamelChanged {
 							tr.geminiHasSnakeKey = true
+						}
+						if deferSpan.End > deferSpan.Start {
+							tr.geminiDeferredRespSpans = append(tr.geminiDeferredRespSpans, deferSpan)
 						}
 					}
 				}
@@ -1611,30 +1637,34 @@ func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTr
 	}
 }
 
-func geminiFunctionResponseTextLen(raw []byte, camelCaseKeys bool) (chars int, hasNonSpace bool, delta int, camelChanged bool) {
+func geminiFunctionResponseTextLen(b []byte, span wire.Span, camelCaseKeys bool) (chars int, hasNonSpace bool, delta int, camelChanged bool, deferSpan wire.Span) {
+	raw := b[span.Start:span.End]
 	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
-		return 0, false, 0, false
+		return 0, false, 0, false, wire.Span{}
 	}
 	switch raw[0] {
 	case '"':
 		_, dlen, ok := wire.ScanJSONStringDecodedLen(raw, 0)
 		if !ok {
-			return 0, false, 0, false
+			return 0, false, 0, false, wire.Span{}
 		}
-		return dlen, jsonStringHasNonSpace(raw), 0, false
+		return dlen, jsonStringHasNonSpace(raw), 0, false, wire.Span{}
 	case '{':
 		hasError := false
 		hasOutput := false
 		hasOther := false
 		var errVal, outVal []byte
+		var errSpan, outSpan wire.Span
 		ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
 			switch {
 			case f.KeyEquals(raw, "error"):
 				hasError = true
 				errVal = f.ValRaw(raw)
+				errSpan = wire.Span{Start: span.Start + f.ValStart, End: span.Start + f.ValEnd}
 			case f.KeyEquals(raw, "output"):
 				hasOutput = true
 				outVal = f.ValRaw(raw)
+				outSpan = wire.Span{Start: span.Start + f.ValStart, End: span.Start + f.ValEnd}
 			default:
 				hasOther = true
 			}
@@ -1642,31 +1672,43 @@ func geminiFunctionResponseTextLen(raw []byte, camelCaseKeys bool) (chars int, h
 		})
 		if ok && !hasOther {
 			var soleVal []byte
+			var soleSpan wire.Span
 			switch {
 			case hasError && !hasOutput:
 				soleVal = errVal
+				soleSpan = errSpan
 			case hasOutput && !hasError:
 				soleVal = outVal
+				soleSpan = outSpan
 			}
 			if soleVal != nil {
 				if bytes.Equal(soleVal, nullLiteral) {
-					return 0, false, 0, false
+					return 0, false, 0, false, wire.Span{}
 				}
 				if len(soleVal) > 0 && soleVal[0] == '"' {
 					_, dlen, sok := wire.ScanJSONStringDecodedLen(soleVal, 0)
 					if sok {
-						return dlen, jsonStringHasNonSpace(soleVal), 0, false
+						return dlen, jsonStringHasNonSpace(soleVal), 0, false, wire.Span{}
 					}
 				}
-				normLen, changed := geminiNormalizedJSONLen(soleVal, camelCaseKeys)
-				return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, len(soleVal) - normLen, changed
+				if !camelCaseKeys {
+					return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, 0, false, soleSpan
+				}
+				normLen, changed := geminiNormalizedJSONLen(soleVal, true)
+				return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, len(soleVal) - normLen, changed, wire.Span{}
 			}
 		}
-		normLen, changed := geminiNormalizedJSONLen(raw, camelCaseKeys)
-		return len(raw), true, len(raw) - normLen, changed
+		if !camelCaseKeys {
+			return len(raw), true, 0, false, span
+		}
+		normLen, changed := geminiNormalizedJSONLen(raw, true)
+		return len(raw), true, len(raw) - normLen, changed, wire.Span{}
 	default:
-		normLen, changed := geminiNormalizedJSONLen(raw, camelCaseKeys)
-		return len(raw), len(bytes.TrimSpace(raw)) > 0, len(raw) - normLen, changed
+		if !camelCaseKeys {
+			return len(raw), len(bytes.TrimSpace(raw)) > 0, 0, false, span
+		}
+		normLen, changed := geminiNormalizedJSONLen(raw, true)
+		return len(raw), len(bytes.TrimSpace(raw)) > 0, len(raw) - normLen, changed, wire.Span{}
 	}
 }
 
@@ -2062,16 +2104,55 @@ func isImageContentType(raw []byte) bool {
 		wire.JSONStringEqualFold(raw, "input_audio")
 }
 
-func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker) string {
-	var b strings.Builder
-	writeChunk := func(raw []byte) {
-		if len(raw) <= 2 {
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
+}
+
+func writeBoundedString(b *strings.Builder, s string, rawLimit int) {
+	if rawLimit > 0 {
+		rem := rawLimit - b.Len()
+		if rem <= 0 {
 			return
+		}
+		if len(s) > rem {
+			s = s[:rem]
+		}
+	}
+	b.WriteString(s)
+}
+
+func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker, maxBytes int) string {
+	rawLimit := 0
+	if maxBytes > 0 {
+		if maxBytes < math.MaxInt {
+			rawLimit = maxBytes + 1
+		} else {
+			rawLimit = math.MaxInt
+		}
+	}
+	var b strings.Builder
+	writeChunk := func(raw []byte) bool {
+		if rawLimit > 0 && b.Len() >= rawLimit {
+			return false
+		}
+		if len(raw) <= 2 {
+			return true
 		}
 		if b.Len() > 0 {
 			b.WriteByte('\n')
+			if rawLimit > 0 && b.Len() >= rawLimit {
+				return false
+			}
 		}
-		appendUnescapedToBuilder(&b, raw, 0)
+		appendUnescapedToBuilder(&b, raw, rawLimit)
+		return rawLimit == 0 || b.Len() < rawLimit
 	}
 
 	switch proto {
@@ -2080,31 +2161,48 @@ func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker) st
 			return ""
 		}
 		for _, ref := range tr.bestRun {
+			if rawLimit > 0 && b.Len() >= rawLimit {
+				break
+			}
 			raw := src[ref.span.Start:ref.span.End]
 			if ref.isReminder {
+				remLimit := 0
+				if rawLimit > 0 {
+					prefixLen := len("<system-reminder>\n")
+					if b.Len() > 0 {
+						prefixLen++
+					}
+					remLimit = max(1, rawLimit-b.Len()-prefixLen)
+				}
 				var rem strings.Builder
-				decodeContentTextInto(proto, raw, func(sRaw []byte) {
+				decodeContentTextInto(proto, raw, func(sRaw []byte) bool {
+					if remLimit > 0 && rem.Len() >= remLimit {
+						return false
+					}
 					if len(sRaw) <= 2 {
-						return
+						return true
 					}
 					if rem.Len() > 0 {
 						rem.WriteByte('\n')
+						if remLimit > 0 && rem.Len() >= remLimit {
+							return false
+						}
 					}
-					appendUnescapedToBuilder(&rem, sRaw, 0)
+					appendUnescapedToBuilder(&rem, sRaw, remLimit)
+					return remLimit == 0 || rem.Len() < remLimit
 				})
 				if rem.Len() > 0 {
 					if b.Len() > 0 {
-						b.WriteByte('\n')
+						writeBoundedString(&b, "\n", rawLimit)
 					}
-					b.WriteString("<system-reminder>\n")
-					b.WriteString(rem.String())
-					b.WriteString("\n</system-reminder>")
+					writeBoundedString(&b, "<system-reminder>\n", rawLimit)
+					writeBoundedString(&b, rem.String(), rawLimit)
+					writeBoundedString(&b, "\n</system-reminder>", rawLimit)
 				}
 				continue
 			}
 			decodeContentTextInto(proto, raw, writeChunk)
 		}
-		return b.String()
 
 	case wire.Gemini:
 		if tr.singleSpan.End <= tr.singleSpan.Start {
@@ -2112,6 +2210,9 @@ func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker) st
 		}
 		raw := src[tr.singleSpan.Start:tr.singleSpan.End]
 		wire.VisitArraySpans(raw, func(start, end int) bool {
+			if rawLimit > 0 && b.Len() >= rawLimit {
+				return false
+			}
 			elem := raw[start:end]
 			if len(elem) == 0 || elem[0] != '{' {
 				return true
@@ -2166,27 +2267,31 @@ func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker) st
 			case len(execRaw) > 0 || len(resRaw) > 0:
 				if s := geminiDecodeRanCode(execRaw, resRaw); s != "" {
 					if b.Len() > 0 {
-						b.WriteByte('\n')
+						writeBoundedString(&b, "\n", rawLimit)
 					}
-					b.WriteString(s)
+					writeBoundedString(&b, s, rawLimit)
 				}
 			case !isThought && len(textRaw) > 2:
-				writeChunk(textRaw)
+				return writeChunk(textRaw)
 			}
-			return true
+			return rawLimit == 0 || b.Len() < rawLimit
 		})
-		return b.String()
 
 	default:
 		if tr.singleSpan.End <= tr.singleSpan.Start {
 			return ""
 		}
 		decodeContentTextInto(proto, src[tr.singleSpan.Start:tr.singleSpan.End], writeChunk)
-		return b.String()
 	}
+
+	out := b.String()
+	if maxBytes > 0 {
+		out = truncateUTF8(out, maxBytes)
+	}
+	return out
 }
 
-func decodeContentTextInto(proto wire.Protocol, raw []byte, emit func(jsonStrRaw []byte)) {
+func decodeContentTextInto(proto wire.Protocol, raw []byte, emit func(jsonStrRaw []byte) bool) {
 	if len(raw) == 0 {
 		return
 	}
@@ -2220,7 +2325,7 @@ func decodeContentTextInto(proto wire.Protocol, raw []byte, emit func(jsonStrRaw
 			switch proto {
 			case wire.Anthropic:
 				if wire.JSONStringEquals(typRaw, "text") && len(textRaw) > 2 {
-					emit(textRaw)
+					return emit(textRaw)
 				} else if wire.JSONStringEquals(typRaw, "document") && len(srcRaw) > 0 {
 					var sType, sData []byte
 					wire.VisitObjectFields(srcRaw, func(sf wire.TopLevelField) bool {
@@ -2232,18 +2337,18 @@ func decodeContentTextInto(proto wire.Protocol, raw []byte, emit func(jsonStrRaw
 						return true
 					})
 					if wire.JSONStringEquals(sType, "text") && len(sData) > 2 {
-						emit(sData)
+						return emit(sData)
 					}
 				}
 			case wire.Chat:
 				if wire.JSONStringEquals(typRaw, "text") && len(textRaw) > 2 {
-					emit(textRaw)
+					return emit(textRaw)
 				}
 			case wire.Responses:
 				if (wire.JSONStringEquals(typRaw, "input_text") ||
 					wire.JSONStringEquals(typRaw, "output_text") ||
 					wire.JSONStringEquals(typRaw, "text")) && len(textRaw) > 2 {
-					emit(textRaw)
+					return emit(textRaw)
 				}
 			}
 			return true
@@ -2259,6 +2364,9 @@ func appendUnescapedToBuilder(b *strings.Builder, raw []byte, maxBytes int) {
 	if json.Unmarshal(raw, &s) == nil {
 		if maxBytes > 0 {
 			rem := maxBytes - b.Len()
+			if rem <= 0 {
+				return
+			}
 			if len(s) > rem {
 				s = s[:rem]
 			}

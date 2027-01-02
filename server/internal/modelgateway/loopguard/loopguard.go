@@ -1125,10 +1125,13 @@ func (r *unitRun) end() bool {
 }
 
 type unitCycle struct {
-	ring  [loopWindow]uint64
-	words [loopWindow]bool
-	data  [loopWindow]bool
-	n     int
+	ring          [loopWindow]uint64
+	data          [loopWindow]bool
+	cumWords      [loopWindow]uint32
+	matchLen      [loopWindow/4 + 1]uint16
+	totalWords    uint32
+	prevSlotWords uint32
+	n             int
 }
 
 func (c *unitCycle) addBytes(raw []byte, word, data bool) {
@@ -1136,9 +1139,32 @@ func (c *unitCycle) addBytes(raw []byte, word, data bool) {
 	if len(s) == 0 {
 		return
 	}
-	slot := c.n % loopWindow
-	c.ring[slot], c.words[slot], c.data[slot] = fnv64aBytes(s), word, data
+	const mask = loopWindow - 1
+	slot := c.n & mask
+	h := fnv64aBytes(s)
+	if c.n >= loopWindow {
+		c.prevSlotWords = c.cumWords[slot]
+	} else {
+		c.prevSlotWords = 0
+	}
+	if word {
+		c.totalWords++
+	}
+	c.ring[slot], c.data[slot] = h, data
+	c.cumWords[slot] = c.totalWords
 	c.n++
+	if c.n >= 2 {
+		updateMaxP := min(loopWindow/4, c.n-1)
+		for p := 1; p <= updateMaxP; p++ {
+			if c.ring[(slot-p)&mask] == h {
+				if int(c.matchLen[p]) < loopWindow-p {
+					c.matchLen[p]++
+				}
+			} else {
+				c.matchLen[p] = 0
+			}
+		}
+	}
 }
 
 func (c *unitCycle) dataDistinct(room int) bool {
@@ -1206,15 +1232,19 @@ func parseNonNegJSONInt(v []byte) int {
 }
 
 type argRepeatRun struct {
-	cur   curBuf
-	esc   bool
-	u     int
-	hex   rune
-	ring  [argCycleWindow]uint64
-	lens  [argCycleWindow]int
-	words [argCycleWindow]bool
-	n     int
-	runOn int
+	cur        curBuf
+	esc        bool
+	u          int
+	hex        rune
+	ring       [argCycleWindow]uint64
+	lens       [argCycleWindow]int
+	cumBytes   [argCycleWindow]int64
+	cumWords   [argCycleWindow]uint32
+	matchLen   [argCycleMaxP + 1]uint16
+	totalBytes int64
+	totalWords uint32
+	n          int
+	runOn      int
 }
 
 func (r *argRepeatRun) reset() {
@@ -1222,6 +1252,9 @@ func (r *argRepeatRun) reset() {
 	r.esc = false
 	r.u = 0
 	r.hex = 0
+	r.matchLen = [argCycleMaxP + 1]uint16{}
+	r.totalBytes = 0
+	r.totalWords = 0
 	r.n = 0
 	r.runOn = 0
 }
@@ -1377,45 +1410,72 @@ func (r *argRepeatRun) endLine(fromCap bool) bool {
 		return false
 	}
 	slot := r.n & argCycleMask
-	r.ring[slot] = fnv64aBytes(trimmed)
-	r.lens[slot] = len(trimmed)
-	r.words[slot] = argHasWordBytes(trimmed)
+	h := fnv64aBytes(trimmed)
+	lineLen := len(trimmed)
+	hasWord := argHasWordBytes(trimmed)
+	var prevSlotBytes int64
+	var prevSlotWords uint32
+	if r.n >= argCycleWindow {
+		prevSlotBytes = r.cumBytes[slot]
+		prevSlotWords = r.cumWords[slot]
+	}
+	r.ring[slot] = h
+	r.lens[slot] = lineLen
+	r.totalBytes += int64(lineLen)
+	if hasWord {
+		r.totalWords++
+	}
+	r.cumBytes[slot] = r.totalBytes
+	r.cumWords[slot] = r.totalWords
 	r.n++
 	r.cur.Reset()
-	if r.n < argCycleMinLines {
+	if r.n < 2 {
 		return false
 	}
-	last := (r.n - 1) & argCycleMask
-	head, headLen := r.ring[last], r.lens[last]
 	avail := min(r.n, argCycleWindow)
-	maxP := min(argCycleMaxP, avail/8)
-	for p := 1; p <= maxP; p++ {
-		if r.ring[(last-p)&argCycleMask] != head || r.lens[(last-p)&argCycleMask] != headLen {
+	updateMaxP := min(argCycleMaxP, r.n-1)
+	checkMaxP := 0
+	if r.n >= argCycleMinLines {
+		checkMaxP = min(argCycleMaxP, avail/8)
+	}
+	tripped := false
+	for p := 1; p <= updateMaxP; p++ {
+		prev := (slot - p) & argCycleMask
+		if r.ring[prev] != h || r.lens[prev] != lineLen {
+			r.matchLen[p] = 0
 			continue
 		}
-		limit := avail - p
-		match := 1
-		for match < limit &&
-			r.ring[(last-match)&argCycleMask] == r.ring[(last-match-p)&argCycleMask] &&
-			r.lens[(last-match)&argCycleMask] == r.lens[(last-match-p)&argCycleMask] {
-			match++
+		if int(r.matchLen[p]) < argCycleWindow-p {
+			r.matchLen[p]++
 		}
-		total := p + match
+		if tripped || p > checkMaxP {
+			continue
+		}
+		total := p + int(r.matchLen[p])
 		if total < argCycleMinLines || total < 8*p {
 			continue
 		}
-		bytesSum, wordCount := 0, 0
-		for j := range total {
-			idx := (last - j) & argCycleMask
-			bytesSum += r.lens[idx]
-			if r.words[idx] {
-				wordCount++
-			}
+		var bytesSum int64
+		var wordCount uint32
+		switch total {
+		case argCycleWindow:
+			bytesSum = r.totalBytes - prevSlotBytes
+			wordCount = r.totalWords - prevSlotWords
+		case r.n:
+			bytesSum = r.totalBytes
+			wordCount = r.totalWords
+		default:
+			base := (slot - total) & argCycleMask
+			bytesSum = r.totalBytes - r.cumBytes[base]
+			wordCount = r.totalWords - r.cumWords[base]
 		}
-		if wordCount >= total/2 && (bytesSum >= argRepeatBytes || total >= argCycleWindow) {
-			r.cur.Clear()
-			return true
+		if int(wordCount) >= total/2 && (bytesSum >= argRepeatBytes || total >= argCycleWindow) {
+			tripped = true
 		}
+	}
+	if tripped {
+		r.cur.Clear()
+		return true
 	}
 	return false
 }
@@ -1503,33 +1563,23 @@ func (c *unitCycle) hasPeriod() bool {
 	}
 	const mask = loopWindow - 1
 	last := (c.n - 1) & mask
-	head := c.ring[last]
 	maxP := min(loopWindow/4, c.n/4)
 	for p := 1; p <= maxP; p++ {
-		if c.ring[(last-p)&mask] != head {
-			continue
-		}
 		window := max(loopWindow/2, 4*p)
-		if c.n < window {
+		if c.n < window || int(c.matchLen[p]) < window-p {
 			continue
 		}
-		matched := true
-		for i := 1; i < window-p; i++ {
-			if c.ring[(last-i)&mask] != c.ring[(last-i-p)&mask] {
-				matched = false
-				break
-			}
+		var words uint32
+		switch window {
+		case loopWindow:
+			words = c.totalWords - c.prevSlotWords
+		case c.n:
+			words = c.totalWords
+		default:
+			words = c.totalWords - c.cumWords[(last-window)&mask]
 		}
-		if matched {
-			words := 0
-			for j := 0; j < window; j++ {
-				if c.words[(last-j)&mask] {
-					words++
-				}
-			}
-			if words >= window/2 {
-				return true
-			}
+		if int(words) >= window/2 {
+			return true
 		}
 	}
 	return false

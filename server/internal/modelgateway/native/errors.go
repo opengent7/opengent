@@ -30,11 +30,294 @@ const (
 
 var secretScrubExtraRE = regexp.MustCompile(`(?i)(?:og-ph-[0-9a-f]{16,}|ogps2\.[A-Za-z0-9._-]{12,}|ya29\.[A-Za-z0-9._-]{16,}|sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_-]{12,}|ogvk\.[A-Za-z0-9._-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|[?&;](?:key|api_key|access_token|client_secret|refresh_token)=[^\s&;"',}]+|(?:x-api-key|api-key|api_key|authorization|x-goog-api-key|x-amz-security-token|aws_secret_access_key|secret_access_key|client_secret|refresh_token|access_token|password)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?[^\s"',}\[]+)`)
 
+const (
+	extraClsAlnum uint8 = 1 << iota
+	extraClsWord
+	extraClsDashTok
+	extraClsDotTok
+	extraClsHex
+	extraClsSpace
+)
+
+const (
+	extraTrigDash uint8 = iota + 1
+	extraTrigDot
+	extraTrigUnderscore
+	extraTrigZ
+	extraTrigJ
+	extraTrigColonEq
+	extraTrigFoldC5
+	extraTrigFoldE2
+)
+
+var (
+	extraScrubCharClass [256]uint8
+	extraScrubTrig      [256]uint8
+)
+
+func init() {
+	for c := range 256 {
+		b := byte(c)
+		var m uint8
+		isDigit := '0' <= b && b <= '9'
+		isLower := 'a' <= b && b <= 'z'
+		isUpper := 'A' <= b && b <= 'Z'
+		if isDigit || isLower || isUpper {
+			m |= extraClsAlnum | extraClsWord | extraClsDashTok | extraClsDotTok
+		}
+		if b == '_' {
+			m |= extraClsWord | extraClsDashTok | extraClsDotTok
+		}
+		if b == '-' {
+			m |= extraClsDashTok | extraClsDotTok
+		}
+		if b == '.' {
+			m |= extraClsDotTok
+		}
+		if isDigit || ('a' <= b && b <= 'f') || ('A' <= b && b <= 'F') {
+			m |= extraClsHex
+		}
+		if b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r' {
+			m |= extraClsSpace
+		}
+		extraScrubCharClass[c] = m
+	}
+
+	extraScrubTrig['-'] = extraTrigDash
+	extraScrubTrig['.'] = extraTrigDot
+	extraScrubTrig['_'] = extraTrigUnderscore
+	extraScrubTrig['z'] = extraTrigZ
+	extraScrubTrig['Z'] = extraTrigZ
+	extraScrubTrig['j'] = extraTrigJ
+	extraScrubTrig['J'] = extraTrigJ
+	extraScrubTrig[':'] = extraTrigColonEq
+	extraScrubTrig['='] = extraTrigColonEq
+	extraScrubTrig[0xC5] = extraTrigFoldC5
+	extraScrubTrig[0xE2] = extraTrigFoldE2
+}
+
+func isExtraGHPousr(c byte) bool {
+	return c == 'p' || c == 'o' || c == 'u' || c == 's' || c == 'r'
+}
+
+func isExtraOgSingle(c byte) bool {
+	return c == 't' || c == 'r' || c == 'i' || c == 'n' || c == 's' || c == 'v'
+}
+
+func extraScrubEqualFoldASCII(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := range len(lower) {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSecretScrubExtraTrigger(text string) bool {
+	n := len(text)
+	i := 0
+	for i+8 <= n {
+		if extraScrubTrig[text[i]]|extraScrubTrig[text[i+1]]|extraScrubTrig[text[i+2]]|extraScrubTrig[text[i+3]]|
+			extraScrubTrig[text[i+4]]|extraScrubTrig[text[i+5]]|extraScrubTrig[text[i+6]]|extraScrubTrig[text[i+7]] == 0 {
+			i += 8
+			continue
+		}
+		end := i + 8
+		for ; i < end; i++ {
+			if t := extraScrubTrig[text[i]]; t != 0 && checkExtraScrubTriggerAt(text, i, t) {
+				return true
+			}
+		}
+	}
+	for ; i < n; i++ {
+		if t := extraScrubTrig[text[i]]; t != 0 && checkExtraScrubTriggerAt(text, i, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkExtraScrubTriggerAt(s string, i int, t uint8) bool {
+	n := len(s)
+	switch t {
+	case extraTrigDash:
+		if i >= 2 && i+20 <= n &&
+			(s[i-2]|0x20) == 'o' && (s[i-1]|0x20) == 'g' &&
+			(s[i+1]|0x20) == 'p' && (s[i+2]|0x20) == 'h' &&
+			s[i+3] == '-' && extraScrubCharClass[s[i+4]]&extraClsHex != 0 {
+			return true
+		}
+		if i >= 2 && i+13 <= n &&
+			(s[i-2]|0x20) == 's' && (s[i-1]|0x20) == 'k' &&
+			extraScrubCharClass[s[i+1]]&extraClsDashTok != 0 {
+			return true
+		}
+	case extraTrigDot:
+		if i >= 5 && i+13 <= n && extraScrubEqualFoldASCII(s[i-5:i], "ogps2") &&
+			extraScrubCharClass[s[i+1]]&extraClsDotTok != 0 {
+			return true
+		}
+		if i >= 4 && i+17 <= n && extraScrubEqualFoldASCII(s[i-4:i], "ya29") &&
+			extraScrubCharClass[s[i+1]]&extraClsDotTok != 0 {
+			return true
+		}
+		if i >= 4 && i+13 <= n && extraScrubEqualFoldASCII(s[i-4:i], "ogvk") &&
+			extraScrubCharClass[s[i+1]]&extraClsDotTok != 0 {
+			return true
+		}
+	case extraTrigUnderscore:
+		if i >= 3 && i+21 <= n &&
+			(s[i-3]|0x20) == 'g' && (s[i-2]|0x20) == 'h' && isExtraGHPousr(s[i-1]|0x20) &&
+			extraScrubCharClass[s[i+1]]&extraClsAlnum != 0 {
+			return true
+		}
+		if i >= 10 && i+21 <= n && extraScrubEqualFoldASCII(s[i-10:i], "github_pat") &&
+			extraScrubCharClass[s[i+1]]&extraClsWord != 0 {
+			return true
+		}
+		if i+13 <= n && extraScrubCharClass[s[i+1]]&extraClsDashTok != 0 {
+			if (i >= 3 && (s[i-3]|0x20) == 'o' && (s[i-2]|0x20) == 'g' && isExtraOgSingle(s[i-1]|0x20)) ||
+				(i >= 4 && extraScrubEqualFoldASCII(s[i-4:i], "ogsa")) {
+				return true
+			}
+		}
+	case extraTrigZ:
+		if i >= 2 && i+22 <= n &&
+			(s[i-2]|0x20) == 'a' && (s[i-1]|0x20) == 'i' && (s[i+1]|0x20) == 'a' &&
+			extraScrubCharClass[s[i+2]]&extraClsDashTok != 0 {
+			return true
+		}
+	case extraTrigJ:
+		if i >= 2 && i+33 <= n &&
+			(s[i-2]|0x20) == 'e' && (s[i-1]|0x20) == 'y' &&
+			extraScrubCharClass[s[i+1]]&extraClsDashTok != 0 {
+			return true
+		}
+	case extraTrigColonEq:
+		if i+1 >= n {
+			return false
+		}
+		if s[i] == '=' && i >= 4 && (s[i-4] == '?' || s[i-4] == '&' || s[i-4] == ';') &&
+			extraScrubEqualFoldASCII(s[i-3:i], "key") {
+			return true
+		}
+		j := i
+		for j > 0 && extraScrubCharClass[s[j-1]]&extraClsSpace != 0 {
+			j--
+		}
+		if j == 0 {
+			return false
+		}
+		if s[j-1] == '"' || s[j-1] == '\'' {
+			j--
+		}
+		if j == 0 {
+			return false
+		}
+		switch s[j-1] | 0x20 {
+		case 'y':
+			if j >= 7 && (extraScrubEqualFoldASCII(s[j-7:j], "api-key") || extraScrubEqualFoldASCII(s[j-7:j], "api_key")) {
+				return true
+			}
+			if j >= 17 && extraScrubEqualFoldASCII(s[j-17:j], "secret_access_key") {
+				return true
+			}
+		case 'n':
+			if j >= 12 && extraScrubEqualFoldASCII(s[j-12:j], "access_token") {
+				return true
+			}
+			if j >= 13 && (extraScrubEqualFoldASCII(s[j-13:j], "authorization") || extraScrubEqualFoldASCII(s[j-13:j], "refresh_token")) {
+				return true
+			}
+			if j >= 20 && extraScrubEqualFoldASCII(s[j-20:j], "x-amz-security-token") {
+				return true
+			}
+		case 't':
+			if j >= 13 && extraScrubEqualFoldASCII(s[j-13:j], "client_secret") {
+				return true
+			}
+		case 'd':
+			if j >= 8 && extraScrubEqualFoldASCII(s[j-8:j], "password") {
+				return true
+			}
+		}
+	case extraTrigFoldC5:
+		return i+1 < n && s[i+1] == 0xBF
+	case extraTrigFoldE2:
+		return i+2 < n && s[i+1] == 0x84 && s[i+2] == 0xAA
+	}
+	return false
+}
+
+func scrubDomainLines(text string) string {
+	if strings.IndexByte(text, '\n') < 0 {
+		out, _ := domain.RedactSecrets(text)
+		return out
+	}
+	var b strings.Builder
+	last := 0
+	pos := 0
+	for pos <= len(text) {
+		nl := strings.IndexByte(text[pos:], '\n')
+		var lineEnd int
+		if nl < 0 {
+			lineEnd = len(text)
+		} else {
+			lineEnd = pos + nl
+		}
+		line := text[pos:lineEnd]
+		redacted, n := domain.RedactSecrets(line)
+		if n > 0 {
+			if strings.Contains(line, "-----BEGIN ") {
+				rest := strings.Split(text[pos:], "\n")
+				domain.RedactLines(rest)
+				if b.Len() == 0 {
+					if pos == 0 {
+						return strings.Join(rest, "\n")
+					}
+					b.Grow(len(text))
+				}
+				b.WriteString(text[last:pos])
+				for i, rl := range rest {
+					if i > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(rl)
+				}
+				return b.String()
+			}
+			if b.Len() == 0 {
+				b.Grow(len(text))
+			}
+			b.WriteString(text[last:pos])
+			b.WriteString(redacted)
+			last = lineEnd
+		}
+		if nl < 0 {
+			break
+		}
+		pos = lineEnd + 1
+	}
+	if b.Len() == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
 func scrubSecretsText(text string) string {
-	lines := strings.Split(text, "\n")
-	domain.RedactLines(lines)
-	text = strings.Join(lines, "\n")
-	return secretScrubExtraRE.ReplaceAllString(text, domain.RedactedMarker)
+	text = scrubDomainLines(text)
+	if hasSecretScrubExtraTrigger(text) {
+		text = secretScrubExtraRE.ReplaceAllString(text, domain.RedactedMarker)
+	}
+	return text
 }
 
 func ScrubPreview(raw []byte, maxBytes int) (string, bool) {

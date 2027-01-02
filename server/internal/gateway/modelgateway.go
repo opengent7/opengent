@@ -817,7 +817,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			)
 			if isInferencePath && contentRoutingActive {
 				var cr mgpolicy.ContentRouteDetail
-				f, cr, ok = mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, body, topFields)
+				f, cr, ok = mgpolicy.ExtractFeaturesFromFieldsForContentRoute(proto, body, topFields, contentRoutingMaxLastUserBytes(rt))
 				if ok {
 					cachedContentFeatures = &contentroute.Features{
 						HasTools:     f.HasTools,
@@ -1318,6 +1318,21 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if rt.D129.PIIAuditRecords && piiSess != nil && piiSess.HasReplacements() {
 		piiRecords = piiSess.AuditRecords()
 	}
+	var (
+		scrubbedReqPreview  string
+		scrubbedReqTrunc    bool
+		scrubbedRespPreview string
+		scrubbedRespTrunc   bool
+	)
+	if rt.D129.BodyCapture || evalCaptureActive {
+		scrubbedReqPreview, scrubbedReqTrunc = native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
+		if respCapture != nil {
+			scrubbedRespPreview, scrubbedRespTrunc = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
+			if respCapture.truncated {
+				scrubbedRespTrunc = true
+			}
+		}
+	}
 	if rt.D129.BodyCapture || len(piiRecords) > 0 || upstreamErrDetail != "" {
 		pl := &ModelRequestPayload{
 			PIIRecords:                     piiRecords,
@@ -1331,22 +1346,16 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			TenantUpstreamErrorEchoEpoch:   rt.D129.TenantUpstreamErrorEchoEpoch,
 		}
 		if rt.D129.BodyCapture {
-			pl.RequestBodyPreview, pl.RequestTruncated = native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
+			pl.RequestBodyPreview, pl.RequestTruncated = scrubbedReqPreview, scrubbedReqTrunc
 			if respCapture != nil {
-				pl.ResponseBodyPreview, pl.ResponseTruncated = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
-				if respCapture.truncated {
-					pl.ResponseTruncated = true
-				}
+				pl.ResponseBodyPreview, pl.ResponseTruncated = scrubbedRespPreview, scrubbedRespTrunc
 			}
 		}
 		rec.gateway.Payload = pl
 	}
 	if evalCaptureActive {
-		reqPreview, _ := native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
-		var respPreview string
-		if respCapture != nil {
-			respPreview, _ = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
-		}
+		reqPreview := scrubbedReqPreview
+		respPreview := scrubbedRespPreview
 		if _, cerr := g.EvalPayloads.RecordEvalTrialPayload(r.Context(), EvalTrialPayloadEvent{
 			TenantID:                   caller.TenantID,
 			SuiteID:                    ephLease.SuiteID,
