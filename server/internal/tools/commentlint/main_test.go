@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -132,6 +135,30 @@ const raw = ` + "`// not a comment`" + `
 `,
 			wantViolations: 0,
 		},
+		{
+			name: "fast-paths commentless source",
+			path: "pkg/plain.go",
+			src: `package foo
+
+func Add(a, b int) int {
+	return a + b
+}
+`,
+			wantViolations: 0,
+		},
+		{
+			name: "trailing line comment does not merge external state into next line",
+			path: "pkg/split.go",
+			src: `package foo
+
+func Split() int {
+	x := 1 // external: reason on trailing line
+	// disallowed separate line comment
+	return x
+}
+`,
+			wantViolations: 1,
+		},
 	}
 
 	for _, tc := range tests {
@@ -143,6 +170,35 @@ const raw = ` + "`// not a comment`" + `
 			if len(vs) != tc.wantViolations {
 				t.Fatalf("got %d violations (%+v), want %d", len(vs), vs, tc.wantViolations)
 			}
+			astVs, astErr := checkSourceAST(tc.path, []byte(tc.src))
+			if astErr != nil {
+				t.Fatalf("checkSourceAST error: %v", astErr)
+			}
+			if !reflect.DeepEqual(vs, astVs) {
+				t.Fatalf("scanner/AST parity mismatch:\nscan=%+v\nast =%+v", vs, astVs)
+			}
 		})
+	}
+}
+
+func TestCheckRootParallelDeterministic(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"a.go": "package p\n\nfunc A() {}\n",
+		"b.go": "package p\n\n// bad b\nfunc B() {}\n",
+		"c.go": "package p\n\n// bad c\nfunc C() {}\n",
+		"d.go": "package p\n\nconst u = \"https://example.com//ok\"\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vs, err := checkRoot(dir)
+	if err != nil {
+		t.Fatalf("checkRoot error: %v", err)
+	}
+	if len(vs) != 2 {
+		t.Fatalf("got %d violations (%+v), want 2", len(vs), vs)
 	}
 }

@@ -68,3 +68,25 @@ x = "https://example.com/#not-a-comment"
   const violations = checkPythonSource("sdk/python/opengent/foo.py", src);
   assert.equal(violations.length, 2);
 });
+
+test("TypeScript checker handles commentless fast-path, empty blocks, templates, JSX text, division, and EOF comments", () => {
+  assert.deepEqual(checkTypeScriptSource("admin-web/src/plain.ts", "export const x = 1 + 2;\n"), []);
+
+  const complex = `#!/usr/bin/env node
+export const s = \`https://example.com /* not */ \${/* nested-template */ 1} // not\`;
+export const r = /https:\\/\\/a\\/\\*b/;
+export const d = 10 / 2 /* between-div */ / 5;
+export function empty(/* param */) { /* body */ }
+export const arr = [/* elem */];
+export const C = () => <div title="http://a/*b*/">http://c /* text */ {/* jsx-comment */}</div>;
+// trailing-eof`;
+  const violations = checkTypeScriptSource("admin-web/src/complex.tsx", complex);
+  assert.deepEqual(
+    violations.map((v) => v.text),
+    ["/* nested-template */", "/* between-div */", "/* param */", "/* body */", "/* elem */", "/* jsx-comment */", "// trailing-eof"],
+  );
+});
+
+test("Python checker skips commentless files cleanly", () => {
+  assert.deepEqual(checkPythonSource("sdk/python/opengent/plain.py", "x = 1 + 2\n"), []);
+});
