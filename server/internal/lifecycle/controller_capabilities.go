@@ -620,6 +620,7 @@ func (c *Controller) scheduleCapabilityDrainHoldersForDrain(ctx context.Context)
 		return nextWait
 	}
 	now := timeNow()
+	dueHolders := make([]CapabilityDrainReleaseArgs, 0, len(holders))
 	for _, h := range holders {
 		due := h.ReleaseRequestedAt.Valid || (h.RestartOpID != "" && !h.RestartOpActive)
 		if !due && h.RestartOpID == "" {
@@ -633,15 +634,18 @@ func (c *Controller) scheduleCapabilityDrainHoldersForDrain(ctx context.Context)
 		if !due {
 			continue
 		}
-		qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		if err := c.queue.EnqueueCapabilityDrainRelease(qctx, CapabilityDrainReleaseArgs{
+		dueHolders = append(dueHolders, CapabilityDrainReleaseArgs{
 			TenantID:    h.TenantID,
 			InstanceID:  h.InstanceID,
 			RunOpID:     h.RunOpID,
 			Holder:      h.Holder,
 			RestartOpID: h.RestartOpID,
-		}); err != nil {
-			c.o.Logger.WarnContext(ctx, "enqueue capability drain holder during rollback drain", "instance_id", h.InstanceID, "error", err)
+		})
+	}
+	if len(dueHolders) > 0 {
+		qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if err := c.queue.EnqueueCapabilityDrainReleaseMany(qctx, dueHolders); err != nil {
+			c.o.Logger.WarnContext(ctx, "enqueue capability drain holders during rollback drain", "count", len(dueHolders), "error", err)
 		}
 		qcancel()
 	}
@@ -667,23 +671,23 @@ func (c *Controller) reconcilePendingCapabilityDrainHolders(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, h := range rows {
-		args := CapabilityDrainReleaseArgs{
+	if len(rows) == 0 {
+		return nil
+	}
+	items := make([]CapabilityDrainReleaseArgs, len(rows))
+	for i, h := range rows {
+		items[i] = CapabilityDrainReleaseArgs{
 			TenantID:    h.TenantID,
 			InstanceID:  h.InstanceID,
 			RunOpID:     h.RunOpID,
 			Holder:      h.Holder,
 			RestartOpID: h.RestartOpID,
 		}
-		qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		qerr := c.queue.EnqueueCapabilityDrainRelease(qctx, args)
-		qcancel()
-		if qerr != nil {
-			errs = append(errs, qerr)
-		}
 	}
-	return errors.Join(errs...)
+	qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	qerr := c.queue.EnqueueCapabilityDrainReleaseMany(qctx, items)
+	qcancel()
+	return qerr
 }
 
 func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args CapabilityDrainReleaseArgs) error {
@@ -1492,6 +1496,57 @@ func (c *Controller) finishPendingScrubAudit(inst sqlc.AgentInstance, claimedEve
 	}
 }
 
+const scrubbedAdminNotifBatchSize = 500
+
+type scrubbedAdminNotif struct {
+	id     string
+	userID string
+	title  string
+	body   string
+}
+
+func insertScrubbedAdminNotificationsBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	raw []byte,
+	now time.Time,
+	rows []scrubbedAdminNotif,
+) error {
+	tid := pgtype.Text{String: tenantID, Valid: true}
+	createdAt := pgtype.Timestamptz{Time: now, Valid: true}
+	for start := 0; start < len(rows); start += scrubbedAdminNotifBatchSize {
+		end := min(start+scrubbedAdminNotifBatchSize, len(rows))
+		chunk := rows[start:end]
+		n := len(chunk)
+		idsList := make([]string, n)
+		userIDs := make([]string, n)
+		titles := make([]string, n)
+		bodies := make([]string, n)
+		dataList := make([][]byte, n)
+		for i, r := range chunk {
+			idsList[i] = r.id
+			userIDs[i] = r.userID
+			titles[i] = r.title
+			bodies[i] = r.body
+			dataList[i] = raw
+		}
+		if err := q.CreateNotificationsBatch(ctx, sqlc.CreateNotificationsBatchParams{
+			Ids:       idsList,
+			UserIds:   userIDs,
+			TenantID:  tid,
+			Type:      "instance.personal_subscription_scrubbed",
+			Titles:    titles,
+			Bodies:    bodies,
+			Data:      dataList,
+			CreatedAt: createdAt,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Controller) notifyScrubbedSubscriptions(ctx context.Context, inst sqlc.AgentInstance, files []string) {
 	if c.notifier == nil || len(files) == 0 {
 		return
@@ -1503,36 +1558,60 @@ func (c *Controller) notifyScrubbedSubscriptions(ctx context.Context, inst sqlc.
 	}); nerr != nil {
 		c.o.Logger.WarnContext(ctx, "notify owner of scrubbed personal subscription credentials", "instance_id", inst.ID, "error", nerr)
 	}
-	var admins []sqlc.ListTenantAdminContactsRow
-	if aerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var err error
-		admins, err = q.ListTenantAdminContacts(ctx, inst.TenantID)
-		return err
-	}); aerr != nil {
-		c.o.Logger.WarnContext(ctx, "list tenant admins for scrubbed personal subscription credentials notification", "instance_id", inst.ID, "error", aerr)
-		return
-	}
 	raw, _ := json.Marshal(payload)
 	now := timeNow().UTC()
-	for _, admin := range admins {
-		if admin.ID == inst.OwnerID {
-			continue
+	var (
+		pending []scrubbedAdminNotif
+		listErr error
+	)
+	batchErr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		admins, err := q.ListTenantAdminContacts(ctx, inst.TenantID)
+		if err != nil {
+			listErr = err
+			return err
 		}
-		title, body, rerr := c.notifier.Render("personal_subscription_scrubbed", i18n.Resolve(admin.Locale.String), tplData)
-		if rerr != nil {
-			c.o.Logger.WarnContext(ctx, "render tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", admin.ID, "error", rerr)
-			continue
-		}
-		if cerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-			return q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-				ID: ids.New(ids.Notification), UserID: admin.ID,
-				TenantID: pgtype.Text{String: inst.TenantID, Valid: true},
-				Type:     "instance.personal_subscription_scrubbed",
-				Title:    title, Body: body, Data: raw,
-				CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		pending = make([]scrubbedAdminNotif, 0, len(admins))
+		for _, admin := range admins {
+			if admin.ID == inst.OwnerID {
+				continue
+			}
+			title, body, rerr := c.notifier.Render("personal_subscription_scrubbed", i18n.Resolve(admin.Locale.String), tplData)
+			if rerr != nil {
+				c.o.Logger.WarnContext(ctx, "render tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", admin.ID, "error", rerr)
+				continue
+			}
+			pending = append(pending, scrubbedAdminNotif{
+				id:     ids.New(ids.Notification),
+				userID: admin.ID,
+				title:  title,
+				body:   body,
 			})
-		}); cerr != nil {
-			c.o.Logger.WarnContext(ctx, "create tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", admin.ID, "error", cerr)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		return insertScrubbedAdminNotificationsBatch(ctx, q, inst.TenantID, raw, now, pending)
+	})
+	if listErr != nil {
+		c.o.Logger.WarnContext(ctx, "list tenant admins for scrubbed personal subscription credentials notification", "instance_id", inst.ID, "error", listErr)
+		return
+	}
+	if batchErr != nil {
+		for _, item := range pending {
+			if cerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+				return q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+					ID:        item.id,
+					UserID:    item.userID,
+					TenantID:  pgtype.Text{String: inst.TenantID, Valid: true},
+					Type:      "instance.personal_subscription_scrubbed",
+					Title:     item.title,
+					Body:      item.body,
+					Data:      raw,
+					CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+				})
+			}); cerr != nil {
+				c.o.Logger.WarnContext(ctx, "create tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", item.userID, "error", cerr)
+			}
 		}
 	}
 }

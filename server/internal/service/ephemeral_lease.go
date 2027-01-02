@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -200,19 +201,34 @@ func (s *EphemeralLeaseSweeper) Sweep(ctx context.Context, now time.Time) error 
 	}); err != nil {
 		return fmt.Errorf("list ephemeral leases due for cleanup: %w", err)
 	}
-	var firstErr error
+	var (
+		g        errgroup.Group
+		errMu    sync.Mutex
+		firstErr error
+	)
+	g.SetLimit(externalSweepConcurrency)
 	for _, lease := range due {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			break
 		}
-		if _, err := s.ReclaimLease(ctx, lease.TenantID, lease.InstanceID, lease.ProviderHandle); err != nil {
-			safeMsg := sanitizeEphemeralError(err, 500)
-			s.logger.WarnContext(ctx, "reclaim ephemeral lease failed",
-				"lease_id", lease.ID, "tenant_id", lease.TenantID, "instance_id", lease.InstanceID, "error", safeMsg)
-			if firstErr == nil {
-				firstErr = errors.New(safeMsg)
+		item := lease
+		g.Go(func() error {
+			if _, err := s.ReclaimLease(ctx, item.TenantID, item.InstanceID, item.ProviderHandle); err != nil {
+				safeMsg := sanitizeEphemeralError(err, 500)
+				s.logger.WarnContext(ctx, "reclaim ephemeral lease failed",
+					"lease_id", item.ID, "tenant_id", item.TenantID, "instance_id", item.InstanceID, "error", safeMsg)
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = errors.New(safeMsg)
+				}
+				errMu.Unlock()
 			}
-		}
+			return nil
+		})
+	}
+	_ = g.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return firstErr
 }

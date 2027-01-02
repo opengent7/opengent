@@ -147,13 +147,17 @@ func (c *Controller) SweepOpenTargetMigrations(ctx context.Context) error {
 		if len(batch) == 0 {
 			return nil
 		}
+		items := make([]TargetMigrationArgs, 0, len(batch))
 		for _, m := range batch {
 			afterID = m.ID
 			phase := domain.MigrationPhase(m.Phase)
 			if phase.IsTerminal() || phase == domain.MigrationPhaseActivationFailed {
 				continue
 			}
-			_ = c.queue.EnqueueTargetMigration(ctx, m.TenantID, m.ID)
+			items = append(items, TargetMigrationArgs{TenantID: m.TenantID, MigrationID: m.ID})
+		}
+		if len(items) > 0 {
+			_ = c.queue.EnqueueTargetMigrations(ctx, items)
 		}
 		if len(batch) < 100 {
 			return nil

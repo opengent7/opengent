@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/riverqueue/river"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -226,25 +227,160 @@ func RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, 
 	if err != nil {
 		return 0, err
 	}
-	started := 0
-	for _, inst := range insts {
-		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
-			TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped",
-		}); err != nil {
-			return started, err
-		}
-		if domain.CheckAction(domain.InstanceState(inst.State), domain.ActionStop, true) != nil {
-			continue
-		}
-		if _, _, err := BeginStop(ctx, q, tx, queue, inst, actor, ""); err != nil {
-			if errors.Is(err, domain.ErrOperationInProgress) {
+	if len(insts) == 0 {
+		return 0, nil
+	}
+	if tx == nil {
+		started := 0
+		for _, inst := range insts {
+			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped",
+			}); err != nil {
+				return started, err
+			}
+			if domain.CheckAction(domain.InstanceState(inst.State), domain.ActionStop, true) != nil {
 				continue
 			}
-			return started, err
+			if _, _, err := BeginStop(ctx, q, tx, queue, inst, actor, ""); err != nil {
+				if errors.Is(err, domain.ErrOperationInProgress) {
+					continue
+				}
+				return started, err
+			}
+			started++
 		}
-		started++
+		return started, nil
 	}
-	return started, nil
+
+	now := timeNow()
+	allIDs := make([]string, len(insts))
+	for i, inst := range insts {
+		allIDs[i] = inst.ID
+	}
+
+	opIDs := make([]string, 0, len(insts))
+	projectIDs := make([]string, 0, len(insts))
+	instanceIDs := make([]string, 0, len(insts))
+	statuses := make([]string, 0, len(insts))
+	startedAts := make([]pgtype.Timestamptz, 0, len(insts))
+	finishedAts := make([]pgtype.Timestamptz, 0, len(insts))
+	targetStates := make(map[string]string, len(insts))
+	nowTS := pgtype.Timestamptz{Time: now, Valid: true}
+
+	for _, inst := range insts {
+		from := domain.InstanceState(inst.State)
+		if domain.CheckAction(from, domain.ActionStop, true) != nil {
+			continue
+		}
+		var (
+			status string
+			to     domain.InstanceState
+			stAt   pgtype.Timestamptz
+			finAt  pgtype.Timestamptz
+		)
+		if from == domain.StateHibernated {
+			to = domain.StateStopped
+			if !domain.CanTransition(from, to) {
+				return 0, fmt.Errorf("%s → %s: %w", from, to, domain.ErrInvalidState)
+			}
+			status = OpStatusSucceeded
+			stAt = nowTS
+			finAt = nowTS
+		} else {
+			to = domain.StateStopping
+			if from != to && !domain.CanTransition(from, to) {
+				return 0, fmt.Errorf("%s → %s: %w", from, to, domain.ErrInvalidState)
+			}
+			status = OpStatusPending
+		}
+		opIDs = append(opIDs, ids.New(ids.Operation))
+		projectIDs = append(projectIDs, inst.ProjectID)
+		instanceIDs = append(instanceIDs, inst.ID)
+		statuses = append(statuses, status)
+		startedAts = append(startedAts, stAt)
+		finishedAts = append(finishedAts, finAt)
+		targetStates[inst.ID] = string(to)
+	}
+	if len(opIDs) == 0 {
+		if _, err := tx.Exec(ctx,
+			`UPDATE agent_instances SET desired_state = 'stopped', updated_at = $2 WHERE tenant_id = $1 AND id = ANY($3::text[])`,
+			f.TenantID, now, allIDs,
+		); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+
+	actorType, requestedBy := actor.params()
+	rows, err := tx.Query(ctx, `
+INSERT INTO operations (
+	id, tenant_id, project_id, instance_id, type, status, phase,
+	actor_type, requested_by, idempotency_key, started_at, finished_at,
+	target_id, worker_version, created_at, phase_started_at, updated_at
+)
+SELECT u.id, $1, u.project_id, u.instance_id, $2, u.status, '',
+       $3, $4, NULL, u.started_at, u.finished_at,
+       NULL, 2,
+       coalesce(u.started_at, statement_timestamp()),
+       coalesce(u.started_at, statement_timestamp()),
+       statement_timestamp()
+FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::timestamptz[], $10::timestamptz[])
+     AS u(id, project_id, instance_id, status, started_at, finished_at)
+ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
+RETURNING id, instance_id, status`,
+		f.TenantID, OpStop, actorType, requestedBy,
+		opIDs, projectIDs, instanceIDs, statuses, startedAts, finishedAts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	updatedStateByID := make(map[string]string, len(opIDs))
+	enqueueParams := make([]river.InsertManyParams, 0, len(opIDs))
+	for rows.Next() {
+		var opID, instID, status string
+		if err := rows.Scan(&opID, &instID, &status); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		updatedStateByID[instID] = targetStates[instID]
+		if status == OpStatusPending {
+			enqueueParams = append(enqueueParams, river.InsertManyParams{
+				Args: OperationArgs{TenantID: f.TenantID, OperationID: opID},
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	newStates := make([]pgtype.Text, len(insts))
+	for i, id := range allIDs {
+		if st, ok := updatedStateByID[id]; ok {
+			newStates[i] = pgtype.Text{String: st, Valid: true}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE agent_instances AS a
+SET desired_state = 'stopped',
+    state = coalesce(u.new_state, a.state),
+    status_reason = CASE WHEN u.new_state IS NOT NULL THEN '' ELSE a.status_reason END,
+    status_message = CASE WHEN u.new_state IS NOT NULL THEN '' ELSE a.status_message END,
+    state_changed_at = CASE WHEN u.new_state IS NOT NULL THEN now() ELSE a.state_changed_at END,
+    updated_at = $2
+FROM unnest($3::text[], $4::text[]) AS u(id, new_state)
+WHERE a.tenant_id = $1 AND a.id = u.id`,
+		f.TenantID, now, allIDs, newStates,
+	); err != nil {
+		return 0, err
+	}
+	if len(enqueueParams) > 0 {
+		if err := queue.insertManyTx(ctx, tx, enqueueParams, "enqueue stop operations"); err != nil {
+			return 0, err
+		}
+	}
+	return len(updatedStateByID), nil
 }
 
 func (q *Queue) RequestStop(ctx context.Context, qs *sqlc.Queries, tx pgx.Tx, f StopFilter, actor Actor) (int, error) {

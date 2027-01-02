@@ -51,6 +51,78 @@ func (s *SnapshotScheduleService) SetActivity(a ActivityReader) { s.activity = a
 
 func (s *SnapshotScheduleService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
+type snapshotStatsKey struct {
+	tenantID   string
+	instanceID string
+}
+
+type snapshotInstanceStats struct {
+	lastCompletedAt pgtype.Timestamptz
+	scheduledCount  int64
+}
+
+type enabledSnapshotCandidate struct {
+	inst   sqlc.AgentInstance
+	policy domain.Lifecycle
+}
+
+func (s *SnapshotScheduleService) loadBatchSnapshotStats(
+	ctx context.Context,
+	candidates []enabledSnapshotCandidate,
+) (map[snapshotStatsKey]snapshotInstanceStats, bool, error) {
+	if len(candidates) == 0 {
+		return nil, true, nil
+	}
+	tenantIDs := make([]string, len(candidates))
+	instanceIDs := make([]string, len(candidates))
+	for i, c := range candidates {
+		tenantIDs[i] = c.inst.TenantID
+		instanceIDs[i] = c.inst.ID
+	}
+	stats := make(map[snapshotStatsKey]snapshotInstanceStats, len(candidates))
+	supported := false
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if tx == nil {
+			return nil
+		}
+		supported = true
+		rows, qerr := tx.Query(ctx, `
+SELECT tenant_id, instance_id,
+       max(completed_at)::timestamptz,
+       count(*) FILTER (WHERE type = 'scheduled')::bigint
+FROM snapshots
+WHERE status = 'available'
+  AND (tenant_id, instance_id) IN (
+      SELECT * FROM unnest($1::text[], $2::text[])
+  )
+GROUP BY tenant_id, instance_id`,
+			tenantIDs, instanceIDs,
+		)
+		if qerr != nil {
+			return qerr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				k  snapshotStatsKey
+				st snapshotInstanceStats
+			)
+			if serr := rows.Scan(&k.tenantID, &k.instanceID, &st.lastCompletedAt, &st.scheduledCount); serr != nil {
+				return serr
+			}
+			stats[k] = st
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("load batch snapshot stats: %w", err)
+	}
+	if !supported {
+		return nil, false, nil
+	}
+	return stats, true, nil
+}
+
 func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.Time) error {
 	if s.snapshots == nil {
 		return nil
@@ -69,8 +141,7 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 		if err != nil {
 			return fmt.Errorf("list scheduled snapshot candidates: %w", err)
 		}
-		var g errgroup.Group
-		g.SetLimit(sweeperConcurrency)
+		enabled := make([]enabledSnapshotCandidate, 0, len(candidates))
 		for _, inst := range candidates {
 			if ctx.Err() != nil {
 				break
@@ -78,10 +149,56 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 			if domain.IsEphemeral(inst.DataClass) {
 				continue
 			}
+			cachedPolicy, cerr := cache.forInstance(ctx, inst)
+			if cerr != nil {
+				s.logger.WarnContext(ctx, "scheduled snapshot check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", cerr)
+				continue
+			}
+			if cachedPolicy.SnapshotIntervalHours <= 0 {
+				continue
+			}
+			enabled = append(enabled, enabledSnapshotCandidate{inst: inst, policy: cachedPolicy})
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var (
+			statsByInst map[snapshotStatsKey]snapshotInstanceStats
+			hasStats    bool
+		)
+		if len(enabled) > 0 {
+			statsByInst, hasStats, err = s.loadBatchSnapshotStats(ctx, enabled)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if s.logger != nil {
+					s.logger.WarnContext(ctx, "batch snapshot stats pre-filter failed; falling back to per-instance checks", "count", len(enabled), "error", err)
+				}
+				statsByInst = nil
+				hasStats = false
+			}
+		}
+		var g errgroup.Group
+		g.SetLimit(sweeperConcurrency)
+		for _, c := range enabled {
+			if ctx.Err() != nil {
+				break
+			}
+			var preStats *snapshotInstanceStats
+			if hasStats {
+				st := statsByInst[snapshotStatsKey{tenantID: c.inst.TenantID, instanceID: c.inst.ID}]
+				overRetention := c.policy.SnapshotRetain > 0 && st.scheduledCount > c.policy.SnapshotRetain
+				if !overRetention && !snapshotScheduleDue(c.inst, c.policy, st.lastCompletedAt, now) {
+					continue
+				}
+				preStats = &st
+			}
+			inst := c.inst
 			g.Go(func() error {
 				ictx, cancel := context.WithTimeout(ctx, s.effectiveCheckTimeout())
 				defer cancel()
-				if err := s.checkWithCache(ictx, inst, now, cache); err != nil {
+				if err := s.checkWithCacheStats(ictx, inst, now, cache, preStats); err != nil {
 					s.logger.WarnContext(ctx, "scheduled snapshot check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
 				}
 				return nil
@@ -99,7 +216,7 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 }
 
 func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
-	return s.checkWithCache(ctx, inst, now, nil)
+	return s.checkWithCacheStats(ctx, inst, now, nil, nil)
 }
 
 func mergeLifecyclePolicyRows(rows []sqlc.LifecyclePolicy) (domain.Lifecycle, error) {
@@ -125,6 +242,16 @@ func mergeLifecyclePolicyRows(rows []sqlc.LifecyclePolicy) (domain.Lifecycle, er
 }
 
 func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.AgentInstance, now time.Time, cache *sweepLifecycleCache) error {
+	return s.checkWithCacheStats(ctx, inst, now, cache, nil)
+}
+
+func (s *SnapshotScheduleService) checkWithCacheStats(
+	ctx context.Context,
+	inst sqlc.AgentInstance,
+	now time.Time,
+	cache *sweepLifecycleCache,
+	preStats *snapshotInstanceStats,
+) error {
 	if cache != nil {
 		if domain.IsEphemeral(inst.DataClass) {
 			return nil
@@ -135,6 +262,12 @@ func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.
 		}
 		if cachedPolicy.SnapshotIntervalHours <= 0 {
 			return nil
+		}
+		if preStats != nil {
+			overRetention := cachedPolicy.SnapshotRetain > 0 && preStats.scheduledCount > cachedPolicy.SnapshotRetain
+			if !overRetention && !snapshotScheduleDue(inst, cachedPolicy, preStats.lastCompletedAt, now) {
+				return nil
+			}
 		}
 	}
 	readScope := store.Scope{TenantID: inst.TenantID, ReadOnly: true, RepeatableRead: true}
