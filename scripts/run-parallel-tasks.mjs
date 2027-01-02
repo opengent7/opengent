@@ -172,6 +172,7 @@ function copyCrdFiles(repoRoot) {
 export function buildGenTasks(repoRoot, env = process.env, { hasCommand = commandExists } = {}) {
   const serverDir = path.join(repoRoot, "server");
   const protoDir = path.join(serverDir, "proto");
+  const oapiCodegen = splitCommandString(env.OAPI_CODEGEN || "go tool oapi-codegen");
   const sqlc = splitCommandString(env.SQLC || "go tool sqlc");
   const buf = splitCommandString(env.BUF || "go tool buf");
   const controllerGen = splitCommandString(env.CONTROLLER_GEN || "go tool controller-gen");
@@ -186,8 +187,8 @@ export function buildGenTasks(repoRoot, env = process.env, { hasCommand = comman
           cwd: serverDir,
         },
         {
-          cmd: "go",
-          args: ["tool", "oapi-codegen", "-config", "api/oapi-codegen.yaml", ".build/openapi.server.yaml"],
+          cmd: oapiCodegen.cmd,
+          args: [...oapiCodegen.args, "-config", "api/oapi-codegen.yaml", ".build/openapi.server.yaml"],
           cwd: serverDir,
         },
       ],
@@ -206,8 +207,8 @@ export function buildGenTasks(repoRoot, env = process.env, { hasCommand = comman
       id: "openapi-sdk-go",
       steps: [
         {
-          cmd: "go",
-          args: ["tool", "oapi-codegen", "-config", "../sdk/go/oapi-codegen.yaml", "api/openapi.yaml"],
+          cmd: oapiCodegen.cmd,
+          args: [...oapiCodegen.args, "-config", "../sdk/go/oapi-codegen.yaml", "api/openapi.yaml"],
           cwd: serverDir,
         },
         {

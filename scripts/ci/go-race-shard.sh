@@ -41,6 +41,7 @@ fi
 cd "$REPO_ROOT/server"
 
 fc_pkg="github.com/opengent7/opengent/server/internal/tools/factoryctl"
+svc_pkg="github.com/opengent7/opengent/server/internal/service"
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
@@ -87,26 +88,38 @@ if [ -n "${GO_RACE_CHANGED_BASE:-}" ] || [ -n "${GO_RACE_CHANGED_FILES_FILE:-}" 
   fi
 fi
 
+discover_race_pkg_tests() {
+  local import_path=$1 rel_pkg=$2 out_file=$3 rc=0
+  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$import_path" "$tmpdir/pkg_meta.tsv" >"$out_file" || rc=$?
+  if [ "$rc" -eq 65 ]; then
+    echo "fallback to go test -race -list for $rel_pkg (signature requires Go compiler verification)" >&2
+    "$GO_BIN" test -race -list '.*' "$rel_pkg" >"$out_file"
+  elif [ "$rc" -ne 0 ]; then
+    return "$rc"
+  elif [ ! -s "$out_file" ]; then
+    "$GO_BIN" test -race -list '.*' "$rel_pkg" >"$out_file"
+  fi
+}
+
 has_fc=0
 if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$fc_pkg" "$tmpdir/pkg_list.raw"; then
   has_fc=1
-  rc=0
-  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$fc_pkg" "$tmpdir/pkg_meta.tsv" >"$tmpdir/fc_list.raw" || rc=$?
-  if [ "$rc" -eq 65 ]; then
-    echo "fallback to go test -race -list for ./internal/tools/factoryctl (signature requires Go compiler verification)" >&2
-    "$GO_BIN" test -race -list '.*' ./internal/tools/factoryctl >"$tmpdir/fc_list.raw"
-  elif [ "$rc" -ne 0 ]; then
-    exit "$rc"
-  elif [ ! -s "$tmpdir/fc_list.raw" ]; then
-    "$GO_BIN" test -race -list '.*' ./internal/tools/factoryctl >"$tmpdir/fc_list.raw"
-  fi
+  discover_race_pkg_tests "$fc_pkg" "./internal/tools/factoryctl" "$tmpdir/fc_list.raw"
 else
   : >"$tmpdir/fc_list.raw"
 fi
 
-awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
+has_svc=0
+if [ -s "$tmpdir/pkg_list.raw" ] && grep -qxF "$svc_pkg" "$tmpdir/pkg_list.raw" && awk -F'\t' -v p="$svc_pkg" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
+  has_svc=1
+  discover_race_pkg_tests "$svc_pkg" "./internal/service" "$tmpdir/svc_list.raw"
+else
+  : >"$tmpdir/svc_list.raw"
+fi
+
+awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" -v svc_pkg="$svc_pkg" -v has_svc="$has_svc" '
   FILENAME == ARGV[1] {
-    if (has_fc == 1 && $0 ~ /^(Test|Fuzz|Example)/) {
+    if (has_fc == 1 && $0 ~ /^(Test|Fuzz|Example)/ && !seen_fc[$0]++) {
       has_fc_funcs = 1
       w = 3
       if ($0 ~ /^TestRound(1[7-9]|2[0-9])/) w = 5
@@ -117,40 +130,50 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
     next
   }
   FILENAME == ARGV[2] {
-    if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg)) next
-    w = 2
-    # Weights refreshed from live CI go-race durations (Runs 52743574889 / 52702404584 / 52701183834).
-    if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 49
-    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 35
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 29
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 28
-    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 19
-    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 15
-    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 11
-    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta/codec") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/httpopsgen") w = 9
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta") w = 7
-    else if ($0 == "github.com/opengent7/opengent/server/internal/capability/skillscan") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/pii") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/egress") w = 5
-    else if ($0 == "github.com/opengent7/opengent/server/internal/agentartifact") w = 5
-    else if ($0 == "github.com/opengent7/opengent/server/internal/capability") w = 5
-    else if ($0 == "github.com/opengent7/opengent/server/internal/relay") w = 5
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/translate") w = 5
+    if (has_svc == 1 && $0 ~ /^(Test|Fuzz|Example)/ && !seen_svc[$0]++) {
+      has_svc_funcs = 1
+      w = 1
+      printf "%d s %s\n", w, $0
+    }
+    next
+  }
+  FILENAME == ARGV[3] {
+    if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg) || (has_svc_funcs == 1 && $0 == svc_pkg)) next
+    w = 1
+    # Weights refreshed from live Blacksmith 8-vCPU go-race durations (Run 53099861178).
+    if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 30
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 14
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 14
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 12
+    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 7
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta/codec") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/httpopsgen") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 4
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/modelmeta") w = 4
+    else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 4
+    else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/capability/skillscan") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/pii") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 3
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/systemd") w = 2
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/meter") w = 2
+    else if ($0 == "github.com/opengent7/opengent/server/internal/egress/policy") w = 2
+    else if ($0 == "github.com/opengent7/opengent/server/internal/registry") w = 2
     printf "%d p %s\n", w, $0
   }
-' "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
+' "$tmpdir/fc_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
 
 if [ ! -s "$tmpdir/items.raw" ]; then
   if [ "$run_sdk" -eq 1 ]; then
-    echo "race shard $index/$total: 0 packages + 0 factoryctl tests + sdk/go (estimated 0s; all shards: 0)"
+    echo "race shard $index/$total: 0 packages + 0 service tests + 0 factoryctl tests + sdk/go (estimated 0s; all shards: 0)"
     if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
       echo "SDK sdk/go"
       exit 0
@@ -166,6 +189,7 @@ LC_ALL=C sort -k1,1nr -k2,2 -k3,3 "$tmpdir/items.raw" >"$tmpdir/items.sorted"
 
 awk -v total="$total" -v target="$index" \
     -v pkg_out="$tmpdir/shard_pkgs.txt" \
+    -v svc_out="$tmpdir/shard_svc.txt" \
     -v fc_out="$tmpdir/shard_fc.txt" '
   BEGIN {
     for (i = 0; i < total; i++) load[i] = 0
@@ -179,6 +203,7 @@ awk -v total="$total" -v target="$index" \
     load[best] += w
     if (best == target) {
       if (kind == "f") print name > fc_out
+      else if (kind == "s") print name > svc_out
       else print name > pkg_out
     }
   }
@@ -195,16 +220,21 @@ pkgs=()
 if [ -f "$tmpdir/shard_pkgs.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && pkgs+=("$line"); done <"$tmpdir/shard_pkgs.txt"
 fi
+svc_tests=()
+if [ -f "$tmpdir/shard_svc.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && svc_tests+=("$line"); done <"$tmpdir/shard_svc.txt"
+fi
 fc_tests=()
 if [ -f "$tmpdir/shard_fc.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && fc_tests+=("$line"); done <"$tmpdir/shard_fc.txt"
 fi
 
 read -r shard_load all_loads <"$tmpdir/load_summary.txt"
-echo "race shard $index/$total: ${#pkgs[@]} packages + ${#fc_tests[@]} factoryctl tests (estimated ${shard_load}s; all shards: $all_loads)"
+echo "race shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#fc_tests[@]} factoryctl tests (estimated ${shard_load}s; all shards: $all_loads)"
 
 if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
   if [ "${#pkgs[@]}" -gt 0 ]; then for p in "${pkgs[@]}"; do echo "PKG $p"; done; fi
+  if [ "${#svc_tests[@]}" -gt 0 ]; then for t in "${svc_tests[@]}"; do echo "SVC $t"; done; fi
   if [ "${#fc_tests[@]}" -gt 0 ]; then for t in "${fc_tests[@]}"; do echo "FC $t"; done; fi
   if [ "$run_sdk" -eq 1 ]; then echo "SDK sdk/go"; fi
   exit 0
@@ -215,6 +245,7 @@ timeout_flag="${TEST_RACE_TIMEOUT:-25m}"
 
 active_phases=0
 [ "${#pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#svc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#fc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "$run_sdk" -eq 1 ] && active_phases=$((active_phases + 1))
 
@@ -251,6 +282,10 @@ run_sdk_race() {
 
 if [ "${#pkgs[@]}" -gt 0 ]; then
   start_phase "pkgs" "$GO_BIN" test -race "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout "$timeout_flag" "${pkgs[@]}"
+fi
+if [ "${#svc_tests[@]}" -gt 0 ]; then
+  svc_pattern="^($(IFS='|'; echo "${svc_tests[*]}"))\$"
+  start_phase "service" "$GO_BIN" test -race -timeout "$timeout_flag" -run "$svc_pattern" ./internal/service
 fi
 if [ "${#fc_tests[@]}" -gt 0 ]; then
   fc_pattern="^($(IFS='|'; echo "${fc_tests[*]}"))\$"

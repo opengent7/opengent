@@ -314,40 +314,60 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		}
 	}
 	if !strings.Contains(goLintStepsText, "go-build-lint-") {
-		t.Error("go-lint must use go-build-lint- rolling cache prefix")
+		t.Error("go-lint must use go-build-lint- rolling cache prefix on non-Blacksmith runners")
+	}
+	if !strings.Contains(goLintStepsText, "golangci-lint-cache-v2-") {
+		t.Error("go-lint must cache ~/.cache/golangci-lint separately via golangci-lint-cache-v2-")
 	}
 	if !strings.Contains(goLintStepsText, "needs.changes.outputs.cache-week") {
 		t.Error("go-lint rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
 	}
-	hasServerLintStep := false
-	hasSDKLintStep := false
-	for _, step := range doc.Jobs["go-lint"].Steps {
-		if !strings.HasPrefix(step.Uses, "golangci/golangci-lint-action@") {
-			continue
-		}
-		wd, _ := step.With["working-directory"].(string)
-		args, _ := step.With["args"].(string)
-		if wd == "server" {
-			hasServerLintStep = true
-		}
-		if wd == "sdk/go" && strings.Contains(args, "--config ../../server/.golangci.yml") {
-			hasSDKLintStep = true
-		}
+	if !strings.Contains(goLintStepsText, "scripts/ci/install-go-tools.sh --golangci-lint") {
+		t.Error("go-lint must install verified golangci-lint binary once via install-go-tools.sh --golangci-lint")
 	}
-	if !hasServerLintStep {
-		t.Error("go-lint must run golangci-lint-action with working-directory: server")
-	}
-	if !hasSDKLintStep {
-		t.Error("go-lint must run golangci-lint-action with working-directory: sdk/go and --config ../../server/.golangci.yml")
+	if !strings.Contains(goLintStepsText, "GOLANGCI_LINT_CACHE=\"$HOME/.cache/golangci-lint/server\"") ||
+		!strings.Contains(goLintStepsText, "GOLANGCI_LINT_CACHE=\"$HOME/.cache/golangci-lint/sdk\"") ||
+		!strings.Contains(goLintStepsText, "golangci-lint config verify --config server/.golangci.yml") ||
+		!strings.Contains(goLintStepsText, "--allow-parallel-runners --timeout=15m") ||
+		!strings.Contains(goLintStepsText, "--allow-parallel-runners --config ../../server/.golangci.yml --timeout=15m") {
+		t.Error("go-lint must verify config schema and run server and sdk/go in parallel with --allow-parallel-runners, isolated cache subdirs, and shared .golangci.yml")
 	}
 	if !strings.Contains(goLintStepsText, "github.event_name == 'push'") {
 		t.Error("go-lint rolling cache save must be scoped to push")
 	}
 
-	for _, roJobName := range []string{"gen", "go-vuln"} {
+	genStepsText := fmt.Sprintf("%v", doc.Jobs["gen"].Steps)
+	if !strings.Contains(genStepsText, "OAPI_CODEGEN=oapi-codegen") {
+		t.Error("gen must pass prebuilt OAPI_CODEGEN=oapi-codegen to make gen")
+	}
+	if !strings.Contains(genStepsText, "hashFiles('server/go.mod', 'server/go.sum', 'scripts/ci/install-go-tools.sh')") {
+		t.Error("gen tools cache key must include server/go.mod, server/go.sum, and scripts/ci/install-go-tools.sh")
+	}
+
+	for _, step := range doc.Jobs["go-vuln"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+			if p, _ := step.With["path"].(string); strings.TrimSpace(p) == "~/.cache/go-build" {
+				t.Error("go-vuln must not restore unused ~/.cache/go-build (govulncheck runs source analysis)")
+			}
+		}
+	}
+
+	factoryStepsText := fmt.Sprintf("%v", doc.Jobs["factory-check"].Steps)
+	if !strings.Contains(factoryStepsText, "go-mod-") || !strings.Contains(factoryStepsText, "make factory-check") {
+		t.Error("factory-check must reuse shared go-mod- cache and run make factory-check")
+	}
+	for _, step := range doc.Jobs["factory-check"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/setup-go@") {
+			if v, ok := step.With["cache"].(bool); !ok || v {
+				t.Error("factory-check must set cache: false on actions/setup-go and reuse shared go-mod-/go-build caches")
+			}
+		}
+	}
+
+	for _, roJobName := range []string{"gen", "go-vuln", "factory-check"} {
 		for _, step := range doc.Jobs[roJobName].Steps {
 			if strings.HasPrefix(step.Uses, "actions/cache/save@") {
-				t.Errorf("%s must reuse go-build-int- read-only without saving duplicate build caches", roJobName)
+				t.Errorf("%s must reuse build caches read-only without saving duplicate build caches", roJobName)
 			}
 		}
 	}
@@ -461,11 +481,11 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Error("ci.yml factory-check must stay on CI_RUNNER_LINUX instead of consuming CI_RUNNER_LINUX_LARGE")
 	}
 
-	for _, jobName := range []string{"go-test", "go-race", "e2e-m1b"} {
+	for _, jobName := range []string{"go-test", "go-race", "go-lint", "e2e-m1b"} {
 		for _, step := range doc.Jobs[jobName].Steps {
 			if strings.HasPrefix(step.Uses, "actions/cache/restore@") || strings.HasPrefix(step.Uses, "actions/cache/save@") {
 				keyStr, _ := step.With["key"].(string)
-				if strings.HasPrefix(keyStr, "go-build-") || strings.Contains(keyStr, "go-build-cache") || strings.Contains(keyStr, "go-e2e-cache") {
+				if strings.HasPrefix(keyStr, "go-build-") || strings.Contains(keyStr, "go-build-cache") || strings.Contains(keyStr, "go-lint-build-cache") || strings.Contains(keyStr, "go-e2e-cache") {
 					if !strings.Contains(step.If, "!startsWith(vars.CI_RUNNER_LINUX_LARGE, 'blacksmith-')") {
 						t.Errorf("ci.yml %s step %q must skip Go build tarball cache on Blacksmith runners (native GOCACHEPROG)", jobName, step.Name)
 					}
