@@ -5,8 +5,11 @@ package store
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -338,4 +341,366 @@ func TestNarrowListProjectionsIntegrationPG18(t *testing.T) {
 		}
 		t.Logf("PG18 R4-03d row bytes (3 bound secrets): wide=%d narrow=%d reduction=%.2f%%", wideBytes, narrowBytes, 100*float64(wideBytes-narrowBytes)/float64(wideBytes))
 	})
+}
+
+func assertInstanceViewRowMatchesAgentInstance(t *testing.T, label string, got sqlc.GetInstanceViewRow, want sqlc.AgentInstance) {
+	t.Helper()
+	gotVal := reflect.ValueOf(got)
+	gotType := gotVal.Type()
+	wantVal := reflect.ValueOf(want)
+	for i := range gotType.NumField() {
+		name := gotType.Field(i).Name
+		wf := wantVal.FieldByName(name)
+		if !wf.IsValid() {
+			t.Fatalf("%s: AgentInstance missing field %s", label, name)
+		}
+		if !reflect.DeepEqual(gotVal.Field(i).Interface(), wf.Interface()) {
+			t.Errorf("%s: field %s mismatch:\n got=%#v\nwant=%#v", label, name, gotVal.Field(i).Interface(), wf.Interface())
+		}
+	}
+}
+
+func TestInstanceViewProjectionSQLParity(t *testing.T) {
+	t.Parallel()
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	fixA, fixB, ownerA := seedLifecyclePolicyReferences(t, s)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	otherOwner := ids.New(ids.User)
+	projectAdmin := ids.New(ids.User)
+	project2ID := ids.New(ids.Project)
+	customImgDirectID := ids.New(ids.CustomImage)
+	customImgPendingID := ids.New(ids.CustomImage)
+	customBuildID := ids.New(ids.CustomImageBuild)
+
+	var runtimeID string
+	if err := s.WithScopeTx(ctx, Scope{TenantID: fixA.tenantID, UserID: ownerA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT runtime_version_id FROM agent_instances WHERE tenant_id = $1 AND id = $2`, fixA.tenantID, fixA.instanceID).Scan(&runtimeID)
+	}); err != nil {
+		t.Fatalf("read seeded runtime_version_id: %v", err)
+	}
+
+	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		for _, spec := range []struct {
+			id, email, name string
+		}{
+			{id: otherOwner, email: otherOwner + "@example.com", name: "Other Owner"},
+			{id: projectAdmin, email: projectAdmin + "@example.com", name: "Project Admin"},
+		} {
+			if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+				ID: spec.id, Email: spec.email, Name: spec.name,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("create extra users: %v", err)
+	}
+
+	if err := s.WithScopeTx(ctx, Scope{TenantID: fixA.tenantID, UserID: ownerA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		for _, uid := range []string{otherOwner, projectAdmin} {
+			if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+				TenantID: fixA.tenantID, UserID: uid, Role: "member",
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+			ID: project2ID, TenantID: fixA.tenantID, Slug: "proj-two", Name: "Project Two",
+		}); err != nil {
+			return err
+		}
+		if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+			TenantID: fixA.tenantID, ProjectID: project2ID, UserID: projectAdmin, Role: "project_admin",
+		}); err != nil {
+			return err
+		}
+		if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+			TenantID: fixA.tenantID, ProjectID: project2ID, UserID: otherOwner, Role: "project_member",
+		}); err != nil {
+			return err
+		}
+		for _, spec := range []struct {
+			id, key, name string
+		}{
+			{id: customImgDirectID, key: "direct-img", name: "Direct Image"},
+			{id: customImgPendingID, key: "pending-img", name: "Pending Image"},
+		} {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO custom_images (id, tenant_id, project_id, key, name, status)
+				VALUES ($1, $2, $3, $4, $5, 'active')`,
+				spec.id, fixA.tenantID, fixA.projectID, spec.key, spec.name,
+			); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO custom_image_revisions
+				(tenant_id, project_id, custom_image_id, revision, spec, spec_hash, dockerfile, approval_status)
+			VALUES ($1, $2, $3, 1, '{}'::jsonb, $4, 'FROM scratch', 'not_required')`,
+			fixA.tenantID, fixA.projectID, customImgDirectID, strings.Repeat("b", 64),
+		); err != nil {
+			return err
+		}
+		imgDigestRef := "registry.test/base@sha256:" + strings.Repeat("a", 64)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO custom_image_builds
+				(id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, image_ref)
+			VALUES ($1, $2, $3, $4, 1, $5, $6, 'linux/amd64', 'manual', 'succeeded', $6)`,
+			customBuildID, fixA.tenantID, fixA.projectID, customImgDirectID, runtimeID, imgDigestRef,
+		); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed project/image fixtures: %v", err)
+	}
+
+	bigSnapshotKey := bytes.Repeat([]byte("K"), 4096)
+	migrations := make([]string, 256)
+	for i := range migrations {
+		migrations[i] = fmt.Sprintf("%d", i+1)
+	}
+	bigRecordedMigrations := []byte("[" + strings.Join(migrations, ",") + "]")
+	bigDesiredDigest := bytes.Repeat([]byte("D"), 32)
+	bigGrants := make([]string, 32)
+	for i := range bigGrants {
+		bigGrants[i] = fmt.Sprintf("grant-capability-%02d-%s", i, strings.Repeat("x", 64))
+	}
+	bigEnvKeys := make([]string, 24)
+	for i := range bigEnvKeys {
+		bigEnvKeys[i] = fmt.Sprintf("DIRECT_MCP_ENV_KEY_%02d_%s", i, strings.Repeat("E", 32))
+	}
+	policyReceiptJSON := []byte(`{"projection_version":2,"run_op_id":"op_run_1","boot_epoch":"boot_1","config_seq":14,"policy_generation":8,"capability_revision":3,"normalized_digest":"` + strings.Repeat("a", 64) + `","loaded":true}`)
+	pendingImgJSON := []byte(fmt.Sprintf(`{"custom_image_id":%q,"when_idle":true}`, customImgPendingID))
+	imgWarnJSON := []byte(`{"code":"custom_image_fallback","custom_image_id":"img_1","reason":"missing","occurred_at":"2026-12-26T10:00:00Z"}`)
+	egressWarnJSON := []byte(`{"code":"egress_tighten_failed","reason":"tighten_timeout","occurred_at":"2026-12-26T10:01:00Z","target_id":"tgt_1"}`)
+	rebuildWarnJSON := []byte(`{"code":"rebuild_data_not_protected","reason":"no_snapshot","occurred_at":"2026-12-26T10:02:00Z"}`)
+	agentVersionsJSON := []byte(`{"claude-code":"2.1.0","codex":"0.9.1"}`)
+	resolvedAgentVersionsJSON := []byte(`{"claude-code":"2.1.0-resolved","codex":"0.9.1-resolved"}`)
+
+	instRunning := ids.New(ids.Instance)
+	instHibernated := ids.New(ids.Instance)
+	instDeletePending := ids.New(ids.Instance)
+	instArchived := ids.New(ids.Instance)
+	instEphemeral := ids.New(ids.Instance)
+	instPurged := fixA.instanceID
+	instTenantB := ids.New(ids.Instance)
+
+	seedInst := func(tenantID, projectID, ownerID, targetID, id, name, state, dataClass string, createdAt time.Time, directImgID, buildID *string, pendingImg []byte) {
+		t.Helper()
+		desiredState := "stopped"
+		switch state {
+		case "running", "hibernated":
+			desiredState = state
+		}
+		if err := s.WithScopeTx(ctx, Scope{TenantID: tenantID, UserID: ownerID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO agent_instances (
+					id, tenant_id, project_id, owner_id, name, state, desired_state, target_id,
+					instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image,
+					sandbox_runtime, actual_state, actual_detail, status_reason, status_message,
+					delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at,
+					sandbox_level, keep_awake_until, tunnel_cert_serial, snapshot_key,
+					archive_expires_at, custom_image_id, custom_image_build_id, pending_image,
+					image_warning, session_deadline, session_checked_at, sandbox_image,
+					sandbox_runtime_version_id, egress_warning, rebuild_warning,
+					model_restart_required_at, agent_versions, environment_id_status,
+					capability_restart_required_at, delivered_direct_mcp_env_keys,
+					mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id,
+					data_class, resolved_agent_versions, desired_managed_policy_digest,
+					applied_managed_policy_digest, policy_restart_required_at,
+					t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch,
+					t3_recorded_migrations, policy_generation, policy_remote_pending,
+					policy_receipt, policy_receipt_seq, capability_desired_revision,
+					capability_desired_digest, capability_desired_grants, capability_applied_grants,
+					tunnel_cert_v1_serial
+				) VALUES (
+					$1, $2, $3, $4, $5, $6, $39, $7,
+					'test', 2000, $8, $9, $10, 'registry.test/runtime:v1',
+					'docker', 'running', 'healthy', 'ready_reason', 'ready message',
+					$11, $12, $13, $14, $15, $15,
+					'standard', $16, 'serial-v0-abcdef0123456789', $17,
+					$18, $19, $20, $21,
+					$22, $23, $24, 'registry.test/sandbox:v0',
+					$10, $25, $26,
+					$27, $28, 'applied',
+					$29, $30,
+					$31, 3, 'op_run_1',
+					$32, $33, 'digest-desired',
+					'digest-applied', $34,
+					14, 'op_run_1', 'boot_1',
+					$35, 8, false,
+					$36, 14, 3,
+					$37, $38, $38,
+					'serial-v1-9876543210fedcba'
+				)`,
+				id, tenantID, projectID, ownerID, name, state, targetID,
+				int64(4<<30), int64(20<<30), runtimeID,
+				now.Add(24*time.Hour), state == "running", now.Add(-5*time.Minute), now.Add(-15*time.Minute), createdAt,
+				now.Add(2*time.Hour), bigSnapshotKey,
+				now.Add(48*time.Hour), directImgID, buildID, pendingImg,
+				imgWarnJSON, now.Add(3*time.Hour), now.Add(-2*time.Minute),
+				egressWarnJSON, rebuildWarnJSON,
+				now.Add(-4*time.Minute), agentVersionsJSON,
+				now.Add(-3*time.Minute), bigEnvKeys,
+				[]string{"legacy-mcp"},
+				dataClass, resolvedAgentVersionsJSON,
+				now.Add(-1*time.Minute),
+				bigRecordedMigrations,
+				policyReceiptJSON,
+				bigDesiredDigest, bigGrants,
+				desiredState,
+			)
+			return err
+		}); err != nil {
+			t.Fatalf("insert instance %s: %v", id, err)
+		}
+	}
+
+	seedInst(fixA.tenantID, fixA.projectID, ownerA, fixA.targetID, instRunning, "alpha-running", "running", "durable", now.Add(-40*time.Minute), &customImgDirectID, &customBuildID, nil)
+	seedInst(fixA.tenantID, project2ID, otherOwner, fixA.targetID, instHibernated, "beta-hibernated", "hibernated", "durable", now.Add(-30*time.Minute), nil, nil, pendingImgJSON)
+	seedInst(fixA.tenantID, fixA.projectID, ownerA, fixA.targetID, instDeletePending, "gamma-delpending", "delete_pending", "durable", now.Add(-20*time.Minute), nil, nil, nil)
+	seedInst(fixA.tenantID, fixA.projectID, ownerA, fixA.targetID, instArchived, "delta-archived", "archived", "durable", now.Add(-10*time.Minute), nil, nil, nil)
+	seedInst(fixA.tenantID, fixA.projectID, ownerA, fixA.targetID, instEphemeral, "ephemeral-run", "running", "ephemeral", now.Add(-5*time.Minute), nil, nil, nil)
+	seedInst(fixB.tenantID, fixB.projectID, ownerA, fixB.targetID, instTenantB, "tenant-b-inst", "running", "durable", now.Add(-1*time.Minute), nil, nil, nil)
+
+	if err := s.WithScopeTx(ctx, Scope{TenantID: fixA.tenantID, UserID: ownerA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		for _, id := range []string{instRunning, instHibernated, instDeletePending, instArchived, instEphemeral} {
+			full, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: fixA.tenantID, ID: id})
+			if err != nil {
+				return fmt.Errorf("GetInstance(%s): %w", id, err)
+			}
+			narrow, err := q.GetInstanceView(ctx, sqlc.GetInstanceViewParams{TenantID: fixA.tenantID, ID: id})
+			if err != nil {
+				return fmt.Errorf("GetInstanceView(%s): %w", id, err)
+			}
+			if !bytes.Equal(full.SnapshotKey, bigSnapshotKey) {
+				t.Errorf("GetInstance(%s) must keep full SnapshotKey", id)
+			}
+			assertInstanceViewRowMatchesAgentInstance(t, "GetInstanceView("+id+")", narrow, full)
+		}
+
+		for _, missingID := range []string{instPurged, instTenantB} {
+			if _, err := q.GetInstanceView(ctx, sqlc.GetInstanceViewParams{TenantID: fixA.tenantID, ID: missingID}); !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("GetInstanceView(%s) under tenant A = %v, want ErrNoRows", missingID, err)
+			}
+			if _, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: fixA.tenantID, ID: missingID}); !errors.Is(err, pgx.ErrNoRows) {
+				t.Errorf("GetInstance(%s) under tenant A = %v, want ErrNoRows", missingID, err)
+			}
+		}
+
+		filterCases := []struct {
+			name string
+			arg  sqlc.ListInstancesPageParams
+		}{
+			{
+				name: "all_durable",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, PageLimit: 50},
+			},
+			{
+				name: "project_filter",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, ProjectID: pgtype.Text{String: project2ID, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "owner_filter",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, OwnerID: pgtype.Text{String: otherOwner, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "states_filter",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, States: []string{"running", "archived"}, PageLimit: 50},
+			},
+			{
+				name: "target_filter",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, TargetID: pgtype.Text{String: fixA.targetID, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "custom_image_direct",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, CustomImageID: pgtype.Text{String: customImgDirectID, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "custom_image_pending_jsonb",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, CustomImageID: pgtype.Text{String: customImgPendingID, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "name_search",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, Q: pgtype.Text{String: "beta", Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "admin_user_project_admin_visibility",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, AdminUserID: pgtype.Text{String: projectAdmin, Valid: true}, PageLimit: 50},
+			},
+			{
+				name: "cursor_page_1",
+				arg:  sqlc.ListInstancesPageParams{TenantID: fixA.tenantID, PageLimit: 2},
+			},
+			{
+				name: "cursor_page_2",
+				arg: sqlc.ListInstancesPageParams{
+					TenantID:       fixA.tenantID,
+					AfterCreatedAt: pgtype.Timestamptz{Time: now.Add(-30 * time.Minute), Valid: true},
+					AfterID:        pgtype.Text{String: instHibernated, Valid: true},
+					PageLimit:      2,
+				},
+			},
+		}
+
+		for _, fc := range filterCases {
+			fullRows, err := q.ListInstancesPage(ctx, fc.arg)
+			if err != nil {
+				return fmt.Errorf("ListInstancesPage(%s): %w", fc.name, err)
+			}
+			narrowRows, err := q.ListInstanceViewsPage(ctx, sqlc.ListInstanceViewsPageParams(fc.arg))
+			if err != nil {
+				return fmt.Errorf("ListInstanceViewsPage(%s): %w", fc.name, err)
+			}
+			if len(narrowRows) != len(fullRows) {
+				t.Fatalf("%s: narrow len=%d, full len=%d", fc.name, len(narrowRows), len(fullRows))
+			}
+			for i := range fullRows {
+				if fullRows[i].ID == instEphemeral || fullRows[i].ID == instPurged || fullRows[i].ID == instTenantB {
+					t.Errorf("%s: leaked excluded instance %s", fc.name, fullRows[i].ID)
+				}
+				assertInstanceViewRowMatchesAgentInstance(t, fmt.Sprintf("ListInstanceViewsPage(%s)[%d]", fc.name, i), sqlc.GetInstanceViewRow(narrowRows[i]), fullRows[i])
+			}
+		}
+
+		var wideBytes, narrowBytes int64
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				coalesce(sum(octet_length(row_to_json(i)::text)), 0)::bigint,
+				coalesce(sum(octet_length(row_to_json((SELECT x FROM (
+					SELECT
+						i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state,
+						i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes,
+						i.runtime_version_id, i.image, i.status_reason, i.status_message, i.delete_after,
+						i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at,
+						i.keep_awake_until, i.archive_expires_at, i.pending_runtime_version_id,
+						i.custom_image_id, i.custom_image_build_id, i.pending_image, i.image_warning,
+						i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id,
+						i.egress_warning, i.rebuild_warning, i.model_restart_required_at, i.agent_versions,
+						i.environment_id_status, i.revision, i.capability_restart_required_at,
+						i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id,
+						i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest,
+						i.policy_restart_required_at, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id,
+						i.t3_migration_boot_epoch, i.policy_generation, i.policy_remote_pending,
+						i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision
+				) x))::text)), 0)::bigint
+			FROM agent_instances i
+			WHERE i.tenant_id = $1 AND i.state <> 'purged' AND i.data_class = 'durable'`,
+			fixA.tenantID,
+		).Scan(&wideBytes, &narrowBytes); err != nil {
+			return err
+		}
+		if narrowBytes >= wideBytes/2 {
+			t.Errorf("expected >50%% PG18 row_to_json byte reduction, got wide=%d narrow=%d", wideBytes, narrowBytes)
+		}
+		t.Logf("PG18 C14b row_to_json bytes (4 durable instances): wide=%d narrow=%d reduction=%.2f%%",
+			wideBytes, narrowBytes, 100*float64(wideBytes-narrowBytes)/float64(wideBytes))
+		return nil
+	}); err != nil {
+		t.Fatalf("TestInstanceViewProjectionSQLParity failed: %v", err)
+	}
 }

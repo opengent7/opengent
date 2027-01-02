@@ -52,6 +52,12 @@ func (d *wakeDedupFakeDB) Query(_ context.Context, query string, args ...any) (p
 	switch {
 	case strings.Contains(query, "-- name: ListInstancesPage "):
 		return newPR9StructRows(d.instances), nil
+	case strings.Contains(query, "-- name: ListInstanceViewsPage "):
+		out := make([]sqlc.ListInstanceViewsPageRow, len(d.instances))
+		for i, inst := range d.instances {
+			out[i] = sqlc.ListInstanceViewsPageRow(instanceViewRowFromAgentInstance(inst))
+		}
+		return newPR9StructRows(out), nil
 	case strings.Contains(query, "-- name: ListTargetSandboxConfigsByTargets "):
 		targetIDs := args[1].([]string)
 		out := make([]sqlc.ListTargetSandboxConfigsByTargetsRow, 0, len(targetIDs))
@@ -88,6 +94,14 @@ func (d *wakeDedupFakeDB) QueryRow(_ context.Context, query string, args ...any)
 		for _, inst := range d.instances {
 			if inst.ID == id {
 				return pr9StructRow[sqlc.AgentInstance]{item: inst}
+			}
+		}
+		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+	case strings.Contains(query, "-- name: GetInstanceView "):
+		id := args[1].(string)
+		for _, inst := range d.instances {
+			if inst.ID == id {
+				return pr9StructRow[sqlc.GetInstanceViewRow]{item: instanceViewRowFromAgentInstance(inst)}
 			}
 		}
 		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
@@ -334,7 +348,7 @@ func buildWakeDedupFixture() *wakeDedupFakeDB {
 	return db
 }
 
-func legacyLifecycleTimesInTx(ctx context.Context, s *InstanceService, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance, out map[string]InstanceTimes) error {
+func legacyLifecycleTimesInTx(ctx context.Context, s *InstanceService, q *sqlc.Queries, tenantID string, insts []sqlc.GetInstanceViewRow, out map[string]InstanceTimes) error {
 	wakes := map[string]string{}
 	if s.sandboxCapsBatch != nil && len(insts) > 1 {
 		placedTargets := make([]string, 0, len(insts))
@@ -403,7 +417,7 @@ func legacyLifecycleTimesInTx(ctx context.Context, s *InstanceService, q *sqlc.Q
 				}
 				t := out[inst.ID]
 				t.SandboxWake, t.SandboxUpgradeApply = wake, upgradeApply
-				if sandboxImageOf(inst).UpgradePending() {
+				if sandboxImageOfRow(inst).UpgradePending() {
 					t.SandboxUpgrade = &SandboxUpgradeView{Apply: upgradeApply, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String}
 				}
 				out[inst.ID] = t
@@ -417,18 +431,19 @@ func legacyLifecycleTimesInTx(ctx context.Context, s *InstanceService, q *sqlc.Q
 			err    error
 		)
 		if resolver != nil {
-			policy, err = resolver.forInstance(inst)
+			policy, err = resolver.forInstanceValues(inst.TenantID, inst.ProjectID, inst.TargetID.String, inst.InstanceClass, inst.ID)
 			if err != nil {
 				return err
 			}
 		} else {
-			policy, err = instanceLifecycle(ctx, q, inst)
+			policy, err = instanceLifecycleValues(ctx, q, inst.TenantID, inst.ProjectID, inst.TargetID.String, inst.InstanceClass, inst.ID)
 			if err != nil {
 				return err
 			}
 		}
 		t := out[inst.ID]
-		t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
+		t.Hibernate = hibernateAtValues(inst.State, inst.StateChangedAt, inst.LastActiveAt, inst.KeepAwakeUntil, policy)
+		t.Reclaim = reclaimAtValues(inst.State, inst.Pinned, inst.LastActiveAt, inst.CreatedAt, policy)
 		out[inst.ID] = t
 	}
 	return s.wakeEstimates(ctx, q, tenantID, insts, wakes, nil, wakeEstimable, out)
@@ -576,8 +591,12 @@ func TestInstanceWakeDedup_ListSnapshotMixedBatchParity(t *testing.T) {
 	legacyStore := newWakeDedupRTTStore(db)
 	legacySvc := NewInstanceService(legacyStore, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	legacyCounters := wireInstanceServiceWithTargets(legacySvc, ts, true)
-	legacyOut, _ := legacySvc.sessionLifecycleTimes(db.instances)
-	require.NoError(t, legacyLifecycleTimesInTx(context.Background(), legacySvc, legacyStore.Queries(), "ten_1", db.instances, legacyOut))
+	viewRows := make([]sqlc.GetInstanceViewRow, len(db.instances))
+	for i, inst := range db.instances {
+		viewRows[i] = instanceViewRowFromAgentInstance(inst)
+	}
+	legacyOut, _ := legacySvc.sessionLifecycleTimes(viewRows)
+	require.NoError(t, legacyLifecycleTimesInTx(context.Background(), legacySvc, legacyStore.Queries(), "ten_1", viewRows, legacyOut))
 	require.Equal(t, int64(2), legacyStore.sandboxConfigQueries.Load(), "unoptimized path queried target_sandbox_configs twice")
 	require.Equal(t, int64(1), legacyCounters.wakeBatch.Load(), "unoptimized path called SandboxWakeKindsByTargets")
 	require.Equal(t, legacyOut, snap.Times, "deduped ListSnapshot output must have 100% parity with unoptimized path")
@@ -662,7 +681,11 @@ func TestInstanceWakeDedup_PartialWakeKindsCacheFallbackAndErrors(t *testing.T) 
 	svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	counters := wireInstanceServiceWithTargets(svc, ts, false)
 
-	subset := []sqlc.AgentInstance{db.instances[0], db.instances[1], db.instances[3]}
+	subset := []sqlc.GetInstanceViewRow{
+		instanceViewRowFromAgentInstance(db.instances[0]),
+		instanceViewRowFromAgentInstance(db.instances[1]),
+		instanceViewRowFromAgentInstance(db.instances[3]),
+	}
 	wakes := map[string]string{
 		"tgt_stop":    domain.SandboxWakeCold,
 		"tgt_pause":   domain.SandboxWakeWarm,

@@ -193,8 +193,12 @@ func (s *SandboxSessionService) input(inst sqlc.AgentInstance, now time.Time, ac
 	return in
 }
 
+func sessionCurrentValues(stateChangedAt, sessionDeadline, sessionCheckedAt pgtype.Timestamptz) bool {
+	return sessionDeadline.Valid && sessionCheckedAt.Valid && !sessionCheckedAt.Time.Before(stateChangedAt.Time)
+}
+
 func sessionCurrent(inst sqlc.AgentInstance) bool {
-	return inst.SessionDeadline.Valid && inst.SessionCheckedAt.Valid && !inst.SessionCheckedAt.Time.Before(inst.StateChangedAt.Time)
+	return sessionCurrentValues(inst.StateChangedAt, inst.SessionDeadline, inst.SessionCheckedAt)
 }
 
 func (s *SandboxSessionService) refreshDeadlines(ctx context.Context, insts []sqlc.AgentInstance, now time.Time) {
@@ -513,12 +517,16 @@ func (s *SandboxSessionService) notify(ctx context.Context, q *sqlc.Queries, ins
 	return nil
 }
 
-func SessionTimes(inst sqlc.AgentInstance, p domain.SessionRestartPolicy) (deadline, planned, forced *time.Time) {
-	if inst.State != string(domain.StateRunning) || !sessionCurrent(inst) {
+func sessionTimesValues(id, state string, stateChangedAt, sessionDeadline, sessionCheckedAt pgtype.Timestamptz, p domain.SessionRestartPolicy) (deadline, planned, forced *time.Time) {
+	if state != string(domain.StateRunning) || !sessionCurrentValues(stateChangedAt, sessionDeadline, sessionCheckedAt) {
 		return nil, nil, nil
 	}
-	d := inst.SessionDeadline.Time.UTC()
-	at, force := p.Plan(d, inst.ID)
+	d := sessionDeadline.Time.UTC()
+	at, force := p.Plan(d, id)
 	at, force = at.UTC(), force.UTC()
 	return &d, &at, &force
+}
+
+func SessionTimes(inst sqlc.AgentInstance, p domain.SessionRestartPolicy) (deadline, planned, forced *time.Time) {
+	return sessionTimesValues(inst.ID, inst.State, inst.StateChangedAt, inst.SessionDeadline, inst.SessionCheckedAt, p)
 }

@@ -2614,6 +2614,154 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 	return i, err
 }
 
+const getInstanceView = `-- name: GetInstanceView :one
+SELECT
+    i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state,
+    i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes,
+    i.runtime_version_id, i.image, i.status_reason, i.status_message, i.delete_after,
+    i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at,
+    i.keep_awake_until, i.archive_expires_at, i.pending_runtime_version_id,
+    i.custom_image_id, i.custom_image_build_id, i.pending_image, i.image_warning,
+    i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id,
+    i.egress_warning, i.rebuild_warning, i.model_restart_required_at, i.agent_versions,
+    i.environment_id_status, i.revision, i.capability_restart_required_at,
+    i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id,
+    i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest,
+    i.policy_restart_required_at, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id,
+    i.t3_migration_boot_epoch, i.policy_generation, i.policy_remote_pending,
+    i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision
+FROM agent_instances i
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state <> 'purged'
+`
+
+type GetInstanceViewParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetInstanceViewRow struct {
+	ID                           string
+	TenantID                     string
+	ProjectID                    string
+	OwnerID                      string
+	Name                         string
+	State                        string
+	DesiredState                 string
+	TargetID                     pgtype.Text
+	NodeID                       pgtype.Text
+	InstanceClass                string
+	CpuMillis                    int64
+	MemoryBytes                  int64
+	DiskBytes                    int64
+	RuntimeVersionID             string
+	Image                        string
+	StatusReason                 string
+	StatusMessage                string
+	DeleteAfter                  pgtype.Timestamptz
+	Pinned                       bool
+	LastActiveAt                 pgtype.Timestamptz
+	StateChangedAt               pgtype.Timestamptz
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+	KeepAwakeUntil               pgtype.Timestamptz
+	ArchiveExpiresAt             pgtype.Timestamptz
+	PendingRuntimeVersionID      pgtype.Text
+	CustomImageID                pgtype.Text
+	CustomImageBuildID           pgtype.Text
+	PendingImage                 []byte
+	ImageWarning                 []byte
+	SessionDeadline              pgtype.Timestamptz
+	SessionCheckedAt             pgtype.Timestamptz
+	SandboxImage                 pgtype.Text
+	SandboxRuntimeVersionID      pgtype.Text
+	EgressWarning                []byte
+	RebuildWarning               []byte
+	ModelRestartRequiredAt       pgtype.Timestamptz
+	AgentVersions                []byte
+	EnvironmentIDStatus          string
+	Revision                     int64
+	CapabilityRestartRequiredAt  pgtype.Timestamptz
+	McpGatewayUnsupportedServers []string
+	CapabilitySyncRevision       int64
+	RuntimeRunOpID               pgtype.Text
+	ResolvedAgentVersions        []byte
+	DesiredManagedPolicyDigest   string
+	AppliedManagedPolicyDigest   string
+	PolicyRestartRequiredAt      pgtype.Timestamptz
+	T3MigrationConfigSeq         int64
+	T3MigrationObservedRunOpID   string
+	T3MigrationBootEpoch         string
+	PolicyGeneration             int64
+	PolicyRemotePending          bool
+	PolicyReceipt                []byte
+	PolicyReceiptSeq             int64
+	CapabilityDesiredRevision    int64
+}
+
+func (q *Queries) GetInstanceView(ctx context.Context, arg GetInstanceViewParams) (GetInstanceViewRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceView, arg.TenantID, arg.ID)
+	var i GetInstanceViewRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.KeepAwakeUntil,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.EnvironmentIDStatus,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.ResolvedAgentVersions,
+		&i.DesiredManagedPolicyDigest,
+		&i.AppliedManagedPolicyDigest,
+		&i.PolicyRestartRequiredAt,
+		&i.T3MigrationConfigSeq,
+		&i.T3MigrationObservedRunOpID,
+		&i.T3MigrationBootEpoch,
+		&i.PolicyGeneration,
+		&i.PolicyRemotePending,
+		&i.PolicyReceipt,
+		&i.PolicyReceiptSeq,
+		&i.CapabilityDesiredRevision,
+	)
+	return i, err
+}
+
 const getLatestOperation = `-- name: GetLatestOperation :one
 SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at, target_id, wake_kind, capacity_waited, phase_attempts, max_dispatched_attempt, ensure_dispatched, worker_version, withdraw_reason, withdraw_message, node_storage_absent_verified, node_data_generation, node_data_owner_op_id, node_data_verified, applied_rollout_id, applied_rollout_seq, migration_id, migration_cancellable, create_fallback_cancellable, creation_attempt_seq, requires_v1_placement_ledger, clean_freeze_fence_seq, clean_start_snapshot_id, clean_start_boot_marker, clean_pre_stop_boot_marker, clean_proof_ineligible FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
 `
@@ -3856,6 +4004,206 @@ func (q *Queries) ListInstanceRecoveriesByIDs(ctx context.Context, arg ListInsta
 			return nil, err
 		}
 		items = append(items, instance_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInstanceViewsPage = `-- name: ListInstanceViewsPage :many
+SELECT
+    i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state,
+    i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes,
+    i.runtime_version_id, i.image, i.status_reason, i.status_message, i.delete_after,
+    i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at,
+    i.keep_awake_until, i.archive_expires_at, i.pending_runtime_version_id,
+    i.custom_image_id, i.custom_image_build_id, i.pending_image, i.image_warning,
+    i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id,
+    i.egress_warning, i.rebuild_warning, i.model_restart_required_at, i.agent_versions,
+    i.environment_id_status, i.revision, i.capability_restart_required_at,
+    i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id,
+    i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest,
+    i.policy_restart_required_at, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id,
+    i.t3_migration_boot_epoch, i.policy_generation, i.policy_remote_pending,
+    i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision
+FROM agent_instances i
+WHERE i.tenant_id = $1
+  AND i.state <> 'purged'
+  AND i.data_class = 'durable'
+  AND ($2::text IS NULL OR i.project_id = $2)
+  AND ($3::text IS NULL OR i.owner_id = $3)
+  AND ($4::text[] IS NULL OR i.state = ANY ($4::text[]))
+  AND ($5::text IS NULL OR i.target_id = $5)
+  AND ($6::text IS NULL OR i.custom_image_id = $6
+       OR (i.pending_image IS NOT NULL AND i.pending_image ->> 'custom_image_id' = $6))
+  AND ($7::text IS NULL OR i.name ILIKE '%' || $7 || '%' ESCAPE '\')
+  AND ($8::text IS NULL
+       OR i.owner_id = $8
+       OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id
+                    AND pm.user_id = $8 AND pm.role = 'project_admin'))
+  AND ($9::timestamptz IS NULL
+       OR (i.created_at, i.id) > ($9::timestamptz, $10::text))
+ORDER BY i.created_at, i.id
+LIMIT $11
+`
+
+type ListInstanceViewsPageParams struct {
+	TenantID       string
+	ProjectID      pgtype.Text
+	OwnerID        pgtype.Text
+	States         []string
+	TargetID       pgtype.Text
+	CustomImageID  pgtype.Text
+	Q              pgtype.Text
+	AdminUserID    pgtype.Text
+	AfterCreatedAt pgtype.Timestamptz
+	AfterID        pgtype.Text
+	PageLimit      int32
+}
+
+type ListInstanceViewsPageRow struct {
+	ID                           string
+	TenantID                     string
+	ProjectID                    string
+	OwnerID                      string
+	Name                         string
+	State                        string
+	DesiredState                 string
+	TargetID                     pgtype.Text
+	NodeID                       pgtype.Text
+	InstanceClass                string
+	CpuMillis                    int64
+	MemoryBytes                  int64
+	DiskBytes                    int64
+	RuntimeVersionID             string
+	Image                        string
+	StatusReason                 string
+	StatusMessage                string
+	DeleteAfter                  pgtype.Timestamptz
+	Pinned                       bool
+	LastActiveAt                 pgtype.Timestamptz
+	StateChangedAt               pgtype.Timestamptz
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+	KeepAwakeUntil               pgtype.Timestamptz
+	ArchiveExpiresAt             pgtype.Timestamptz
+	PendingRuntimeVersionID      pgtype.Text
+	CustomImageID                pgtype.Text
+	CustomImageBuildID           pgtype.Text
+	PendingImage                 []byte
+	ImageWarning                 []byte
+	SessionDeadline              pgtype.Timestamptz
+	SessionCheckedAt             pgtype.Timestamptz
+	SandboxImage                 pgtype.Text
+	SandboxRuntimeVersionID      pgtype.Text
+	EgressWarning                []byte
+	RebuildWarning               []byte
+	ModelRestartRequiredAt       pgtype.Timestamptz
+	AgentVersions                []byte
+	EnvironmentIDStatus          string
+	Revision                     int64
+	CapabilityRestartRequiredAt  pgtype.Timestamptz
+	McpGatewayUnsupportedServers []string
+	CapabilitySyncRevision       int64
+	RuntimeRunOpID               pgtype.Text
+	ResolvedAgentVersions        []byte
+	DesiredManagedPolicyDigest   string
+	AppliedManagedPolicyDigest   string
+	PolicyRestartRequiredAt      pgtype.Timestamptz
+	T3MigrationConfigSeq         int64
+	T3MigrationObservedRunOpID   string
+	T3MigrationBootEpoch         string
+	PolicyGeneration             int64
+	PolicyRemotePending          bool
+	PolicyReceipt                []byte
+	PolicyReceiptSeq             int64
+	CapabilityDesiredRevision    int64
+}
+
+func (q *Queries) ListInstanceViewsPage(ctx context.Context, arg ListInstanceViewsPageParams) ([]ListInstanceViewsPageRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceViewsPage,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.OwnerID,
+		arg.States,
+		arg.TargetID,
+		arg.CustomImageID,
+		arg.Q,
+		arg.AdminUserID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceViewsPageRow{}
+	for rows.Next() {
+		var i ListInstanceViewsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.KeepAwakeUntil,
+			&i.ArchiveExpiresAt,
+			&i.PendingRuntimeVersionID,
+			&i.CustomImageID,
+			&i.CustomImageBuildID,
+			&i.PendingImage,
+			&i.ImageWarning,
+			&i.SessionDeadline,
+			&i.SessionCheckedAt,
+			&i.SandboxImage,
+			&i.SandboxRuntimeVersionID,
+			&i.EgressWarning,
+			&i.RebuildWarning,
+			&i.ModelRestartRequiredAt,
+			&i.AgentVersions,
+			&i.EnvironmentIDStatus,
+			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
+			&i.McpGatewayUnsupportedServers,
+			&i.CapabilitySyncRevision,
+			&i.RuntimeRunOpID,
+			&i.ResolvedAgentVersions,
+			&i.DesiredManagedPolicyDigest,
+			&i.AppliedManagedPolicyDigest,
+			&i.PolicyRestartRequiredAt,
+			&i.T3MigrationConfigSeq,
+			&i.T3MigrationObservedRunOpID,
+			&i.T3MigrationBootEpoch,
+			&i.PolicyGeneration,
+			&i.PolicyRemotePending,
+			&i.PolicyReceipt,
+			&i.PolicyReceiptSeq,
+			&i.CapabilityDesiredRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

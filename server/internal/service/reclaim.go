@@ -100,13 +100,17 @@ func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error 
 	}
 }
 
-func reclaimSince(inst sqlc.AgentInstance) time.Time {
+func reclaimSinceValues(lastActiveAt, createdAt pgtype.Timestamptz) time.Time {
 	var last *time.Time
-	if inst.LastActiveAt.Valid {
-		t := inst.LastActiveAt.Time
+	if lastActiveAt.Valid {
+		t := lastActiveAt.Time
 		last = &t
 	}
-	return domain.ReclaimSince(last, inst.CreatedAt.Time)
+	return domain.ReclaimSince(last, createdAt.Time)
+}
+
+func reclaimSince(inst sqlc.AgentInstance) time.Time {
+	return reclaimSinceValues(inst.LastActiveAt, inst.CreatedAt)
 }
 
 func reclaimNotice(inst sqlc.AgentInstance) domain.ReclaimNotice {
@@ -118,12 +122,16 @@ func reclaimNotice(inst sqlc.AgentInstance) domain.ReclaimNotice {
 	}
 }
 
-func ReclaimAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
-	if inst.Pinned || (inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped)) {
+func reclaimAtValues(state string, pinned bool, lastActiveAt, createdAt pgtype.Timestamptz, policy domain.Lifecycle) *time.Time {
+	if pinned || (state != string(domain.StateHibernated) && state != string(domain.StateStopped)) {
 		return nil
 	}
-	at := reclaimSince(inst).Add(time.Duration(policy.ReclaimAfterDays) * 24 * time.Hour)
+	at := reclaimSinceValues(lastActiveAt, createdAt).Add(time.Duration(policy.ReclaimAfterDays) * 24 * time.Hour)
 	return &at
+}
+
+func ReclaimAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
+	return reclaimAtValues(inst.State, inst.Pinned, inst.LastActiveAt, inst.CreatedAt, policy)
 }
 
 func (s *ReclaimService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {

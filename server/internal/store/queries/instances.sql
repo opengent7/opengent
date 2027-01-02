@@ -45,6 +45,25 @@ RETURNING *;
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
+-- name: GetInstanceView :one
+SELECT
+    i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state,
+    i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes,
+    i.runtime_version_id, i.image, i.status_reason, i.status_message, i.delete_after,
+    i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at,
+    i.keep_awake_until, i.archive_expires_at, i.pending_runtime_version_id,
+    i.custom_image_id, i.custom_image_build_id, i.pending_image, i.image_warning,
+    i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id,
+    i.egress_warning, i.rebuild_warning, i.model_restart_required_at, i.agent_versions,
+    i.environment_id_status, i.revision, i.capability_restart_required_at,
+    i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id,
+    i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest,
+    i.policy_restart_required_at, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id,
+    i.t3_migration_boot_epoch, i.policy_generation, i.policy_remote_pending,
+    i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision
+FROM agent_instances i
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state <> 'purged';
+
 -- name: GetInstanceByOperation :one
 SELECT i.*
 FROM operations o
@@ -106,6 +125,43 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'pur
 
 -- name: ListInstancesPage :many
 SELECT i.* FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.state <> 'purged'
+  AND i.data_class = 'durable'
+  AND (sqlc.narg('project_id')::text IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))
+  AND (sqlc.narg('states')::text[] IS NULL OR i.state = ANY (sqlc.narg('states')::text[]))
+  AND (sqlc.narg('target_id')::text IS NULL OR i.target_id = sqlc.narg('target_id'))
+  AND (sqlc.narg('custom_image_id')::text IS NULL OR i.custom_image_id = sqlc.narg('custom_image_id')
+       OR (i.pending_image IS NOT NULL AND i.pending_image ->> 'custom_image_id' = sqlc.narg('custom_image_id')))
+  AND (sqlc.narg('q')::text IS NULL OR i.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
+  AND (sqlc.narg('admin_user_id')::text IS NULL
+       OR i.owner_id = sqlc.narg('admin_user_id')
+       OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id
+                    AND pm.user_id = sqlc.narg('admin_user_id') AND pm.role = 'project_admin'))
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (i.created_at, i.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY i.created_at, i.id
+LIMIT sqlc.arg('page_limit');
+
+-- name: ListInstanceViewsPage :many
+SELECT
+    i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state,
+    i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes,
+    i.runtime_version_id, i.image, i.status_reason, i.status_message, i.delete_after,
+    i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at,
+    i.keep_awake_until, i.archive_expires_at, i.pending_runtime_version_id,
+    i.custom_image_id, i.custom_image_build_id, i.pending_image, i.image_warning,
+    i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id,
+    i.egress_warning, i.rebuild_warning, i.model_restart_required_at, i.agent_versions,
+    i.environment_id_status, i.revision, i.capability_restart_required_at,
+    i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id,
+    i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest,
+    i.policy_restart_required_at, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id,
+    i.t3_migration_boot_epoch, i.policy_generation, i.policy_remote_pending,
+    i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision
+FROM agent_instances i
 WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.state <> 'purged'
   AND i.data_class = 'durable'
