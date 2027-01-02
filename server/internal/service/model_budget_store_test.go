@@ -823,3 +823,107 @@ func TestGetVirtualKeyUsageWindow_Error(t *testing.T) {
 		})
 	}
 }
+
+func TestGetProjectBudgetAndUsage_DailyOnlyNarrowsMonthStart(t *testing.T) {
+	dayStart := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	firstOfMonth := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	asOf := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name           string
+		dayStart       time.Time
+		monthStart     time.Time
+		budget         sqlc.ProjectLlmBudget
+		wantMonthStart time.Time
+	}{
+		{
+			name:       "daily_usd_only_uses_day_start",
+			dayStart:   dayStart,
+			monthStart: monthStart,
+			budget: sqlc.ProjectLlmBudget{
+				ProjectID:      "prj_1",
+				TenantID:       "tnt_1",
+				BudgetUsdDaily: mustBudgetNumeric(t, "10.0000"),
+			},
+			wantMonthStart: dayStart,
+		},
+		{
+			name:       "daily_tokens_only_uses_day_start",
+			dayStart:   dayStart,
+			monthStart: monthStart,
+			budget: sqlc.ProjectLlmBudget{
+				ProjectID:         "prj_1",
+				TenantID:          "tnt_1",
+				BudgetTokensDaily: pgtype.Int8{Int64: 500_000, Valid: true},
+			},
+			wantMonthStart: dayStart,
+		},
+		{
+			name:       "daily_usd_and_tokens_without_monthly_uses_day_start",
+			dayStart:   dayStart,
+			monthStart: monthStart,
+			budget: sqlc.ProjectLlmBudget{
+				ProjectID:         "prj_1",
+				TenantID:          "tnt_1",
+				BudgetUsdDaily:    mustBudgetNumeric(t, "10.0000"),
+				BudgetTokensDaily: pgtype.Int8{Int64: 500_000, Valid: true},
+			},
+			wantMonthStart: dayStart,
+		},
+		{
+			name:       "monthly_set_preserves_month_start",
+			dayStart:   dayStart,
+			monthStart: monthStart,
+			budget: sqlc.ProjectLlmBudget{
+				ProjectID:        "prj_1",
+				TenantID:         "tnt_1",
+				BudgetUsdDaily:   mustBudgetNumeric(t, "10.0000"),
+				BudgetUsdMonthly: mustBudgetNumeric(t, "200.0000"),
+			},
+			wantMonthStart: monthStart,
+		},
+		{
+			name:       "first_of_month_daily_only_keeps_same_start",
+			dayStart:   firstOfMonth,
+			monthStart: firstOfMonth,
+			budget: sqlc.ProjectLlmBudget{
+				ProjectID:      "prj_1",
+				TenantID:       "tnt_1",
+				BudgetUsdDaily: mustBudgetNumeric(t, "10.0000"),
+			},
+			wantMonthStart: firstOfMonth,
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mode := range modelBudgetStoreModes() {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+				db := &modelBudgetFakeDB{
+					projectBudgets: map[modelBudgetProjectKey]sqlc.ProjectLlmBudget{
+						{tenantID: "tnt_1", projectID: "prj_1"}: tc.budget,
+					},
+					projectUsages: map[modelBudgetProjectKey]sqlc.GetProjectLLMUsageBudgetWindowRow{
+						{tenantID: "tnt_1", projectID: "prj_1"}: {UsdDaily: 2.5, UsdMonthly: 2.5, TokensDaily: 1000},
+					},
+				}
+				st, _ := mode.make(db)
+				svc := &CredentialService{store: st}
+
+				if _, _, err := svc.GetProjectBudgetAndUsage(context.Background(), "tnt_1", "prj_1", tc.dayStart, tc.monthStart, asOf); err != nil {
+					t.Fatalf("GetProjectBudgetAndUsage: %v", err)
+				}
+				if len(db.recordedProjectUsageParams) != 1 {
+					t.Fatalf("recordedProjectUsageParams len = %d, want 1", len(db.recordedProjectUsageParams))
+				}
+				got := db.recordedProjectUsageParams[0]
+				if !got.dayStart.Valid || !got.dayStart.Time.Equal(tc.dayStart) {
+					t.Fatalf("dayStart = %+v, want %v", got.dayStart, tc.dayStart)
+				}
+				if !got.monthStart.Valid || !got.monthStart.Time.Equal(tc.wantMonthStart) {
+					t.Fatalf("monthStart = %+v, want %v", got.monthStart, tc.wantMonthStart)
+				}
+			})
+		}
+	}
+}

@@ -392,6 +392,7 @@ SELECT
 FROM llm_usage_events
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND instance_id = ANY(sqlc.arg('instance_ids')::text[])
+  AND instance_id <> ''
   AND caller_kind = 'instance'
 GROUP BY instance_id;
 

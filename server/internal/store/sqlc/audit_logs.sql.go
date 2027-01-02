@@ -147,19 +147,126 @@ func (q *Queries) InsertAuditLogsBatch(ctx context.Context, arg InsertAuditLogsB
 }
 
 const listAuditLogsPage = `-- name: ListAuditLogsPage :many
-SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
-WHERE tenant_id = $1
-  AND ($2::timestamptz IS NULL OR created_at >= $2)
-  AND ($3::timestamptz IS NULL OR created_at < $3)
-  AND ($4::text IS NULL OR actor_id = $4)
-  AND ($5::text IS NULL OR action = $5)
-  AND ($6::text IS NULL OR resource_type = $6)
-  AND ($7::text IS NULL OR resource_id = $7)
-  AND ($8::text IS NULL OR result = $8)
-  AND ($9::timestamptz IS NULL
-       OR (created_at, id) < ($9::timestamptz, $10::text))
-ORDER BY created_at DESC, id DESC
-LIMIT $11
+WITH by_tenant AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE tenant_id = $1
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND $4::text IS NULL
+      AND $5::text IS NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND $8::text IS NULL
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+by_resource AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $6::text IS NOT NULL
+      AND $7::text IS NOT NULL
+      AND tenant_id = $1
+      AND resource_type = $6
+      AND resource_id = $7
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($5::text IS NULL OR action = $5)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+by_action AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NOT NULL
+      AND tenant_id = $1
+      AND action = $5
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND $8::text = 'failure'
+      AND tenant_id = $1
+      AND result = 'failure'
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+by_actor AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND ($8::text IS NULL OR $8::text <> 'failure')
+      AND $4::text IS NOT NULL
+      AND tenant_id = $1
+      AND actor_id = $4
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+by_result AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND $4::text IS NULL
+      AND $8::text IS NOT NULL
+      AND $8::text <> 'failure'
+      AND tenant_id = $1
+      AND result = $8
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+page AS (
+    SELECT id, created_at FROM by_tenant
+    UNION ALL
+    SELECT id, created_at FROM by_resource
+    UNION ALL
+    SELECT id, created_at FROM by_action
+    UNION ALL
+    SELECT id, created_at FROM by_failure
+    UNION ALL
+    SELECT id, created_at FROM by_actor
+    UNION ALL
+    SELECT id, created_at FROM by_result
+)
+SELECT a.id, a.tenant_id, a.actor_type, a.actor_id, a.actor_role, a.ip, a.user_agent, a.action, a.resource_type, a.resource_id, a.params_digest, a.result, a.created_at
+FROM page p
+JOIN audit_logs a ON a.tenant_id = $1 AND a.id = p.id
+ORDER BY a.created_at DESC, a.id DESC
 `
 
 type ListAuditLogsPageParams struct {
@@ -223,19 +330,168 @@ func (q *Queries) ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPagePa
 }
 
 const listPlatformAuditLogsPage = `-- name: ListPlatformAuditLogsPage :many
-SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
-WHERE ($1::text IS NULL OR tenant_id = $1)
-  AND ($2::timestamptz IS NULL OR created_at >= $2)
-  AND ($3::timestamptz IS NULL OR created_at < $3)
-  AND ($4::text IS NULL OR actor_id = $4)
-  AND ($5::text IS NULL OR action = $5)
-  AND ($6::text IS NULL OR resource_type = $6)
-  AND ($7::text IS NULL OR resource_id = $7)
-  AND ($8::text IS NULL OR result = $8)
-  AND ($9::timestamptz IS NULL
-       OR (created_at, id) < ($9::timestamptz, $10::text))
-ORDER BY created_at DESC, id DESC
-LIMIT $11
+WITH t_by_tenant AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND tenant_id = $1
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND $4::text IS NULL
+      AND $5::text IS NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND $8::text IS NULL
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+t_by_resource AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND $6::text IS NOT NULL
+      AND $7::text IS NOT NULL
+      AND tenant_id = $1
+      AND resource_type = $6
+      AND resource_id = $7
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($5::text IS NULL OR action = $5)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+t_by_action AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NOT NULL
+      AND tenant_id = $1
+      AND action = $5
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+t_by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND $8::text = 'failure'
+      AND tenant_id = $1
+      AND result = 'failure'
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+t_by_actor AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND ($8::text IS NULL OR $8::text <> 'failure')
+      AND $4::text IS NOT NULL
+      AND tenant_id = $1
+      AND actor_id = $4
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+t_by_result AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NOT NULL
+      AND ($6::text IS NULL OR $7::text IS NULL)
+      AND $5::text IS NULL
+      AND $4::text IS NULL
+      AND $8::text IS NOT NULL
+      AND $8::text <> 'failure'
+      AND tenant_id = $1
+      AND result = $8
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+p_by_failure AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NULL
+      AND $8::text = 'failure'
+      AND result = 'failure'
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($5::text IS NULL OR action = $5)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+p_all AS (
+    SELECT id, created_at FROM audit_logs
+    WHERE $1::text IS NULL
+      AND ($8::text IS NULL OR $8::text <> 'failure')
+      AND ($2::timestamptz IS NULL OR created_at >= $2)
+      AND ($3::timestamptz IS NULL OR created_at < $3)
+      AND ($4::text IS NULL OR actor_id = $4)
+      AND ($5::text IS NULL OR action = $5)
+      AND ($6::text IS NULL OR resource_type = $6)
+      AND ($7::text IS NULL OR resource_id = $7)
+      AND ($8::text IS NULL OR result = $8)
+      AND ($9::timestamptz IS NULL
+           OR (created_at, id) < ($9::timestamptz, $10::text))
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11
+),
+page AS (
+    SELECT id, created_at FROM t_by_tenant
+    UNION ALL
+    SELECT id, created_at FROM t_by_resource
+    UNION ALL
+    SELECT id, created_at FROM t_by_action
+    UNION ALL
+    SELECT id, created_at FROM t_by_failure
+    UNION ALL
+    SELECT id, created_at FROM t_by_actor
+    UNION ALL
+    SELECT id, created_at FROM t_by_result
+    UNION ALL
+    SELECT id, created_at FROM p_by_failure
+    UNION ALL
+    SELECT id, created_at FROM p_all
+)
+SELECT a.id, a.tenant_id, a.actor_type, a.actor_id, a.actor_role, a.ip, a.user_agent, a.action, a.resource_type, a.resource_id, a.params_digest, a.result, a.created_at
+FROM page p
+JOIN audit_logs a ON a.id = p.id
+ORDER BY a.created_at DESC, a.id DESC
 `
 
 type ListPlatformAuditLogsPageParams struct {

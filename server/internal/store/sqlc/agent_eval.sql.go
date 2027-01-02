@@ -1670,6 +1670,7 @@ SELECT
 FROM llm_usage_events
 WHERE tenant_id = $1
   AND instance_id = ANY($2::text[])
+  AND instance_id <> ''
   AND caller_kind = 'instance'
 GROUP BY instance_id
 `
