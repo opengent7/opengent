@@ -105,11 +105,12 @@ type t3PolicyReadBaseStore struct {
 	batchScopes     []store.Scope
 	batchCaptured   [][]string
 
-	withScopeCalls atomic.Int64
-	writeTxCalls   atomic.Int64
-	batchCalls     atomic.Int64
-	readRTTs       atomic.Int64
-	writeRTTs      atomic.Int64
+	withScopeCalls    atomic.Int64
+	writeTxCalls      atomic.Int64
+	batchCalls        atomic.Int64
+	dispatchedQueries atomic.Int64
+	readRTTs          atomic.Int64
+	writeRTTs         atomic.Int64
 }
 
 func (s *t3PolicyReadBaseStore) totalRTTs() int64 {
@@ -177,6 +178,7 @@ func (s *t3PolicyReadBatchStore) WithScopeReadBatch(_ context.Context, scope sto
 	scope.ReadOnly = true
 	err := storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
 		s.batchCalls.Add(1)
+		s.dispatchedQueries.Add(int64(len(captured)))
 		s.addRTT(true)
 		if !s.skipHistory {
 			names := make([]string, len(captured))
@@ -427,9 +429,9 @@ func TestT3PolicyServiceReadBatchGetPlatformPolicy(t *testing.T) {
 					}
 					wantScope := store.Scope{Platform: true, ReadOnly: true}
 					if mode.batch {
-						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.withScopeCalls.Load() != 0 {
-							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d withScope=%d, want 1/1/1/0",
-								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.withScopeCalls.Load())
+						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.dispatchedQueries.Load() != 1 || base.withScopeCalls.Load() != 0 {
+							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d dispatched=%d withScope=%d, want 1/1/1/1/0",
+								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load(), base.withScopeCalls.Load())
 						}
 						if len(base.batchScopes) != 1 || base.batchScopes[0] != wantScope {
 							t.Fatalf("batchScopes = %+v, want [%+v]", base.batchScopes, wantScope)
@@ -438,9 +440,9 @@ func TestT3PolicyServiceReadBatchGetPlatformPolicy(t *testing.T) {
 							t.Fatalf("batchCaptured = %v, want [%v]", base.batchCaptured, wantOps)
 						}
 					} else {
-						if base.totalRTTs() != 3 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 {
-							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d, want 3/1/0",
-								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load())
+						if base.totalRTTs() != 3 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 || base.dispatchedQueries.Load() != 0 {
+							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d dispatched=%d, want 3/1/0/0",
+								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load())
 						}
 						if len(base.withScopeScopes) != 1 || base.withScopeScopes[0] != wantScope {
 							t.Fatalf("withScopeScopes = %+v, want [%+v]", base.withScopeScopes, wantScope)
@@ -491,9 +493,9 @@ func TestT3PolicyServiceReadBatchGetPlatformPolicy(t *testing.T) {
 					if errs.From(err).Code != tc.wantCode {
 						t.Fatalf("err = %v (code %s), want %s", err, errs.From(err).Code, tc.wantCode)
 					}
-					if db.queries.Load() != 0 || base.totalRTTs() != 0 || base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 0 {
-						t.Fatalf("unauthorized call hit DB: queries=%d rtts=%d batch=%d withScope=%d",
-							db.queries.Load(), base.totalRTTs(), base.batchCalls.Load(), base.withScopeCalls.Load())
+					if db.queries.Load() != 0 || base.dispatchedQueries.Load() != 0 || base.totalRTTs() != 0 || base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 0 {
+						t.Fatalf("unauthorized call hit DB: queries=%d dispatched=%d rtts=%d batch=%d withScope=%d",
+							db.queries.Load(), base.dispatchedQueries.Load(), base.totalRTTs(), base.batchCalls.Load(), base.withScopeCalls.Load())
 					}
 				})
 			}
@@ -581,6 +583,15 @@ func TestT3PolicyServiceReadBatchGetPlatformPolicy(t *testing.T) {
 					}
 					if errs.From(err).Code == errs.CodeNotFound {
 						t.Fatalf("platform policy error must not map to NotFound: %v", err)
+					}
+					if mode.batch {
+						if base.dispatchedQueries.Load() != 1 || db.queries.Load() != 1 || base.totalRTTs() != 1 || base.batchCalls.Load() != 1 {
+							t.Fatalf("batch error metrics: dispatched=%d replayed=%d rtts=%d batch=%d, want 1/1/1/1",
+								base.dispatchedQueries.Load(), db.queries.Load(), base.totalRTTs(), base.batchCalls.Load())
+						}
+					} else if db.queries.Load() != 1 || base.dispatchedQueries.Load() != 0 || base.withScopeCalls.Load() != 1 {
+						t.Fatalf("fallback error metrics: queries=%d dispatched=%d withScope=%d, want 1/0/1",
+							db.queries.Load(), base.dispatchedQueries.Load(), base.withScopeCalls.Load())
 					}
 				})
 			}
@@ -687,9 +698,9 @@ func TestT3PolicyServiceReadBatchGetTenantPolicy(t *testing.T) {
 					}
 					wantScope := store.Scope{TenantID: "tnt_1", ReadOnly: true, RepeatableRead: true}
 					if mode.batch {
-						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.withScopeCalls.Load() != 0 {
-							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d withScope=%d, want 1/1/1/0",
-								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.withScopeCalls.Load())
+						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.dispatchedQueries.Load() != 2 || base.withScopeCalls.Load() != 0 {
+							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d dispatched=%d withScope=%d, want 1/1/1/2/0",
+								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load(), base.withScopeCalls.Load())
 						}
 						if len(base.batchScopes) != 1 || base.batchScopes[0] != wantScope {
 							t.Fatalf("batchScopes = %+v, want [%+v]", base.batchScopes, wantScope)
@@ -698,9 +709,9 @@ func TestT3PolicyServiceReadBatchGetTenantPolicy(t *testing.T) {
 							t.Fatalf("batchCaptured = %v, want [%v]", base.batchCaptured, wantOps)
 						}
 					} else {
-						if base.totalRTTs() != 4 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 {
-							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d, want 4/1/0",
-								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load())
+						if base.totalRTTs() != 4 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 || base.dispatchedQueries.Load() != 0 {
+							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d dispatched=%d, want 4/1/0/0",
+								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load())
 						}
 						if len(base.withScopeScopes) != 1 || base.withScopeScopes[0] != wantScope {
 							t.Fatalf("withScopeScopes = %+v, want [%+v]", base.withScopeScopes, wantScope)
@@ -755,9 +766,9 @@ func TestT3PolicyServiceReadBatchGetTenantPolicy(t *testing.T) {
 					if tc.wantSubstr != "" && !strings.Contains(err.Error(), tc.wantSubstr) {
 						t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantSubstr)
 					}
-					if db.queries.Load() != 0 || base.totalRTTs() != 0 || base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 0 {
-						t.Fatalf("unauthorized call hit DB: queries=%d rtts=%d batch=%d withScope=%d",
-							db.queries.Load(), base.totalRTTs(), base.batchCalls.Load(), base.withScopeCalls.Load())
+					if db.queries.Load() != 0 || base.dispatchedQueries.Load() != 0 || base.totalRTTs() != 0 || base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 0 {
+						t.Fatalf("unauthorized call hit DB: queries=%d dispatched=%d rtts=%d batch=%d withScope=%d",
+							db.queries.Load(), base.dispatchedQueries.Load(), base.totalRTTs(), base.batchCalls.Load(), base.withScopeCalls.Load())
 					}
 				})
 			}
@@ -847,9 +858,9 @@ func TestT3PolicyServiceReadBatchEffectivePolicyForTenant(t *testing.T) {
 					}
 					wantScope := store.Scope{TenantID: "tnt_1", ReadOnly: true, RepeatableRead: true}
 					if mode.batch {
-						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.withScopeCalls.Load() != 0 {
-							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d withScope=%d, want 1/1/1/0",
-								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.withScopeCalls.Load())
+						if base.totalRTTs() != 1 || base.readRTTs.Load() != 1 || base.batchCalls.Load() != 1 || base.dispatchedQueries.Load() != 2 || base.withScopeCalls.Load() != 0 {
+							t.Fatalf("batch metrics: totalRTTs=%d readRTTs=%d batch=%d dispatched=%d withScope=%d, want 1/1/1/2/0",
+								base.totalRTTs(), base.readRTTs.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load(), base.withScopeCalls.Load())
 						}
 						if len(base.batchScopes) != 1 || base.batchScopes[0] != wantScope {
 							t.Fatalf("batchScopes = %+v, want [%+v]", base.batchScopes, wantScope)
@@ -858,9 +869,9 @@ func TestT3PolicyServiceReadBatchEffectivePolicyForTenant(t *testing.T) {
 							t.Fatalf("batchCaptured = %v, want [%v]", base.batchCaptured, wantOps)
 						}
 					} else {
-						if base.totalRTTs() != 4 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 {
-							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d, want 4/1/0",
-								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load())
+						if base.totalRTTs() != 4 || base.withScopeCalls.Load() != 1 || base.batchCalls.Load() != 0 || base.dispatchedQueries.Load() != 0 {
+							t.Fatalf("fallback metrics: totalRTTs=%d withScope=%d batch=%d dispatched=%d, want 4/1/0/0",
+								base.totalRTTs(), base.withScopeCalls.Load(), base.batchCalls.Load(), base.dispatchedQueries.Load())
 						}
 						if len(base.withScopeScopes) != 1 || base.withScopeScopes[0] != wantScope {
 							t.Fatalf("withScopeScopes = %+v, want [%+v]", base.withScopeScopes, wantScope)
@@ -878,8 +889,9 @@ func TestT3PolicyServiceReadBatchEffectivePolicyForTenant(t *testing.T) {
 					if string(rawJSON) != string(wantJSON) {
 						t.Fatalf("EffectivePolicyJSON mismatch:\ngot  = %s\nwant = %s", rawJSON, wantJSON)
 					}
-					if mode.batch && base.totalRTTs() != 2 {
-						t.Fatalf("after EffectivePolicyForTenant + EffectivePolicyJSON, totalRTTs = %d, want 2", base.totalRTTs())
+					if mode.batch && (base.totalRTTs() != 2 || base.dispatchedQueries.Load() != 4) {
+						t.Fatalf("after EffectivePolicyForTenant + EffectivePolicyJSON, totalRTTs=%d dispatched=%d, want 2/4",
+							base.totalRTTs(), base.dispatchedQueries.Load())
 					}
 				})
 			}
@@ -945,89 +957,111 @@ func runTenantPolicyErrorPrecedenceMatrix(
 	commitBoom := errors.New("commit boom")
 
 	for _, tc := range []struct {
-		name          string
-		platRaw       []byte
-		platErr       error
-		tenantPresent bool
-		tenRaw        []byte
-		tenErr        error
-		commitErr     error
-		wantIs        error
-		wantCode      errs.Code
-		wantNotCode   errs.Code
+		name                string
+		platRaw             []byte
+		platErr             error
+		tenantPresent       bool
+		tenRaw              []byte
+		tenErr              error
+		commitErr           error
+		wantIs              error
+		wantCode            errs.Code
+		wantNotCode         errs.Code
+		wantBatchDispatched int64
+		wantFallbackQueries int64
 	}{
 		{
-			name:          "PlatformDBErrorBeatsTenantErrNoRows",
-			platErr:       platBoom,
-			tenantPresent: false,
-			wantIs:        platBoom,
-			wantNotCode:   errs.CodeNotFound,
+			name:                "PlatformDBErrorBeatsTenantErrNoRows",
+			platErr:             platBoom,
+			tenantPresent:       false,
+			wantIs:              platBoom,
+			wantNotCode:         errs.CodeNotFound,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 1,
 		},
 		{
-			name:          "PlatformDBErrorBeatsTenantDBError",
-			platErr:       platBoom,
-			tenantPresent: true,
-			tenErr:        tenBoom,
-			wantIs:        platBoom,
+			name:                "PlatformDBErrorBeatsTenantDBError",
+			platErr:             platBoom,
+			tenantPresent:       true,
+			tenErr:              tenBoom,
+			wantIs:              platBoom,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 1,
 		},
 		{
-			name:          "PlatformErrNoRowsDoesNotMapToTenantNotFound",
-			platErr:       pgx.ErrNoRows,
-			tenantPresent: false,
-			wantIs:        pgx.ErrNoRows,
-			wantNotCode:   errs.CodeNotFound,
+			name:                "PlatformErrNoRowsDoesNotMapToTenantNotFound",
+			platErr:             pgx.ErrNoRows,
+			tenantPresent:       false,
+			wantIs:              pgx.ErrNoRows,
+			wantNotCode:         errs.CodeNotFound,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 1,
 		},
 		{
-			name:          "InvalidPlatformJSONBeatsTenantErrNoRows",
-			platRaw:       []byte(`{bad-platform`),
-			tenantPresent: false,
-			wantIs:        domain.ErrInvalidT3Policy,
-			wantNotCode:   errs.CodeNotFound,
+			name:                "InvalidPlatformJSONBeatsTenantErrNoRows",
+			platRaw:             []byte(`{bad-platform`),
+			tenantPresent:       false,
+			wantIs:              domain.ErrInvalidT3Policy,
+			wantNotCode:         errs.CodeNotFound,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "InvalidPlatformJSONBeatsTenantDBError",
-			platRaw:       []byte(`{bad-platform`),
-			tenantPresent: true,
-			tenErr:        tenBoom,
-			wantIs:        domain.ErrInvalidT3Policy,
+			name:                "InvalidPlatformJSONBeatsTenantDBError",
+			platRaw:             []byte(`{bad-platform`),
+			tenantPresent:       true,
+			tenErr:              tenBoom,
+			wantIs:              domain.ErrInvalidT3Policy,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "InvalidPlatformJSONBeatsTenantInvalidJSONAndCommitError",
-			platRaw:       []byte(`{bad-platform`),
-			tenantPresent: true,
-			tenRaw:        []byte(`{bad-tenant`),
-			commitErr:     commitBoom,
-			wantIs:        domain.ErrInvalidT3Policy,
+			name:                "InvalidPlatformJSONBeatsTenantInvalidJSONAndCommitError",
+			platRaw:             []byte(`{bad-platform`),
+			tenantPresent:       true,
+			tenRaw:              []byte(`{bad-tenant`),
+			commitErr:           commitBoom,
+			wantIs:              domain.ErrInvalidT3Policy,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "TenantErrNoRowsMapsToNotFound",
-			platRaw:       configuredPlat,
-			tenantPresent: false,
-			wantCode:      errs.CodeNotFound,
+			name:                "TenantErrNoRowsMapsToNotFound",
+			platRaw:             configuredPlat,
+			tenantPresent:       false,
+			wantCode:            errs.CodeNotFound,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "TenantDBErrorPropagates",
-			platRaw:       configuredPlat,
-			tenantPresent: true,
-			tenErr:        tenBoom,
-			wantIs:        tenBoom,
-			wantNotCode:   errs.CodeNotFound,
+			name:                "TenantDBErrorPropagates",
+			platRaw:             configuredPlat,
+			tenantPresent:       true,
+			tenErr:              tenBoom,
+			wantIs:              tenBoom,
+			wantNotCode:         errs.CodeNotFound,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "InvalidTenantJSONPropagatesAndBeatsCommitError",
-			platRaw:       configuredPlat,
-			tenantPresent: true,
-			tenRaw:        []byte(`{bad-tenant`),
-			commitErr:     commitBoom,
-			wantIs:        domain.ErrInvalidT3Policy,
+			name:                "InvalidTenantJSONPropagatesAndBeatsCommitError",
+			platRaw:             configuredPlat,
+			tenantPresent:       true,
+			tenRaw:              []byte(`{bad-tenant`),
+			commitErr:           commitBoom,
+			wantIs:              domain.ErrInvalidT3Policy,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 		{
-			name:          "CommitErrorPropagates",
-			platRaw:       configuredPlat,
-			tenantPresent: true,
-			tenRaw:        configuredTen,
-			commitErr:     commitBoom,
-			wantIs:        commitBoom,
+			name:                "CommitErrorPropagates",
+			platRaw:             configuredPlat,
+			tenantPresent:       true,
+			tenRaw:              configuredTen,
+			commitErr:           commitBoom,
+			wantIs:              commitBoom,
+			wantBatchDispatched: 2,
+			wantFallbackQueries: 2,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1077,6 +1111,37 @@ func runTenantPolicyErrorPrecedenceMatrix(
 			if errs.From(err).Code != errs.From(legacyErr).Code {
 				t.Fatalf("error code mismatch vs legacy: got %s, want %s", errs.From(err).Code, errs.From(legacyErr).Code)
 			}
+			wantScope := store.Scope{TenantID: "tnt_1", ReadOnly: true, RepeatableRead: true}
+			wantBatchOps := []string{"GetPlatformT3Policy", "GetTenantT3Policy"}
+			if mode.batch {
+				if base.dispatchedQueries.Load() != tc.wantBatchDispatched {
+					t.Fatalf("batch dispatchedQueries = %d, want %d", base.dispatchedQueries.Load(), tc.wantBatchDispatched)
+				}
+				if db.queries.Load() != tc.wantFallbackQueries {
+					t.Fatalf("batch replayed queries = %d, want %d", db.queries.Load(), tc.wantFallbackQueries)
+				}
+				if base.totalRTTs() != 1 || base.batchCalls.Load() != 1 || base.withScopeCalls.Load() != 0 {
+					t.Fatalf("batch metrics: totalRTTs=%d batch=%d withScope=%d, want 1/1/0",
+						base.totalRTTs(), base.batchCalls.Load(), base.withScopeCalls.Load())
+				}
+				if len(base.batchScopes) != 1 || base.batchScopes[0] != wantScope {
+					t.Fatalf("batchScopes = %+v, want [%+v]", base.batchScopes, wantScope)
+				}
+				if len(base.batchCaptured) != 1 || !reflect.DeepEqual(base.batchCaptured[0], wantBatchOps) {
+					t.Fatalf("batchCaptured = %v, want [%v]", base.batchCaptured, wantBatchOps)
+				}
+			} else {
+				if db.queries.Load() != tc.wantFallbackQueries {
+					t.Fatalf("fallback queries = %d, want %d", db.queries.Load(), tc.wantFallbackQueries)
+				}
+				if base.dispatchedQueries.Load() != 0 || base.batchCalls.Load() != 0 || base.withScopeCalls.Load() != 1 {
+					t.Fatalf("fallback metrics: dispatched=%d batch=%d withScope=%d, want 0/0/1",
+						base.dispatchedQueries.Load(), base.batchCalls.Load(), base.withScopeCalls.Load())
+				}
+				if len(base.withScopeScopes) != 1 || base.withScopeScopes[0] != wantScope {
+					t.Fatalf("withScopeScopes = %+v, want [%+v]", base.withScopeScopes, wantScope)
+				}
+			}
 		})
 	}
 }
@@ -1123,7 +1188,7 @@ func BenchmarkT3PolicyServiceReadBatch(b *testing.B) {
 			b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "rtts/op")
 			b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "ro_rtts/op")
 			b.ReportMetric(float64(st.writeRTTs.Load())/float64(b.N), "rw_rtts/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
+			b.ReportMetric(float64(st.dispatchedQueries.Load())/float64(b.N), "queries/op")
 		})
 
 		b.Run("GetTenantPolicy/"+rtt.name+"/Before_WithScope_4RTTs", func(b *testing.B) {
@@ -1156,7 +1221,7 @@ func BenchmarkT3PolicyServiceReadBatch(b *testing.B) {
 			b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "rtts/op")
 			b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "ro_rtts/op")
 			b.ReportMetric(float64(st.writeRTTs.Load())/float64(b.N), "rw_rtts/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
+			b.ReportMetric(float64(st.dispatchedQueries.Load())/float64(b.N), "queries/op")
 		})
 
 		b.Run("EffectivePolicyForTenant/"+rtt.name+"/Before_WithScope_4RTTs", func(b *testing.B) {
@@ -1189,7 +1254,7 @@ func BenchmarkT3PolicyServiceReadBatch(b *testing.B) {
 			b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "rtts/op")
 			b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "ro_rtts/op")
 			b.ReportMetric(float64(st.writeRTTs.Load())/float64(b.N), "rw_rtts/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
+			b.ReportMetric(float64(st.dispatchedQueries.Load())/float64(b.N), "queries/op")
 		})
 	}
 }
