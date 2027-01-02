@@ -632,126 +632,211 @@ func TestGrantAndRPMWaitVsCancellationRace(t *testing.T) {
 	})
 
 	t.Run("rpm_timer_completion_vs_cancel_gives_back_slot", func(t *testing.T) {
-		for iter := range 40 {
-			st := newState(Options{QueueLimit: 4, QueueWait: time.Second, RPMWait: 5 * time.Second}.withDefaults())
-			c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
-			seedAt := time.Now().Add(-rpmSpan + 2*time.Millisecond)
-			st.rpms.mu.Lock()
-			st.rpms.m = map[string][]time.Time{c0.Who(): {seedAt}}
-			st.rpms.mu.Unlock()
+		st := newState(Options{QueueLimit: 4, QueueWait: time.Second, RPMWait: 5 * time.Second}.withDefaults())
+		c0 := Candidate{Member: 0, ProviderID: "p", AccountID: "a0", Limits: Limits{MaxConcurrency: 1, MaxRPM: 1}}
+		seedAt := time.Now().Add(-rpmSpan + 5*time.Millisecond)
+		st.rpms.mu.Lock()
+		st.rpms.m = map[string][]time.Time{c0.Who(): {seedAt}}
+		st.rpms.mu.Unlock()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			var tryCalls atomic.Int32
-			done := make(chan Outcome, 1)
-			go func() {
-				done <- st.DispatchWithOptions(ctx, []Candidate{c0}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
-					tryCalls.Add(1)
-					return true, nil
-				})
-			}()
-
-			time.Sleep(2 * time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
+		var hookFired atomic.Bool
+		st.rpms.onBeforeRPMTimerAccept = func() {
+			hookFired.Store(true)
 			cancel()
+		}
 
-			out := <-done
-			assertZeroLeakedLanes(t, st)
-			if out.Err != nil {
-				if tryCalls.Load() != 0 || out.Tried != 0 || modelgateway.Classify(out.Err) != modelgateway.ErrorClientAborted {
-					t.Fatalf("iter %d: unexpected err outcome: tryCalls=%d out=%+v", iter, tryCalls.Load(), out)
-				}
-				st.rpms.mu.Lock()
-				for _, ts := range st.rpms.m[c0.Who()] {
-					if !ts.Equal(seedAt) {
-						st.rpms.mu.Unlock()
-						t.Fatalf("iter %d: leaked future RPM reservation %v on cancelled timer wait", iter, ts)
-					}
-				}
-				st.rpms.mu.Unlock()
-			}
+		var tryCalls atomic.Int32
+		out := st.DispatchWithOptions(ctx, []Candidate{c0}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+			tryCalls.Add(1)
+			return true, nil
+		})
+		if !hookFired.Load() {
+			t.Fatal("expected onBeforeRPMTimerAccept hook to fire after timer completion")
+		}
+		if tryCalls.Load() != 0 || out.Tried != 0 || modelgateway.Classify(out.Err) != modelgateway.ErrorClientAborted {
+			t.Fatalf("expected unconditional ErrorClientAborted without try: tryCalls=%d out=%+v", tryCalls.Load(), out)
+		}
+		assertZeroLeakedLanes(t, st)
+		st.rpms.mu.Lock()
+		gotTS := slices.Clone(st.rpms.m[c0.Who()])
+		st.rpms.mu.Unlock()
+		if len(gotTS) != 1 || !gotTS[0].Equal(seedAt) {
+			t.Fatalf("leaked RPM reservation after timer-vs-cancel: got=%v want [%v]", gotTS, seedAt)
 		}
 	})
 }
 
 func TestRPMExpiryPruneParityAcrossBackwardClockJump(t *testing.T) {
 	t0 := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
-	clkRef := &fakeClock{now: t0}
-	clkOpt := &fakeClock{now: t0}
-	stRef := newState(Options{Clock: clkRef, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
-	stOpt := newState(Options{Clock: clkOpt, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
 
-	fitBusy := Candidate{Member: 0, ProviderID: "p", AccountID: "fit1", ContextTokens: 200_000, Limits: Limits{MaxRPM: 1}}
-	smallExp := Candidate{Member: 1, ProviderID: "p", AccountID: "small", ContextTokens: 8_000, Limits: Limits{MaxRPM: 1}}
-	fitReady := Candidate{Member: 2, ProviderID: "p", AccountID: "fit2", ContextTokens: 200_000, Limits: Limits{MaxRPM: 2}}
+	t.Run("prefix_skipped_candidate_pruned_identically", func(t *testing.T) {
+		clkRef := &fakeClock{now: t0}
+		clkOpt := &fakeClock{now: t0}
+		stRef := newState(Options{Clock: clkRef, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+		stOpt := newState(Options{Clock: clkOpt, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
 
-	for _, st := range []*State{stRef, stOpt} {
-		rel, err := st.acquire(context.Background(), smallExp)
-		if err != nil {
-			t.Fatal(err)
+		fitBusy := Candidate{Member: 0, ProviderID: "p", AccountID: "fit1", ContextTokens: 200_000, Limits: Limits{MaxRPM: 1}}
+		smallExp := Candidate{Member: 1, ProviderID: "p", AccountID: "small", ContextTokens: 8_000, Limits: Limits{MaxRPM: 1}}
+		fitReady := Candidate{Member: 2, ProviderID: "p", AccountID: "fit2", ContextTokens: 200_000, Limits: Limits{MaxRPM: 2}}
+
+		for _, st := range []*State{stRef, stOpt} {
+			rel, err := st.acquire(context.Background(), smallExp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel()
 		}
-		rel()
-	}
-	clkRef.advance(30 * time.Second)
-	clkOpt.advance(30 * time.Second)
-	for _, st := range []*State{stRef, stOpt} {
-		rel, err := st.acquire(context.Background(), fitBusy)
-		if err != nil {
-			t.Fatal(err)
+		clkRef.advance(30 * time.Second)
+		clkOpt.advance(30 * time.Second)
+		for _, st := range []*State{stRef, stOpt} {
+			rel, err := st.acquire(context.Background(), fitBusy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel()
 		}
-		rel()
-	}
 
-	clkRef.advance(rpmSpan - 29*time.Second)
-	clkOpt.advance(rpmSpan - 29*time.Second)
+		clkRef.advance(rpmSpan - 29*time.Second)
+		clkOpt.advance(rpmSpan - 29*time.Second)
 
-	cands1 := []Candidate{fitBusy, smallExp, fitReady}
-	refJ := refLaneMate(stRef, cands1, 0, nil, 50_000)
-	if refJ != 2 {
-		t.Fatalf("refLaneMate with RequestTokens=50k got %d want 2 (fitReady)", refJ)
-	}
-	var optTried1 []string
-	optOut1 := stOpt.DispatchWithOptions(context.Background(), cands1, DispatchOptions{Budget: 1, RequestTokens: 50_000}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
-		optTried1 = append(optTried1, c.AccountID)
-		return true, nil
+		cands1 := []Candidate{fitBusy, smallExp, fitReady}
+		refJ := refLaneMate(stRef, cands1, 0, nil, 50_000)
+		if refJ != 2 {
+			t.Fatalf("refLaneMate with RequestTokens=50k got %d want 2 (fitReady)", refJ)
+		}
+		var optTried1 []string
+		optOut1 := stOpt.DispatchWithOptions(context.Background(), cands1, DispatchOptions{Budget: 1, RequestTokens: 50_000}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+			optTried1 = append(optTried1, c.AccountID)
+			return true, nil
+		})
+		if optOut1.Err != nil || !slices.Equal(optTried1, []string{"fit2"}) {
+			t.Fatalf("pass 1 with RoomySplit: tried=%v out=%+v want [fit2]", optTried1, optOut1)
+		}
+
+		clkRef.advance(-rpmSpan)
+		clkOpt.advance(-rpmSpan)
+
+		cands2 := []Candidate{fitBusy, smallExp}
+		refCands2 := slices.Clone(cands2)
+		if j := refLaneMate(stRef, refCands2, 0, nil, 0); j > 0 {
+			mate := refCands2[j]
+			copy(refCands2[1:j+1], refCands2[0:j])
+			refCands2[0] = mate
+		}
+		relRef, errRef := stRef.acquire(context.Background(), refCands2[0])
+		if errRef != nil {
+			t.Fatalf("ref acquire after backward clock failed: %v", errRef)
+		}
+		refTried2 := []string{refCands2[0].AccountID}
+		relRef()
+
+		var optTried2 []string
+		optOut2 := stOpt.DispatchWithOptions(context.Background(), cands2, DispatchOptions{Budget: 1, RequestTokens: 0}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+			optTried2 = append(optTried2, c.AccountID)
+			return true, nil
+		})
+		if optOut2.Err != nil || !slices.Equal(optTried2, refTried2) || !slices.Equal(optTried2, []string{"small"}) {
+			t.Fatalf("backward clock parity mismatch: optTried=%v refTried=%v out=%+v", optTried2, refTried2, optOut2)
+		}
+
+		stRef.rpms.mu.Lock()
+		refTS := slices.Clone(stRef.rpms.m[smallExp.Who()])
+		stRef.rpms.mu.Unlock()
+		stOpt.rpms.mu.Lock()
+		optTS := slices.Clone(stOpt.rpms.m[smallExp.Who()])
+		stOpt.rpms.mu.Unlock()
+		if !slices.EqualFunc(optTS, refTS, time.Time.Equal) {
+			t.Fatalf("RPM history mismatch after backward clock: opt=%v ref=%v", optTS, refTS)
+		}
 	})
-	if optOut1.Err != nil || !slices.Equal(optTried1, []string{"fit2"}) {
-		t.Fatalf("pass 1 with RoomySplit: tried=%v out=%+v want [fit2]", optTried1, optOut1)
-	}
 
-	clkRef.advance(-rpmSpan)
-	clkOpt.advance(-rpmSpan)
+	t.Run("suffix_unvisited_candidate_not_speculatively_pruned", func(t *testing.T) {
+		clkRef := &fakeClock{now: t0}
+		clkOpt := &fakeClock{now: t0}
+		stRef := newState(Options{Clock: clkRef, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
+		stOpt := newState(Options{Clock: clkOpt, QueueLimit: 1, QueueWait: time.Millisecond, RPMWait: time.Second}.withDefaults())
 
-	cands2 := []Candidate{fitBusy, smallExp}
-	refCands2 := slices.Clone(cands2)
-	if j := refLaneMate(stRef, refCands2, 0, nil, 0); j > 0 {
-		mate := refCands2[j]
-		copy(refCands2[1:j+1], refCands2[0:j])
-		refCands2[0] = mate
-	}
-	relRef, errRef := stRef.acquire(context.Background(), refCands2[0])
-	if errRef != nil {
-		t.Fatalf("ref acquire after backward clock failed: %v", errRef)
-	}
-	refTried2 := []string{refCands2[0].AccountID}
-	relRef()
+		cA := Candidate{Member: 0, ProviderID: "p", AccountID: "a", Limits: Limits{MaxRPM: 1}}
+		cB := Candidate{Member: 1, ProviderID: "p", AccountID: "b", Limits: Limits{MaxRPM: 1}}
+		cC := Candidate{Member: 2, ProviderID: "p", AccountID: "c", Limits: Limits{MaxRPM: 1}}
 
-	var optTried2 []string
-	optOut2 := stOpt.DispatchWithOptions(context.Background(), cands2, DispatchOptions{Budget: 1, RequestTokens: 0}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
-		optTried2 = append(optTried2, c.AccountID)
-		return true, nil
+		for _, st := range []*State{stRef, stOpt} {
+			relC, err := st.acquire(context.Background(), cC)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relC()
+		}
+		clkRef.advance(30 * time.Second)
+		clkOpt.advance(30 * time.Second)
+		for _, st := range []*State{stRef, stOpt} {
+			relA, err := st.acquire(context.Background(), cA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relA()
+		}
+
+		clkRef.advance(32 * time.Second)
+		clkOpt.advance(32 * time.Second)
+
+		cands1 := []Candidate{cA, cB, cC}
+		refCands1 := slices.Clone(cands1)
+		refJ := refLaneMate(stRef, refCands1, 0, nil, 0)
+		if refJ != 1 {
+			t.Fatalf("refLaneMate pass 1 got %d want 1 (b)", refJ)
+		}
+		mate := refCands1[refJ]
+		copy(refCands1[1:refJ+1], refCands1[0:refJ])
+		refCands1[0] = mate
+		relRef1, errRef1 := stRef.acquire(context.Background(), refCands1[0])
+		if errRef1 != nil {
+			t.Fatalf("ref acquire pass 1 failed: %v", errRef1)
+		}
+		relRef1()
+
+		var optTried1 []string
+		optOut1 := stOpt.DispatchWithOptions(context.Background(), cands1, DispatchOptions{Budget: 1}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+			optTried1 = append(optTried1, c.AccountID)
+			return true, nil
+		})
+		if optOut1.Err != nil || !slices.Equal(optTried1, []string{"b"}) {
+			t.Fatalf("opt pass 1 got tried=%v out=%+v want [b]", optTried1, optOut1)
+		}
+
+		clkRef.advance(-52 * time.Second)
+		clkOpt.advance(-52 * time.Second)
+
+		refCalls2 := 0
+		relRef2, errRef2 := stRef.acquire(context.Background(), cC)
+		if errRef2 == nil {
+			refCalls2++
+			relRef2()
+		}
+
+		optCalls2 := 0
+		optOut2 := stOpt.DispatchWithOptions(context.Background(), []Candidate{cC}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+			optCalls2++
+			return true, nil
+		})
+		if refCalls2 != 0 || optCalls2 != 0 {
+			t.Fatalf("suffix candidate C must remain rate-limited after backward clock: refCalls=%d optCalls=%d optOut=%+v", refCalls2, optCalls2, optOut2)
+		}
+		if modelgateway.Classify(optOut2.Err) != modelgateway.ErrorRateLimited {
+			t.Fatalf("expected ErrorRateLimited on [C], got %+v", optOut2)
+		}
+
+		stRef.rpms.mu.Lock()
+		refTS := slices.Clone(stRef.rpms.m[cC.Who()])
+		stRef.rpms.mu.Unlock()
+		stOpt.rpms.mu.Lock()
+		optTS := slices.Clone(stOpt.rpms.m[cC.Who()])
+		stOpt.rpms.mu.Unlock()
+		if !slices.EqualFunc(optTS, refTS, time.Time.Equal) || len(optTS) != 1 || !optTS[0].Equal(t0) {
+			t.Fatalf("RPM history mismatch on unvisited suffix candidate C: opt=%v ref=%v want [%v]", optTS, refTS, t0)
+		}
 	})
-	if optOut2.Err != nil || !slices.Equal(optTried2, refTried2) || !slices.Equal(optTried2, []string{"small"}) {
-		t.Fatalf("backward clock parity mismatch: optTried=%v refTried=%v out=%+v", optTried2, refTried2, optOut2)
-	}
-
-	stRef.rpms.mu.Lock()
-	refLen := len(stRef.rpms.m[smallExp.Who()])
-	stRef.rpms.mu.Unlock()
-	stOpt.rpms.mu.Lock()
-	optLen := len(stOpt.rpms.m[smallExp.Who()])
-	stOpt.rpms.mu.Unlock()
-	if optLen != refLen {
-		t.Fatalf("RPM map parity mismatch after backward clock: optLen=%d refLen=%d", optLen, refLen)
-	}
 }
 
 func TestDispatchCancelledContextMidWaitAndFallback(t *testing.T) {

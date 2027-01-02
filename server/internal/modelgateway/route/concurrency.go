@@ -140,7 +140,7 @@ func (l *lanes) freeCandidate(c Candidate) bool {
 	return ln == nil || (ln.busy < limit && len(ln.queue) == 0)
 }
 
-func (l *lanes) markBusy(cs []Candidate, start int, ready []bool) uint64 {
+func (l *lanes) markBusy(cs []Candidate, start int, state []uint8) uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	gen := l.gen.Load()
@@ -154,7 +154,7 @@ func (l *lanes) markBusy(cs []Candidate, start int, ready []bool) uint64 {
 			continue
 		}
 		if ln := l.m[string(appendWho(keyBuf[:0], cs[i]))]; ln != nil && (ln.busy >= limit || len(ln.queue) != 0) {
-			ready[i] = false
+			state[i] &^= candReady
 		}
 	}
 	return gen
@@ -216,9 +216,14 @@ func fitsCandidate(c Candidate, reqTokens int64) bool {
 	return reqTokens <= 0 || c.ContextTokens <= 0 || c.ContextTokens >= reqTokens
 }
 
+const (
+	candReady      uint8 = 1 << 0
+	candRPMExpired uint8 = 1 << 1
+)
+
 type passReadiness struct {
-	ready           []bool
-	stackBuf        [64]bool
+	state           []uint8
+	stackBuf        [64]uint8
 	valid           bool
 	hasLimits       bool
 	limitsChecked   bool
@@ -228,6 +233,7 @@ type passReadiness struct {
 	rpmsGen         uint64
 	snapNow         time.Time
 	earliestRPMFree time.Time
+	expiredCount    int
 	nextReadyFit    int
 	nextReadyAny    int
 	hasNoMateFit    bool
@@ -268,16 +274,16 @@ func (p *passReadiness) isValid(s *State, now time.Time) bool {
 }
 
 func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now time.Time) bool {
-	if len(p.ready) < len(cands) {
+	if len(p.state) < len(cands) {
 		if len(cands) <= len(p.stackBuf) {
-			p.ready = p.stackBuf[:len(cands)]
+			p.state = p.stackBuf[:len(cands)]
 		} else {
-			p.ready = make([]bool, len(cands))
+			p.state = make([]uint8, len(cands))
 		}
 	}
 	anyConc, anyRPM := false, false
 	for k := start; k < len(cands); k++ {
-		p.ready[k] = true
+		p.state[k] = candReady
 		if cands[k].Limits.MaxConcurrency > 0 {
 			anyConc = true
 		}
@@ -286,7 +292,7 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 		}
 	}
 	if anyConc {
-		p.lanesGen = s.lanes.markBusy(cands, start, p.ready)
+		p.lanesGen = s.lanes.markBusy(cands, start, p.state)
 	} else {
 		p.lanesGen = s.lanes.gen.Load()
 	}
@@ -294,10 +300,11 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 		s.onAfterLaneSnapshot()
 	}
 	if anyRPM {
-		p.rpmsGen, p.earliestRPMFree = s.rpms.markBusy(cands, start, p.ready, now)
+		p.rpmsGen, p.earliestRPMFree, p.expiredCount = s.rpms.markBusy(cands, start, p.state, now)
 	} else {
 		p.rpmsGen = s.rpms.gen.Load()
 		p.earliestRPMFree = time.Time{}
+		p.expiredCount = 0
 	}
 	p.hasConcLimit = anyConc
 	p.hasRPMLimit = anyRPM
@@ -319,6 +326,25 @@ func (p *passReadiness) snapshot(s *State, cands []Candidate, start int, now tim
 		}
 	}
 	return true
+}
+
+func (p *passReadiness) pruneVisitedExpired(s *State, cands []Candidate, i, stop int) {
+	if p.expiredCount <= 0 {
+		return
+	}
+	hasTarget := p.state[i]&candRPMExpired != 0
+	if !hasTarget {
+		for k := i + 1; k <= stop; k++ {
+			if p.state[k]&candRPMExpired != 0 && !sameWho(cands[k], cands[i]) {
+				hasTarget = true
+				break
+			}
+		}
+	}
+	if !hasTarget {
+		return
+	}
+	p.expiredCount -= s.rpms.pruneVisitedExpired(cands, i, stop, p.state, p.snapNow)
 }
 
 func (s *State) laneMateDirect(cs []Candidate, i int, reqTokens int64) int {
@@ -393,44 +419,51 @@ func (p *passReadiness) laneMate(s *State, cands []Candidate, i int, gave map[st
 			return s.laneMateDirect(cands, i, reqTokens)
 		}
 	}
-	if p.ready[i] {
+	if p.state[i]&candReady != 0 {
+		p.pruneVisitedExpired(s, cands, i, i)
 		return -1
 	}
 
 	if fitsCandidate(cands[i], reqTokens) {
 		if p.hasNoMateFit && sameWho(cands[i], p.noMateFitCand) {
+			p.pruneVisitedExpired(s, cands, i, i)
 			return -1
 		}
 		if p.nextReadyFit <= i {
 			p.nextReadyFit = i + 1
 		}
-		for p.nextReadyFit < len(cands) && (!p.ready[p.nextReadyFit] || !fitsCandidate(cands[p.nextReadyFit], reqTokens)) {
+		for p.nextReadyFit < len(cands) && (p.state[p.nextReadyFit]&candReady == 0 || !fitsCandidate(cands[p.nextReadyFit], reqTokens)) {
 			p.nextReadyFit++
 		}
 		for j := p.nextReadyFit; j < len(cands); j++ {
-			if p.ready[j] && fitsCandidate(cands[j], reqTokens) && !sameWho(cands[j], cands[i]) {
+			if p.state[j]&candReady != 0 && fitsCandidate(cands[j], reqTokens) && !sameWho(cands[j], cands[i]) {
+				p.pruneVisitedExpired(s, cands, i, j)
 				return j
 			}
 		}
+		p.pruneVisitedExpired(s, cands, i, len(cands)-1)
 		p.hasNoMateFit = true
 		p.noMateFitCand = cands[i]
 		return -1
 	}
 
 	if p.hasNoMateAny && sameWho(cands[i], p.noMateAnyCand) {
+		p.pruneVisitedExpired(s, cands, i, i)
 		return -1
 	}
 	if p.nextReadyAny <= i {
 		p.nextReadyAny = i + 1
 	}
-	for p.nextReadyAny < len(cands) && !p.ready[p.nextReadyAny] {
+	for p.nextReadyAny < len(cands) && p.state[p.nextReadyAny]&candReady == 0 {
 		p.nextReadyAny++
 	}
 	for j := p.nextReadyAny; j < len(cands); j++ {
-		if p.ready[j] && !sameWho(cands[j], cands[i]) {
+		if p.state[j]&candReady != 0 && !sameWho(cands[j], cands[i]) {
+			p.pruneVisitedExpired(s, cands, i, j)
 			return j
 		}
 	}
+	p.pruneVisitedExpired(s, cands, i, len(cands)-1)
 	p.hasNoMateAny = true
 	p.noMateAnyCand = cands[i]
 	return -1
@@ -440,9 +473,9 @@ func (p *passReadiness) onPromote(i, j int) {
 	if !p.valid {
 		return
 	}
-	mateReady := p.ready[j]
-	copy(p.ready[i+1:j+1], p.ready[i:j])
-	p.ready[i] = mateReady
+	mateState := p.state[j]
+	copy(p.state[i+1:j+1], p.state[i:j])
+	p.state[i] = mateState
 	if p.nextReadyFit > i && p.nextReadyFit <= j {
 		p.nextReadyFit++
 	}

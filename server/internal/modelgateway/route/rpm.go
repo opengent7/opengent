@@ -30,9 +30,10 @@ func (e *RPMError) Error() string {
 }
 
 type rpms struct {
-	mu  sync.Mutex
-	m   map[string][]time.Time
-	gen atomic.Uint64
+	mu                     sync.Mutex
+	m                      map[string][]time.Time
+	gen                    atomic.Uint64
+	onBeforeRPMTimerAccept func()
 }
 
 func firstAfter(ts []time.Time, target time.Time) int {
@@ -166,6 +167,9 @@ func (l *rpms) wait(ctx context.Context, who string, limit int, longest time.Dur
 	defer t.Stop()
 	select {
 	case <-t.C:
+		if l.onBeforeRPMTimerAccept != nil {
+			l.onBeforeRPMTimerAccept()
+		}
 		if err := ctx.Err(); err != nil {
 			l.giveBack(who, at)
 			return err
@@ -175,6 +179,17 @@ func (l *rpms) wait(ctx context.Context, who string, limit int, longest time.Dur
 		l.giveBack(who, at)
 		return ctx.Err()
 	}
+}
+
+func countActiveRPM(ts []time.Time, cutoff time.Time) int {
+	n := len(ts)
+	if n == 0 || !ts[n-1].After(cutoff) {
+		return 0
+	}
+	if ts[0].After(cutoff) {
+		return n
+	}
+	return n - firstAfter(ts, cutoff)
 }
 
 func (l *rpms) pruneByKeyLocked(key []byte, cutoff time.Time) []time.Time {
@@ -229,32 +244,73 @@ func (l *rpms) freeCandidate(c Candidate, now time.Time) bool {
 	return len(l.pruneByKeyLocked(appendWho(keyBuf[:0], c), now.Add(-rpmSpan))) < limit
 }
 
-func (l *rpms) markBusy(cs []Candidate, start int, ready []bool, now time.Time) (uint64, time.Time) {
+func (l *rpms) markBusy(cs []Candidate, start int, state []uint8, now time.Time) (uint64, time.Time, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	gen := l.gen.Load()
 	if len(l.m) == 0 {
-		return gen, time.Time{}
+		return gen, time.Time{}, 0
 	}
 	cutoff := now.Add(-rpmSpan)
 	var keyBuf [128]byte
 	var earliestFree time.Time
+	expiredCount := 0
 	for i := start; i < len(cs); i++ {
-		if !ready[i] {
+		if state[i]&candReady == 0 {
 			continue
 		}
 		limit := cs[i].Limits.MaxRPM
 		if limit <= 0 {
 			continue
 		}
-		ts := l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[i]), cutoff)
-		if len(ts) >= limit {
-			ready[i] = false
+		ts := l.m[string(appendWho(keyBuf[:0], cs[i]))]
+		active := countActiveRPM(ts, cutoff)
+		if len(ts) > active {
+			state[i] |= candRPMExpired
+			expiredCount++
+		}
+		if active >= limit {
+			state[i] &^= candReady
 			freeAt := ts[len(ts)-limit].Add(rpmSpan)
 			if earliestFree.IsZero() || freeAt.Before(earliestFree) {
 				earliestFree = freeAt
 			}
 		}
 	}
-	return gen, earliestFree
+	return gen, earliestFree, expiredCount
+}
+
+func (l *rpms) pruneVisitedExpired(cs []Candidate, i, stop int, state []uint8, snapNow time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.m) == 0 {
+		cleared := 0
+		if state[i]&candRPMExpired != 0 {
+			state[i] &^= candRPMExpired
+			cleared++
+		}
+		for k := i + 1; k <= stop; k++ {
+			if state[k]&candRPMExpired != 0 && !sameWho(cs[k], cs[i]) {
+				state[k] &^= candRPMExpired
+				cleared++
+			}
+		}
+		return cleared
+	}
+	cutoff := snapNow.Add(-rpmSpan)
+	var keyBuf [128]byte
+	cleared := 0
+	if state[i]&candRPMExpired != 0 {
+		l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[i]), cutoff)
+		state[i] &^= candRPMExpired
+		cleared++
+	}
+	for k := i + 1; k <= stop; k++ {
+		if state[k]&candRPMExpired != 0 && !sameWho(cs[k], cs[i]) {
+			l.pruneByKeyLocked(appendWho(keyBuf[:0], cs[k]), cutoff)
+			state[k] &^= candRPMExpired
+			cleared++
+		}
+	}
+	return cleared
 }
