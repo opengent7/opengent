@@ -149,24 +149,32 @@ func (s *T3PolicyService) GetPlatformPolicy(ctx context.Context) (PlatformT3Poli
 	if err := authorizePlatformT3Policy(ctx); err != nil {
 		return PlatformT3PolicyView{}, err
 	}
-	var out PlatformT3PolicyView
-	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		raw, err := q.GetPlatformT3Policy(ctx)
+	var (
+		raw    []byte
+		loaded bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.GetPlatformT3Policy(ctx)
 		if err != nil {
 			return err
 		}
-		plat, legacyURL, err := domain.ParseStoredPlatformT3Policy(raw)
-		if err != nil {
-			return err
-		}
-		out = platformT3PolicyView(plat)
-		if legacyURL != "" {
-			out.SupportURL = legacyURL
-		}
+		raw = got
+		loaded = true
 		return nil
 	})
+	if err != nil && !loaded {
+		return PlatformT3PolicyView{}, fmt.Errorf("get platform T3 policy: %w", err)
+	}
+	plat, legacyURL, parseErr := domain.ParseStoredPlatformT3Policy(raw)
+	if parseErr != nil {
+		return PlatformT3PolicyView{}, fmt.Errorf("get platform T3 policy: %w", parseErr)
+	}
 	if err != nil {
 		return PlatformT3PolicyView{}, fmt.Errorf("get platform T3 policy: %w", err)
+	}
+	out := platformT3PolicyView(plat)
+	if legacyURL != "" {
+		out.SupportURL = legacyURL
 	}
 	return out, nil
 }
@@ -283,23 +291,11 @@ func (s *T3PolicyService) GetTenantPolicy(ctx context.Context) (TenantT3PolicyVi
 	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return TenantT3PolicyView{}, err
 	}
-	var out TenantT3PolicyView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
-		plat, err := loadPlatformT3Policy(ctx, q)
-		if err != nil {
-			return err
-		}
-		ten, err := loadTenantT3Policy(ctx, q, sc.TenantID)
-		if err != nil {
-			return notFoundOr(err, "tenant")
-		}
-		out = tenantT3PolicyView(plat, ten)
-		return nil
-	})
+	plat, ten, err := s.loadTenantPolicyPair(ctx, sc.TenantID)
 	if err != nil {
 		return TenantT3PolicyView{}, fmt.Errorf("get tenant T3 policy: %w", err)
 	}
-	return out, nil
+	return tenantT3PolicyView(plat, ten), nil
 }
 
 func (s *T3PolicyService) UpdateTenantPolicy(ctx context.Context, in UpdateTenantT3PolicyInput) (TenantT3PolicyView, error) {
@@ -605,16 +601,59 @@ func effectivePolicyForTenant(ctx context.Context, q *sqlc.Queries, tenantID str
 	return domain.ResolveEffectiveT3Policy(plat, ten), nil
 }
 
+func (s *T3PolicyService) loadTenantPolicyPair(ctx context.Context, tenantID string) (domain.PlatformT3Policy, domain.TenantT3Policy, error) {
+	var (
+		platformRaw    []byte
+		platformLoaded bool
+		tenantRaw      []byte
+		tenantLoaded   bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true, RepeatableRead: true},
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetPlatformT3Policy(ctx)
+			if err != nil {
+				return err
+			}
+			platformRaw = raw
+			platformLoaded = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetTenantT3Policy(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			tenantRaw = raw
+			tenantLoaded = true
+			return nil
+		},
+	)
+	if err != nil && !platformLoaded {
+		return domain.PlatformT3Policy{}, domain.TenantT3Policy{}, err
+	}
+	plat, parseErr := domain.ParsePlatformT3Policy(platformRaw)
+	if parseErr != nil {
+		return domain.PlatformT3Policy{}, domain.TenantT3Policy{}, parseErr
+	}
+	if err != nil && !tenantLoaded {
+		return domain.PlatformT3Policy{}, domain.TenantT3Policy{}, notFoundOr(err, "tenant")
+	}
+	ten, parseErr := domain.ParseTenantT3Policy(tenantRaw)
+	if parseErr != nil {
+		return domain.PlatformT3Policy{}, domain.TenantT3Policy{}, parseErr
+	}
+	if err != nil {
+		return domain.PlatformT3Policy{}, domain.TenantT3Policy{}, err
+	}
+	return plat, ten, nil
+}
+
 func (s *T3PolicyService) EffectivePolicyForTenant(ctx context.Context, tenantID string) (domain.EffectiveT3Policy, error) {
-	var out domain.EffectiveT3Policy
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
-		var err error
-		out, err = effectivePolicyForTenant(ctx, q, tenantID)
-		return err
-	})
+	plat, ten, err := s.loadTenantPolicyPair(ctx, tenantID)
 	if err != nil {
 		return domain.EffectiveT3Policy{}, fmt.Errorf("resolve effective T3 policy for %s: %w", tenantID, err)
 	}
+	out := domain.ResolveEffectiveT3Policy(plat, ten)
 	if !out.Runnable {
 		return domain.EffectiveT3Policy{}, t3PolicyBlocked("policy_not_runnable", out.Conflicts)
 	}
