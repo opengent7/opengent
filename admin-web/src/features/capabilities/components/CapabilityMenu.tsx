@@ -1,5 +1,5 @@
 import { MoreHorizontalIcon } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -22,15 +22,75 @@ export type CapabilityItem = { id: string; name: string; status: CapabilityStatu
 export type MenuAction = { key: string; label: string; disabled?: boolean; onSelect: () => void };
 
 export type CapabilityConfirmState = {
+  tenant: string;
+  projectId: string | undefined;
+  kind: CapabilityKind;
+  itemId: string;
   action: "block" | "delete";
-  item: CapabilityItem;
 };
 
 export type CapabilityActionsController = {
-  pendingId: string | null;
+  isPending: (id: string) => boolean;
   setStatus: (item: CapabilityItem, status: CapabilityStatus) => void;
   requestConfirm: (action: "block" | "delete", item: CapabilityItem) => void;
 };
+
+type UseCapabilityTableActionsOptions = {
+  tenant: string;
+  kind: CapabilityKind;
+  projectId?: string;
+  items?: readonly CapabilityItem[];
+  canBlock?: boolean;
+  canManage?: boolean;
+};
+
+type OpenIntent = "pointer" | "first" | "last";
+
+function actionScopeKey(
+  tenant: string,
+  projectId: string | undefined,
+  kind: CapabilityKind,
+  id: string,
+): string {
+  return `${tenant}\0${projectId ?? ""}\0${kind}\0${id}`;
+}
+
+function incrementPendingKey(
+  prev: ReadonlyMap<string, number>,
+  key: string,
+): ReadonlyMap<string, number> {
+  const next = new Map(prev);
+  next.set(key, (next.get(key) ?? 0) + 1);
+  return next;
+}
+
+function decrementPendingKey(
+  prev: ReadonlyMap<string, number>,
+  key: string,
+): ReadonlyMap<string, number> {
+  const cur = prev.get(key);
+  if (cur === undefined) return prev;
+  const next = new Map(prev);
+  if (cur <= 1) {
+    next.delete(key);
+  } else {
+    next.set(key, cur - 1);
+  }
+  return next;
+}
+
+async function runTracked<T>(
+  onStart: () => void,
+  action: () => Promise<T>,
+  onFinish: () => void,
+): Promise<T> {
+  onStart();
+  try {
+    return await action();
+  } finally {
+    onFinish();
+  }
+}
 
 function updateCapabilityStatus(
   tenant: string,
@@ -96,9 +156,34 @@ function deleteCapabilityItem(tenant: string, kind: CapabilityKind, id: string):
   });
 }
 
-export function useCapabilityTableActions(tenant: string, kind: CapabilityKind) {
+function isConfirmActionAllowed(
+  action: "block" | "delete",
+  item: CapabilityItem,
+  canBlock: boolean,
+  canManage: boolean,
+): boolean {
+  if (!canManage) return false;
+  if (action === "block") return canBlock && item.status !== "blocked";
+  return true;
+}
+
+export function useCapabilityTableActions({
+  tenant,
+  kind,
+  projectId,
+  items,
+  canBlock = false,
+  canManage = true,
+}: UseCapabilityTableActionsOptions) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [confirm, setConfirm] = useState<CapabilityConfirmState | null>(null);
+  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const liveGuardRef = useRef({ tenant, projectId, kind, items, canBlock, canManage });
+
+  useEffect(() => {
+    liveGuardRef.current = { tenant, projectId, kind, items, canBlock, canManage };
+  }, [tenant, projectId, kind, items, canBlock, canManage]);
+
   const invalidate = [capKeys.kind(tenant, kind), capKeys.assignmentLists(tenant)];
 
   const setStatusMutation = useApiMutation<
@@ -119,40 +204,87 @@ export function useCapabilityTableActions(tenant: string, kind: CapabilityKind) 
     success: t("capabilities:deleted"),
   });
 
-  const pendingId = setStatusMutation.isPending
-    ? (setStatusMutation.variables?.item.id ?? null)
-    : removeMutation.isPending
-      ? (removeMutation.variables?.id ?? null)
+  const resolvedItem =
+    confirm && confirm.tenant === tenant && confirm.projectId === projectId && confirm.kind === kind
+      ? (items?.find((candidate) => candidate.id === confirm.itemId) ?? null)
       : null;
 
+  const activeConfirm =
+    confirm &&
+    resolvedItem &&
+    isConfirmActionAllowed(confirm.action, resolvedItem, canBlock, canManage)
+      ? { state: confirm, item: resolvedItem }
+      : null;
+
+  if (confirm !== null && activeConfirm === null) {
+    setConfirm(null);
+  }
+
   const controller: CapabilityActionsController = {
-    pendingId,
-    setStatus: (item, status) => setStatusMutation.mutate({ item, status }),
-    requestConfirm: (action, item) => setConfirm({ action, item }),
+    isPending: (id) => pendingCounts.has(actionScopeKey(tenant, projectId, kind, id)),
+    setStatus: (item, status) => {
+      const key = actionScopeKey(tenant, projectId, kind, item.id);
+      setPendingCounts((prev) => incrementPendingKey(prev, key));
+      void setStatusMutation
+        .mutateAsync({ item, status })
+        .catch(() => undefined)
+        .finally(() => {
+          setPendingCounts((prev) => decrementPendingKey(prev, key));
+        });
+    },
+    requestConfirm: (action, item) => {
+      setConfirm({ tenant, projectId, kind, itemId: item.id, action });
+    },
   };
 
-  const confirmDialog = confirm ? (
+  const confirmDialog = activeConfirm ? (
     <ConfirmDialog
       open
       onOpenChange={(o) => !o && setConfirm(null)}
       title={
-        confirm.action === "block" ? t("capabilities:blockTitle") : t("capabilities:deleteTitle")
+        activeConfirm.state.action === "block"
+          ? t("capabilities:blockTitle")
+          : t("capabilities:deleteTitle")
       }
       description={
-        confirm.action === "block"
-          ? t("capabilities:blockDescription", { name: confirm.item.name })
-          : t("capabilities:deleteDescription", { name: confirm.item.name })
+        activeConfirm.state.action === "block"
+          ? t("capabilities:blockDescription", { name: activeConfirm.item.name })
+          : t("capabilities:deleteDescription", { name: activeConfirm.item.name })
       }
       confirmLabel={
-        confirm.action === "block" ? t("capabilities:block") : t("common:actions.delete")
+        activeConfirm.state.action === "block"
+          ? t("capabilities:block")
+          : t("common:actions.delete")
       }
       destructive
       onConfirm={async () => {
-        if (confirm.action === "block") {
-          await setStatusMutation.mutateAsync({ item: confirm.item, status: "blocked" });
-        } else {
-          await removeMutation.mutateAsync(confirm.item);
+        const live = liveGuardRef.current;
+        const target = activeConfirm.state;
+        if (
+          live.tenant !== target.tenant ||
+          live.projectId !== target.projectId ||
+          live.kind !== target.kind
+        ) {
+          setConfirm(null);
+          return;
         }
+        const liveItem = live.items?.find((candidate) => candidate.id === target.itemId);
+        if (
+          !liveItem ||
+          !isConfirmActionAllowed(target.action, liveItem, live.canBlock, live.canManage)
+        ) {
+          setConfirm(null);
+          return;
+        }
+        const key = actionScopeKey(live.tenant, live.projectId, live.kind, liveItem.id);
+        await runTracked(
+          () => setPendingCounts((prev) => incrementPendingKey(prev, key)),
+          () =>
+            target.action === "block"
+              ? setStatusMutation.mutateAsync({ item: liveItem, status: "blocked" })
+              : removeMutation.mutateAsync(liveItem),
+          () => setPendingCounts((prev) => decrementPendingKey(prev, key)),
+        );
       }}
     />
   ) : null;
@@ -165,6 +297,7 @@ type MountedCapabilityMenuProps = {
   actions: MenuAction[];
   canBlock: boolean;
   controller: CapabilityActionsController;
+  initialOpenIntent: OpenIntent;
 };
 
 function MountedCapabilityMenu({
@@ -172,14 +305,36 @@ function MountedCapabilityMenu({
   actions,
   canBlock,
   controller,
+  initialOpenIntent,
 }: MountedCapabilityMenuProps) {
   const { t } = useTranslation(["capabilities", "common"]);
-  const busy = controller.pendingId === item.id;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const didReplayRef = useRef(false);
+  const busy = controller.isPending(item.id);
+  const isKeyboardMount = initialOpenIntent !== "pointer";
+
+  useLayoutEffect(() => {
+    if (didReplayRef.current) return;
+    didReplayRef.current = true;
+    if (!isKeyboardMount) return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: initialOpenIntent === "last" ? "ArrowUp" : "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, [initialOpenIntent, isKeyboardMount]);
+
   return (
-    <DropdownMenu defaultOpen>
+    <DropdownMenu defaultOpen={!isKeyboardMount}>
       <DropdownMenuTrigger
         render={
           <Button
+            ref={triggerRef}
             variant="ghost"
             size="icon-sm"
             aria-label={t("capabilities:actionsFor", { name: item.name })}
@@ -188,7 +343,11 @@ function MountedCapabilityMenu({
       >
         <MoreHorizontalIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
+      <DropdownMenuContent
+        align="end"
+        className="w-44"
+        finalFocus={(closeType) => (closeType === "keyboard" ? triggerRef.current : true)}
+      >
         {actions.length > 0 ? (
           <DropdownMenuGroup>
             {actions.map((a) => (
@@ -245,14 +404,21 @@ function StandaloneMountedCapabilityMenu({
   item,
   actions,
   canBlock,
+  initialOpenIntent,
 }: {
   tenant: string;
   kind: CapabilityKind;
   item: CapabilityItem;
   actions: MenuAction[];
   canBlock: boolean;
+  initialOpenIntent: OpenIntent;
 }) {
-  const { controller, confirmDialog } = useCapabilityTableActions(tenant, kind);
+  const { controller, confirmDialog } = useCapabilityTableActions({
+    tenant,
+    kind,
+    items: [item],
+    canBlock,
+  });
   return (
     <>
       <MountedCapabilityMenu
@@ -260,6 +426,7 @@ function StandaloneMountedCapabilityMenu({
         actions={actions}
         canBlock={canBlock}
         controller={controller}
+        initialOpenIntent={initialOpenIntent}
       />
       {confirmDialog}
     </>
@@ -284,9 +451,9 @@ export function CapabilityMenu({
   controller,
 }: CapabilityMenuProps) {
   const { t } = useTranslation(["capabilities", "common"]);
-  const [mounted, setMounted] = useState(false);
+  const [openIntent, setOpenIntent] = useState<OpenIntent | null>(null);
 
-  if (!mounted) {
+  if (openIntent === null) {
     return (
       <Button
         variant="ghost"
@@ -294,11 +461,14 @@ export function CapabilityMenu({
         aria-label={t("capabilities:actionsFor", { name: item.name })}
         aria-haspopup="menu"
         aria-expanded={false}
-        onClick={() => setMounted(true)}
+        onClick={() => setOpenIntent("pointer")}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+          if (e.key === "ArrowUp") {
             e.preventDefault();
-            setMounted(true);
+            setOpenIntent("last");
+          } else if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setOpenIntent("first");
           }
         }}
       >
@@ -314,6 +484,7 @@ export function CapabilityMenu({
         actions={actions}
         canBlock={canBlock}
         controller={controller}
+        initialOpenIntent={openIntent}
       />
     );
   }
@@ -325,6 +496,7 @@ export function CapabilityMenu({
       item={item}
       actions={actions}
       canBlock={canBlock}
+      initialOpenIntent={openIntent}
     />
   );
 }

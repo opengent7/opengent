@@ -24,13 +24,47 @@ export type ModeMutationVars = {
   mode: Mode;
 };
 
+function modeScopeKey(
+  tenant: string,
+  projectId: string | undefined,
+  kind: CapabilityKind,
+  id: string,
+): string {
+  return `${tenant}\0${projectId ?? ""}\0${kind}\0${id}`;
+}
+
+function incrementPendingKey(
+  prev: ReadonlyMap<string, number>,
+  key: string,
+): ReadonlyMap<string, number> {
+  const next = new Map(prev);
+  next.set(key, (next.get(key) ?? 0) + 1);
+  return next;
+}
+
+function decrementPendingKey(
+  prev: ReadonlyMap<string, number>,
+  key: string,
+): ReadonlyMap<string, number> {
+  const cur = prev.get(key);
+  if (cur === undefined) return prev;
+  const next = new Map(prev);
+  if (cur <= 1) {
+    next.delete(key);
+  } else {
+    next.set(key, cur - 1);
+  }
+  return next;
+}
+
 export function useCapabilityModeMutation(
   tenant: string,
   kind: CapabilityKind,
   projectId?: string,
 ) {
   const { t } = useTranslation("capabilities");
-  return useApiMutation({
+  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const mutation = useApiMutation({
     mutationFn: ({ kind: itemKind, id, mode }: ModeMutationVars) =>
       api.capabilities.setAssignment({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -40,6 +74,22 @@ export function useCapabilityModeMutation(
     invalidate: modeKeys(tenant, kind, projectId),
     success: t("modeSaved"),
   });
+
+  const selectMode = (vars: ModeMutationVars) => {
+    const key = modeScopeKey(tenant, projectId, vars.kind, vars.id);
+    setPendingCounts((prev) => incrementPendingKey(prev, key));
+    void mutation
+      .mutateAsync(vars)
+      .catch(() => undefined)
+      .finally(() => {
+        setPendingCounts((prev) => decrementPendingKey(prev, key));
+      });
+  };
+
+  const isPendingFor = (id: string): boolean =>
+    pendingCounts.has(modeScopeKey(tenant, projectId, kind, id));
+
+  return { selectMode, isPendingFor };
 }
 
 type ModeSelectProps = {
@@ -110,14 +160,14 @@ function StandaloneMountedModeSelect({
   options: readonly Mode[];
   projectId?: string;
 }) {
-  const mutation = useCapabilityModeMutation(tenant, kind, projectId);
+  const { selectMode, isPendingFor } = useCapabilityModeMutation(tenant, kind, projectId);
   return (
     <MountedModeSelect
       label={label}
       value={value}
       options={options}
-      disabled={mutation.isPending}
-      onChange={(mode) => mutation.mutate({ kind, id, mode })}
+      disabled={isPendingFor(id)}
+      onChange={(mode) => selectMode({ kind, id, mode })}
     />
   );
 }

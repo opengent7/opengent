@@ -1908,4 +1908,168 @@ describe("DataTable virtualization and memoization boundaries", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
+
+  it("exposes functional typed header, column, row, cell, and table context methods including toggleVisibility and renderValue", async () => {
+    const user = userEvent.setup();
+    type MetricRow = { id: string; name: string; optionalNote?: string };
+    const cols: ColumnDef<MetricRow>[] = [
+      {
+        id: "name",
+        accessorKey: "name",
+        meta: { label: "Name" },
+        header: ({ column, header, table }) => (
+          <button
+            type="button"
+            onClick={() => table.getColumn("optionalNote")?.toggleVisibility(false)}
+          >
+            {`${column.id}:${String(column.getIsVisible())}:${String(column.getCanHide())}:${header.colSpan}:${table.getVisibleLeafColumns().length}/${table.getAllLeafColumns().length}:${table.getHeaderGroups().length}:${String(table.getState().columnVisibility.optionalNote !== false)}`}
+          </button>
+        ),
+        cell: ({ row, column, cell, getValue, renderValue, table }) => (
+          <span>
+            {`${row.id}|${row.index}|${String(getValue())}|${String(renderValue())}|${String(row.renderValue("optionalNote"))}|${String(cell.renderValue())}|${String(column.getIsVisible())}|${row.getVisibleCells().length}/${row.getAllCells().length}|${table.getAllColumns().length}`}
+          </span>
+        ),
+      },
+      {
+        id: "optionalNote",
+        accessorKey: "optionalNote",
+        header: "Note",
+        meta: { label: "Note" },
+      },
+    ];
+
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={[{ id: "m1", name: "Alpha", optionalNote: undefined }]}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const headerBtn = screen.getByRole("button", { name: "name:true:true:1:2/2:1:true" });
+    expect(headerBtn).toBeVisible();
+    expect(screen.getByText("m1|0|Alpha|Alpha|null|Alpha|true|2/2|2")).toBeVisible();
+
+    await user.click(headerBtn);
+    expect(screen.queryByRole("columnheader", { name: "Note" })).toBeNull();
+    expect(screen.getByRole("button", { name: "name:true:true:1:1/2:1:false" })).toBeVisible();
+    expect(screen.getByText("m1|0|Alpha|Alpha|null|Alpha|true|1/2|2")).toBeVisible();
+  });
+
+  it("matches TanStack Table 8.21.3 default accessor formatting, dotted-key precedence, and default header generation", () => {
+    type ParityRow = {
+      id: string;
+      flagTrue: boolean;
+      flagFalse: boolean;
+      zero: number;
+      nil: null;
+      undef?: string;
+      obj: { nested: number };
+      nullProto: Record<string, unknown>;
+      "profile.name"?: string;
+      profile?: { name: string };
+      computedBase: number;
+    };
+    const nullProtoObj = Object.create(null) as Record<string, unknown>;
+    nullProtoObj.k = 1;
+
+    const cols: ColumnDef<ParityRow>[] = [
+      { accessorKey: "flagTrue" },
+      { accessorKey: "flagFalse" },
+      { accessorKey: "zero" },
+      { accessorKey: "nil" },
+      { accessorKey: "undef" },
+      { accessorKey: "obj" },
+      { accessorKey: "nullProto" },
+      { id: "dotted", accessorKey: "profile.name" },
+      { id: "computed", accessorFn: (r) => r.computedBase * 2 },
+      { id: "blankHeader", header: "", accessorKey: "id" },
+    ];
+
+    const data: ParityRow[] = [
+      {
+        id: "r1",
+        flagTrue: true,
+        flagFalse: false,
+        zero: 0,
+        nil: null,
+        undef: undefined,
+        obj: { nested: 1 },
+        nullProto: nullProtoObj,
+        "profile.name": "flat-shadowed",
+        profile: { name: "nested-winner" },
+        computedBase: 21,
+      },
+      {
+        id: "r2",
+        flagTrue: false,
+        flagFalse: true,
+        zero: 7,
+        nil: null,
+        undef: "present",
+        obj: { nested: 2 },
+        nullProto: nullProtoObj,
+        "profile.name": "flat-fallback",
+        computedBase: 5,
+      },
+    ];
+
+    const { container } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={data}
+        isPending={false}
+        error={null}
+        getRowId={(r) => r.id}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent);
+    expect(headers).toEqual([
+      "flagTrue",
+      "flagFalse",
+      "zero",
+      "nil",
+      "undef",
+      "obj",
+      "nullProto",
+      "profile.name",
+      "computed",
+      "",
+    ]);
+
+    const bodyRows = [...container.querySelectorAll("tbody tr")];
+    const row1Cells = [...bodyRows[0]!.querySelectorAll("td")].map((td) => td.textContent);
+    expect(row1Cells).toEqual([
+      "true",
+      "false",
+      "0",
+      "",
+      "",
+      "[object Object]",
+      "",
+      "nested-winner",
+      "42",
+      "r1",
+    ]);
+
+    const row2Cells = [...bodyRows[1]!.querySelectorAll("td")].map((td) => td.textContent);
+    expect(row2Cells).toEqual([
+      "false",
+      "true",
+      "7",
+      "",
+      "present",
+      "[object Object]",
+      "",
+      "flat-fallback",
+      "10",
+      "r2",
+    ]);
+  });
 });

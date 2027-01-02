@@ -57,11 +57,11 @@ export function useApiMutation<TVars = void, TResult = unknown>(
         const invalidations = Promise.all(
           filters.map((filter) => queryClient.invalidateQueries(filter)),
         );
-        if (opts.awaitInvalidation) {
+        if (opts.awaitInvalidation === false) {
+          void invalidations.catch(() => undefined);
+        } else {
           await invalidations;
           if (getSessionEpoch() !== epoch) return;
-        } else {
-          void invalidations.catch(() => undefined);
         }
       }
       const success =

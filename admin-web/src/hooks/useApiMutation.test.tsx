@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { OpenGentApiError } from "@opengent/sdk";
 import * as tanstackQuery from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as React from "react";
@@ -11,7 +12,6 @@ import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { OpenGentApiError } from "@opengent/sdk";
 import * as apiErrors from "~/api/errors";
 import { toast } from "~/components/ui/toast";
 import * as toastMod from "~/components/ui/toast";
@@ -163,27 +163,24 @@ describe("useApiMutation", () => {
     expect(onChildRender).toHaveBeenCalledTimes(1);
   });
 
-  it("marks queries stale synchronously and unlocks UI without waiting for stalled background refetches by default", async () => {
+  it("awaits query invalidation by default so isPending, toast, and onSuccess wait for active refetches", async () => {
     const toastSpy = vi.spyOn(toast, "add");
     const onSuccess = vi.fn();
     let resolveRefetch!: (value: string) => void;
-    const refetchStarted = vi.fn();
 
     function Harness() {
       tanstackQuery.useQuery({
-        queryKey: ["slow-items"],
-        queryFn: () => {
-          refetchStarted();
-          return new Promise<string>((resolve) => {
+        queryKey: ["default-blocking-items"],
+        queryFn: () =>
+          new Promise<string>((resolve) => {
             resolveRefetch = resolve;
-          });
-        },
+          }),
         initialData: "initial",
         staleTime: 60_000,
       });
       const save = useApiMutation({
         mutationFn: async () => "saved",
-        invalidate: [["slow-items"]],
+        invalidate: [["default-blocking-items"]],
         success: "Saved!",
         onSuccess,
       });
@@ -200,52 +197,8 @@ describe("useApiMutation", () => {
     const { queryClient } = renderWithQueryClient(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("saved", undefined));
-    expect(screen.getByTestId("pending")).toHaveTextContent("false");
-    expect(toastSpy).toHaveBeenCalledWith({ type: "success", title: "Saved!" });
-    expect(queryClient.getQueryState(["slow-items"])?.isInvalidated).toBe(true);
-    expect(refetchStarted).toHaveBeenCalledTimes(1);
-
-    resolveRefetch("fresh");
-    await waitFor(() => expect(queryClient.getQueryData(["slow-items"])).toBe("fresh"));
-  });
-
-  it("waits for query invalidation before toast and onSuccess when awaitInvalidation is true", async () => {
-    const toastSpy = vi.spyOn(toast, "add");
-    const onSuccess = vi.fn();
-    let resolveRefetch!: (value: string) => void;
-
-    function Harness() {
-      tanstackQuery.useQuery({
-        queryKey: ["blocking-items"],
-        queryFn: () =>
-          new Promise<string>((resolve) => {
-            resolveRefetch = resolve;
-          }),
-        initialData: "initial",
-        staleTime: 60_000,
-      });
-      const save = useApiMutation({
-        mutationFn: async () => "saved",
-        invalidate: [["blocking-items"]],
-        awaitInvalidation: true,
-        success: "Saved!",
-        onSuccess,
-      });
-      return (
-        <div>
-          <span data-testid="pending">{String(save.isPending)}</span>
-          <button type="button" onClick={() => save.mutate()}>
-            Save
-          </button>
-        </div>
-      );
-    }
-
-    renderWithQueryClient(<Harness />);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
     await waitFor(() => expect(resolveRefetch).toBeTypeOf("function"));
+    expect(queryClient.getQueryState(["default-blocking-items"])?.isInvalidated).toBe(true);
     expect(onSuccess).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId("pending")).toHaveTextContent("true");
@@ -254,25 +207,102 @@ describe("useApiMutation", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("saved", undefined));
     expect(toastSpy).toHaveBeenCalledWith({ type: "success", title: "Saved!" });
     expect(screen.getByTestId("pending")).toHaveTextContent("false");
+    expect(queryClient.getQueryData(["default-blocking-items"])).toBe("fresh");
   });
 
-  it("suppresses stale onSuccess and error toasts across session epoch changes and respects toastError: false", async () => {
+  it("supports opt-in non-blocking invalidation (awaitInvalidation: false) and swallows rejected background refetches", async () => {
+    const toastSpy = vi.spyOn(toast, "add");
+    const onSuccess = vi.fn();
+    let rejectRefetch!: (err: Error) => void;
+    const refetchStarted = vi.fn();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+
+    try {
+      function Harness() {
+        tanstackQuery.useQuery({
+          queryKey: ["opt-in-nonblocking-items"],
+          queryFn: () => {
+            refetchStarted();
+            return new Promise<string>((_resolve, reject) => {
+              rejectRefetch = reject;
+            });
+          },
+          initialData: "initial",
+          staleTime: 60_000,
+        });
+        const save = useApiMutation({
+          mutationFn: async () => "saved",
+          invalidate: [["opt-in-nonblocking-items"]],
+          awaitInvalidation: false,
+          success: "Saved fast!",
+          onSuccess,
+        });
+        return (
+          <div>
+            <span data-testid="pending">{String(save.isPending)}</span>
+            <button type="button" onClick={() => save.mutate()}>
+              Save
+            </button>
+          </div>
+        );
+      }
+
+      const { queryClient } = renderWithQueryClient(<Harness />);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("saved", undefined));
+      expect(screen.getByTestId("pending")).toHaveTextContent("false");
+      expect(toastSpy).toHaveBeenCalledWith({ type: "success", title: "Saved fast!" });
+      expect(queryClient.getQueryState(["opt-in-nonblocking-items"])?.isInvalidated).toBe(true);
+      expect(refetchStarted).toHaveBeenCalledTimes(1);
+
+      rejectRefetch(new Error("refetch tcp reset"));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("suppresses stale onSuccess across session epoch changes for both awaited and non-blocking modes and respects toastError: false", async () => {
     const toastSpy = vi.spyOn(toast, "add");
     const onSuccess = vi.fn();
     let resolveWrite!: (value: string) => void;
+    let resolveRefetch!: (value: string) => void;
 
-    function Harness({ toastError }: { toastError?: boolean }) {
+    function Harness({
+      toastError,
+      awaitInvalidation,
+    }: {
+      toastError?: boolean;
+      awaitInvalidation?: boolean;
+    }) {
+      tanstackQuery.useQuery({
+        queryKey: ["epoch-guarded-list"],
+        queryFn: () =>
+          new Promise<string>((resolve) => {
+            resolveRefetch = resolve;
+          }),
+        initialData: "v1",
+        staleTime: 60_000,
+      });
       const m = useApiMutation({
-        mutationFn: (mode: "succeed" | "fail") => {
+        mutationFn: (mode: "succeed" | "fast-succeed" | "fail") => {
           if (mode === "fail") {
             return Promise.reject(
               new OpenGentApiError(500, "INTERNAL", "boom", undefined, "req_123"),
             );
           }
+          if (mode === "fast-succeed") return Promise.resolve("ok-fast");
           return new Promise<string>((resolve) => {
             resolveWrite = resolve;
           });
         },
+        invalidate: [["epoch-guarded-list"]],
+        awaitInvalidation,
         success: "Done",
         toastError,
         onSuccess,
@@ -282,6 +312,9 @@ describe("useApiMutation", () => {
           <button type="button" onClick={() => m.mutate("succeed")}>
             Succeed
           </button>
+          <button type="button" onClick={() => m.mutate("fast-succeed")}>
+            FastSucceed
+          </button>
           <button type="button" onClick={() => m.mutate("fail")}>
             Fail
           </button>
@@ -289,13 +322,24 @@ describe("useApiMutation", () => {
       );
     }
 
-    const { rerender } = renderWithQueryClient(<Harness />);
+    const { rerender } = renderWithQueryClient(<Harness awaitInvalidation={false} />);
     fireEvent.click(screen.getByRole("button", { name: "Succeed" }));
     await waitFor(() => expect(resolveWrite).toBeTypeOf("function"));
     advanceSessionEpoch();
     resolveWrite("ok");
     await act(async () => {
       await Promise.resolve();
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(toastSpy).not.toHaveBeenCalled();
+
+    rerender(<Harness awaitInvalidation={true} />);
+    fireEvent.click(screen.getByRole("button", { name: "FastSucceed" }));
+    await waitFor(() => expect(resolveRefetch).toBeTypeOf("function"));
+    advanceSessionEpoch();
+    resolveRefetch("v2");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
     });
     expect(onSuccess).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
