@@ -492,7 +492,7 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 			t.Errorf("GetSubscriptionAccountQuotaForUpdate must keep FOR UPDATE locking:\n%s", query)
 		}
 
-		wantCols := []string{"quota_snapshot", "plan_type"}
+		wantCols := []string{"observed_at", "quota_snapshot", "plan_type"}
 		if !slices.Equal(cols, wantCols) {
 			t.Errorf("GetSubscriptionAccountQuotaForUpdate columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
 		}

@@ -1124,15 +1124,6 @@ func TestModelVirtualKeyAuthIgnoresRouteOnlyPubSubPayloads(t *testing.T) {
 		t.Fatalf("expected 0 DB reloads after route-only pubsub payloads, got reads=%d", got)
 	}
 
-	invalidateModelGatewayRouteCache("tnt_a")
-	invalidateModelGatewayRouteCache("")
-	if _, err := svc.AuthenticateVirtualKey(context.Background(), tokA); err != nil {
-		t.Fatalf("warm auth A after local route-only bus: %v", err)
-	}
-	if got := st.dbAuthReads.Load(); got != 2 {
-		t.Fatalf("expected 0 DB reloads after local route-only bus, got reads=%d", got)
-	}
-
 	bus.publish("tnt_a")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

@@ -1416,8 +1416,7 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		return nil
 	})
 	if err == nil && changed {
-		s.InvalidateTenant(tenantID)
-		invalidateModelGatewayCache(tenantID)
+		s.invalidateLocalTenant(tenantID)
 	}
 	if err == nil && revokedErr != nil {
 		err = revokedErr
@@ -1454,11 +1453,12 @@ func (s *CredentialService) MarkSubscriptionAccountRevoked(ctx context.Context, 
 		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil {
-		s.InvalidateTenant(tenantID)
-		invalidateModelGatewayCache(tenantID)
+		s.invalidateLocalTenant(tenantID)
 	}
 	return err
 }
+
+const subscriptionQuotaObservedAtRefreshInterval = 30 * time.Second
 
 func cloneSubscriptionQuotaSnapshot(in *domain.SubscriptionQuotaSnapshot) *domain.SubscriptionQuotaSnapshot {
 	if in == nil {
@@ -1522,7 +1522,8 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 	if tenantID == "" || accountID == "" || len(windows) == 0 {
 		return nil
 	}
-	updated := false
+	obsUTC := observedAt.UTC()
+	routingChanged := false
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		row, err := q.GetSubscriptionAccountQuotaForUpdate(ctx, sqlc.GetSubscriptionAccountQuotaForUpdateParams{
 			TenantID: tenantID, ID: accountID,
@@ -1562,12 +1563,15 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 				snap.Windows = append(snap.Windows, obs)
 			}
 		}
-		if prev != nil &&
+		semanticallyUnchanged := prev != nil &&
 			subscriptionQuotaSnapshotsEqual(prev, snap) &&
-			(snap.PlanType == "" || snap.PlanType == row.PlanType) {
+			(snap.PlanType == "" || snap.PlanType == row.PlanType)
+		if semanticallyUnchanged &&
+			row.ObservedAt.Valid &&
+			obsUTC.Sub(row.ObservedAt.Time.UTC()) < subscriptionQuotaObservedAtRefreshInterval {
 			return nil
 		}
-		snap.ObservedAt = observedAt.UTC().Format(time.RFC3339)
+		snap.ObservedAt = obsUTC.Format(time.RFC3339)
 		raw, err := json.Marshal(snap)
 		if err != nil {
 			return err
@@ -1576,20 +1580,22 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 			TenantID:      tenantID,
 			ID:            accountID,
 			QuotaSnapshot: raw,
-			ObservedAt:    ts(observedAt.UTC()),
+			ObservedAt:    ts(obsUTC),
 			PlanType:      snap.PlanType,
 		}); err != nil {
 			return err
 		}
-		if err := notifyModelGatewayRouteChangedTx(ctx, tx, tenantID); err != nil {
+		if semanticallyUnchanged {
+			return nil
+		}
+		if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		updated = true
+		routingChanged = true
 		return nil
 	})
-	if err == nil && updated {
-		s.InvalidateTenantRoutes(tenantID)
-		invalidateModelGatewayRouteCache(tenantID)
+	if err == nil && routingChanged {
+		s.invalidateLocalTenant(tenantID)
 	}
 	return err
 }

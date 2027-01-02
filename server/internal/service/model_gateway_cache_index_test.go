@@ -693,6 +693,40 @@ func TestCredentialCacheInvalidationGranularityAndZeroization(t *testing.T) {
 		}
 	})
 
+	t.Run("InvalidateTenantRoutes bounds routeEpochGen memory and clears on InvalidateAll", func(t *testing.T) {
+		svc := newTestCacheService(t, baseNow, 64)
+		svc.routeEpochMaxTenants = 8
+
+		g, te := svc.epochs("tnt_keep")
+		svc.putCachedCred(modelCredCacheKey{tenantID: "tnt_keep", providerID: "mgw_1", accountID: "mga_1"}, []byte("keep-cred"), "d", "s", baseNow, baseNow, baseNow.Add(10*time.Second), baseNow, g, te)
+		svc.putCachedProviderCred(providerCredCacheKey{tenantID: "tnt_keep", providerID: "mdp_1"}, []string{"prj_1"}, nil, baseURL, true, []byte("keep-prov"), baseNow.Add(10*time.Second), baseNow, g, te)
+
+		for i := range 50 {
+			tid := fmt.Sprintf("tnt_churn_%03d", i)
+			rg, rte := svc.routeEpochs(tid)
+			svc.putCachedRoute(modelRouteCacheKey{tenantID: tid, projectID: "prj_1", model: "gpt-4o"}, gateway.ModelRoute{RevisionID: tid}, baseNow.Add(10*time.Second), baseNow, rg, rte)
+			svc.InvalidateTenantRoutes(tid)
+			cur := svc.routeEpochGen.Load()
+			if cur == nil || cur.count.Load() > 8 {
+				t.Fatalf("step %d: routeEpochGen count exceeded cap 8: %+v", i, cur)
+			}
+		}
+		assertCacheInvariants(t, svc)
+
+		if val, _, _, _, _, _, ok := svc.getCachedCred(modelCredCacheKey{tenantID: "tnt_keep", providerID: "mgw_1", accountID: "mga_1"}, baseNow); !ok || val != "keep-cred" {
+			t.Fatalf("credCache must survive route epoch rotation, got (%q, %v)", val, ok)
+		}
+		if _, _, _, _, val, _, ok := svc.getCachedProviderCred(providerCredCacheKey{tenantID: "tnt_keep", providerID: "mdp_1"}, baseNow); !ok || val != "keep-prov" {
+			t.Fatalf("provCredCache must survive route epoch rotation, got (%q, %v)", val, ok)
+		}
+
+		svc.InvalidateAll()
+		if cur := svc.routeEpochGen.Load(); cur != nil && cur.count.Load() != 0 {
+			t.Fatalf("InvalidateAll must clear routeEpochGen tenants, count=%d", cur.count.Load())
+		}
+		assertCacheInvariants(t, svc)
+	})
+
 	t.Run("nil receiver and zero-value CredentialService safety", func(t *testing.T) {
 		var nilSvc *CredentialService
 		nilSvc.InvalidateAll()

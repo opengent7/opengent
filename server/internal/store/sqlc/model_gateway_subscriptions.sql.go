@@ -773,7 +773,7 @@ func (q *Queries) GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSu
 }
 
 const getSubscriptionAccountQuotaForUpdate = `-- name: GetSubscriptionAccountQuotaForUpdate :one
-SELECT quota_snapshot, plan_type
+SELECT observed_at, quota_snapshot, plan_type
 FROM model_gateway_accounts
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -785,6 +785,7 @@ type GetSubscriptionAccountQuotaForUpdateParams struct {
 }
 
 type GetSubscriptionAccountQuotaForUpdateRow struct {
+	ObservedAt    pgtype.Timestamptz
 	QuotaSnapshot []byte
 	PlanType      string
 }
@@ -792,7 +793,7 @@ type GetSubscriptionAccountQuotaForUpdateRow struct {
 func (q *Queries) GetSubscriptionAccountQuotaForUpdate(ctx context.Context, arg GetSubscriptionAccountQuotaForUpdateParams) (GetSubscriptionAccountQuotaForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getSubscriptionAccountQuotaForUpdate, arg.TenantID, arg.ID)
 	var i GetSubscriptionAccountQuotaForUpdateRow
-	err := row.Scan(&i.QuotaSnapshot, &i.PlanType)
+	err := row.Scan(&i.ObservedAt, &i.QuotaSnapshot, &i.PlanType)
 	return i, err
 }
 

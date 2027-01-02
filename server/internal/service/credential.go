@@ -37,14 +37,15 @@ type CredentialService struct {
 	cacheTTL        atomic.Int64
 	cacheMaxEntries int
 
-	closed             atomic.Bool
-	singleProcessCache atomic.Bool
-	pubsubAttached     atomic.Bool
-	pubsubLive         atomic.Bool
-	globalEpoch        atomic.Uint64
-	globalRouteEpoch   atomic.Uint64
-	tenantEpochs       sync.Map
-	routeTenantEpochs  sync.Map
+	closed               atomic.Bool
+	singleProcessCache   atomic.Bool
+	pubsubAttached       atomic.Bool
+	pubsubLive           atomic.Bool
+	globalEpoch          atomic.Uint64
+	tenantEpochs         sync.Map
+	routeEpochMu         sync.Mutex
+	routeEpochGen        atomic.Pointer[routeEpochGen]
+	routeEpochMaxTenants int
 
 	pubsubMu          sync.Mutex
 	pubsubCancel      context.CancelFunc

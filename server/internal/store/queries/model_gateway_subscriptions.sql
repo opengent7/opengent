@@ -136,7 +136,7 @@ WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.id = sqlc.arg('id')
 FOR UPDATE OF a;
 
 -- name: GetSubscriptionAccountQuotaForUpdate :one
-SELECT quota_snapshot, plan_type
+SELECT observed_at, quota_snapshot, plan_type
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR UPDATE;
