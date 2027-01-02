@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 
 	"github.com/opengent7/opengent/server/internal/config"
-	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
 type stringSliceFlag []string
@@ -34,10 +34,6 @@ func runPlaneCommandIO(c *client, env config.OGCTLEntrypoint, plane opsPlane, ar
 		printPlaneUsage(stdout, plane)
 		return nil
 	}
-	cat, err := loadOpsCatalog()
-	if err != nil {
-		return err
-	}
 	switch args[0] {
 	case "doctor":
 		return runDoctor(c, env, plane, args[1:], stdout)
@@ -52,26 +48,54 @@ func runPlaneCommandIO(c *client, env config.OGCTLEntrypoint, plane opsPlane, ar
 		}
 		return runTenantSummary(c, env, args[1:], stdout)
 	case "domains":
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
+		}
 		return runDomains(cat, plane, args[1:], stdout)
 	case "ops":
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
+		}
 		return runListOps(cat, plane, args[1:], stdout)
 	case "describe":
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
+		}
 		return runDescribe(cat, plane, args[1:], stdout)
 	case "call":
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
+		}
 		return runCall(c, env, cat, plane, args[1:], stdin, stdout)
 	case "runtime":
 		if plane != planePlatform {
 			return errors.New("`runtime` is a platform command; use `ogctl platform runtime register --from-image ...`")
+		}
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
 		}
 		return runPlatformRuntime(c, env, cat, args[1:], stdin, stdout)
 	case "multi-cloud":
 		if plane != planePlatform {
 			return errors.New("`multi-cloud` is a platform command; use `ogctl platform multi-cloud status|update`")
 		}
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
+		}
 		return runPlatformMultiCloud(c, env, cat, args[1:], stdin, stdout)
 	case "reclaimable":
 		if plane != planeTenant {
 			return errors.New("`reclaimable` is a tenant command; use `ogctl tenant reclaimable --target <tgt_...>`")
+		}
+		cat, err := loadOpsCatalog()
+		if err != nil {
+			return err
 		}
 		return runTenantReclaimable(c, env, cat, args[1:], stdin, stdout)
 	case "wait":
@@ -238,6 +262,40 @@ func runDoctor(c *client, env config.OGCTLEntrypoint, plane opsPlane, args []str
 	return writeJSON(stdout, report, *compact)
 }
 
+const maxCompositeFetchConcurrency = 9
+
+type compositeFetchSpec struct {
+	key        string
+	path       string
+	withHeader bool
+}
+
+func fetchCompositeBatch(targets []compositeFetchSpec, fn func(compositeFetchSpec) any) []any {
+	results := make([]any, len(targets))
+	if len(targets) == 0 {
+		return results
+	}
+	workers := min(len(targets), maxCompositeFetchConcurrency)
+	jobs := make(chan int, len(targets))
+	for i := range targets {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				results[idx] = fn(targets[idx])
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
 func runPlatformHealth(c *client, env config.OGCTLEntrypoint, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("health", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -253,35 +311,40 @@ func runPlatformHealth(c *client, env config.OGCTLEntrypoint, args []string, std
 		return err
 	}
 
-	fetch := func(path string) any {
-		r := c.call(http.MethodGet, path, nil, as(ac.Token, ""))
-		if r.err != nil {
-			return map[string]any{"error": r.err.Error()}
-		}
-		if r.status >= 400 {
-			return map[string]any{"error": formatAPIError(path, r).Error()}
-		}
-		return r.body
-	}
-
 	q := url.Values{}
 	q.Set("days", fmt.Sprintf("%d", *days))
 	if *tz != "" {
 		q.Set("tz", *tz)
 	}
 
-	out := map[string]any{
-		"plane":               planePlatform,
-		"base_url":            c.base,
-		"healthz":             fetch("/healthz"),
-		"overview":            fetch("/platform/overview?" + q.Encode()),
-		"pending_signups":     fetch("/signup-requests?status=pending&page_size=20"),
-		"pending_relay_certs": fetch("/platform/relay-cert-renewals?status=pending&page_size=20"),
-		"recent_image_builds": fetch("/platform/image-builds?page_size=10"),
-		"runtime_rollouts":    fetch("/runtime-rollouts?page_size=20"),
-		"runtimes":            fetch("/runtimes"),
-		"multi_cloud_rollout": fetch("/platform/multi-cloud-rollout"),
-		"suspended_tenants":   fetch("/tenants?status=suspended&page_size=20&include_total=true"),
+	targets := []compositeFetchSpec{
+		{key: "healthz", path: "/healthz"},
+		{key: "overview", path: "/platform/overview?" + q.Encode()},
+		{key: "pending_signups", path: "/signup-requests?status=pending&page_size=20"},
+		{key: "pending_relay_certs", path: "/platform/relay-cert-renewals?status=pending&page_size=20"},
+		{key: "recent_image_builds", path: "/platform/image-builds?page_size=10"},
+		{key: "runtime_rollouts", path: "/runtime-rollouts?page_size=20"},
+		{key: "runtimes", path: "/runtimes"},
+		{key: "multi_cloud_rollout", path: "/platform/multi-cloud-rollout"},
+		{key: "suspended_tenants", path: "/tenants?status=suspended&page_size=20&include_total=true"},
+	}
+
+	results := fetchCompositeBatch(targets, func(t compositeFetchSpec) any {
+		r := c.call(http.MethodGet, t.path, nil, as(ac.Token, ""))
+		if r.err != nil {
+			return map[string]any{"error": r.err.Error()}
+		}
+		if r.status >= 400 {
+			return map[string]any{"error": formatAPIError(t.path, r).Error()}
+		}
+		return r.body
+	})
+
+	out := make(map[string]any, 11)
+	out["plane"] = planePlatform
+	out["base_url"] = c.base
+	for i, t := range targets {
+		out[t.key] = results[i]
 	}
 	return writeJSON(stdout, out, *compact)
 }
@@ -300,31 +363,36 @@ func runTenantSummary(c *client, env config.OGCTLEntrypoint, args []string, stdo
 		return err
 	}
 
-	fetch := func(path string, withHeader bool) any {
+	targets := []compositeFetchSpec{
+		{key: "tenant", path: "/tenants/" + url.PathEscape(ac.Tenant), withHeader: false},
+		{key: "system_status", path: "/system-status", withHeader: true},
+		{key: "instance_stats", path: "/instance-stats", withHeader: true},
+		{key: "quotas", path: "/quotas", withHeader: true},
+		{key: "pending_egress_requests", path: "/egress-rule-requests?status=pending&page_size=20", withHeader: true},
+		{key: "recent_operations", path: "/operations?page_size=10", withHeader: true},
+	}
+
+	results := fetchCompositeBatch(targets, func(t compositeFetchSpec) any {
 		hdrTenant := ""
-		if withHeader {
+		if t.withHeader {
 			hdrTenant = ac.Tenant
 		}
-		r := c.call(http.MethodGet, path, nil, as(ac.Token, hdrTenant))
+		r := c.call(http.MethodGet, t.path, nil, as(ac.Token, hdrTenant))
 		if r.err != nil {
 			return map[string]any{"error": r.err.Error()}
 		}
 		if r.status >= 400 {
-			return map[string]any{"error": formatAPIError(path, r).Error()}
+			return map[string]any{"error": formatAPIError(t.path, r).Error()}
 		}
 		return r.body
-	}
+	})
 
-	out := map[string]any{
-		"plane":                   planeTenant,
-		"base_url":                c.base,
-		"tenant_ref":              ac.Tenant,
-		"tenant":                  fetch("/tenants/"+url.PathEscape(ac.Tenant), false),
-		"system_status":           fetch("/system-status", true),
-		"instance_stats":          fetch("/instance-stats", true),
-		"quotas":                  fetch("/quotas", true),
-		"pending_egress_requests": fetch("/egress-rule-requests?status=pending&page_size=20", true),
-		"recent_operations":       fetch("/operations?page_size=10", true),
+	out := make(map[string]any, 9)
+	out["plane"] = planeTenant
+	out["base_url"] = c.base
+	out["tenant_ref"] = ac.Tenant
+	for i, t := range targets {
+		out[t.key] = results[i]
 	}
 	return writeJSON(stdout, out, *compact)
 }
@@ -477,10 +545,6 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 	if !ok {
 		return fmt.Errorf("unknown %s operation %q (run `ogctl %s ops --query %s`)", plane, opID, plane, opID)
 	}
-	spec, err := gen.GetSpec()
-	if err != nil {
-		return err
-	}
 
 	bindName := "none"
 	switch op.TenantBind {
@@ -511,11 +575,15 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 		"path_params":           op.PathParams,
 		"query_params":          op.QueryParams,
 	}
-	if op.RequestSchema != nil {
-		doc["request_schema"] = describeSchema(spec, op.RequestSchema, 4)
+	reqSchema, reqExample, err := describeOpRequest(op)
+	if err != nil {
+		return err
 	}
-	if op.RequestExample != nil {
-		doc["request_example"] = op.RequestExample
+	if reqSchema != nil {
+		doc["request_schema"] = reqSchema
+	}
+	if reqExample != nil {
+		doc["request_example"] = reqExample
 	}
 	return writeJSON(stdout, doc, false)
 }

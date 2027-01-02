@@ -121,6 +121,7 @@ gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && $(OAPI_CODEGEN) -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/httpopsgen api/openapi.yaml internal/http/operations_gen.go
+	cd $(SERVER_DIR) && go test ./cmd/ogctl -run '^TestOpsCatalogGen$$' -update
 	cd $(SERVER_DIR) && $(OAPI_CODEGEN) -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && $(SQLC) generate

@@ -1,3 +1,5 @@
+//go:generate go test -run "^TestOpsCatalogGen$" -update
+
 package main
 
 import (
@@ -327,13 +329,48 @@ var nonAdminTags = map[string]bool{
 	"registry":    true,
 }
 
-var loadOpsCatalog = sync.OnceValues(buildOpsCatalog)
+var (
+	loadOpsCatalog = sync.OnceValues(buildOpsCatalog)
+
+	openAPISpecMu  sync.Mutex
+	openAPISpecDoc *openapi3.T
+	openAPISpecErr error
+	openAPISpecSet bool
+)
+
+func loadOpenAPISpec() (*openapi3.T, error) {
+	openAPISpecMu.Lock()
+	defer openAPISpecMu.Unlock()
+	if !openAPISpecSet {
+		openAPISpecDoc, openAPISpecErr = gen.GetSpec()
+		openAPISpecSet = true
+	}
+	return openAPISpecDoc, openAPISpecErr
+}
+
+func resetOpenAPISpecCache() {
+	openAPISpecMu.Lock()
+	openAPISpecDoc = nil
+	openAPISpecErr = nil
+	openAPISpecSet = false
+	openAPISpecMu.Unlock()
+}
 
 func buildOpsCatalog() (*opsCatalog, error) {
-	spec, err := gen.GetSpec()
-	if err != nil {
-		return nil, fmt.Errorf("load embedded OpenAPI spec: %w", err)
+	cat := &opsCatalog{
+		platform: make(map[string]opSpec, len(generatedPlatformOps)),
+		tenant:   make(map[string]opSpec, len(generatedTenantOps)),
 	}
+	for _, op := range generatedPlatformOps {
+		cat.platform[op.ID] = op
+	}
+	for _, op := range generatedTenantOps {
+		cat.tenant[op.ID] = op
+	}
+	return cat, nil
+}
+
+func buildOpsCatalogFromSpec(spec *openapi3.T) *opsCatalog {
 	cat := &opsCatalog{
 		platform: map[string]opSpec{},
 		tenant:   map[string]opSpec{},
@@ -388,7 +425,64 @@ func buildOpsCatalog() (*opsCatalog, error) {
 		}
 	}
 	sort.Strings(cat.unclassified)
-	return cat, nil
+	return cat
+}
+
+func describeOpRequest(op opSpec) (*describedField, any, error) {
+	if op.RequestContentType == "" && op.RequestSchema == nil && op.RequestExample == nil {
+		return nil, nil, nil
+	}
+	spec, err := loadOpenAPISpec()
+	if err != nil {
+		return nil, nil, err
+	}
+	schemaRef := op.RequestSchema
+	example := op.RequestExample
+	if schemaRef == nil && example == nil && spec.Paths != nil {
+		if item := spec.Paths.Find(actionpath.ToInternal(op.Path)); item != nil {
+			if rawOp := item.GetOperation(op.Method); rawOp != nil && rawOp.RequestBody != nil {
+				if rb := resolveRequestBodyRef(spec, rawOp.RequestBody); rb != nil && len(rb.Content) > 0 {
+					mt := rb.Content[op.RequestContentType]
+					if mt == nil {
+						mt = rb.Content[pickContentType(rb.Content)]
+					}
+					if mt != nil {
+						schemaRef = mt.Schema
+						example = extractMediaExample(mt)
+					}
+				}
+			}
+		}
+	}
+	var schema *describedField
+	if schemaRef != nil {
+		schema = describeSchema(spec, schemaRef, 4)
+	}
+	return schema, example, nil
+}
+
+func extractMediaExample(mt *openapi3.MediaType) any {
+	if mt == nil {
+		return nil
+	}
+	if mt.Example != nil {
+		return mt.Example
+	}
+	if len(mt.Examples) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(mt.Examples))
+	for k := range mt.Examples {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ex := mt.Examples[k]
+		if ex != nil && ex.Value != nil && ex.Value.Value != nil {
+			return ex.Value.Value
+		}
+	}
+	return nil
 }
 
 type opPlacement struct {
@@ -627,15 +721,7 @@ func extractOpSpec(spec *openapi3.T, opID, method, extPath string, item *openapi
 			out.RequestContentType = ct
 			if mt := rb.Content[ct]; mt != nil {
 				out.RequestSchema = mt.Schema
-				out.RequestExample = mt.Example
-				if out.RequestExample == nil && len(mt.Examples) > 0 {
-					for _, ex := range mt.Examples {
-						if ex != nil && ex.Value != nil && ex.Value.Value != nil {
-							out.RequestExample = ex.Value.Value
-							break
-						}
-					}
-				}
+				out.RequestExample = extractMediaExample(mt)
 			}
 		}
 	}

@@ -290,6 +290,19 @@ var rules = []lineRule{
 	},
 }
 
+var promptInjectionRuleMask uint16
+
+func init() {
+	for i := range rules {
+		if i >= 16 {
+			panic("skillscan: more than 16 line rules exceed uint16 activeMask")
+		}
+		if rules[i].category == CategoryPromptInjection {
+			promptInjectionRuleMask |= 1 << uint(i)
+		}
+	}
+}
+
 func Scan(files archive.Files) Report {
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -393,7 +406,7 @@ func Scan(files archive.Files) Report {
 		rawLines := strings.Split(ensureRawText(), "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
 		reportedStealth := false
-		matchedPromptRule := uint64(0)
+		matchedPromptRule := uint16(0)
 		for idx, line := range lines {
 			if len(findings) >= maxFindings {
 				break
@@ -447,10 +460,10 @@ func Scan(files archive.Files) Report {
 				}
 			}
 		}
-		if activeMask != 0 && len(findings) < maxFindings {
+		if (activeMask&promptInjectionRuleMask&^matchedPromptRule) != 0 && len(findings) < maxFindings {
 			paragraphs, paraLines := joinParagraphLines(rawLines)
 			for pIdx, para := range paragraphs {
-				if len(findings) >= maxFindings {
+				if len(findings) >= maxFindings || (activeMask&promptInjectionRuleMask&^matchedPromptRule) == 0 {
 					break
 				}
 				paraHasASCIIFold := meta.hasASCIIFold && hasASCIIFoldString(para)

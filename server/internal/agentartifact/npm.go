@@ -3,7 +3,6 @@ package agentartifact
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -18,13 +17,16 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	kgzip "github.com/klauspost/compress/gzip"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -122,8 +124,31 @@ type npmVersion struct {
 }
 
 type npmPackument struct {
-	DistTags map[string]string     `json:"dist-tags"`
-	Versions map[string]npmVersion `json:"versions"`
+	DistTags       map[string]string     `json:"dist-tags"`
+	Versions       map[string]npmVersion `json:"versions"`
+	sortedOnce     sync.Once
+	sortedVersions []*semver.Version
+}
+
+func (p *npmPackument) orderedVersions() []*semver.Version {
+	p.sortedOnce.Do(func() {
+		parsed := make([]*semver.Version, 0, len(p.Versions))
+		for v := range p.Versions {
+			sv, err := semver.NewVersion(v)
+			if err != nil {
+				continue
+			}
+			parsed = append(parsed, sv)
+		}
+		sort.Slice(parsed, func(i, j int) bool {
+			if cmp := parsed[i].Compare(parsed[j]); cmp != 0 {
+				return cmp > 0
+			}
+			return parsed[i].Original() > parsed[j].Original()
+		})
+		p.sortedVersions = parsed
+	})
+	return p.sortedVersions
 }
 
 type resolvedPackage struct {
@@ -137,6 +162,8 @@ const (
 	maxMetadataBytes       = 64 << 20
 	maxNPMBuildConcurrency = 16
 	maxInMemTarballBytes   = 4 << 20
+	parallelGzipBlockSize  = 1 << 20
+	maxParallelGzipWorkers = 8
 )
 
 func (b *NPMBuilder) client() *http.Client {
@@ -347,13 +374,22 @@ func (b *NPMBuilder) resolveWithCache(ctx context.Context, cache *npmResolveCach
 			return meta, fmt.Errorf("unsupported version range %q for %s", spec, name)
 		}
 		var best *semver.Version
-		for v := range doc.Versions {
-			sv, err := semver.NewVersion(v)
-			if err != nil || !c.Check(sv) {
-				continue
+		if cache != nil {
+			for _, sv := range doc.orderedVersions() {
+				if c.Check(sv) {
+					best = sv
+					break
+				}
 			}
-			if best == nil || sv.GreaterThan(best) {
-				best = sv
+		} else {
+			for v := range doc.Versions {
+				sv, err := semver.NewVersion(v)
+				if err != nil || !c.Check(sv) {
+					continue
+				}
+				if best == nil || sv.GreaterThan(best) {
+					best = sv
+				}
 			}
 		}
 		if best == nil {
@@ -620,9 +656,10 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	}
 	sum := sha256.New()
 	counter := &countingWriter{}
-	gz := gzip.NewWriter(io.MultiWriter(out, sum, counter))
+	gz := newParallelGzipWriter(io.MultiWriter(out, sum, counter))
+	defer gz.Abort()
 	tw := tar.NewWriter(gz)
-	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]string{}, entry: entry, copyBuf: make([]byte, 32*1024)}
+	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]string{}, entry: entry, copyBuf: make([]byte, 128*1024)}
 	if len(pkgs) == 1 {
 		if err := b.addPackage(ctx, w, pkgs[0]); err != nil {
 			return BuildResult{}, err
@@ -664,8 +701,310 @@ type countingWriter struct{ n int64 }
 
 func (c *countingWriter) Write(p []byte) (int, error) { c.n += int64(len(p)); return len(p), nil }
 
+type gzipBlockJob struct {
+	data []byte
+	done chan gzipBlockResult
+}
+
+type gzipBlockResult struct {
+	compressed []byte
+	err        error
+}
+
+type parallelGzipWriter struct {
+	dst            io.Writer
+	workers        int
+	cur            []byte
+	started        bool
+	workersStopped bool
+	closed         bool
+	wroteAny       bool
+	aborted        atomic.Bool
+	asyncErr       atomic.Pointer[error]
+	jobs           chan gzipBlockJob
+	ordered        chan chan gzipBlockResult
+	freeRaw        chan []byte
+	freeOut        chan []byte
+	writerErr      chan error
+	wg             sync.WaitGroup
+	syncGzip       *kgzip.Writer
+	syncBuf        bytes.Buffer
+}
+
+func (w *parallelGzipWriter) setAsyncErr(err error) {
+	if err == nil {
+		return
+	}
+	cp := err
+	w.asyncErr.CompareAndSwap(nil, &cp)
+}
+
+func (w *parallelGzipWriter) getAsyncErr() error {
+	if p := w.asyncErr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (w *parallelGzipWriter) shutdownWorkers() error {
+	if !w.started || w.workersStopped {
+		return w.getAsyncErr()
+	}
+	w.workersStopped = true
+	close(w.jobs)
+	close(w.ordered)
+	w.wg.Wait()
+	writeErr := <-w.writerErr
+	w.setAsyncErr(writeErr)
+	return writeErr
+}
+
+func newParallelGzipWriter(dst io.Writer) *parallelGzipWriter {
+	workers := min(max(runtime.GOMAXPROCS(0), 1), maxParallelGzipWorkers)
+	return &parallelGzipWriter{
+		dst:     dst,
+		workers: workers,
+	}
+}
+
+func compressGzipMember(zw **kgzip.Writer, buf *bytes.Buffer, raw []byte) error {
+	buf.Reset()
+	if *zw == nil {
+		*zw = kgzip.NewWriter(buf)
+	} else {
+		(*zw).Reset(buf)
+	}
+	(*zw).ModTime = fixedTime
+	if len(raw) > 0 {
+		if _, err := (*zw).Write(raw); err != nil {
+			return err
+		}
+	}
+	return (*zw).Close()
+}
+
+func (w *parallelGzipWriter) getRawBuf() []byte {
+	if w.freeRaw != nil {
+		select {
+		case b := <-w.freeRaw:
+			return b[:0]
+		default:
+		}
+	}
+	return make([]byte, 0, parallelGzipBlockSize)
+}
+
+func (w *parallelGzipWriter) putRawBuf(b []byte) {
+	if w.freeRaw == nil || cap(b) < parallelGzipBlockSize {
+		return
+	}
+	select {
+	case w.freeRaw <- b[:0]:
+	default:
+	}
+}
+
+func (w *parallelGzipWriter) getOutBuf() []byte {
+	if w.freeOut != nil {
+		select {
+		case b := <-w.freeOut:
+			return b[:0]
+		default:
+		}
+	}
+	return nil
+}
+
+func (w *parallelGzipWriter) putOutBuf(b []byte) {
+	if w.freeOut == nil || cap(b) == 0 {
+		return
+	}
+	select {
+	case w.freeOut <- b[:0]:
+	default:
+	}
+}
+
+func (w *parallelGzipWriter) startWorkers() {
+	w.started = true
+	poolCap := w.workers * 3
+	w.jobs = make(chan gzipBlockJob, w.workers)
+	w.ordered = make(chan chan gzipBlockResult, w.workers)
+	w.freeRaw = make(chan []byte, poolCap)
+	w.freeOut = make(chan []byte, poolCap)
+	w.writerErr = make(chan error, 1)
+
+	w.wg.Add(w.workers)
+	for range w.workers {
+		go func() {
+			defer w.wg.Done()
+			var zw *kgzip.Writer
+			for job := range w.jobs {
+				if w.aborted.Load() || w.getAsyncErr() != nil {
+					w.putRawBuf(job.data)
+					job.done <- gzipBlockResult{}
+					continue
+				}
+				buf := bytes.NewBuffer(w.getOutBuf())
+				err := compressGzipMember(&zw, buf, job.data)
+				w.putRawBuf(job.data)
+				if err != nil {
+					w.setAsyncErr(err)
+					w.putOutBuf(buf.Bytes())
+					job.done <- gzipBlockResult{err: err}
+					continue
+				}
+				job.done <- gzipBlockResult{compressed: buf.Bytes()}
+			}
+		}()
+	}
+
+	go func() {
+		var firstErr error
+		for doneCh := range w.ordered {
+			res := <-doneCh
+			if firstErr != nil {
+				w.putOutBuf(res.compressed)
+				continue
+			}
+			if res.err != nil {
+				firstErr = res.err
+				w.setAsyncErr(firstErr)
+				w.putOutBuf(res.compressed)
+				continue
+			}
+			if len(res.compressed) > 0 {
+				if _, err := w.dst.Write(res.compressed); err != nil {
+					firstErr = err
+					w.setAsyncErr(firstErr)
+				}
+			}
+			w.putOutBuf(res.compressed)
+		}
+		w.writerErr <- firstErr
+	}()
+}
+
+func (w *parallelGzipWriter) enqueueBlock(block []byte) error {
+	if err := w.getAsyncErr(); err != nil {
+		w.putRawBuf(block)
+		return err
+	}
+	w.wroteAny = true
+	if w.workers <= 1 {
+		if err := compressGzipMember(&w.syncGzip, &w.syncBuf, block); err != nil {
+			w.setAsyncErr(err)
+			return err
+		}
+		if _, err := w.dst.Write(w.syncBuf.Bytes()); err != nil {
+			w.setAsyncErr(err)
+			return err
+		}
+		return nil
+	}
+	if !w.started {
+		w.startWorkers()
+	}
+	if err := w.getAsyncErr(); err != nil {
+		w.putRawBuf(block)
+		return err
+	}
+	done := make(chan gzipBlockResult, 1)
+	w.ordered <- done
+	w.jobs <- gzipBlockJob{data: block, done: done}
+	return nil
+}
+
+func (w *parallelGzipWriter) Write(p []byte) (int, error) {
+	if err := w.getAsyncErr(); err != nil {
+		return 0, err
+	}
+	if w.closed || w.aborted.Load() {
+		return 0, errors.New("gzip writer closed")
+	}
+	written := 0
+	for len(p) > 0 {
+		if err := w.getAsyncErr(); err != nil {
+			return written, err
+		}
+		if w.cur == nil {
+			if w.started {
+				w.cur = w.getRawBuf()
+			} else if w.wroteAny {
+				w.cur = make([]byte, 0, parallelGzipBlockSize)
+			} else {
+				capHint := min(max(len(p), 32*1024), parallelGzipBlockSize)
+				w.cur = make([]byte, 0, capHint)
+			}
+		}
+		rem := parallelGzipBlockSize - len(w.cur)
+		take := min(len(p), rem)
+		w.cur = append(w.cur, p[:take]...)
+		p = p[take:]
+		written += take
+		if len(w.cur) == parallelGzipBlockSize {
+			if w.workers <= 1 {
+				if err := w.enqueueBlock(w.cur); err != nil {
+					return written, err
+				}
+				w.cur = w.cur[:0]
+			} else {
+				block := w.cur
+				w.cur = nil
+				if err := w.enqueueBlock(block); err != nil {
+					return written, err
+				}
+			}
+		}
+	}
+	return written, nil
+}
+
+func (w *parallelGzipWriter) Close() error {
+	if w.closed || w.aborted.Load() {
+		return w.getAsyncErr()
+	}
+	w.closed = true
+	if err := w.getAsyncErr(); err != nil {
+		w.cur = nil
+		_ = w.shutdownWorkers()
+		return err
+	}
+	var flushErr error
+	if len(w.cur) > 0 || !w.wroteAny {
+		block := w.cur
+		w.cur = nil
+		if !w.started {
+			if err := compressGzipMember(&w.syncGzip, &w.syncBuf, block); err != nil {
+				w.setAsyncErr(err)
+				return err
+			}
+			if _, err := w.dst.Write(w.syncBuf.Bytes()); err != nil {
+				w.setAsyncErr(err)
+				return err
+			}
+			return nil
+		}
+		flushErr = w.enqueueBlock(block)
+	}
+	writeErr := w.shutdownWorkers()
+	if flushErr != nil {
+		return flushErr
+	}
+	return writeErr
+}
+
+func (w *parallelGzipWriter) Abort() {
+	if w.closed || w.aborted.Swap(true) {
+		return
+	}
+	w.cur = nil
+	_ = w.shutdownWorkers()
+}
+
 type artifactWriter struct {
 	tw       *tar.Writer
+	gzReader *kgzip.Reader
 	files    map[string]bool
 	links    map[string]string
 	entries  int
@@ -933,10 +1272,16 @@ func (b *NPMBuilder) addPackagesConcurrent(ctx context.Context, w *artifactWrite
 }
 
 func writeTarballEntries(w *artifactWriter, p resolvedPackage, r io.Reader) error {
-	gz, err := gzip.NewReader(r)
+	var err error
+	if w.gzReader == nil {
+		w.gzReader, err = kgzip.NewReader(r)
+	} else {
+		err = w.gzReader.Reset(r)
+	}
 	if err != nil {
 		return fmt.Errorf("%s@%s: read gzip: %w", p.meta.Name, p.meta.Version, err)
 	}
+	gz := w.gzReader
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	prefix := "node_modules/" + p.dir + "/"

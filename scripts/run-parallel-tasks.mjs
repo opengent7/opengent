@@ -204,6 +204,17 @@ export function buildGenTasks(repoRoot, env = process.env, { hasCommand = comman
       ],
     },
     {
+      id: "ogctl-catalog",
+      dependsOn: ["openapi-server"],
+      steps: [
+        {
+          cmd: "go",
+          args: ["test", "./cmd/ogctl", "-run", "^TestOpsCatalogGen$", "-update"],
+          cwd: serverDir,
+        },
+      ],
+    },
+    {
       id: "openapi-sdk-go",
       steps: [
         {

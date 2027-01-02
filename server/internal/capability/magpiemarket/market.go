@@ -85,6 +85,7 @@ type Item struct {
 	Origin        string         `json:"origin,omitempty"`
 	addrs         []string
 	searchBlob    string
+	categoryLower string
 }
 
 type rawServer struct {
@@ -392,6 +393,7 @@ func normalizeRawServer(s rawServer, idPrefix, origin string) (Item, bool) {
 		addrs:         addrsOf(addrInputs...),
 	}
 	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.RepositoryURL)
+	item.categoryLower = strings.ToLower(item.Category)
 	return item, true
 }
 
@@ -445,6 +447,7 @@ func normalizeRawSkill(s rawSkill, idPrefix, origin string) (Item, bool) {
 		},
 	}
 	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + repo)
+	item.categoryLower = strings.ToLower(item.Category)
 	return item, true
 }
 
@@ -501,6 +504,7 @@ func loadPlugins(c *catalog) {
 			Origin:        OriginBundled,
 		}
 		item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.Author + " " + item.Category)
+		item.categoryLower = strings.ToLower(item.Category)
 		c.byKind[KindPlugin] = append(c.byKind[KindPlugin], item)
 		c.byID[id] = item
 	}
@@ -576,15 +580,6 @@ func Query(kind, category, q string) []Item {
 
 func Search(ctx context.Context, kind, category, q string, online *OnlineClient) SearchResult {
 	cat := loadCatalog()
-	var pool []Item
-	if kind != "" {
-		pool = cat.byKind[kind]
-	} else {
-		pool = make([]Item, 0, len(cat.byID))
-		for _, k := range []string{KindMCP, KindSkill, KindPlugin} {
-			pool = append(pool, cat.byKind[k]...)
-		}
-	}
 
 	source := SourceOffline
 	degraded := false
@@ -592,6 +587,16 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 	addr := ""
 	if kind == KindMCP || kind == "" {
 		addr = Address(rawQ)
+	}
+	var addrTermsLower []string
+	if addr != "" {
+		rawTerms := AddrTerms(addr)
+		if len(rawTerms) > 0 {
+			addrTermsLower = make([]string, len(rawTerms))
+			for i, term := range rawTerms {
+				addrTermsLower[i] = strings.ToLower(term)
+			}
+		}
 	}
 
 	var extraOnline []Item
@@ -645,30 +650,39 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 
 	addFrom := func(items []Item, isOnline bool) {
 		for _, it := range items {
-			if catFilter != "" && strings.ToLower(it.Category) != catFilter {
-				continue
-			}
-			dk := dedupKey(it)
-			if seenKey[dk] {
-				continue
+			if catFilter != "" {
+				catLower := it.categoryLower
+				if catLower == "" && it.Category != "" {
+					catLower = strings.ToLower(it.Category)
+				}
+				if catLower != catFilter {
+					continue
+				}
 			}
 			if addr != "" && it.Kind == KindMCP {
 				score := AddrScore(addr, it.addrs)
 				if score > 0 {
+					dk := dedupKey(it)
+					if seenKey[dk] {
+						continue
+					}
 					it.Match = true
 					seenKey[dk] = true
 					matched = append(matched, scoredItem{item: it, score: score*1000 + boolInt(!isOnline)})
 					continue
 				}
-				terms := AddrTerms(addr)
 				hit := false
-				for _, term := range terms {
-					if strings.Contains(it.searchBlob, strings.ToLower(term)) {
+				for _, term := range addrTermsLower {
+					if strings.Contains(it.searchBlob, term) {
 						hit = true
 						break
 					}
 				}
 				if hit {
+					dk := dedupKey(it)
+					if seenKey[dk] {
+						continue
+					}
 					seenKey[dk] = true
 					matched = append(matched, scoredItem{item: it, score: 10 + boolInt(!isOnline)})
 				}
@@ -686,12 +700,22 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 					continue
 				}
 			}
+			dk := dedupKey(it)
+			if seenKey[dk] {
+				continue
+			}
 			seenKey[dk] = true
 			matched = append(matched, scoredItem{item: it, score: boolInt(!isOnline)})
 		}
 	}
 
-	addFrom(pool, false)
+	if kind != "" {
+		addFrom(cat.byKind[kind], false)
+	} else {
+		addFrom(cat.byKind[KindMCP], false)
+		addFrom(cat.byKind[KindSkill], false)
+		addFrom(cat.byKind[KindPlugin], false)
+	}
 	if len(extraOnline) > 0 {
 		addFrom(extraOnline, true)
 	}
