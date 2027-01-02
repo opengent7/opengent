@@ -304,34 +304,17 @@ func TestBaseIndexDifferentialAgainstMutateExtract(t *testing.T) {
 			},
 		},
 		{
-			name: "leading dot-slash trailing slash and duplicate entries in single layer",
+			name: "leading dot-slash and trailing slash normalization",
 			layers: [][]tarSpec{
 				{
 					{name: "./etc/", typeflag: tar.TypeDir, mode: 0o755},
-					{name: "./etc/passwd", body: "first-wins"},
-					{name: "etc/passwd", body: "second-ignored"},
-					{name: "./opt//opengent/./bin/tool", mode: 0o755, body: "first"},
-					{name: "opt/opengent/bin/tool", mode: 0o600, body: "second"},
+					{name: "./etc/passwd", body: "passwd-v1"},
+					{name: "./opt//opengent/./bin/tool", mode: 0o755, body: "tool"},
 					{name: "./etc/ld.so.preload", body: "preload"},
 				},
 				{
 					{name: "./etc/.wh.ld.so.preload", body: ""},
 					{name: "./etc/group", body: "group-v1"},
-				},
-			},
-		},
-		{
-			name: "same layer whiteout before and after entries",
-			layers: [][]tarSpec{
-				{
-					{name: "opt/opengent/a", body: "a0"},
-					{name: "opt/opengent/b", body: "b0"},
-				},
-				{
-					{name: "opt/opengent/.wh.a", body: ""},
-					{name: "opt/opengent/a", body: "a1"},
-					{name: "opt/opengent/b", body: "b1"},
-					{name: "opt/opengent/.wh.b", body: ""},
 				},
 			},
 		},
@@ -383,6 +366,166 @@ func TestBaseIndexDifferentialAgainstMutateExtract(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBaseIndexSameLayerEffectiveSemantics(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("duplicate entries last wins for metadata and account files", func(t *testing.T) {
+		t.Parallel()
+		img, err := mutate.AppendLayers(empty.Image,
+			makeSpecLayer(t,
+				tarSpec{name: "etc/passwd", body: "lower-passwd"},
+				tarSpec{name: "etc/group", body: "lower-group"},
+				tarSpec{name: "opt/opengent/bin/tool", mode: 0o700, uid: 1, gid: 1, body: "lower"},
+			),
+			makeSpecLayer(t,
+				tarSpec{name: "./etc/passwd", body: "first-passwd"},
+				tarSpec{name: "etc/passwd", body: "second-passwd"},
+				tarSpec{name: "./etc/group", body: "first-group"},
+				tarSpec{name: "etc/group", body: "second-group"},
+				tarSpec{name: "./opt//opengent/./bin/tool", mode: 0o755, uid: 10, gid: 10, body: "first"},
+				tarSpec{name: "opt/opengent/bin/tool", mode: 0o600, uid: 20, gid: 30, body: "second"},
+			),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := BaseIndex(ctx, img)
+		if err != nil {
+			t.Fatalf("BaseIndex failed: %v", err)
+		}
+		if got.Passwd != "second-passwd" {
+			t.Fatalf("Passwd = %q, want %q", got.Passwd, "second-passwd")
+		}
+		if got.Group != "second-group" {
+			t.Fatalf("Group = %q, want %q", got.Group, "second-group")
+		}
+		fi, ok := got.Files["/opt/opengent/bin/tool"]
+		if !ok {
+			t.Fatalf("missing /opt/opengent/bin/tool in %+v", got.Files)
+		}
+		if fi.Mode != 0o600 || fi.UID != 20 || fi.GID != 30 {
+			t.Fatalf("tool metadata = %+v, want mode=0600 uid=20 gid=30", fi)
+		}
+	})
+
+	t.Run("same layer whiteout applies only to lower layers regardless of order", func(t *testing.T) {
+		t.Parallel()
+		img, err := mutate.AppendLayers(empty.Image,
+			makeSpecLayer(t,
+				tarSpec{name: "etc/passwd", body: "lower-passwd"},
+				tarSpec{name: "etc/group", body: "lower-group"},
+				tarSpec{name: "opt/opengent/a", mode: 0o644, body: "a0"},
+				tarSpec{name: "opt/opengent/b", mode: 0o644, body: "b0"},
+				tarSpec{name: "opt/opengent/deleted", mode: 0o644, body: "d0"},
+			),
+			makeSpecLayer(t,
+				tarSpec{name: "etc/.wh.passwd", body: ""},
+				tarSpec{name: "etc/passwd", body: "upper-passwd"},
+				tarSpec{name: "etc/group", body: "upper-group"},
+				tarSpec{name: "etc/.wh.group", body: ""},
+				tarSpec{name: "opt/opengent/.wh.a", body: ""},
+				tarSpec{name: "opt/opengent/a", mode: 0o750, body: "a1"},
+				tarSpec{name: "opt/opengent/b", mode: 0o700, body: "b1"},
+				tarSpec{name: "opt/opengent/.wh.b", body: ""},
+				tarSpec{name: "opt/opengent/.wh.deleted", body: ""},
+			),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := BaseIndex(ctx, img)
+		if err != nil {
+			t.Fatalf("BaseIndex failed: %v", err)
+		}
+		if got.Passwd != "upper-passwd" {
+			t.Fatalf("Passwd = %q, want %q", got.Passwd, "upper-passwd")
+		}
+		if got.Group != "upper-group" {
+			t.Fatalf("Group = %q, want %q", got.Group, "upper-group")
+		}
+		if got.Files["/opt/opengent/a"].Mode != 0o750 {
+			t.Fatalf("/opt/opengent/a = %+v, want mode 0750", got.Files["/opt/opengent/a"])
+		}
+		if got.Files["/opt/opengent/b"].Mode != 0o700 {
+			t.Fatalf("/opt/opengent/b = %+v, want mode 0700", got.Files["/opt/opengent/b"])
+		}
+		if _, exists := got.Files["/opt/opengent/deleted"]; exists {
+			t.Fatalf("/opt/opengent/deleted should be whited out")
+		}
+	})
+
+	t.Run("same layer dir whiteout and recreate hides lower descendants", func(t *testing.T) {
+		t.Parallel()
+		img, err := mutate.AppendLayers(empty.Image,
+			makeSpecLayer(t,
+				tarSpec{name: "opt/opengent", typeflag: tar.TypeDir, mode: 0o755},
+				tarSpec{name: "opt/opengent/old", body: "old"},
+			),
+			makeSpecLayer(t,
+				tarSpec{name: "opt/opengent/new", mode: 0o755, body: "new"},
+				tarSpec{name: "opt/.wh.opengent", body: ""},
+				tarSpec{name: "opt/opengent", typeflag: tar.TypeDir, mode: 0o750},
+			),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := BaseIndex(ctx, img)
+		if err != nil {
+			t.Fatalf("BaseIndex failed: %v", err)
+		}
+		if _, ok := got.Files["/opt/opengent/old"]; ok {
+			t.Fatalf("lower-layer /opt/opengent/old must be hidden")
+		}
+		if got.Files["/opt/opengent"].Mode != 0o750 {
+			t.Fatalf("/opt/opengent = %+v, want mode 0750", got.Files["/opt/opengent"])
+		}
+		if got.Files["/opt/opengent/new"].Mode != 0o755 {
+			t.Fatalf("/opt/opengent/new = %+v, want mode 0755", got.Files["/opt/opengent/new"])
+		}
+	})
+
+	t.Run("same layer account file overrides oversized or regular with non-regular", func(t *testing.T) {
+		t.Parallel()
+		big := strings.Repeat("x", maxAccountFile+10)
+		imgValidLast, err := mutate.AppendLayers(empty.Image,
+			makeSpecLayer(t,
+				tarSpec{name: "etc/passwd", body: big},
+				tarSpec{name: "etc/passwd", body: "small-valid"},
+				tarSpec{name: "etc/group", body: "group-reg"},
+				tarSpec{name: "etc/group", typeflag: tar.TypeSymlink, linkname: "/etc/group.real"},
+			),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := BaseIndex(ctx, imgValidLast)
+		if err != nil {
+			t.Fatalf("BaseIndex failed when valid passwd overrides oversized: %v", err)
+		}
+		if got.Passwd != "small-valid" {
+			t.Fatalf("Passwd = %q, want %q", got.Passwd, "small-valid")
+		}
+		if got.Group != "" {
+			t.Fatalf("Group = %q, want empty when later symlink overwrites regular file", got.Group)
+		}
+
+		imgOversizedLast, err := mutate.AppendLayers(empty.Image,
+			makeSpecLayer(t,
+				tarSpec{name: "etc/passwd", body: "small-first"},
+				tarSpec{name: "etc/passwd", body: big},
+			),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := BaseIndex(ctx, imgOversizedLast); err == nil {
+			t.Fatalf("expected error when last same-layer passwd exceeds maxAccountFile")
+		}
+	})
 }
 
 func TestBaseIndexMixedLeadingSlashNormalization(t *testing.T) {

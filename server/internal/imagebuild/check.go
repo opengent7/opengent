@@ -271,8 +271,6 @@ func (m *basePathMatcher) trackedRaw(raw string) bool {
 
 type baseLayerRecord struct {
 	path       string
-	opaque     bool
-	tombstone  bool
 	isDir      bool
 	isReg      bool
 	info       domain.ImageFileInfo
@@ -281,7 +279,9 @@ type baseLayerRecord struct {
 }
 
 type scannedBaseLayer struct {
-	entries []baseLayerRecord
+	entries   []baseLayerRecord
+	whiteouts []string
+	opaque    []string
 }
 
 func cleanArchivePath(name string) string {
@@ -373,10 +373,10 @@ func scanBaseLayer(ctx context.Context, layer v1.Layer, matcher *basePathMatcher
 	}
 	defer func() { _ = lr.Close() }()
 
-	var (
-		out                   scannedBaseLayer
-		seenPasswd, seenGroup bool
-	)
+	var out scannedBaseLayer
+	entryIdx := map[string]int{}
+	whiteoutSeen := map[string]struct{}{}
+	opaqueSeen := map[string]struct{}{}
 	tr := tar.NewReader(lr)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -402,7 +402,10 @@ func scanBaseLayer(ctx context.Context, layer v1.Layer, matcher *basePathMatcher
 		if base == ociOpaqueWhiteout {
 			p := domain.CleanImagePath(path.Dir(raw))
 			if matcher.trackedAbs(p) {
-				out.entries = append(out.entries, baseLayerRecord{path: p, opaque: true})
+				if _, seen := opaqueSeen[p]; !seen {
+					opaqueSeen[p] = struct{}{}
+					out.opaque = append(out.opaque, p)
+				}
 			}
 			continue
 		}
@@ -415,13 +418,10 @@ func scanBaseLayer(ctx context.Context, layer v1.Layer, matcher *basePathMatcher
 			if !matcher.trackedAbs(p) {
 				continue
 			}
-			switch p {
-			case "/etc/passwd":
-				seenPasswd = true
-			case "/etc/group":
-				seenGroup = true
+			if _, seen := whiteoutSeen[p]; !seen {
+				whiteoutSeen[p] = struct{}{}
+				out.whiteouts = append(out.whiteouts, p)
 			}
-			out.entries = append(out.entries, baseLayerRecord{path: p, tombstone: true})
 			continue
 		}
 		if !matcher.trackedRaw(raw) {
@@ -434,37 +434,22 @@ func scanBaseLayer(ctx context.Context, layer v1.Layer, matcher *basePathMatcher
 			isReg: h.Typeflag == tar.TypeReg,
 			info:  fileInfo(h),
 		}
-		switch p {
-		case "/etc/passwd":
-			if !seenPasswd {
-				seenPasswd = true
-				if rec.isReg {
-					if h.Size > maxAccountFile {
-						rec.accountErr = fmt.Errorf("account file too large (%d bytes)", h.Size)
-					} else {
-						rec.account, err = readSmall(tr, h.Size)
-						if err != nil {
-							return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
-						}
-					}
-				}
-			}
-		case "/etc/group":
-			if !seenGroup {
-				seenGroup = true
-				if rec.isReg {
-					if h.Size > maxAccountFile {
-						rec.accountErr = fmt.Errorf("account file too large (%d bytes)", h.Size)
-					} else {
-						rec.account, err = readSmall(tr, h.Size)
-						if err != nil {
-							return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
-						}
-					}
+		if rec.isReg && (p == "/etc/passwd" || p == "/etc/group") {
+			if h.Size > maxAccountFile {
+				rec.accountErr = fmt.Errorf("account file too large (%d bytes)", h.Size)
+			} else {
+				rec.account, err = readSmall(tr, h.Size)
+				if err != nil {
+					return scannedBaseLayer{}, fmt.Errorf("read base image: %w", err)
 				}
 			}
 		}
-		out.entries = append(out.entries, rec)
+		if pos, exists := entryIdx[p]; exists {
+			out.entries[pos] = rec
+		} else {
+			entryIdx[p] = len(out.entries)
+			out.entries = append(out.entries, rec)
+		}
 	}
 	if err := drainLayer(ctx, lr); err != nil {
 		if ctx.Err() != nil {
@@ -483,13 +468,10 @@ func foldBaseLayers(ctx context.Context, scanned []scannedBaseLayer) (domain.Ima
 		if err := ctx.Err(); err != nil {
 			return idx, err
 		}
-		var layerOpaque []string
-		for _, rec := range scanned[i].entries {
-			if rec.opaque {
-				layerOpaque = append(layerOpaque, rec.path)
-				continue
-			}
-			if _, ok := fileMap[rec.path]; ok && !rec.tombstone {
+		layer := scanned[i]
+		layerResolved := make(map[string]bool, len(layer.entries))
+		for _, rec := range layer.entries {
+			if _, ok := fileMap[rec.path]; ok {
 				continue
 			}
 			if inWhiteoutDir(fileMap, rec.path) {
@@ -498,10 +480,7 @@ func foldBaseLayers(ctx context.Context, scanned []scannedBaseLayer) (domain.Ima
 			if inOpaqueDir(opaqueDirs, rec.path) {
 				continue
 			}
-			fileMap[rec.path] = rec.tombstone || !rec.isDir
-			if rec.tombstone {
-				continue
-			}
+			layerResolved[rec.path] = !rec.isDir
 			if rec.isReg {
 				switch rec.path {
 				case "/etc/passwd":
@@ -520,7 +499,16 @@ func foldBaseLayers(ctx context.Context, scanned []scannedBaseLayer) (domain.Ima
 				idx.Files[rec.path] = rec.info
 			}
 		}
-		for _, d := range layerOpaque {
+		for p, isNonDir := range layerResolved {
+			fileMap[p] = isNonDir
+		}
+		for _, wp := range layer.whiteouts {
+			if inWhiteoutDir(fileMap, wp) || inOpaqueDir(opaqueDirs, wp) {
+				continue
+			}
+			fileMap[wp] = true
+		}
+		for _, d := range layer.opaque {
 			opaqueDirs[d] = true
 		}
 	}
