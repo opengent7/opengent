@@ -431,7 +431,35 @@ func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token st
 			out.NextPageToken = pagination.Encode(pagination.Cursor{ID: rows[n-1].ID})
 			rows = rows[:n]
 		}
-		out.Items, err = mapRowsErr(rows, func(r sqlc.RuntimeRollout) (RuntimeRolloutView, error) { return s.view(ctx, q, r) })
+		var progressByID map[string]sqlc.GetRuntimeRolloutProgressRow
+		if len(rows) > 0 {
+			rolloutIDs := make([]string, len(rows))
+			for i, r := range rows {
+				rolloutIDs[i] = r.ID
+			}
+			progressRows, err := q.ListRuntimeRolloutProgressByIDs(ctx, sqlc.ListRuntimeRolloutProgressByIDsParams{
+				RolloutIds: rolloutIDs,
+			})
+			if err != nil {
+				return err
+			}
+			if len(progressRows) > 0 {
+				progressByID = make(map[string]sqlc.GetRuntimeRolloutProgressRow, len(progressRows))
+				for _, pr := range progressRows {
+					progressByID[pr.RolloutID] = sqlc.GetRuntimeRolloutProgressRow{
+						Pending:      pr.Pending,
+						WaitingImage: pr.WaitingImage,
+						Upgrading:    pr.Upgrading,
+						Applied:      pr.Applied,
+						Failed:       pr.Failed,
+					}
+				}
+			}
+		}
+		out.Items, err = mapRowsErr(rows, func(r sqlc.RuntimeRollout) (RuntimeRolloutView, error) {
+			prog := progressByID[r.ID]
+			return s.viewWithProgress(ctx, q, r, &prog)
+		})
 		if err != nil {
 			return err
 		}
@@ -839,9 +867,21 @@ func rolloutCandidateWithCancelled(r sqlc.RuntimeRollout, inst sqlc.AgentInstanc
 }
 
 func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout) (RuntimeRolloutView, error) {
-	progress, err := q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID})
-	if err != nil {
-		return RuntimeRolloutView{}, err
+	return s.viewWithProgress(ctx, q, r, nil)
+}
+
+func (s *RuntimeRolloutService) viewWithProgress(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, prefetched *sqlc.GetRuntimeRolloutProgressRow) (RuntimeRolloutView, error) {
+	var (
+		progress sqlc.GetRuntimeRolloutProgressRow
+		err      error
+	)
+	if prefetched != nil {
+		progress = *prefetched
+	} else {
+		progress, err = q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID})
+		if err != nil {
+			return RuntimeRolloutView{}, err
+		}
 	}
 	if r.Status == "cancelled" || r.Status == "completed" || r.RollbackStatus != "" {
 		return newRuntimeRolloutView(r, progress, 0), nil

@@ -1065,6 +1065,61 @@ func (q *Queries) ListRuntimeRolloutInstancesForRollout(ctx context.Context, arg
 	return items, nil
 }
 
+const listRuntimeRolloutProgressByIDs = `-- name: ListRuntimeRolloutProgressByIDs :many
+SELECT rollout_id,
+       count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+       count(*) FILTER (WHERE status = 'waiting_image')::bigint AS waiting_image,
+       count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
+       count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
+       count(*) FILTER (WHERE status = 'failed')::bigint AS failed
+FROM runtime_rollout_instances
+WHERE (tenant_id = $1 OR (SELECT app_platform_scope()))
+  AND rollout_id = ANY($2::text[])
+GROUP BY rollout_id
+`
+
+type ListRuntimeRolloutProgressByIDsParams struct {
+	TenantID   string
+	RolloutIds []string
+}
+
+type ListRuntimeRolloutProgressByIDsRow struct {
+	RolloutID    string
+	Pending      int64
+	WaitingImage int64
+	Upgrading    int64
+	Applied      int64
+	Failed       int64
+}
+
+// scope: platform Runtime 灰度发布列表按页批量汇总全平台或单租户进度计数。
+func (q *Queries) ListRuntimeRolloutProgressByIDs(ctx context.Context, arg ListRuntimeRolloutProgressByIDsParams) ([]ListRuntimeRolloutProgressByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeRolloutProgressByIDs, arg.TenantID, arg.RolloutIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeRolloutProgressByIDsRow{}
+	for rows.Next() {
+		var i ListRuntimeRolloutProgressByIDsRow
+		if err := rows.Scan(
+			&i.RolloutID,
+			&i.Pending,
+			&i.WaitingImage,
+			&i.Upgrading,
+			&i.Applied,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeRollouts = `-- name: ListRuntimeRollouts :many
 SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary, metadata_revision FROM runtime_rollouts WHERE id > $1 ORDER BY id LIMIT $2
 `
