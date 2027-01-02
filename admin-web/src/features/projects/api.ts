@@ -1,17 +1,28 @@
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "@opengent/sdk";
+import {
+  type InvalidateQueryFilters,
+  type QueryClient,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
+
+type Project = components["schemas"]["Project"];
 
 export type TenantMemberSummary = Awaited<
   ReturnType<typeof api.members.listTenant>
 >["items"][number];
 
-export const MEMBER_NAME_CACHE_MAX = 500;
+export const MEMBER_NAME_CACHE_MAX = 2000;
 export const MEMBER_NAME_CACHE_TTL_MS = 60_000;
 const MEMBERS_BY_ID_BATCH = 200;
+const MEMBER_BUCKET_CONCURRENCY = DEFAULT_BULK_CONCURRENCY;
 
 type MemberCacheEntry = {
   member: TenantMemberSummary;
@@ -174,14 +185,16 @@ function flushMemberBucket(bucket: CoalesceBucket): void {
   const batchAc = new AbortController();
   bucket.batchAc = batchAc;
 
-  void Promise.all(
-    batches.map((user_id) =>
+  void mapWithConcurrency(
+    batches,
+    MEMBER_BUCKET_CONCURRENCY,
+    (user_id) =>
       api.members.listTenant({
         path: { tenant: bucket.tenant },
         query: { user_id, page_size: MEMBERS_BY_ID_BATCH },
         signal: batchAc.signal,
       }),
-    ),
+    batchAc.signal,
   ).then(
     (pages) => {
       const items = pages.flatMap((p) => p.items);
@@ -309,12 +322,134 @@ async function loadMemberNamesById(
 
 export const projectKeys = {
   list: (tenant: string) => tenantKeys.projects(tenant),
+  pages: (tenant: string) => [...tenantKeys.projects(tenant), "page"] as const,
   detail: (tenant: string, project: string) => [...tenantKeys.projects(tenant), project] as const,
   members: (tenant: string, project: string) =>
     [...projectKeys.detail(tenant, project), "members"] as const,
   llmBudget: (tenant: string, project: string) =>
     [...projectKeys.detail(tenant, project), "llmBudget"] as const,
 };
+
+function mergeProjectForCache(prev: Project | undefined, next: Project): Project {
+  if (!prev) return next;
+  return {
+    ...next,
+    ...(next.my_role === undefined && prev.my_role !== undefined ? { my_role: prev.my_role } : {}),
+    member_count: next.member_count ?? prev.member_count,
+    instance_count: next.instance_count ?? prev.instance_count,
+  };
+}
+
+export async function upsertProjectInCache(
+  queryClient: QueryClient,
+  tenant: string,
+  project: Project | undefined,
+): Promise<boolean> {
+  if (!project?.id) return false;
+  const epoch = getSessionEpoch();
+  const listKey = projectKeys.list(tenant);
+  const detailKey = projectKeys.detail(tenant, project.id);
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: listKey, exact: true }),
+    queryClient.cancelQueries({ queryKey: detailKey, exact: true }),
+  ]);
+  if (getSessionEpoch() !== epoch) return false;
+  const existingDetail = queryClient.getQueryData<Project>(detailKey);
+  const existingListItem = queryClient
+    .getQueryData<Project[]>(listKey)
+    ?.find((item) => item.id === project.id);
+  const mergedDetail = mergeProjectForCache(existingDetail ?? existingListItem, project);
+  queryClient.setQueryData<Project>(detailKey, mergedDetail);
+  queryClient.setQueryData<Project[]>(listKey, (prev) => {
+    if (!prev) return prev;
+    let found = false;
+    const next = prev.map((item) => {
+      if (item.id !== project.id) return item;
+      found = true;
+      return mergeProjectForCache(item, project);
+    });
+    return found ? next : [mergedDetail, ...next];
+  });
+  void queryClient.invalidateQueries(projectListExactStaleFilter(tenant));
+  return true;
+}
+
+export async function patchProjectInCache(
+  queryClient: QueryClient,
+  tenant: string,
+  projectId: string,
+  patch: Partial<Project>,
+): Promise<boolean> {
+  const epoch = getSessionEpoch();
+  const listKey = projectKeys.list(tenant);
+  const detailKey = projectKeys.detail(tenant, projectId);
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: listKey, exact: true }),
+    queryClient.cancelQueries({ queryKey: detailKey, exact: true }),
+  ]);
+  if (getSessionEpoch() !== epoch) return false;
+  queryClient.setQueryData<Project>(detailKey, (prev) => (prev ? { ...prev, ...patch } : prev));
+  queryClient.setQueryData<Project[]>(listKey, (prev) =>
+    prev ? prev.map((item) => (item.id === projectId ? { ...item, ...patch } : item)) : prev,
+  );
+  void queryClient.invalidateQueries(projectListExactStaleFilter(tenant));
+  void queryClient.invalidateQueries({
+    queryKey: detailKey,
+    exact: true,
+    refetchType: "none",
+  });
+  return true;
+}
+
+export async function removeProjectFromCache(
+  queryClient: QueryClient,
+  tenant: string,
+  projectId: string,
+): Promise<boolean> {
+  const epoch = getSessionEpoch();
+  const listKey = projectKeys.list(tenant);
+  const detailKey = projectKeys.detail(tenant, projectId);
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: listKey, exact: true }),
+    queryClient.cancelQueries({ queryKey: detailKey }),
+  ]);
+  if (getSessionEpoch() !== epoch) return false;
+  queryClient.removeQueries({ queryKey: detailKey });
+  queryClient.setQueryData<Project[]>(listKey, (prev) =>
+    prev ? prev.filter((item) => item.id !== projectId) : prev,
+  );
+  void queryClient.invalidateQueries(projectListExactStaleFilter(tenant));
+  return true;
+}
+
+export function projectListExactStaleFilter(tenant: string): InvalidateQueryFilters {
+  return { queryKey: projectKeys.list(tenant), exact: true, refetchType: "none" };
+}
+
+export function projectListAndPagesFilters(tenant: string): InvalidateQueryFilters[] {
+  return [projectListExactStaleFilter(tenant), { queryKey: projectKeys.pages(tenant) }];
+}
+
+export function projectMemberNonVerifyFilter(
+  tenant: string,
+  project: string,
+): InvalidateQueryFilters {
+  const prefix = projectKeys.members(tenant, project);
+  return {
+    queryKey: prefix,
+    predicate: (query) => query.queryKey[prefix.length] !== "byId",
+  };
+}
+
+export function projectMemberVerifyStaleFilter(
+  tenant: string,
+  project: string,
+): InvalidateQueryFilters {
+  return {
+    queryKey: [...projectKeys.members(tenant, project), "byId"],
+    refetchType: "none",
+  };
+}
 
 export const projectLlmBudgetQuery = (tenant: string, project: string) =>
   queryOptions({

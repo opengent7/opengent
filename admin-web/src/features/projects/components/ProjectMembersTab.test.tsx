@@ -4,9 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { projectKeys } from "~/features/projects/api";
 import { ProjectMembersTab } from "~/features/projects/components/ProjectMembersTab";
 import { i18n } from "~/i18n";
 import { fillInput, renderWithQueryClient } from "~/test/render";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 vi.mock("~/features/projects/components/AddProjectMemberDialog", () => ({
   AddProjectMemberDialog: () => null,
@@ -73,5 +75,40 @@ describe("ProjectMembersTab", () => {
     await user.click(resets.at(-1)!);
     await waitFor(() => expect(search).toHaveValue(""));
     expect(await screen.findByText("Alice")).toBeVisible();
+  });
+
+  it("isolates six keystrokes from table rows and keeps role update invalidation scoped to members", async () => {
+    vi.spyOn(api.projects, "listMembers").mockResolvedValue({ items: [ALICE] });
+    vi.spyOn(api.projects, "updateMember").mockResolvedValue(undefined);
+    const checkSearchRenders = trackSearchRenders();
+    const { queryClient } = renderWithQueryClient(
+      <Profile>
+        <ProjectMembersTab tenant="acme" project={PROJECT} />
+      </Profile>,
+    );
+    expect(await screen.findByText("Alice")).toBeVisible();
+    checkSearchRenders();
+
+    const listKey = projectKeys.list("acme");
+    const detailKey = projectKeys.detail("acme", "prj_1");
+    const verifyKey = [...projectKeys.members("acme", "prj_1"), "byId", ["usr_bob"]];
+    queryClient.setQueryData(listKey, [PROJECT]);
+    queryClient.setQueryData(detailKey, PROJECT);
+    queryClient.setQueryData(verifyKey, { items: [] });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("combobox", {
+        name: i18n.t("projects:members.roleFor", { name: ALICE.email }),
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("shell:roles.project_admin") }),
+    );
+    await waitFor(() => expect(api.projects.updateMember).toHaveBeenCalledTimes(1));
+
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(verifyKey)?.isInvalidated).toBe(false);
   });
 });

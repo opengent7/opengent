@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -6,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -18,15 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
   Select,
@@ -36,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { projectKeys } from "~/features/projects/api";
 import { ProjectCheckboxList } from "~/features/projects/components/ProjectCheckboxList";
@@ -43,6 +38,20 @@ import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+
+type Project = components["schemas"]["Project"];
+const EMPTY_PROJECTS: readonly Project[] = [];
+const activeProjectsCache = new WeakMap<readonly Project[], readonly Project[]>();
+
+function getActiveProjects(items: readonly Project[] | undefined): readonly Project[] {
+  if (!items || items.length === 0) return EMPTY_PROJECTS;
+  let cached = activeProjectsCache.get(items);
+  if (!cached) {
+    cached = items.filter((p) => p.status === "active");
+    activeProjectsCache.set(items, cached);
+  }
+  return cached;
+}
 
 const ROLES = ["member", "tenant_admin", "auditor"] as const;
 
@@ -53,8 +62,12 @@ type InviteMemberDialogProps = {
 };
 
 export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberDialogProps) {
-  const { t } = useTranslation(["users", "common"]);
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open });
+  const { t } = useTranslation(["users", "projects", "common"]);
+  const [showProjects, setShowProjects] = useState(false);
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: open && showProjects,
+  });
   const [deliveryFailed, setDeliveryFailed] = useState(false);
   const schema = z.object({
     email: z
@@ -105,6 +118,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
       form.reset();
       invite.reset();
       setDeliveryFailed(false);
+      setShowProjects(false);
     }
     onOpenChange(next);
   }
@@ -116,7 +130,8 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
     onClose: () => close(false),
   });
   const role = useWatch({ control: form.control, name: "role" });
-  const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
+  const selectedProjectIds = useWatch({ control: form.control, name: "project_ids" });
+  const activeProjects = getActiveProjects(projects.data);
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
       <DialogContent className="sm:max-w-md">
@@ -178,31 +193,40 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                 />
                 <FieldDescription>{t(`users:roleHelp.${role}`)}</FieldDescription>
               </Field>
-              {projects.isError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>{t("users:invite.projectsLoadFailed")}</AlertTitle>
-                  <AlertDescription className="flex flex-col items-start gap-2">
-                    {t("users:invite.projectsLoadFailedDescription")}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void projects.refetch()}
-                    >
-                      {t("common:actions.retry")}
-                    </Button>
-                  </AlertDescription>
-                </Alert>
-              ) : activeProjects.length > 0 ? (
-                <FieldSet>
-                  <FieldLegend variant="label">{t("users:invite.projects")}</FieldLegend>
-                  <FieldDescription>
-                    {role === "tenant_admin"
-                      ? t("users:invite.projectsHelpAdmin")
-                      : role === "auditor"
-                        ? t("users:invite.projectsHelpAuditor")
-                        : t("users:invite.projectsHelp")}
-                  </FieldDescription>
+              <AdvancedSection
+                title={t("users:invite.projects")}
+                description={
+                  role === "tenant_admin"
+                    ? t("users:invite.projectsHelpAdmin")
+                    : role === "auditor"
+                      ? t("users:invite.projectsHelpAuditor")
+                      : t("users:invite.projectsHelp")
+                }
+                badge={
+                  selectedProjectIds.length > 0 ? String(selectedProjectIds.length) : undefined
+                }
+                open={showProjects}
+                onOpenChange={setShowProjects}
+                testId="invite-projects-section"
+              >
+                {projects.isPending ? (
+                  <Skeleton className="h-24 w-full" />
+                ) : projects.isError ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>{t("users:invite.projectsLoadFailed")}</AlertTitle>
+                    <AlertDescription className="flex flex-col items-start gap-2">
+                      {t("users:invite.projectsLoadFailedDescription")}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void projects.refetch()}
+                      >
+                        {t("common:actions.retry")}
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                ) : activeProjects.length > 0 ? (
                   <Controller
                     control={form.control}
                     name="project_ids"
@@ -215,8 +239,10 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                       />
                     )}
                   />
-                </FieldSet>
-              ) : null}
+                ) : (
+                  <FieldDescription>{t("projects:scope.none")}</FieldDescription>
+                )}
+              </AdvancedSection>
               <DialogFooter>
                 <Button
                   type="button"

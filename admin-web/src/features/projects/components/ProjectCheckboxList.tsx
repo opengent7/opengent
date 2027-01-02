@@ -1,7 +1,14 @@
 import { flushSync } from "react-dom";
 import { useRowWindow } from "~/hooks/useRowWindow";
 import { SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  useDeferredValue,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox } from "~/components/ui/checkbox";
@@ -18,6 +25,96 @@ type ProjectOption = {
   name: string;
   slug?: string;
 };
+
+type ProjectCheckboxIndex = {
+  haystacks?: string[];
+  lastNeedle: string;
+  lastVisible: readonly ProjectOption[];
+};
+
+const EMPTY_SELECTED_SET: ReadonlySet<string> = new Set();
+const projectCheckboxIndexCache = new WeakMap<readonly ProjectOption[], ProjectCheckboxIndex>();
+const selectedSetCache = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function getSelectedSet(value: readonly string[]): ReadonlySet<string> {
+  if (value.length === 0) return EMPTY_SELECTED_SET;
+  let cached = selectedSetCache.get(value);
+  if (!cached) {
+    cached = new Set(value);
+    selectedSetCache.set(value, cached);
+  }
+  return cached;
+}
+
+function getVisibleProjects(
+  projects: readonly ProjectOption[],
+  needle: string,
+): readonly ProjectOption[] {
+  if (!needle) return projects;
+  let index = projectCheckboxIndexCache.get(projects);
+  if (!index) {
+    index = { lastNeedle: "", lastVisible: projects };
+    projectCheckboxIndexCache.set(projects, index);
+  }
+  if (index.lastNeedle === needle) return index.lastVisible;
+  let haystacks = index.haystacks;
+  if (!haystacks) {
+    haystacks = new Array<string>(projects.length);
+    for (let i = 0; i < projects.length; i++) {
+      const p = projects[i]!;
+      haystacks[i] = p.slug ? `${p.name}\u0000${p.slug}`.toLowerCase() : p.name.toLowerCase();
+    }
+    index.haystacks = haystacks;
+  }
+  const matched: ProjectOption[] = [];
+  for (let i = 0; i < projects.length; i++) {
+    if (haystacks[i]!.includes(needle)) {
+      matched.push(projects[i]!);
+    }
+  }
+  index.lastNeedle = needle;
+  index.lastVisible = matched;
+  return matched;
+}
+
+const ProjectCheckboxRow = memo(function ProjectCheckboxRow({
+  id,
+  name,
+  idPrefix,
+  rowIndex,
+  checked,
+  disabled,
+  invalid,
+  onToggle,
+  onRowKeyDown,
+}: {
+  id: string;
+  name: string;
+  idPrefix: string;
+  rowIndex: number;
+  checked: boolean;
+  disabled?: boolean;
+  invalid?: boolean;
+  onToggle: (id: string, checked: boolean) => void;
+  onRowKeyDown: (rowIndex: number, event: KeyboardEvent<HTMLElement>) => void;
+}) {
+  return (
+    <Field orientation="horizontal" className="h-8">
+      <Checkbox
+        id={`${idPrefix}-${id}`}
+        disabled={disabled}
+        data-project-index={rowIndex}
+        checked={checked}
+        onKeyDown={(event) => onRowKeyDown(rowIndex, event)}
+        aria-invalid={invalid || undefined}
+        onCheckedChange={(c) => onToggle(id, Boolean(c))}
+      />
+      <FieldLabel htmlFor={`${idPrefix}-${id}`} className="min-w-0 font-normal">
+        <span className="truncate">{name}</span>
+      </FieldLabel>
+    </Field>
+  );
+});
 
 type ProjectCheckboxListProps = {
   projects: readonly ProjectOption[];
@@ -40,21 +137,47 @@ export function ProjectCheckboxList({
 }: ProjectCheckboxListProps) {
   const { t } = useTranslation(["projects", "common"]);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? projects.filter(
-        (p) =>
-          p.name.toLowerCase().includes(needle) ||
-          (p.slug ? p.slug.toLowerCase().includes(needle) : false),
-      )
-    : projects;
+  const deferredQuery = useDeferredValue(query);
+  const needle = deferredQuery.trim().toLowerCase();
+  const visible = getVisibleProjects(projects, needle);
 
-  const selected = new Set(value);
+  const selected = getSelectedSet(value);
   const {
     range: rows,
     ref: scroller,
     scrollToRow,
   } = useRowWindow<HTMLDivElement>(visible.length, 32, 160, 20);
+  const latestRef = useRef({ value, selected, onChange, visible, rows, scrollToRow });
+  useLayoutEffect(() => {
+    latestRef.current = { value, selected, onChange, visible, rows, scrollToRow };
+  });
+  const [handleToggle] = useState(() => (id: string, checked: boolean) => {
+    const { value: cur, selected: curSet, onChange: emit } = latestRef.current;
+    if (checked) {
+      if (!curSet.has(id)) emit([...cur, id]);
+    } else {
+      emit(cur.filter((x) => x !== id));
+    }
+  });
+  const [handleRowKeyDown] = useState(
+    () => (current: number, event: KeyboardEvent<HTMLElement>) => {
+      const { visible: curVisible, rows: curRows, scrollToRow: curScrollToRow } = latestRef.current;
+      const targets: Record<string, number> = {
+        ArrowDown: current + 1,
+        ArrowUp: current - 1,
+        Home: 0,
+        End: curVisible.length - 1,
+      };
+      const target = targets[event.key];
+      const list = scroller.current;
+      if (target === undefined || !list || !curVisible[target]) return;
+      event.preventDefault();
+      if (target < curRows.startIndex || target >= curRows.endIndex) {
+        flushSync(() => curScrollToRow(target));
+      }
+      list.querySelector<HTMLElement>(`[data-project-index="${target}"]`)?.focus();
+    },
+  );
   const changeQuery = (next: string) => {
     scrollToRow(0);
     setQuery(next);
@@ -98,40 +221,22 @@ export function ProjectCheckboxList({
           ) : visible.length === 0 ? (
             <FieldDescription>{t("common:table.noMatch")}</FieldDescription>
           ) : (
-            visible.slice(rows.startIndex, rows.endIndex).map((p, index) => (
-              <Field key={p.id} orientation="horizontal" className="h-8">
-                <Checkbox
-                  id={`${idPrefix}-${p.id}`}
-                  disabled={disabled}
-                  data-project-index={rows.startIndex + index}
+            visible
+              .slice(rows.startIndex, rows.endIndex)
+              .map((p, index) => (
+                <ProjectCheckboxRow
+                  key={p.id}
+                  id={p.id}
+                  name={p.name}
+                  idPrefix={idPrefix}
+                  rowIndex={rows.startIndex + index}
                   checked={selected.has(p.id)}
-                  onKeyDown={(event) => {
-                    const current = rows.startIndex + index;
-                    const targets: Record<string, number> = {
-                      ArrowDown: current + 1,
-                      ArrowUp: current - 1,
-                      Home: 0,
-                      End: visible.length - 1,
-                    };
-                    const target = targets[event.key];
-                    const list = scroller.current;
-                    if (target === undefined || !list || !visible[target]) return;
-                    event.preventDefault();
-                    if (target < rows.startIndex || target >= rows.endIndex) {
-                      flushSync(() => scrollToRow(target));
-                    }
-                    list.querySelector<HTMLElement>(`[data-project-index="${target}"]`)?.focus();
-                  }}
-                  aria-invalid={invalid || undefined}
-                  onCheckedChange={(c) =>
-                    onChange(c ? [...value, p.id] : value.filter((x) => x !== p.id))
-                  }
+                  disabled={disabled}
+                  invalid={invalid}
+                  onToggle={handleToggle}
+                  onRowKeyDown={handleRowKeyDown}
                 />
-                <FieldLabel htmlFor={`${idPrefix}-${p.id}`} className="min-w-0 font-normal">
-                  <span className="truncate">{p.name}</span>
-                </FieldLabel>
-              </Field>
-            ))
+              ))
           )}
         </div>
       </div>

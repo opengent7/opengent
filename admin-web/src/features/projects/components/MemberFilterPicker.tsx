@@ -23,6 +23,7 @@ type MemberFilterPickerProps = {
   extraOptions?: SearchPickerOption[];
   disabled?: boolean;
   className?: string;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function MemberFilterPicker({
@@ -35,6 +36,7 @@ export function MemberFilterPicker({
   extraOptions = [],
   disabled = false,
   className,
+  onOpenChange,
 }: MemberFilterPickerProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
@@ -79,7 +81,10 @@ export function MemberFilterPicker({
         truncated={Boolean(results.data?.next_page_token)}
         emptyText={t("search.noMembers")}
         disabled={disabled}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          setOpen(next);
+          onOpenChange?.(next);
+        }}
       />
     </div>
   );

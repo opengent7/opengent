@@ -7,8 +7,10 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
 
 import { api, ApiError } from "~/api/client";
+import { serviceAccountKeys } from "~/features/service-accounts/api";
 import { ServiceAccountsPage } from "~/features/service-accounts/components/ServiceAccountsPage";
 import { setLocale } from "~/i18n";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 type Account = components["schemas"]["ServiceAccount"];
 type Project = Awaited<ReturnType<typeof api.projects.list>>["items"][number];
@@ -40,11 +42,16 @@ const account = (over: Partial<Account>): Account => ({
 
 const PROJECTS = [{ id: "prj_web", name: "Web" }] as Project[];
 
-function setup(accounts: Account[], opts: { listError?: ApiError; projects?: Project[] } = {}) {
+function setup(
+  accounts: Account[],
+  opts: { listError?: ApiError; projects?: Project[]; profile?: boolean } = {},
+) {
   let items = accounts;
   const list = vi.spyOn(api.serviceAccounts, "list").mockImplementation(async () => ({ items }));
   if (opts.listError) list.mockRejectedValueOnce(opts.listError);
-  vi.spyOn(api.projects, "list").mockResolvedValue({ items: opts.projects ?? PROJECTS });
+  const projectsList = vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: opts.projects ?? PROJECTS,
+  });
   const update = vi
     .spyOn(api.serviceAccounts, "update")
     .mockImplementation(async ({ path, body }) => {
@@ -55,16 +62,19 @@ function setup(accounts: Account[], opts: { listError?: ApiError; projects?: Pro
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  const page = <ServiceAccountsPage tenant="acme" />;
   render(
     <QueryClientProvider client={client}>
-      <ServiceAccountsPage tenant="acme" />
+      {opts.profile ? <Profile>{page}</Profile> : page}
     </QueryClientProvider>,
   );
-  return { list, update };
+  return { list, update, projectsList, client };
 }
 
 const rowOf = async (name: string) =>
-  (await screen.findByRole("button", { name })).closest("tr") as HTMLTableRowElement;
+  (await screen.findByRole("button", { name }, { timeout: 5000 })).closest(
+    "tr",
+  ) as HTMLTableRowElement;
 
 it("asks for confirmation before disabling an account and enables one directly", async () => {
   const user = userEvent.setup();
@@ -292,7 +302,7 @@ it.each([
       return;
     }
 
-    expect(within(projectsCell).getByText("Proj 0")).toBeVisible();
+    expect(await within(projectsCell).findByText("Proj 0")).toBeVisible();
     const badges = projectsCell.querySelectorAll('[data-slot="badge"]');
     if (expectedOverflow === null) {
       expect(badges).toHaveLength(count);
@@ -308,3 +318,34 @@ it.each([
     }
   },
 );
+
+it("skips tenantProjectsQuery when no service account needs project names and narrows status toggle invalidation", async () => {
+  const user = userEvent.setup();
+  const { projectsList, client } = setup([
+    account({ id: "sa_admin", name: "admin-bot", role: "tenant_admin", project_ids: ["prj_web"] }),
+    account({ id: "sa_empty", name: "empty-bot", role: "project_member", project_ids: [] }),
+  ]);
+
+  expect(await screen.findByRole("button", { name: "admin-bot" })).toBeVisible();
+  expect(projectsList).not.toHaveBeenCalled();
+
+  const keysKey = serviceAccountKeys.keys("acme", "sa_admin");
+  const otherDetailKey = serviceAccountKeys.detail("acme", "sa_empty");
+  client.setQueryData(keysKey, { items: [] });
+  client.setQueryData(otherDetailKey, account({ id: "sa_empty", name: "empty-bot" }));
+
+  await user.click(within(await rowOf("admin-bot")).getByRole("button", { name: "停用" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name: "停用" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+  expect(client.getQueryState(keysKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(otherDetailKey)?.isInvalidated).toBe(false);
+});
+
+it("isolates six keystrokes from service account table rows", async () => {
+  const checkSearchRenders = trackSearchRenders();
+  setup([account({ id: "sa_1", name: "alpha-bot" })], { profile: true });
+  await rowOf("alpha-bot");
+  checkSearchRenders();
+});

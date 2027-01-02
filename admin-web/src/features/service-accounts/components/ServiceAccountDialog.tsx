@@ -45,6 +45,27 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Account = components["schemas"]["ServiceAccount"];
+type Project = components["schemas"]["Project"];
+
+const EMPTY_PROJECTS: readonly Project[] = [];
+const selectableProjectsCache = new WeakMap<
+  readonly Project[],
+  { assignedKey: string; items: readonly Project[] }
+>();
+
+function getSelectableProjects(
+  items: readonly Project[] | undefined,
+  assignedIds: readonly string[] | undefined,
+): readonly Project[] {
+  if (!items || items.length === 0) return EMPTY_PROJECTS;
+  const assignedKey = assignedIds && assignedIds.length > 0 ? assignedIds.join("\u0000") : "";
+  const cached = selectableProjectsCache.get(items);
+  if (cached && cached.assignedKey === assignedKey) return cached.items;
+  const assignedSet = assignedKey ? new Set(assignedIds) : null;
+  const filtered = items.filter((p) => p.status !== "archived" || Boolean(assignedSet?.has(p.id)));
+  selectableProjectsCache.set(items, { assignedKey, items: filtered });
+  return filtered;
+}
 type ServiceAccountDialogProps = {
   tenant: string;
   account?: Account;
@@ -99,10 +120,7 @@ export function ServiceAccountDialog({
     enabled: role !== "tenant_admin",
   });
   const { errors, isDirty } = form.formState;
-  const assignedProjectIds = new Set(account?.project_ids ?? []);
-  const selectableProjects = (projects.data ?? []).filter(
-    (p) => p.status !== "archived" || assignedProjectIds.has(p.id),
-  );
+  const selectableProjects = getSelectableProjects(projects.data, account?.project_ids);
   const save = useApiMutation({
     mutationFn: (values: Values) => {
       const body = {

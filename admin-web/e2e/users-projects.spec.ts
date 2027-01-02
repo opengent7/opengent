@@ -13,6 +13,7 @@ test.describe("users", () => {
     await page.getByRole("button", { name: "邀请成员" }).first().click();
     const invite = page.getByRole("dialog", { name: "邀请成员" });
     await invite.getByLabel("邮箱").fill("erin@example.com");
+    await invite.getByRole("button", { name: "加入项目" }).click();
     await invite.getByRole("checkbox", { name: "Web" }).click();
     const responsePromise = page.waitForResponse(
       (response) =>

@@ -26,10 +26,14 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import {
   projectKeys,
+  projectListExactStaleFilter,
+  projectMemberNonVerifyFilter,
   projectMembersByIdsQuery,
+  projectMemberVerifyStaleFilter,
   tenantMemberSearchQuery,
 } from "~/features/projects/api";
 import { PROJECT_ROLES } from "~/features/projects/components/ProjectMembersTab";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -66,7 +70,14 @@ export function AddProjectMemberDialog({
         path: { project: projectId },
         body: { user_id: user!.value, role },
       }),
-    invalidate: [projectKeys.members(tenant, projectId), projectKeys.list(tenant)],
+    invalidateFilters: () => [
+      projectMemberNonVerifyFilter(tenant, projectId),
+      projectMemberVerifyStaleFilter(tenant, projectId),
+      { queryKey: projectKeys.detail(tenant, projectId), exact: true, refetchType: "none" },
+      projectListExactStaleFilter(tenant),
+      { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
+    ],
+    awaitInvalidation: false,
     success: t("projects:members.added_toast"),
     onSuccess: () => close(false),
     toastError: false,

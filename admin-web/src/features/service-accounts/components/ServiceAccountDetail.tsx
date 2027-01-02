@@ -10,6 +10,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -21,7 +22,6 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
-import { CredentialDialog } from "~/features/api-tokens/components/CredentialDialog";
 import {
   serviceAccountKeys,
   serviceAccountKeysQuery,
@@ -29,6 +29,11 @@ import {
 } from "~/features/service-accounts/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const loadCredentialDialog = () =>
+  import("~/features/api-tokens/components/CredentialDialog").then((m) => ({
+    default: m.CredentialDialog,
+  }));
 
 type Token = components["schemas"]["ApiToken"];
 type ServiceAccountDetailProps = { tenant: string; id: string; onClose: () => void };
@@ -167,36 +172,41 @@ export function ServiceAccountDetail({ tenant, id, onClose }: ServiceAccountDeta
           />
         </div>
         {generating ? (
-          <CredentialDialog
-            title={t(
-              generating === "new"
-                ? "serviceAccounts:keys.generate"
-                : "serviceAccounts:keys.rotate",
-            )}
-            description={
-              generating === "new"
-                ? t("serviceAccounts:keys.description")
-                : t("serviceAccounts:keys.rotateDescription", { name: generating.name })
-            }
-            rotate={generating !== "new"}
+          <LazyDialogBoundary
+            load={loadCredentialDialog}
             onClose={() => setGenerating(null)}
-            onCreate={async (values) => {
-              const result = await api.serviceAccounts.createKey({
-                path: { service_account: id },
-                headers: { "X-OpenGent-Tenant": tenant },
-                body: {
-                  name: values.name,
-                  expires_in_days: values.expires_in_days,
-                  ...(generating !== "new"
-                    ? { rotate_from: generating.id, overlap_hours: values.overlap_hours ?? 24 }
-                    : {}),
-                },
-              });
-              await Promise.all([
-                queryClient.invalidateQueries({ queryKey: serviceAccountKeys.detail(tenant, id) }),
-                queryClient.invalidateQueries({ queryKey: serviceAccountKeys.list(tenant) }),
-              ]);
-              return result.token;
+            componentProps={{
+              title: t(
+                generating === "new"
+                  ? "serviceAccounts:keys.generate"
+                  : "serviceAccounts:keys.rotate",
+              ),
+              description:
+                generating === "new"
+                  ? t("serviceAccounts:keys.description")
+                  : t("serviceAccounts:keys.rotateDescription", { name: generating.name }),
+              rotate: generating !== "new",
+              onClose: () => setGenerating(null),
+              onCreate: async (values) => {
+                const result = await api.serviceAccounts.createKey({
+                  path: { service_account: id },
+                  headers: { "X-OpenGent-Tenant": tenant },
+                  body: {
+                    name: values.name,
+                    expires_in_days: values.expires_in_days,
+                    ...(generating !== "new"
+                      ? { rotate_from: generating.id, overlap_hours: values.overlap_hours ?? 24 }
+                      : {}),
+                  },
+                });
+                await Promise.all([
+                  queryClient.invalidateQueries({
+                    queryKey: serviceAccountKeys.detail(tenant, id),
+                  }),
+                  queryClient.invalidateQueries({ queryKey: serviceAccountKeys.list(tenant) }),
+                ]);
+                return result.token;
+              },
             }}
           />
         ) : null}

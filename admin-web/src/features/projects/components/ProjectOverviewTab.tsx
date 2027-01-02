@@ -20,7 +20,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { useCan } from "~/features/access/useCan";
-import { projectKeys } from "~/features/projects/api";
+import { projectListAndPagesFilters, upsertProjectInCache } from "~/features/projects/api";
 import {
   initialProjectModelDefaults,
   ProjectModelDefaultsFields,
@@ -159,9 +159,10 @@ function ProjectOverviewForm({
         body,
       });
     },
-    invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
-    onSuccess: (updated) => {
-      queryClient.setQueryData(projectKeys.detail(tenant, project.id), updated);
+    invalidateFilters: () => projectListAndPagesFilters(tenant),
+    awaitInvalidation: false,
+    onSuccess: async (updated) => {
+      await upsertProjectInCache(queryClient, tenant, updated);
     },
     success: t("projects:updated"),
     toastError: false,

@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +12,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { myModelKeyModelsQuery } from "~/features/model-keys/api";
-import { projectKeys } from "~/features/projects/api";
+import { projectListAndPagesFilters, upsertProjectInCache } from "~/features/projects/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -203,6 +203,7 @@ export function ProjectModelDefaultsCard({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useTranslation(["projects", "common"]);
+  const queryClient = useQueryClient();
   const canEdit = useCan("project.manage", { projectId: project.id });
   const [value, setValue] = useState<ProjectModelDefaultsValue>(() =>
     initialProjectModelDefaults(project.model_gateway_defaults),
@@ -221,7 +222,11 @@ export function ProjectModelDefaultsCard({
         path: { project: project.id },
         body: { model_gateway_defaults: toProjectModelDefaultsPayload(value) },
       }),
-    invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
+    invalidateFilters: () => projectListAndPagesFilters(tenant),
+    awaitInvalidation: false,
+    onSuccess: async (updated) => {
+      await upsertProjectInCache(queryClient, tenant, updated);
+    },
     success: t("projects:updated"),
     toastError: false,
   });

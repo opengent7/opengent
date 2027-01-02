@@ -89,7 +89,7 @@ function setup(opts: SetupOptions = {}) {
     .spyOn(api.members, "listInvitations")
     .mockResolvedValue({ items: opts.invitations ?? [INVITATION] });
   const revokeInvitation = vi.spyOn(api.members, "revokeInvitation").mockResolvedValue(undefined);
-  vi.spyOn(api.projects, "list").mockResolvedValue({
+  const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
     items: opts.projects ?? ([{ id: "prj_web", name: "Web", status: "active" }] as Project[]),
   });
   const client = new QueryClient({
@@ -103,7 +103,7 @@ function setup(opts: SetupOptions = {}) {
       </Profile>
     </QueryClientProvider>,
   );
-  return { listMembers, updateMember, listInvitations, revokeInvitation };
+  return { listMembers, updateMember, listInvitations, revokeInvitation, listProjects };
 }
 
 const rowOf = async (email: string) => (await screen.findAllByText(email))[0]!.closest("tr")!;
@@ -330,3 +330,15 @@ it.each([
     }
   },
 );
+
+it("skips tenantProjectsQuery on invitations tab when no invitation references projects and isolates search keystrokes", async () => {
+  const checkSearchRenders = trackSearchRenders();
+  const { listProjects } = setup({
+    tab: "invitations",
+    invitations: [{ ...INVITATION, id: "inv_none", email: "plain@example.com", project_ids: [] }],
+  });
+
+  await rowOf("plain@example.com");
+  expect(listProjects).not.toHaveBeenCalled();
+  checkSearchRenders();
+});

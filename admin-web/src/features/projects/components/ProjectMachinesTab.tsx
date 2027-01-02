@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SearchIcon, ServerIcon, SlidersHorizontalIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { memo, useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -158,19 +158,173 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
 
 const ASSIGN_ROW_HEIGHT = 40;
 
+type AssignableTargetIndex = {
+  assignable: Target[];
+  byId: Map<string, Target>;
+  initiallyAssigned: Set<string>;
+  lowerNames: string[];
+  lastNeedle: string;
+  lastVisible: Target[];
+};
+
+const EMPTY_ASSIGNABLE_INDEX: AssignableTargetIndex = {
+  assignable: [],
+  byId: new Map(),
+  initiallyAssigned: new Set(),
+  lowerNames: [],
+  lastNeedle: "",
+  lastVisible: [],
+};
+
+const assignableTargetCache = new WeakMap<readonly Target[], Map<string, AssignableTargetIndex>>();
+
+function getAssignableTargetIndex(
+  items: readonly Target[] | undefined,
+  projectId: string,
+): AssignableTargetIndex {
+  if (!items || items.length === 0) return EMPTY_ASSIGNABLE_INDEX;
+  let byProject = assignableTargetCache.get(items);
+  if (!byProject) {
+    byProject = new Map();
+    assignableTargetCache.set(items, byProject);
+  }
+  const cached = byProject.get(projectId);
+  if (cached) return cached;
+  const assignable: Target[] = [];
+  const byId = new Map<string, Target>();
+  const initiallyAssigned = new Set<string>();
+  const lowerNames: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i]!;
+    if (x.visibility !== "projects") continue;
+    assignable.push(x);
+    byId.set(x.id, x);
+    lowerNames.push(x.name.toLowerCase());
+    if (x.project_ids.includes(projectId)) {
+      initiallyAssigned.add(x.id);
+    }
+  }
+  const index: AssignableTargetIndex = {
+    assignable,
+    byId,
+    initiallyAssigned,
+    lowerNames,
+    lastNeedle: "",
+    lastVisible: assignable,
+  };
+  byProject.set(projectId, index);
+  return index;
+}
+
+function getVisibleAssignableTargets(index: AssignableTargetIndex, needle: string): Target[] {
+  if (!needle) return index.assignable;
+  if (index.lastNeedle === needle) return index.lastVisible;
+  const matched: Target[] = [];
+  for (let i = 0; i < index.assignable.length; i++) {
+    if (index.lowerNames[i]!.includes(needle)) {
+      matched.push(index.assignable[i]!);
+    }
+  }
+  index.lastNeedle = needle;
+  index.lastVisible = matched;
+  return matched;
+}
+
+const AssignTargetRow = memo(function AssignTargetRow({
+  id,
+  name,
+  checked,
+  onlyProject,
+  saving,
+  virtualized,
+  onlyProjectLabel,
+  onToggle,
+}: {
+  id: string;
+  name: string;
+  checked: boolean;
+  onlyProject: boolean;
+  saving: boolean;
+  virtualized: boolean;
+  onlyProjectLabel: string;
+  onToggle: (id: string, checked: boolean) => void;
+}) {
+  return (
+    <div className={virtualized ? "flex h-10 items-center" : undefined}>
+      <Field orientation="horizontal">
+        <Checkbox
+          id={`assign-${id}`}
+          checked={checked}
+          disabled={onlyProject || saving}
+          onCheckedChange={(v) => onToggle(id, Boolean(v))}
+        />
+        <FieldLabel htmlFor={`assign-${id}`} className="min-w-0 font-normal">
+          <span className="truncate">{name}</span>
+        </FieldLabel>
+        {onlyProject ? <FieldDescription>{onlyProjectLabel}</FieldDescription> : null}
+      </Field>
+    </div>
+  );
+});
+
 function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogProps, "open">) {
   const { t } = useTranslation(["projects", "common"]);
   const queryClient = useQueryClient();
   const all = useQuery(targetsQuery(tenant));
-  const assignable = (all.data?.items ?? []).filter((x) => x.visibility === "projects");
+  const index = getAssignableTargetIndex(all.data?.items, project.id);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [prevItems, setPrevItems] = useState(all.data?.items);
+  const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
+  if (prevItems !== all.data?.items) {
+    setPrevItems(all.data?.items);
+    if (all.data?.items !== undefined && Object.keys(overrides).length > 0) {
+      let pruned = false;
+      const next: Record<string, boolean> = {};
+      for (const [id, checked] of Object.entries(overrides)) {
+        const target = index.byId.get(id);
+        if (
+          !target ||
+          checked === index.initiallyAssigned.has(id) ||
+          (!checked && onlyProject(target))
+        ) {
+          pruned = true;
+          continue;
+        }
+        next[id] = checked;
+      }
+      if (pruned) setOverrides(next);
+    }
+  }
   const [search, setSearch] = useState("");
-  const needle = search.trim().toLowerCase();
-  const visible = needle
-    ? assignable.filter((x) => x.name.toLowerCase().includes(needle))
-    : assignable;
-  const isChecked = (x: Target) => overrides[x.id] ?? x.project_ids.includes(project.id);
-  const changed = assignable.filter((x) => isChecked(x) !== x.project_ids.includes(project.id));
+  const deferredSearch = useDeferredValue(search);
+  const needle = deferredSearch.trim().toLowerCase();
+  const visible = getVisibleAssignableTargets(index, needle);
+  const handleToggle = (id: string, checked: boolean) => {
+    const baseAssigned = index.initiallyAssigned.has(id);
+    setOverrides((prev) => {
+      if (checked === baseAssigned) {
+        if (!(id in prev)) return prev;
+        const rest = { ...prev };
+        delete rest[id];
+        return rest;
+      }
+      if (prev[id] === checked) return prev;
+      return { ...prev, [id]: checked };
+    });
+  };
+  const isChecked = (x: Target) => overrides[x.id] ?? index.initiallyAssigned.has(x.id);
+  const changed: Target[] = [];
+  for (const [id, checked] of Object.entries(overrides)) {
+    const target = index.byId.get(id);
+    if (
+      !target ||
+      checked === index.initiallyAssigned.has(id) ||
+      (!checked && onlyProject(target))
+    ) {
+      continue;
+    }
+    changed.push(target);
+  }
   const save = useApiMutation({
     mutationFn: () =>
       saveProjectMachineAssignments({
@@ -189,7 +343,6 @@ function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogPr
     blocked: save.isPending,
     onClose: () => onOpenChange(false),
   });
-  const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -203,14 +356,14 @@ function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogPr
           isError={all.isError}
           error={all.error}
           onRetry={() => void all.refetch()}
-          assignableCount={assignable.length}
+          assignableCount={index.assignable.length}
           visible={visible}
           search={search}
           onSearchChange={setSearch}
           isChecked={isChecked}
           onlyProject={onlyProject}
           saving={save.isPending}
-          onToggle={(id, checked) => setOverrides((prev) => ({ ...prev, [id]: checked }))}
+          onToggle={handleToggle}
         />
         <DialogFooter>
           <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
@@ -320,22 +473,17 @@ function AssignDialogBody({
             }
           >
             {rendered.map((x) => (
-              <div key={x.id} className={virtualized ? "flex h-10 items-center" : undefined}>
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id={`assign-${x.id}`}
-                    checked={isChecked(x)}
-                    disabled={onlyProject(x) || saving}
-                    onCheckedChange={(v) => onToggle(x.id, Boolean(v))}
-                  />
-                  <FieldLabel htmlFor={`assign-${x.id}`} className="min-w-0 font-normal">
-                    <span className="truncate">{x.name}</span>
-                  </FieldLabel>
-                  {onlyProject(x) ? (
-                    <FieldDescription>{t("projects:machines.onlyProject")}</FieldDescription>
-                  ) : null}
-                </Field>
-              </div>
+              <AssignTargetRow
+                key={x.id}
+                id={x.id}
+                name={x.name}
+                checked={isChecked(x)}
+                onlyProject={onlyProject(x)}
+                saving={saving}
+                virtualized={virtualized}
+                onlyProjectLabel={t("projects:machines.onlyProject")}
+                onToggle={onToggle}
+              />
             ))}
           </div>
         )}

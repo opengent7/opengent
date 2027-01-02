@@ -19,7 +19,10 @@ import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import { auditKeys, auditQuery, dashboardAuditQuery } from "~/features/audit/api";
 import { AuditPage, formatJsonPreview } from "~/features/audit/components/AuditPage";
+import * as exportAuditMod from "~/features/audit/exportAudit";
 import { RANGES } from "~/features/audit/range";
+import { advanceSessionEpoch } from "~/features/auth/session";
+import * as downloadMod from "~/features/usage/download";
 import { i18n } from "~/i18n";
 import { Route as AuditRoute } from "~/routes/_app/t/$tenantSlug/audit";
 import { Route as CapabilitiesRoute } from "~/routes/_app/t/$tenantSlug/capabilities";
@@ -511,5 +514,116 @@ describe("AuditDetailSheet bounded params preview", () => {
     expect(
       screen.getByRole("button", { name: i18n.t("audit:paramsPreview.showFull") }),
     ).toBeVisible();
+  });
+
+  it("defers serviceAccountsQuery on mount when no row has an sa_ actor and fetches when the actor picker opens", async () => {
+    const user = userEvent.setup();
+    accessRef.current = {
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "tenant_admin",
+      viaPlatform: false,
+      managedProjectIds: [],
+    };
+    const saList = vi.spyOn(api.serviceAccounts, "list").mockResolvedValue({
+      items: [
+        {
+          id: "sa_ci",
+          name: "CI Bot",
+          description: "",
+          role: "tenant_admin",
+          project_ids: [],
+          scopes: ["read"],
+          status: "active",
+          key_count: 0,
+          created_at: "2026-10-01T00:00:00Z",
+          updated_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({
+      items: [
+        {
+          id: "aud_usr",
+          actor_type: "user",
+          actor_id: "usr_1",
+          actor_role: "tenant_admin",
+          ip: "127.0.0.1",
+          user_agent: "vitest",
+          action: "createProject",
+          resource_type: "project",
+          resource_id: "prj_1",
+          params: {},
+          result: "success",
+          created_at: "2026-12-25T10:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+
+    renderTenantAuditRoute("/t/acme/audit");
+    await screen.findByRole("button", { name: i18n.t("audit:actions.createProject") });
+    expect(saList).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("audit:fields.actor") }));
+    await waitFor(() => expect(saList).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("option", { name: "CI Bot" })).toBeVisible();
+  });
+
+  it("aborts audit export without downloading when session epoch advances during chunked formatting", async () => {
+    const user = userEvent.setup();
+    accessRef.current = pureAuditorAccess;
+    const rows = Array.from({ length: 250 }, (_, i) => ({
+      id: `aud_${i}`,
+      actor_type: "user" as const,
+      actor_id: "usr_1",
+      actor_role: "tenant_admin",
+      ip: "127.0.0.1",
+      user_agent: "vitest",
+      action: "createProject",
+      resource_type: "project",
+      resource_id: `prj_${i}`,
+      params: {},
+      result: "success" as const,
+      created_at: "2026-12-25T10:00:00Z",
+    }));
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: rows });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    const saveDownloadSpy = vi.spyOn(downloadMod, "saveDownload").mockImplementation(() => {});
+
+    renderTenantAuditRoute("/t/acme/audit");
+    await screen.findAllByRole("button", { name: i18n.t("audit:actions.createProject") });
+
+    await user.click(screen.getByRole("button", { name: i18n.t("audit:export.button") }));
+    const csvItem = await screen.findByRole("menuitem", { name: i18n.t("audit:export.csv") });
+
+    const origSetTimeout = globalThis.setTimeout;
+    const origCollect = exportAuditMod.collectAuditLogsForExport;
+    let formattingStarted = false;
+    let advancedDuringChunk = false;
+    vi.spyOn(exportAuditMod, "collectAuditLogsForExport").mockImplementation(async (...args) => {
+      const res = await origCollect(...args);
+      formattingStarted = true;
+      return res;
+    });
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: TimerHandler,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      if (formattingStarted && delay === 0 && !advancedDuringChunk) {
+        advancedDuringChunk = true;
+        return origSetTimeout(() => {
+          advanceSessionEpoch();
+          if (typeof fn === "function") fn(...args);
+        }, 0);
+      }
+      return origSetTimeout(fn, delay, ...args);
+    }) as typeof setTimeout);
+
+    await user.click(csvItem);
+    await waitFor(() => expect(advancedDuringChunk).toBe(true));
+    await new Promise((r) => origSetTimeout(r, 30));
+    expect(saveDownloadSpy).not.toHaveBeenCalled();
   });
 });
