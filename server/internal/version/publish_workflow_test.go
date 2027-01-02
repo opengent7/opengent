@@ -756,8 +756,14 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 			"key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}",
 			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
 			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ needs.plan.outputs.cache_week }}",
-			"key: t3-archive-v1-${{ steps.t3-archive-key.outputs.rev }}-${{ steps.t3-archive-key.outputs.recipe }}",
+			"key: t3-archive-v2-${{ needs.plan.outputs.t3_rev }}-${{ needs.plan.outputs.t3_recipe }}-${{ needs.plan.outputs.t3_digest }}",
+			"key: t3-user-web-v2-${{ needs.plan.outputs.t3_rev }}-${{ needs.plan.outputs.t3_recipe }}-${{ needs.plan.outputs.t3_digest }}-${{ needs.plan.outputs.t3_precompress_sha }}",
+			`t3_pinned="${NAMESPACE}/t3code@sha256:${digest}"`,
+			`T3_DIGEST="$T3_DIGEST" make t3-fetch`,
+			"--verify-manifest",
+			"--write-manifest",
 			`web_dist="web-prebuilt"`,
+			`user_web_dist="user-web-prebuilt"`,
 			"scope=platform-${TARGET}",
 			"inspect_dir=$(mktemp -d)",
 		} {
@@ -765,11 +771,133 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 				t.Errorf("images.yml missing expected compute optimization marker %q", want)
 			}
 		}
+		if strings.Contains(text, `digest="none"`) {
+			t.Error("images.yml must fail closed on T3 digest resolution and never fall back to digest=none")
+		}
+		if strings.Contains(text, "gateway|gateway-plugins)") {
+			t.Error("images.yml gateway target must skip redundant GHA BuildKit cache export (only gateway-plugins keeps apt-get cache)")
+		}
 		if strings.Contains(text, "scope=platform-images") {
 			t.Error("images.yml must not share a single scope=platform-images cache across unrelated targets")
 		}
 		if strings.Contains(text, "go-build-int-") {
 			t.Error("images.yml must not restore incompatible CGO_ENABLED=1 go-build-int- cache")
+		}
+		var fullDoc struct {
+			Jobs map[string]struct {
+				Outputs map[string]string `yaml:"outputs"`
+				Steps   []struct {
+					ID   string            `yaml:"id"`
+					Name string            `yaml:"name"`
+					Uses string            `yaml:"uses"`
+					If   string            `yaml:"if"`
+					Env  map[string]string `yaml:"env"`
+					Run  string            `yaml:"run"`
+					With map[string]string `yaml:"with"`
+				} `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(raw, &fullDoc); err != nil {
+			t.Fatalf("images.yml full unmarshal: %v", err)
+		}
+		for _, outKey := range []string{"t3_rev", "t3_recipe", "t3_digest", "t3_precompress_sha"} {
+			if fullDoc.Jobs["plan"].Outputs[outKey] == "" {
+				t.Errorf("plan job must export %q so all matrix jobs share one pinned T3 artifact digest", outKey)
+			}
+		}
+		foundGatedT3Need := false
+		for _, step := range fullDoc.Jobs["plan"].Steps {
+			if step.ID == "detect" {
+				norm := strings.Join(strings.Fields(step.Run), " ")
+				if strings.Contains(norm, `elif [ "$run_publish" = "true" ]; then`) &&
+					strings.Contains(norm, `if [ -n "$alias_from" ] && [ "$alias_from" != "$ver" ]; then`) {
+					foundGatedT3Need = true
+				}
+			}
+		}
+		if !foundGatedT3Need {
+			t.Error("plan detect step must gate ALIAS_TARGETS T3 digest resolution on run_publish=true and eligible alias_from != ver")
+		}
+		extractCaseBranch := func(script, label string) string {
+			marker := label + ")\n"
+			start := strings.Index(script, marker)
+			if start < 0 {
+				t.Fatalf("case branch %q not found", label)
+			}
+			rest := script[start+len(marker):]
+			end := strings.Index(rest, ";;")
+			if end < 0 {
+				t.Fatalf("case branch %q missing ;; terminator", label)
+			}
+			return rest[:end]
+		}
+		foundQEMU := false
+		foundBuildPush := false
+		foundPublishPrebuildDigest := false
+		for _, step := range fullDoc.Jobs["publish-build"].Steps {
+			if strings.Contains(step.Run, "imagetools inspect") && strings.Contains(step.Run, "t3code:") {
+				t.Error("publish-build must consume needs.plan.outputs.t3_digest instead of independently resolving mutable t3code tags")
+			}
+			if step.ID == "prebuild" && step.Env["T3_DIGEST"] == "${{ needs.plan.outputs.t3_digest }}" && strings.Contains(step.Run, `T3_DIGEST="$T3_DIGEST" make t3-fetch`) {
+				foundPublishPrebuildDigest = true
+			}
+			if strings.HasPrefix(step.Uses, "docker/setup-qemu-action@") {
+				foundQEMU = true
+				normIf := strings.Join(strings.Fields(step.If), " ")
+				if normIf != "matrix.target == 'node' || matrix.target == 'gateway-plugins'" {
+					t.Errorf("publish-build QEMU step condition = %q, want exact OR of node and gateway-plugins", normIf)
+				}
+			}
+			if step.Name == "Build and push ${{ matrix.target }}" {
+				foundBuildPush = true
+				gatewayBranch := extractCaseBranch(step.Run, "gateway")
+				gatewayPluginsBranch := extractCaseBranch(step.Run, "gateway-plugins")
+				nodeBranch := extractCaseBranch(step.Run, "node")
+				egressBranch := extractCaseBranch(step.Run, "egress")
+				if strings.Contains(gatewayBranch, "cache-to") || strings.Contains(gatewayBranch, "cache-from") {
+					t.Errorf("gateway branch must not configure GHA BuildKit cache args, got:\n%s", gatewayBranch)
+				}
+				if !strings.Contains(gatewayPluginsBranch, "mode=max,scope=platform-${TARGET}") {
+					t.Errorf("gateway-plugins branch must retain mode=max GHA BuildKit cache, got:\n%s", gatewayPluginsBranch)
+				}
+				if !strings.Contains(nodeBranch, "mode=min,scope=platform-node") {
+					t.Errorf("node branch must retain mode=min GHA BuildKit cache, got:\n%s", nodeBranch)
+				}
+				if !strings.Contains(egressBranch, "mode=max,scope=platform-egress") {
+					t.Errorf("egress branch must retain mode=max GHA BuildKit cache, got:\n%s", egressBranch)
+				}
+			}
+		}
+		if !foundQEMU {
+			t.Error("publish-build missing docker/setup-qemu-action step")
+		}
+		if !foundBuildPush {
+			t.Error("publish-build missing Build and push step")
+		}
+		if !foundPublishPrebuildDigest {
+			t.Error("publish-build prebuild step must bind T3_DIGEST to needs.plan.outputs.t3_digest and pass it to make t3-fetch")
+		}
+		foundRuntimeFetchDigest := false
+		for _, step := range fullDoc.Jobs["runtime-build"].Steps {
+			if strings.Contains(step.Run, "imagetools inspect") && strings.Contains(step.Run, "t3code:") {
+				t.Error("runtime-build must consume needs.plan.outputs.t3_digest instead of independently resolving mutable t3code tags")
+			}
+			if strings.Contains(step.Run, "make t3-fetch") && step.Env["T3_DIGEST"] == "${{ needs.plan.outputs.t3_digest }}" {
+				foundRuntimeFetchDigest = true
+			}
+		}
+		if !foundRuntimeFetchDigest {
+			t.Error("runtime-build fetch step must bind T3_DIGEST to needs.plan.outputs.t3_digest")
+		}
+		foundNeedQEMU := false
+		for _, step := range fullDoc.Jobs["publish-prepare"].Steps {
+			normRun := strings.Join(strings.Fields(step.Run), " ")
+			if strings.Contains(normRun, `if [ "$c" = "node" ] || [ "$c" = "gateway-plugins" ]; then need_qemu="true"`) {
+				foundNeedQEMU = true
+			}
+		}
+		if !foundNeedQEMU {
+			t.Error("publish-prepare must set need_qemu=true in the node || gateway-plugins branch")
 		}
 	})
 
@@ -792,6 +920,16 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 		}
 		if !strings.Contains(text, "AS egress-caps") || !strings.Contains(text, "AS build-dirs") {
 			t.Errorf("deploy/docker/Dockerfile should isolate build-dirs and egress-caps stages")
+		}
+		for _, want := range []string{
+			"ARG USER_WEB_DIST=user-web",
+			"FROM scratch AS user-web-prebuilt",
+			"FROM ${USER_WEB_DIST} AS user-web-dist",
+			"COPY --from=user-web-dist /opt/opengent/web /opt/opengent/web",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("deploy/docker/Dockerfile missing %q", want)
+			}
 		}
 	})
 }

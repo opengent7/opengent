@@ -7,6 +7,8 @@ ARG T3_ARTIFACT=no-t3-artifact
 ARG GO_BINARIES=go-build
 # web 镜像内构建并预压缩；web-prebuilt 打包宿主机预构建静态资产（.build/images/admin-web/）。
 ARG WEB_DIST=web
+# user-web 镜像内解压并预压缩；user-web-prebuilt 打包宿主机预解压预压缩资产（.build/images/user-web/）。
+ARG USER_WEB_DIST=user-web
 
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
@@ -41,6 +43,11 @@ RUN --mount=type=bind,from=t3-artifact,source=/t3-archive,target=/tmp/t3-archive
     mkdir -p /opt/opengent/web \
  && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done \
  && node /tmp/precompress-static.mjs /opt/opengent/web
+
+FROM scratch AS user-web-prebuilt
+COPY .build/images/user-web /opt/opengent/web
+
+FROM ${USER_WEB_DIST} AS user-web-dist
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-src
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -172,7 +179,7 @@ COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=build-dirs --chown=65532:65532 /out/downloads /srv/opengent/downloads
 COPY --from=web-dist /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
-COPY --from=user-web /opt/opengent/web /opt/opengent/web
+COPY --from=user-web-dist /opt/opengent/web /opt/opengent/web
 ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
 COPY --from=node-install /out/install/ /opt/opengent/install/
 COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz
@@ -191,7 +198,7 @@ RUN apt-get update \
 COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=web-dist /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
-COPY --from=user-web /opt/opengent/web /opt/opengent/web
+COPY --from=user-web-dist /opt/opengent/web /opt/opengent/web
 ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
 COPY --from=node-install /out/install/ /opt/opengent/install/
 COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz

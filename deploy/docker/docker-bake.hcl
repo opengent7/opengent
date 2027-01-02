@@ -7,6 +7,7 @@ variable "VERSION" { default = "dev" }
 variable "COMMIT" { default = "none" }
 variable "GO_BINARIES" { default = "go-prebuilt" }
 variable "WEB_DIST" { default = "web" }
+variable "USER_WEB_DIST" { default = "user-web" }
 variable "T3_ARTIFACT" { default = "no-t3-artifact" }
 variable "PLATFORMS" { default = "linux/amd64,linux/arm64" }
 
@@ -22,11 +23,12 @@ target "component" {
   target     = c
   platforms  = split(",", PLATFORMS)
   args = {
-    GO_BINARIES = GO_BINARIES
-    WEB_DIST    = WEB_DIST
-    T3_ARTIFACT = T3_ARTIFACT
-    VERSION     = VERSION
-    COMMIT      = COMMIT
+    GO_BINARIES   = GO_BINARIES
+    WEB_DIST      = WEB_DIST
+    USER_WEB_DIST = USER_WEB_DIST
+    T3_ARTIFACT   = T3_ARTIFACT
+    VERSION       = VERSION
+    COMMIT        = COMMIT
   }
   tags = ["${NAMESPACE}/${c}:${VERSION}"]
   # 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json）。
@@ -40,11 +42,12 @@ target "gateway-plugins" {
   target     = "gateway-plugins"
   platforms  = split(",", PLATFORMS)
   args = {
-    GO_BINARIES = GO_BINARIES
-    WEB_DIST    = WEB_DIST
-    T3_ARTIFACT = T3_ARTIFACT
-    VERSION     = VERSION
-    COMMIT      = COMMIT
+    GO_BINARIES   = GO_BINARIES
+    WEB_DIST      = WEB_DIST
+    USER_WEB_DIST = USER_WEB_DIST
+    T3_ARTIFACT   = T3_ARTIFACT
+    VERSION       = VERSION
+    COMMIT        = COMMIT
   }
   tags = ["${NAMESPACE}/gateway-plugins:${VERSION}"]
   attest = ["type=provenance,disabled=true", "type=sbom,disabled=true"]
