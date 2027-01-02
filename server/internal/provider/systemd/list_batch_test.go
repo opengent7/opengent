@@ -886,30 +886,55 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 		p, _ := benchDataProtectedProvider(t, 5, true, false, 0)
 		p.identityVerifyTimeout = 2 * time.Second
 		baseRun := p.o.Run
+		parentCtx := newControlledDeadlineContext(t.Context(), time.Now().Add(5*time.Second))
 		var calls atomic.Int32
-		enteredBatch2 := make(chan struct{})
 		p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if calls.Add(1) == 2 {
-				close(enteredBatch2)
+				parentCtx.expire()
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
 			return baseRun(ctx, name, args...)
 		}
-		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(5*time.Second))
-		defer cancel()
-		go func() {
-			<-enteredBatch2
-			time.Sleep(25 * time.Millisecond)
-			cancel()
-		}()
-		if _, err := p.List(ctx); !errors.Is(err, context.Canceled) {
-			t.Fatalf("List err = %v, want context.Canceled", err)
+		if _, err := p.List(parentCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("List err = %v, want context.DeadlineExceeded", err)
 		}
 		if calls.Load() != 2 {
 			t.Fatalf("calls = %d, want 2 (must reach batch 2)", calls.Load())
 		}
 	})
+}
+
+type controlledDeadlineContext struct {
+	context.Context
+	done     chan struct{}
+	once     sync.Once
+	deadline time.Time
+}
+
+func newControlledDeadlineContext(parent context.Context, deadline time.Time) *controlledDeadlineContext {
+	return &controlledDeadlineContext{
+		Context:  parent,
+		done:     make(chan struct{}),
+		deadline: deadline,
+	}
+}
+
+func (c *controlledDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *controlledDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *controlledDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return c.Context.Err()
+	}
+}
+
+func (c *controlledDeadlineContext) expire() {
+	c.once.Do(func() { close(c.done) })
 }
 
 func TestListBatchedContextCancellation(t *testing.T) {

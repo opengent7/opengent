@@ -28,6 +28,22 @@ type sharedDataProtectedFixture struct {
 	builtCount   int
 	owners       []dataOwnership
 	identDirs    []string
+	mkdirAll     func(string, os.FileMode) error
+	removeAll    func(string) error
+}
+
+func (f *sharedDataProtectedFixture) mkdir(path string, perm os.FileMode) error {
+	if f.mkdirAll != nil {
+		return f.mkdirAll(path, perm)
+	}
+	return os.MkdirAll(path, perm)
+}
+
+func (f *sharedDataProtectedFixture) remove(path string) error {
+	if f.removeAll != nil {
+		return f.removeAll(path)
+	}
+	return os.RemoveAll(path)
 }
 
 var (
@@ -102,13 +118,11 @@ func (f *sharedDataProtectedFixture) ensureCount(n int, needsToken bool, injectF
 		dataDir := filepath.Join(base, "data")
 		instancesDir := filepath.Join(dataDir, "instances")
 		identBase := filepath.Join(base, "identity")
-		if err := os.MkdirAll(instancesDir, 0o700); err != nil {
-			_ = os.RemoveAll(base)
-			return nil, nil, err
+		if err := f.mkdir(instancesDir, 0o700); err != nil {
+			return nil, nil, errors.Join(err, f.remove(base))
 		}
-		if err := os.MkdirAll(identBase, 0o700); err != nil {
-			_ = os.RemoveAll(base)
-			return nil, nil, err
+		if err := f.mkdir(identBase, 0o700); err != nil {
+			return nil, nil, errors.Join(err, f.remove(base))
 		}
 		f.base = base
 		f.dataDir = dataDir
@@ -153,8 +167,17 @@ func (f *sharedDataProtectedFixture) ensureCount(n int, needsToken bool, injectF
 					}
 					id := fmt.Sprintf("ins_%04d", i)
 					dir := filepath.Join(f.instancesDir, id)
+					identDir := filepath.Join(f.identBase, id)
+					if err := f.remove(dir); err != nil {
+						setErr(err)
+						return
+					}
+					if err := f.remove(identDir); err != nil {
+						setErr(err)
+						return
+					}
 					for _, sub := range []string{dir, filepath.Join(dir, "home"), filepath.Join(dir, "workspace")} {
-						if err := os.MkdirAll(sub, 0o700); err != nil {
+						if err := f.mkdir(sub, 0o700); err != nil {
 							setErr(err)
 							return
 						}
@@ -179,8 +202,7 @@ func (f *sharedDataProtectedFixture) ensureCount(n int, needsToken bool, injectF
 						setErr(err)
 						return
 					}
-					identDir := filepath.Join(f.identBase, id)
-					if err := os.Mkdir(identDir, 0o700); err != nil {
+					if err := f.mkdir(identDir, 0o700); err != nil {
 						setErr(err)
 						return
 					}
@@ -197,12 +219,17 @@ func (f *sharedDataProtectedFixture) ensureCount(n int, needsToken bool, injectF
 		}
 		wg.Wait()
 		if firstErr != nil {
+			errs := []error{firstErr}
 			for i := start; i < n; i++ {
 				id := fmt.Sprintf("ins_%04d", i)
-				_ = os.RemoveAll(filepath.Join(f.instancesDir, id))
-				_ = os.RemoveAll(filepath.Join(f.identBase, id))
+				if rmErr := f.remove(filepath.Join(f.instancesDir, id)); rmErr != nil {
+					errs = append(errs, rmErr)
+				}
+				if rmErr := f.remove(filepath.Join(f.identBase, id)); rmErr != nil {
+					errs = append(errs, rmErr)
+				}
 			}
-			return nil, nil, firstErr
+			return nil, nil, errors.Join(errs...)
 		}
 		f.owners = append(f.owners, newOwners...)
 		f.identDirs = append(f.identDirs, newIdentDirs...)
@@ -273,6 +300,88 @@ func TestSharedDataProtectedFixtureRollsBackOnGrowthError(t *testing.T) {
 	if err != nil || len(owners2) != 12 || len(idents2) != 12 {
 		t.Fatalf("retry ensureCount(12) after rollback = (%d, %d, %v)", len(owners2), len(idents2), err)
 	}
+}
+
+func TestSharedDataProtectedFixturePropagatesCleanupErrorsAndRecovers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("init_mkdir_and_cleanup_error", func(t *testing.T) {
+		t.Parallel()
+		initErr := errors.New("injected init mkdir failure")
+		rmErr := errors.New("injected init remove failure")
+		var createdBase string
+		f := &sharedDataProtectedFixture{
+			mkdirAll: func(path string, perm os.FileMode) error {
+				if strings.HasSuffix(path, string(filepath.Separator)+"identity") {
+					return initErr
+				}
+				return os.MkdirAll(path, perm)
+			},
+			removeAll: func(path string) error {
+				createdBase = path
+				return rmErr
+			},
+		}
+		t.Cleanup(func() {
+			if createdBase != "" {
+				if err := os.RemoveAll(createdBase); err != nil {
+					t.Errorf("cleanup %s: %v", createdBase, err)
+				}
+			}
+		})
+
+		_, _, err := f.ensureCount(2, true, nil)
+		if !errors.Is(err, initErr) || !errors.Is(err, rmErr) {
+			t.Fatalf("ensureCount err = %v, want both initErr and rmErr", err)
+		}
+		if f.base != "" {
+			t.Fatalf("expected f.base empty after init failure, got %q", f.base)
+		}
+	})
+
+	t.Run("growth_rollback_cleanup_error_and_retry_recovery", func(t *testing.T) {
+		t.Parallel()
+		f := &sharedDataProtectedFixture{}
+		t.Cleanup(func() {
+			if err := removeDirParallel(f.base); err != nil {
+				t.Errorf("removeDirParallel(%s): %v", f.base, err)
+			}
+		})
+
+		if _, _, err := f.ensureCount(2, true, nil); err != nil {
+			t.Fatalf("initial ensureCount(2): %v", err)
+		}
+
+		growthErr := errors.New("injected growth failure")
+		rollbackErr := errors.New("injected rollback remove failure")
+		var failRollback atomic.Bool
+		f.removeAll = func(path string) error {
+			if failRollback.Load() {
+				return rollbackErr
+			}
+			return os.RemoveAll(path)
+		}
+
+		_, _, err := f.ensureCount(8, true, func(i int) error {
+			if i == 7 {
+				failRollback.Store(true)
+				return growthErr
+			}
+			return nil
+		})
+		if !errors.Is(err, growthErr) || !errors.Is(err, rollbackErr) {
+			t.Fatalf("growth err = %v, want both growthErr and rollbackErr", err)
+		}
+		if f.builtCount != 2 {
+			t.Fatalf("builtCount = %d, want 2", f.builtCount)
+		}
+
+		failRollback.Store(false)
+		owners, idents, err := f.ensureCount(8, true, nil)
+		if err != nil || len(owners) != 8 || len(idents) != 8 {
+			t.Fatalf("retry after incomplete rollback = (%d, %d, %v)", len(owners), len(idents), err)
+		}
+	})
 }
 
 func benchSystemdProvider(b *testing.B, n int, spawnDelay time.Duration) (*Provider, *atomic.Int64) {
