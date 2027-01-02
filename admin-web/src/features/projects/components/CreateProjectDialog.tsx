@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -19,8 +20,9 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
-import { projectKeys } from "~/features/projects/api";
+import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
 import { SLUG_PATTERN, suggestSlug } from "~/features/projects/slug";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -32,6 +34,7 @@ type CreateProjectDialogProps = {
 
 export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjectDialogProps) {
   const { t } = useTranslation(["projects", "common"]);
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const schema = z.object({
     name: z.string().trim().min(1, t("projects:validation.name")).max(100),
@@ -46,10 +49,15 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
   const create = useApiMutation({
     mutationFn: (v: Values) =>
       api.projects.create({ headers: { "X-OpenGent-Tenant": tenant }, body: v }),
-    invalidate: [projectKeys.list(tenant)],
+    invalidateFilters: () => [
+      projectListExactStaleFilter(tenant),
+      { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
+    ],
+    awaitInvalidation: false,
     success: t("projects:created"),
     toastError: false,
     onSuccess: (p) => {
+      upsertProjectInCache(queryClient, tenant, p);
       close(false);
       return navigate({
         to: "/t/$tenantSlug/projects/$projectId",

@@ -512,4 +512,58 @@ describe("AuditDetailSheet bounded params preview", () => {
       screen.getByRole("button", { name: i18n.t("audit:paramsPreview.showFull") }),
     ).toBeVisible();
   });
+
+  it("defers serviceAccountsQuery on mount when no row has an sa_ actor and fetches when the actor picker opens", async () => {
+    const user = userEvent.setup();
+    accessRef.current = {
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "tenant_admin",
+      viaPlatform: false,
+      managedProjectIds: [],
+    };
+    const saList = vi.spyOn(api.serviceAccounts, "list").mockResolvedValue({
+      items: [
+        {
+          id: "sa_ci",
+          name: "CI Bot",
+          description: "",
+          role: "tenant_admin",
+          project_ids: [],
+          scopes: ["read"],
+          status: "active",
+          key_count: 0,
+          created_at: "2026-10-01T00:00:00Z",
+          updated_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({
+      items: [
+        {
+          id: "aud_usr",
+          actor_type: "user",
+          actor_id: "usr_1",
+          actor_role: "tenant_admin",
+          ip: "127.0.0.1",
+          user_agent: "vitest",
+          action: "createProject",
+          resource_type: "project",
+          resource_id: "prj_1",
+          params: {},
+          result: "success",
+          created_at: "2026-12-25T10:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+
+    renderTenantAuditRoute("/t/acme/audit");
+    await screen.findByRole("button", { name: i18n.t("audit:actions.createProject") });
+    expect(saList).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("audit:fields.actor") }));
+    await waitFor(() => expect(saList).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("option", { name: "CI Bot" })).toBeVisible();
+  });
 });

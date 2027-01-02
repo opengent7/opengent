@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +12,7 @@ import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { projectKeys } from "~/features/projects/api";
+import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -107,6 +107,7 @@ export function ProjectModelKeysCard({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
+  const queryClient = useQueryClient();
   const canEdit = useCan("project.manage", { projectId: project.id });
   const saved: ProjectModelKeyIssuers = project.model_key_issuers ?? "inherit";
   const policy = useProjectModelKeysPolicy(tenant, saved);
@@ -125,7 +126,11 @@ export function ProjectModelKeysCard({
         path: { project: project.id },
         body: { model_key_issuers: value },
       }),
-    invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
+    invalidateFilters: () => [projectListExactStaleFilter(tenant)],
+    awaitInvalidation: false,
+    onSuccess: (updated) => {
+      upsertProjectInCache(queryClient, tenant, updated);
+    },
     success: t("projects:updated"),
     toastError: false,
   });

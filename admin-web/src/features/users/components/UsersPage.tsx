@@ -9,9 +9,8 @@ import {
   SearchIcon,
   UserPlusIcon,
   UsersIcon,
-  XIcon,
 } from "~/components/icons";
-import { useRef, useState } from "react";
+import { useDeferredValue, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -34,12 +33,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { meKeys } from "~/features/auth/api";
 import { useMe } from "~/features/shell/context";
@@ -61,6 +54,16 @@ type Role = Member["role"];
 const ROLES: Role[] = ["tenant_admin", "member", "auditor"];
 const MAX_VISIBLE_PROJECT_BADGES = 3;
 const MAX_OVERFLOW_TITLE_ITEMS = 20;
+
+const invitationLowerEmailsCache = new WeakMap<readonly Invitation[], readonly string[]>();
+
+function getLowerInvitationEmails(items: readonly Invitation[]): readonly string[] {
+  const cached = invitationLowerEmailsCache.get(items);
+  if (cached) return cached;
+  const lowered = items.map((inv) => inv.email.toLowerCase());
+  invitationLowerEmailsCache.set(items, lowered);
+  return lowered;
+}
 
 function formatOverflowProjectTitle(
   ids: readonly string[],
@@ -347,9 +350,16 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
 function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
   const { t } = useTranslation(["users", "status", "common"]);
   const query = useQuery(invitationsQuery(tenant));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const invitationItems = query.data?.items;
+  const needsProjects = Boolean(invitationItems?.some((inv) => inv.project_ids.length > 0));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: needsProjects,
+  });
   const [revoking, setRevoking] = useState<Invitation | null>(null);
-  const [searchText, setSearchText] = useState("");
+  const [searchText, setSearchText] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
+  const searchInput = useRef<SearchInputHandle>(null);
   const revoke = useApiMutation({
     mutationFn: (id: string) => api.members.revokeInvitation({ path: { tenant, invitation: id } }),
     invalidate: [userKeys.invitations(tenant)],
@@ -357,14 +367,25 @@ function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
   });
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id: string) => projectNameById.get(id) ?? id;
-  const needle = searchText.trim().toLowerCase();
-  const hasFilters = Boolean(needle);
-  const filteredInvitations = query.data?.items.filter((inv) => {
-    if (!needle) return true;
-    return inv.email.toLowerCase().includes(needle);
-  });
+  const deferredSearch = useDeferredValue(searchText ?? "");
+  const needle = deferredSearch.trim().toLowerCase();
+  const hasFilters = Boolean(hasSearchText || searchText?.trim());
+  let filteredInvitations: Invitation[] | undefined;
+  if (invitationItems) {
+    if (!needle) {
+      filteredInvitations = invitationItems;
+    } else {
+      const loweredEmails = getLowerInvitationEmails(invitationItems);
+      const matched: Invitation[] = [];
+      for (let i = 0; i < invitationItems.length; i++) {
+        if (loweredEmails[i]!.includes(needle)) matched.push(invitationItems[i]!);
+      }
+      filteredInvitations = matched;
+    }
+  }
   const resetFilters = () => {
-    setSearchText("");
+    searchInput.current?.resetDraft();
+    setSearchText(undefined);
   };
 
   const columns: ColumnDef<Invitation>[] = [
@@ -442,28 +463,16 @@ function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
         getRowId={(i) => i.id}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                placeholder={t("users:searchInvitations")}
-                aria-label={t("users:searchInvitations")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchText ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <DebouncedSearchInput
+              className="w-60"
+              ref={searchInput}
+              value={searchText}
+              onCommit={setSearchText}
+              clearSize="icon-xs"
+              onHasTextChange={setHasSearchText}
+              placeholder={t("users:searchInvitations")}
+              aria-label={t("users:searchInvitations")}
+            />
             {hasFilters ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 <RotateCcwIcon data-icon="inline-start" />

@@ -65,7 +65,10 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
         path: { level: "project", scope_id: project.id },
         body: s,
       }),
-    invalidate: [configKeys.lifecycle(tenant)],
+    invalidateFilters: () => [
+      { queryKey: key, exact: true },
+      { queryKey: configKeys.effective(tenant, { project_id: project.id }), exact: true },
+    ],
     success: t("config:lifecycle.saved"),
     onSuccess: () => setDraft(null),
   });

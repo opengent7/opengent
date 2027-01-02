@@ -7,7 +7,7 @@ import {
   ShieldCheckIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -35,6 +35,87 @@ import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 
 const ALL_STATUS = ALL_FILTER_VALUE;
 
+type McpServerSummary = { id: string; name: string };
+type McpServerIndex = {
+  byId: Map<string, McpServerSummary>;
+  optionBase: readonly SearchPickerOption[];
+};
+
+const EMPTY_SERVER_INDEX: McpServerIndex = {
+  byId: new Map(),
+  optionBase: [],
+};
+const serverIndexCache = new WeakMap<readonly McpServerSummary[], McpServerIndex>();
+
+function getMcpServerIndex(items: readonly McpServerSummary[] | undefined): McpServerIndex {
+  if (!items || items.length === 0) return EMPTY_SERVER_INDEX;
+  let cached = serverIndexCache.get(items);
+  if (cached) return cached;
+  const byId = new Map<string, McpServerSummary>();
+  const optionBase = new Array<SearchPickerOption>(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const s = items[i]!;
+    byId.set(s.id, s);
+    optionBase[i] = { value: s.id, label: `${s.name} (${s.id})` };
+  }
+  cached = { byId, optionBase };
+  serverIndexCache.set(items, cached);
+  return cached;
+}
+
+const McpServerFilterPicker = memo(function McpServerFilterPicker({
+  label,
+  allServersLabel,
+  searchPlaceholder,
+  emptyText,
+  selectedOption,
+  optionBase,
+  loading,
+  error,
+  onRetry,
+  onOpen,
+  onSelect,
+}: {
+  label: string;
+  allServersLabel: string;
+  searchPlaceholder: string;
+  emptyText: string;
+  selectedOption: SearchPickerOption | null;
+  optionBase: readonly SearchPickerOption[];
+  loading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  onOpen: () => void;
+  onSelect: (serverId: string | undefined) => void;
+}) {
+  const [serverSearch, setServerSearch] = useState("");
+  const serverOptions = buildFilterOptions(optionBase, serverSearch, allServersLabel);
+  return (
+    <div className="w-56">
+      <SearchPicker
+        label={label}
+        placeholder={allServersLabel}
+        searchPlaceholder={searchPlaceholder}
+        value={selectedOption}
+        options={serverOptions}
+        search={serverSearch}
+        onSearchChange={setServerSearch}
+        onChange={(o) => {
+          setServerSearch("");
+          onSelect(o.value === ALL_STATUS ? undefined : o.value);
+        }}
+        loading={loading}
+        error={error}
+        onRetry={onRetry}
+        emptyText={emptyText}
+        onOpenChange={(open) => {
+          if (open) onOpen();
+        }}
+      />
+    </div>
+  );
+});
+
 type McpProxyAuditPanelProps = {
   tenant: string;
   search: AuditSearch;
@@ -52,7 +133,6 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
   const serverFilter = useSyncedDebouncedFilter(search.mcp_server_id, (v) =>
     setMcp({ mcp_server_id: v }),
   );
-  const [serverSearch, setServerSearch] = useState("");
   const [serverPickerOpenedFor, setServerPickerOpenedFor] = useState<string | null>(null);
   const serverPickerOpened = serverPickerOpenedFor === tenant;
   const mcpServers = useQuery({
@@ -60,25 +140,17 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
     enabled:
       Boolean(tenant) && canViewCapabilities && (serverPickerOpened || Boolean(trimmedServerId)),
   });
-  const serverItems = mcpServers.data?.items ?? [];
-  const serverById = new Map(serverItems.map((s) => [s.id, s]));
-  const serverOptions = buildFilterOptions(
-    serverItems.map((s) => ({ value: s.id, label: `${s.name} (${s.id})` })),
-    serverSearch,
-    t("audit:mcpProxy.allServers"),
-  );
+  const serverIndex = getMcpServerIndex(mcpServers.data?.items);
+  const matchedServer = trimmedServerId ? serverIndex.byId.get(trimmedServerId) : undefined;
   const selectedServerOption: SearchPickerOption | null = trimmedServerId
     ? {
         value: trimmedServerId,
-        label: serverById.get(trimmedServerId)
-          ? `${serverById.get(trimmedServerId)!.name} (${trimmedServerId})`
-          : trimmedServerId,
+        label: matchedServer ? `${matchedServer.name} (${trimmedServerId})` : trimmedServerId,
       }
     : null;
   const hasFilters = Boolean(status || serverFilter.text.trim() || trimmedServerId);
   const resetFilters = () => {
     serverFilter.clear();
-    setServerSearch("");
     setMcp({ mcp_status: undefined, mcp_server_id: undefined });
   };
 
@@ -122,32 +194,24 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
             onChange={(v) => setMcp({ mcp_status: v as McpProxyStatusFilter | undefined })}
           />
           {canViewCapabilities ? (
-            <div className="w-56">
-              <SearchPicker
-                label={t("audit:mcpProxy.serverColumn")}
-                placeholder={t("audit:mcpProxy.allServers")}
-                searchPlaceholder={t("audit:mcpProxy.mcpServerPlaceholder")}
-                value={selectedServerOption}
-                options={serverOptions}
-                search={serverSearch}
-                onSearchChange={setServerSearch}
-                onChange={(o) => {
-                  setServerSearch("");
-                  setMcp({ mcp_server_id: o.value === ALL_STATUS ? undefined : o.value });
-                }}
-                loading={mcpServers.isFetching}
-                error={mcpServers.error}
-                onRetry={() => void mcpServers.refetch()}
-                emptyText={t("audit:mcpProxy.serverEmpty")}
-                onOpenChange={(open) => {
-                  if (!open) return;
-                  setServerPickerOpenedFor(tenant);
-                  if (mcpServers.isError && !mcpServers.isFetching) {
-                    void mcpServers.refetch({ cancelRefetch: false });
-                  }
-                }}
-              />
-            </div>
+            <McpServerFilterPicker
+              label={t("audit:mcpProxy.serverColumn")}
+              allServersLabel={t("audit:mcpProxy.allServers")}
+              searchPlaceholder={t("audit:mcpProxy.mcpServerPlaceholder")}
+              emptyText={t("audit:mcpProxy.serverEmpty")}
+              selectedOption={selectedServerOption}
+              optionBase={serverIndex.optionBase}
+              loading={mcpServers.isFetching}
+              error={mcpServers.error}
+              onRetry={() => void mcpServers.refetch()}
+              onOpen={() => {
+                setServerPickerOpenedFor(tenant);
+                if (mcpServers.isError && !mcpServers.isFetching) {
+                  void mcpServers.refetch({ cancelRefetch: false });
+                }
+              }}
+              onSelect={(mcp_server_id) => setMcp({ mcp_server_id })}
+            />
           ) : (
             <InputGroup className="w-56">
               <InputGroupInput

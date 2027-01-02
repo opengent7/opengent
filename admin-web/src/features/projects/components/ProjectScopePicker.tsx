@@ -26,20 +26,85 @@ type ProjectItem = {
   status?: string;
 };
 
+type VisibleProjectsResult = {
+  items: ProjectItem[];
+  total: number;
+  matchedSelectedCount: number;
+};
+
 type ProjectDataIndex = {
   active: ProjectItem[];
   activeById: Map<string, number>;
   inactiveById: Map<string, ProjectItem>;
   activeHaystacks?: string[];
+  lastVisibleQuery?: {
+    value: readonly string[];
+    needle: string;
+    limit: number;
+    result: VisibleProjectsResult;
+  };
 };
 
 const projectDataIndexCache = new WeakMap<readonly ProjectItem[], ProjectDataIndex>();
+const selectedSetCache = new WeakMap<readonly string[], ReadonlySet<string>>();
+const extraSelectedCache = new WeakMap<
+  ProjectDataIndex,
+  WeakMap<readonly string[], ProjectItem[]>
+>();
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_PROJECT_ITEMS: ProjectItem[] = [];
 const EMPTY_PROJECT_INDEX: ProjectDataIndex = {
   active: [],
   activeById: new Map(),
   inactiveById: new Map(),
   activeHaystacks: [],
 };
+
+function getSelectedSet(value: readonly string[]): ReadonlySet<string> {
+  if (value.length === 0) return EMPTY_STRING_SET;
+  let cached = selectedSetCache.get(value);
+  if (!cached) {
+    cached = new Set(value);
+    selectedSetCache.set(value, cached);
+  }
+  return cached;
+}
+
+function getExtraSelected(
+  index: ProjectDataIndex,
+  value: readonly string[],
+  selectedSet: ReadonlySet<string>,
+): ProjectItem[] {
+  if (selectedSet.size === 0) return EMPTY_PROJECT_ITEMS;
+  let byValue = extraSelectedCache.get(index);
+  if (!byValue) {
+    byValue = new WeakMap();
+    extraSelectedCache.set(index, byValue);
+  }
+  let cached = byValue.get(value);
+  if (!cached) {
+    cached = collectExtraSelected(index, selectedSet);
+    byValue.set(value, cached);
+  }
+  return cached;
+}
+
+function getVisibleProjectsCached(
+  index: ProjectDataIndex,
+  value: readonly string[],
+  extraSelected: readonly ProjectItem[],
+  selectedSet: ReadonlySet<string>,
+  needle: string,
+  limit: number,
+): VisibleProjectsResult {
+  const prev = index.lastVisibleQuery;
+  if (prev && prev.value === value && prev.needle === needle && prev.limit === limit) {
+    return prev.result;
+  }
+  const result = buildVisibleProjects(index, extraSelected, selectedSet, needle, limit);
+  index.lastVisibleQuery = { value, needle, limit, result };
+  return result;
+}
 
 function getProjectDataIndex(raw: readonly ProjectItem[] | undefined): ProjectDataIndex {
   if (!raw || raw.length === 0) return EMPTY_PROJECT_INDEX;
@@ -325,7 +390,7 @@ export function ProjectScopePicker({
     };
   }, [onValidChange]);
 
-  const selectedSet: ReadonlySet<string> = new Set(value);
+  const selectedSet = getSelectedSet(value);
   const latestRef = useRef({ value, selectedSet, onChange });
   useLayoutEffect(() => {
     latestRef.current = { value, selectedSet, onChange };
@@ -342,12 +407,14 @@ export function ProjectScopePicker({
   const dataIndex =
     selected && projects.isSuccess ? getProjectDataIndex(projects.data) : EMPTY_PROJECT_INDEX;
   const extraSelected =
-    selected && projects.isSuccess ? collectExtraSelected(dataIndex, selectedSet) : [];
+    selected && projects.isSuccess
+      ? getExtraSelected(dataIndex, value, selectedSet)
+      : EMPTY_PROJECT_ITEMS;
   const totalOptions = dataIndex.active.length + extraSelected.length;
   const needle = deferredQuery.trim().toLowerCase();
   const visible =
     selected && projects.isSuccess
-      ? buildVisibleProjects(dataIndex, extraSelected, selectedSet, needle, visibleLimit)
+      ? getVisibleProjectsCached(dataIndex, value, extraSelected, selectedSet, needle, visibleLimit)
       : { items: [], total: 0, matchedSelectedCount: 0 };
 
   const handleSelectAllMatching = () => {

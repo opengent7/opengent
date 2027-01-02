@@ -38,10 +38,19 @@ function setup(result: InviteResult = { status: "joined", email_sent: false }, o
   return { projects, invite, add, onOpenChange, invalidate, client };
 }
 
-it("does not load projects while closed", () => {
+it("does not load projects while closed or open until project assignment is expanded", async () => {
   const { projects } = setup(undefined, false);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(projects).not.toHaveBeenCalled();
+
+  const user = userEvent.setup();
+  const opened = setup(undefined, true);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(opened.projects).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "加入项目" }));
+  expect(await screen.findByRole("checkbox", { name: "Web" })).toBeVisible();
+  expect(opened.projects).toHaveBeenCalledTimes(1);
 });
 
 it("rejects an invalid e-mail address without calling the API", async () => {
@@ -65,6 +74,7 @@ it("adds a registered account to the selected active projects and closes", async
   await user.click(await screen.findByRole("option", { name: "审计员" }));
   expect(screen.getByText("只读查看本租户的审计日志。")).toBeVisible();
 
+  await user.click(screen.getByRole("button", { name: "加入项目" }));
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   expect(screen.queryByRole("checkbox", { name: "Legacy" })).not.toBeInTheDocument();
   await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
@@ -104,6 +114,7 @@ it("invalidates the checklist probe and target project queries without invalidat
     items: [],
   });
 
+  await user.click(screen.getByRole("button", { name: "加入项目" }));
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
@@ -147,6 +158,7 @@ it("skips project and probe invalidation when status is invited even if projects
   const { client, invalidate, onOpenChange } = setup({ status: "invited", email_sent: true });
   client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
 
+  await user.click(screen.getByRole("button", { name: "加入项目" }));
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   await fillInput(user, screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));

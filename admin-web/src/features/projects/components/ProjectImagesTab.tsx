@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ContainerIcon, InfoIcon, PlusIcon, TriangleAlertIcon } from "~/components/icons";
@@ -37,7 +37,7 @@ import {
 } from "~/features/custom-images/api";
 import { defaultImageErrorMessage } from "~/features/custom-images/errors";
 import { useImageWriteBlocked } from "~/features/custom-images/useImageAccess";
-import { projectKeys } from "~/features/projects/api";
+import { projectListExactStaleFilter, upsertProjectInCache } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
@@ -104,6 +104,7 @@ function DefaultImageForm({
   onDirtyChange,
 }: DefaultImageFormProps) {
   const { t } = useTranslation(["customImages", "common", "projects"]);
+  const queryClient = useQueryClient();
   const savedDefault = list.project_default_custom_image_id ?? NO_DEFAULT;
   const savedChoice = list.member_image_choice;
   const savedStandard = list.standard_image_choice;
@@ -150,10 +151,13 @@ function DefaultImageForm({
           ...(standard !== savedStandard ? { standard_image_choice: standard } : {}),
         },
       }),
-    invalidate: [
-      projectKeys.detail(tenant, project.id),
-      customImageKeys.projectImages(tenant, project.id),
+    invalidateFilters: () => [
+      { queryKey: customImageKeys.projectImages(tenant, project.id) },
+      projectListExactStaleFilter(tenant),
     ],
+    onSuccess: (updated) => {
+      upsertProjectInCache(queryClient, tenant, updated);
+    },
     success: t("customImages:projectImages.saved"),
     toastError: false,
   });

@@ -2,16 +2,19 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BlocksIcon } from "~/components/icons";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { DataTable } from "~/components/DataTable";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
 import { Badge } from "~/components/ui/badge";
+import { Skeleton } from "~/components/ui/skeleton";
 import { useCan } from "~/features/access/useCan";
 import { assignmentsQuery } from "~/features/capabilities/api";
-import {
+import type {
   CapabilityDiscoverSection,
-  type CustomMcpPrefill,
+  CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import {
   InstructionsTable,
@@ -20,6 +23,13 @@ import {
   SubagentsTable,
 } from "~/features/capabilities/components/CapabilityTables";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
+
+const loadCapabilityDiscoverSection: LazyChunkLoader<
+  ComponentProps<typeof CapabilityDiscoverSection>
+> = () =>
+  import("~/features/capabilities/components/CapabilityDiscoverSection").then((m) => ({
+    default: m.CapabilityDiscoverSection,
+  }));
 
 type Assignment = components["schemas"]["CapabilityAssignment"];
 type ProjectCapabilitiesTabProps = {
@@ -97,12 +107,23 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
       <section className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">{t("capabilities:project.ownSkills")}</h2>
         <SkillsTable tenant={tenant} projectId={project.id} />
-        <CapabilityDiscoverSection
-          tenant={tenant}
-          projectId={project.id}
-          kind="skill"
-          canInstall={canManageProject}
-        />
+        <AdvancedSection
+          title={t("capabilities:discover.title.skill")}
+          description={t("capabilities:discover.description.skill")}
+          testId="project-discover-skills"
+        >
+          <LazyChunkBoundary
+            load={loadCapabilityDiscoverSection}
+            componentProps={{
+              tenant,
+              projectId: project.id,
+              kind: "skill",
+              compact: true,
+              canInstall: canManageProject,
+            }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
+        </AdvancedSection>
       </section>
       <section className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">{t("capabilities:project.ownMcp")}</h2>
@@ -112,13 +133,24 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
           prefill={customMcp}
           onClearPrefill={() => setCustomMcp(null)}
         />
-        <CapabilityDiscoverSection
-          tenant={tenant}
-          projectId={project.id}
-          kind="mcp"
-          canInstall={canManageProject}
-          onAddCustomMcp={setCustomMcp}
-        />
+        <AdvancedSection
+          title={t("capabilities:discover.title.mcp")}
+          description={t("capabilities:discover.description.mcp")}
+          testId="project-discover-mcp"
+        >
+          <LazyChunkBoundary
+            load={loadCapabilityDiscoverSection}
+            componentProps={{
+              tenant,
+              projectId: project.id,
+              kind: "mcp",
+              compact: true,
+              canInstall: canManageProject,
+              onAddCustomMcp: setCustomMcp,
+            }}
+            fallback={<Skeleton className="h-48 w-full" />}
+          />
+        </AdvancedSection>
       </section>
       <section className="flex flex-col gap-4">
         <h2 className="text-sm font-medium">{t("capabilities:project.ownInstructions")}</h2>

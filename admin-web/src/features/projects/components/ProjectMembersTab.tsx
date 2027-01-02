@@ -2,20 +2,15 @@ import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon } from "~/components/icons";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import {
   Select,
   SelectContent,
@@ -26,11 +21,16 @@ import {
 } from "~/components/ui/select";
 import { meKeys } from "~/features/auth/api";
 import { AddProjectMemberDialog } from "~/features/projects/components/AddProjectMemberDialog";
-import { projectKeys, projectMembersQuery } from "~/features/projects/api";
+import {
+  projectKeys,
+  projectListExactStaleFilter,
+  projectMemberNonVerifyFilter,
+  projectMembersQuery,
+  projectMemberVerifyStaleFilter,
+} from "~/features/projects/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Project = components["schemas"]["Project"];
@@ -51,10 +51,8 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   const router = useRouter({ warn: false });
   const [q, setQ] = useState<string | undefined>();
   const [cursor, setCursor] = useState<string>();
-  const qFilter = useSyncedDebouncedFilter(q, (next) => {
-    setQ(next);
-    setCursor(undefined);
-  });
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
   const query = useQuery(projectMembersQuery(tenant, project.id, cursor, q));
   const pagination = useCursorPage(
     cursor,
@@ -65,13 +63,16 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   );
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
-  const invalidate = [projectKeys.members(tenant, project.id), projectKeys.list(tenant)];
   const handleSelfMembershipChange = async (userId: string) => {
     const me = queryClient.getQueryData<Awaited<ReturnType<typeof api.me.get>>>(meKeys.me());
     if (me && me.user.id === userId) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: meKeys.me() }),
-        queryClient.invalidateQueries({ queryKey: tenantKeys.projects(tenant) }),
+        queryClient.invalidateQueries(projectListExactStaleFilter(tenant)),
+        queryClient.invalidateQueries({
+          queryKey: projectKeys.detail(tenant, project.id),
+          exact: true,
+        }),
       ]);
       await router?.invalidate();
     }
@@ -83,7 +84,7 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
         path: { project: project.id, user: v.user },
         body: { role: v.role },
       }),
-    invalidate,
+    invalidateFilters: () => [projectMemberNonVerifyFilter(tenant, project.id)],
     success: t("projects:members.updated"),
     onSuccess: (_, v) => handleSelfMembershipChange(v.user),
   });
@@ -93,7 +94,13 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project: project.id, user },
       }),
-    invalidate,
+    invalidateFilters: () => [
+      projectMemberNonVerifyFilter(tenant, project.id),
+      projectMemberVerifyStaleFilter(tenant, project.id),
+      { queryKey: projectKeys.detail(tenant, project.id), exact: true, refetchType: "none" },
+      projectListExactStaleFilter(tenant),
+      { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
+    ],
     success: t("projects:members.removed"),
     onSuccess: (_, user) => handleSelfMembershipChange(user),
   });
@@ -166,7 +173,12 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   ];
 
   const existing = new Set((query.data?.items ?? []).map((m) => m.user_id));
-  const hasFilter = Boolean(q);
+  const hasFilter = Boolean(hasSearchText || q);
+  const resetFilters = () => {
+    searchInput.current?.resetDraft();
+    setQ(undefined);
+    setCursor(undefined);
+  };
   return (
     <>
       <DataTable
@@ -181,29 +193,21 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
         toolbar={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <InputGroup className="w-60">
-                <InputGroupInput
-                  aria-label={t("projects:members.searchPlaceholder")}
-                  placeholder={t("projects:members.searchPlaceholder")}
-                  value={qFilter.text}
-                  onChange={(e) => qFilter.onChange(e.target.value)}
-                />
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-                {qFilter.text ? (
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      aria-label={t("common:actions.clear")}
-                      onClick={qFilter.clear}
-                    >
-                      <XIcon />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                ) : null}
-              </InputGroup>
+              <DebouncedSearchInput
+                className="w-60"
+                ref={searchInput}
+                value={q}
+                onCommit={(next) => {
+                  setQ(next);
+                  setCursor(undefined);
+                }}
+                clearSize="icon-xs"
+                onHasTextChange={setHasSearchText}
+                aria-label={t("projects:members.searchPlaceholder")}
+                placeholder={t("projects:members.searchPlaceholder")}
+              />
               {hasFilter ? (
-                <Button variant="ghost" size="sm" onClick={qFilter.clear}>
+                <Button variant="ghost" size="sm" onClick={resetFilters}>
                   <RotateCcwIcon data-icon="inline-start" />
                   {t("common:actions.resetFilters")}
                 </Button>
@@ -222,7 +226,7 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
                 title: t("common:table.noMatch"),
                 description: t("common:table.noMatchDescription"),
                 action: (
-                  <Button variant="outline" size="sm" onClick={qFilter.clear}>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

@@ -1,13 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
+import { useDeferredValue, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
 import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
@@ -15,19 +16,12 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useMemberNames } from "~/features/projects/api";
 import { serviceAccountKeys, serviceAccountsQuery } from "~/features/service-accounts/api";
 import { SDKExamples } from "~/features/service-accounts/components/SDKExamples";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -114,7 +108,17 @@ export function ServiceAccountsPage({
   const { t, i18n } = useTranslation(["serviceAccounts", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const accounts = useQuery(serviceAccountsQuery(tenant));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  let needsProjects = false;
+  for (const a of accounts.data?.items ?? []) {
+    if (a.role !== "tenant_admin" && a.project_ids.length > 0) {
+      needsProjects = true;
+      break;
+    }
+  }
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: needsProjects,
+  });
   const projectsById = new Map(projects.data?.map((project) => [project.id, project]));
   const projectName = (id: string) => projectsById.get(id)?.name ?? id;
   const creatorUserIds = (accounts.data?.items ?? [])
@@ -125,6 +129,8 @@ export function ServiceAccountsPage({
   const [localSelected, setLocalSelected] = useState<string | null>(null);
   const [localQ, setLocalQ] = useState("");
   const [localStatus, setLocalStatus] = useState<ServiceAccountStatusFilter | undefined>();
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
   const urlControlled = Boolean(onSearchChange);
   const selected = onSearchChange
     ? (search?.account ?? null)
@@ -136,22 +142,33 @@ export function ServiceAccountsPage({
     else if (onSelectedIdChange) onSelectedIdChange(next ?? undefined);
     else setLocalSelected(next);
   };
-  const qFilter = useSyncedDebouncedFilter(urlControlled ? search?.q : localQ || undefined, (q) => {
+  const qValue = urlControlled ? search?.q : localQ || undefined;
+  const setQValue = (q: string | undefined) => {
     if (onSearchChange) onSearchChange({ q });
     else setLocalQ(q ?? "");
-  });
+  };
   const statusFilter = urlControlled ? search?.status : localStatus;
   const setStatusFilter = (next: ServiceAccountStatusFilter | undefined) => {
     if (onSearchChange) onSearchChange({ status: next });
     else setLocalStatus(next);
   };
   const [disabling, setDisabling] = useState<Account | null>(null);
-  const deferredQ = useDeferredValue(qFilter.text);
+  const deferredQ = useDeferredValue(qValue ?? "");
   const needle = deferredQ.trim().toLowerCase();
-  const hasFilters = Boolean(qFilter.text.trim() || search?.q || statusFilter);
+  const hasFilters = Boolean(hasSearchText || qValue || statusFilter);
   const resetFilters = () => {
-    qFilter.clear();
-    setStatusFilter(undefined);
+    searchInput.current?.resetDraft();
+    if (onSearchChange) {
+      const patch: Partial<ServiceAccountsSearch> = {};
+      if (qValue !== undefined) patch.q = undefined;
+      if (statusFilter !== undefined || Object.keys(patch).length === 0) {
+        patch.status = undefined;
+      }
+      onSearchChange(patch);
+    } else {
+      setLocalQ("");
+      setLocalStatus(undefined);
+    }
   };
   const items = accounts.data?.items;
   let filteredAccounts: Account[] | undefined;
@@ -180,7 +197,10 @@ export function ServiceAccountsPage({
         body: { status },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
-    invalidate: [serviceAccountKeys.all(tenant)],
+    invalidateFilters: ({ id }) => [
+      { queryKey: serviceAccountKeys.list(tenant), exact: true },
+      { queryKey: serviceAccountKeys.detail(tenant, id), exact: true },
+    ],
     success: t("serviceAccounts:saved"),
   });
   const columns: ColumnDef<Account>[] = [
@@ -320,33 +340,25 @@ export function ServiceAccountsPage({
       <DataTable
         columns={columns}
         data={filteredAccounts}
-        isPending={accounts.isPending || projects.isPending}
-        error={accounts.error ?? projects.error}
+        isPending={accounts.isPending}
+        error={accounts.error}
         onRetry={() => {
           void accounts.refetch();
-          void projects.refetch();
+          if (needsProjects) void projects.refetch();
         }}
         getRowId={(account) => account.id}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                aria-label={t("serviceAccounts:searchPlaceholder")}
-                placeholder={t("serviceAccounts:searchPlaceholder")}
-                value={qFilter.text}
-                onChange={(e) => qFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {qFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton aria-label={t("common:actions.clear")} onClick={qFilter.clear}>
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <DebouncedSearchInput
+              className="w-60"
+              ref={searchInput}
+              value={qValue}
+              onCommit={setQValue}
+              clearSize="icon-xs"
+              onHasTextChange={setHasSearchText}
+              aria-label={t("serviceAccounts:searchPlaceholder")}
+              placeholder={t("serviceAccounts:searchPlaceholder")}
+            />
             <FilterSelect
               label={t("serviceAccounts:fields.status")}
               allLabel={t("serviceAccounts:allStatuses")}

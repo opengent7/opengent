@@ -1,11 +1,18 @@
 import type { components } from "@opengent/sdk";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
-import { projectKeys } from "~/features/projects/api";
+import {
+  patchProjectInCache,
+  projectListExactStaleFilter,
+  removeProjectFromCache,
+  upsertProjectInCache,
+} from "~/features/projects/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
@@ -13,34 +20,51 @@ type Pending = { kind: "archive" | "unarchive" | "delete"; project: Project } | 
 
 export function useProjectActions(tenant: string, opts: { afterDelete?: "list" } = {}) {
   const { t } = useTranslation("projects");
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [pending, setPending] = useState<Pending>(null);
-  const invalidate = [projectKeys.list(tenant)];
+  const invalidateFilters = () => [
+    projectListExactStaleFilter(tenant),
+    { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
+  ];
   const archive = useApiMutation({
     mutationFn: (id: string) =>
       api.projects.archive({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
-    invalidate,
+    invalidateFilters,
+    awaitInvalidation: false,
     success: t("archive.done"),
+    onSuccess: (updated, id) => {
+      if (updated?.id) upsertProjectInCache(queryClient, tenant, updated);
+      else patchProjectInCache(queryClient, tenant, id, { status: "archived" });
+    },
   });
   const unarchive = useApiMutation({
     mutationFn: (id: string) =>
       api.projects.unarchive({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
-    invalidate,
+    invalidateFilters,
+    awaitInvalidation: false,
     success: t("unarchive.done"),
+    onSuccess: (updated, id) => {
+      if (updated?.id) upsertProjectInCache(queryClient, tenant, updated);
+      else patchProjectInCache(queryClient, tenant, id, { status: "active" });
+    },
   });
   const remove = useApiMutation({
     mutationFn: (id: string) =>
       api.projects.delete({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
-    invalidate,
+    invalidateFilters,
+    awaitInvalidation: false,
     success: t("delete.done"),
-    onSuccess: () =>
-      opts.afterDelete === "list"
+    onSuccess: (_, id) => {
+      removeProjectFromCache(queryClient, tenant, id);
+      return opts.afterDelete === "list"
         ? navigate({
             to: "/t/$tenantSlug/projects",
             params: { tenantSlug: tenant },
             ignoreBlocker: true,
           })
-        : undefined,
+        : undefined;
+    },
   });
 
   const run = () => {

@@ -10,8 +10,13 @@ import {
   getMemberNameCacheSize,
   MEMBER_NAME_CACHE_MAX,
   MEMBER_NAME_CACHE_TTL_MS,
+  patchProjectInCache,
+  projectKeys,
+  projectMemberNonVerifyFilter,
+  removeProjectFromCache,
   seedMemberNameCache,
   type TenantMemberSummary,
+  upsertProjectInCache,
   useMemberNames,
 } from "~/features/projects/api";
 import { membersPageQuery } from "~/features/users/api";
@@ -235,7 +240,7 @@ describe("useMemberNames cache, microtask coalescing, and isolation", () => {
     expect(requestedChunkSizes).toEqual([200, 200, 50]);
   });
 
-  it("enforces bounded LRU capacity (MAX=500) and 60s TTL expiration", async () => {
+  it("enforces bounded LRU capacity (MAX=2000) and 60s TTL expiration", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const baseTime = 1_700_000_000_000;
     const dateSpy = vi.spyOn(Date, "now").mockReturnValue(baseTime);
@@ -286,5 +291,74 @@ describe("useMemberNames cache, microtask coalescing, and isolation", () => {
 
     clearMemberNameCache(client);
     expect(getMemberNameCacheSize(client)).toBe(0);
+  });
+
+  it("caps flushMemberBucket concurrency to 6 when coalescing >1200 missing IDs", async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const listSpy = vi.spyOn(api.members, "listTenant").mockImplementation((async (opts: {
+      query?: { user_id?: string[] };
+    }) => {
+      inFlight += 1;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight -= 1;
+      return { items: (opts.query?.user_id ?? []).map((id) => makeMember(id)) };
+    }) as never);
+
+    const ids = Array.from({ length: 1650 }, (_, i) => `u_bulk_${String(i).padStart(4, "0")}`);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useMemberNames("acme", ids), {
+      wrapper: makeWrapper(client),
+    });
+
+    await waitFor(() => {
+      expect(result.current.name("u_bulk_1649")).toBe("Name u_bulk_1649");
+    });
+    expect(listSpy).toHaveBeenCalledTimes(9);
+    expect(peakInFlight).toBeLessThanOrEqual(6);
+    expect(peakInFlight).toBeGreaterThan(1);
+  });
+
+  it("patches project cache helpers and excludes byId queries in projectMemberNonVerifyFilter", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const p1 = {
+      id: "prj_1",
+      slug: "alpha",
+      name: "Alpha",
+      description: "",
+      status: "active" as const,
+      member_count: 1,
+      instance_count: 0,
+      created_at: "2026-10-01T00:00:00Z",
+    };
+    const p2 = { ...p1, id: "prj_2", slug: "beta", name: "Beta" };
+    client.setQueryData(projectKeys.list("acme"), [p1]);
+
+    upsertProjectInCache(client, "acme", p2);
+    expect(client.getQueryData(projectKeys.detail("acme", "prj_2"))).toEqual(p2);
+    expect(
+      (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).map((p) => p.id),
+    ).toEqual(["prj_2", "prj_1"]);
+
+    patchProjectInCache(client, "acme", "prj_1", { status: "archived" });
+    expect(
+      (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).find((p) => p.id === "prj_1")
+        ?.status,
+    ).toBe("archived");
+
+    removeProjectFromCache(client, "acme", "prj_2");
+    expect(client.getQueryData(projectKeys.detail("acme", "prj_2"))).toBeUndefined();
+    expect(
+      (client.getQueryData(projectKeys.list("acme")) as (typeof p1)[]).map((p) => p.id),
+    ).toEqual(["prj_1"]);
+
+    const pageKey = [...projectKeys.members("acme", "prj_1"), "page", "", ""];
+    const verifyKey = [...projectKeys.members("acme", "prj_1"), "byId", ["usr_1"]];
+    client.setQueryData(pageKey, { items: [] });
+    client.setQueryData(verifyKey, { items: [] });
+    await client.invalidateQueries(projectMemberNonVerifyFilter("acme", "prj_1"));
+    expect(client.getQueryState(pageKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(verifyKey)?.isInvalidated).toBe(false);
   });
 });

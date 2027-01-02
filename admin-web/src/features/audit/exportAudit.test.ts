@@ -7,6 +7,9 @@ import {
   collectAuditLogsForExport,
   escapeCsvCell,
   formatAuditCsv,
+  formatAuditCsvPartsAsync,
+  formatAuditJson,
+  formatAuditJsonPartsAsync,
 } from "~/features/audit/exportAudit";
 
 type Entry = components["schemas"]["AuditLog"];
@@ -36,7 +39,7 @@ describe("exportAudit", () => {
     expect(escapeCsvCell('a,"b"\nc')).toBe('"a,""b""\nc"');
   });
 
-  it("formats tenant and platform CSV with UTF-8 BOM", () => {
+  it("formats tenant and platform CSV with UTF-8 BOM", async () => {
     const tenantCsv = formatAuditCsv([SAMPLE], { includeTenant: false });
     expect(tenantCsv.startsWith("\uFEFFid,created_at,")).toBe(true);
     expect(tenantCsv).toContain('"curl/8 ""quoted"""');
@@ -44,6 +47,33 @@ describe("exportAudit", () => {
     const platformCsv = formatAuditCsv([SAMPLE], { includeTenant: true });
     expect(platformCsv.startsWith("\uFEFFtenant_id,id,created_at,")).toBe(true);
     expect(platformCsv).toContain("tnt_acme,aud_1,");
+
+    const rows = Array.from({ length: 250 }, (_, i) => ({ ...SAMPLE, id: `aud_${i}` }));
+    const syncCsv = formatAuditCsv(rows, { includeTenant: false });
+    const asyncParts = await formatAuditCsvPartsAsync(rows, { includeTenant: false });
+    expect(asyncParts.join("")).toBe(syncCsv);
+  });
+
+  it("formats JSON pretty for <=200 rows and compact for >200 rows while respecting AbortSignal", async () => {
+    const small = [SAMPLE, { ...SAMPLE, id: "aud_2" }];
+    const smallParts = await formatAuditJsonPartsAsync(small);
+    expect(smallParts.join("")).toBe(formatAuditJson(small));
+    expect(JSON.parse(smallParts.join(""))).toEqual(small);
+
+    const large = Array.from({ length: 250 }, (_, i) => ({ ...SAMPLE, id: `aud_${i}` }));
+    const largeParts = await formatAuditJsonPartsAsync(large);
+    const largeText = largeParts.join("");
+    expect(largeText).toBe(`${JSON.stringify(large)}\n`);
+    expect(JSON.parse(largeText)).toEqual(large);
+
+    const ac = new AbortController();
+    ac.abort();
+    await expect(
+      formatAuditCsvPartsAsync(large, { includeTenant: false }, ac.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await expect(formatAuditJsonPartsAsync(large, ac.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
   });
 
   it("reuses current single-page data without extra API requests", async () => {
@@ -57,10 +87,9 @@ describe("exportAudit", () => {
     expect(listSpy).not.toHaveBeenCalled();
   });
 
-  it("paginates multi-page audit logs when exporting", async () => {
+  it("seeds from currentPage when !search.cursor and paginates with page_size 200", async () => {
     const listSpy = vi
       .spyOn(api.auditLogs, "list")
-      .mockResolvedValueOnce({ items: [SAMPLE], next_page_token: "p2" })
       .mockResolvedValueOnce({ items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: undefined });
 
     const res = await collectAuditLogsForExport(
@@ -70,17 +99,36 @@ describe("exportAudit", () => {
     );
     expect(res.items.map((x) => x.id)).toEqual(["aud_1", "aud_2"]);
     expect(res.truncated).toBe(false);
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: expect.objectContaining({ page_size: 200, page_token: "p2", result: "failure" }),
+      }),
+    );
+  });
+
+  it("starts from page 1 when search.cursor is set instead of reusing a deep page", async () => {
+    const listSpy = vi
+      .spyOn(api.auditLogs, "list")
+      .mockResolvedValueOnce({ items: [SAMPLE], next_page_token: "p2" })
+      .mockResolvedValueOnce({ items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: undefined });
+
+    const res = await collectAuditLogsForExport(
+      "acme",
+      { range: "7d", cursor: "p2" },
+      { items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: undefined },
+    );
+    expect(res.items.map((x) => x.id)).toEqual(["aud_1", "aud_2"]);
     expect(listSpy).toHaveBeenCalledTimes(2);
-    for (const call of listSpy.mock.calls) {
-      expect(call[0]?.headers).toEqual({ "X-OpenGent-Tenant": "acme" });
-    }
+    expect(listSpy.mock.calls[0]?.[0]?.query?.page_token).toBeUndefined();
   });
 
   it("aborts multi-page export when signal aborts between pages", async () => {
     const controller = new AbortController();
     const listSpy = vi.spyOn(api.auditLogs, "list").mockImplementationOnce(async () => {
       controller.abort();
-      return { items: [SAMPLE], next_page_token: "p2" };
+      return { items: [{ ...SAMPLE, id: "aud_2" }], next_page_token: "p3" };
     });
 
     await expect(

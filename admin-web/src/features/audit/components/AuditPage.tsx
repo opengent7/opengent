@@ -49,8 +49,8 @@ import {
 import {
   auditExportFilename,
   collectAuditLogsForExport,
-  formatAuditCsv,
-  formatAuditJson,
+  formatAuditCsvPartsAsync,
+  formatAuditJsonPartsAsync,
 } from "~/features/audit/exportAudit";
 import { ALL_FILTER_VALUE, buildFilterOptions } from "~/features/audit/filterOptions";
 import { RANGES, type AuditRange } from "~/features/audit/range";
@@ -79,6 +79,92 @@ type Entry = components["schemas"]["AuditLog"];
 export type { AuditSearch } from "~/features/audit/api";
 const ALL = ALL_FILTER_VALUE;
 const PARAMS_PREVIEW_CHAR_LIMIT = 32_768;
+
+type AuditResourceBundle = {
+  actions?: Record<string, string>;
+  resourceTypes?: Record<string, string>;
+};
+
+type CachedAuditBundleOptions = {
+  lang: string;
+  actionOptions: readonly SearchPickerOption[];
+  resourceTypeOptions: readonly SearchPickerOption[];
+};
+
+const EMPTY_PICKER_OPTIONS: readonly SearchPickerOption[] = [];
+const auditBundleOptionsCache = new WeakMap<AuditResourceBundle, CachedAuditBundleOptions>();
+
+function getAuditBundleOptions(
+  bundle: AuditResourceBundle | undefined,
+  lang: string,
+): {
+  actionOptions: readonly SearchPickerOption[];
+  resourceTypeOptions: readonly SearchPickerOption[];
+} {
+  if (!bundle) {
+    return { actionOptions: EMPTY_PICKER_OPTIONS, resourceTypeOptions: EMPTY_PICKER_OPTIONS };
+  }
+  const cached = auditBundleOptionsCache.get(bundle);
+  if (cached && cached.lang === lang) return cached;
+  const actionOptions: SearchPickerOption[] = Object.entries(bundle.actions ?? {}).map(
+    ([value, label]) => ({
+      value,
+      label: label || value,
+    }),
+  );
+  const resourceTypeOptions: SearchPickerOption[] = Object.entries(bundle.resourceTypes ?? {}).map(
+    ([value, label]) => ({
+      value,
+      label: label || value,
+    }),
+  );
+  const next: CachedAuditBundleOptions = { lang, actionOptions, resourceTypeOptions };
+  auditBundleOptionsCache.set(bundle, next);
+  return next;
+}
+
+const AuditFilterSearchPicker = memo(function AuditFilterSearchPicker({
+  className,
+  label,
+  placeholder,
+  searchPlaceholder,
+  allLabel,
+  emptyText,
+  value,
+  baseOptions,
+  onSelect,
+}: {
+  className: string;
+  label: string;
+  placeholder: string;
+  searchPlaceholder: string;
+  allLabel: string;
+  emptyText: string;
+  value: SearchPickerOption | null;
+  baseOptions: readonly SearchPickerOption[];
+  onSelect: (value: string | undefined) => void;
+}) {
+  const [searchText, setSearchText] = useState("");
+  const options = buildFilterOptions(baseOptions, searchText, allLabel);
+  return (
+    <div className={className}>
+      <SearchPicker
+        label={label}
+        placeholder={placeholder}
+        searchPlaceholder={searchPlaceholder}
+        value={value}
+        options={options}
+        search={searchText}
+        onSearchChange={setSearchText}
+        onChange={(o) => {
+          setSearchText("");
+          onSelect(o.value === ALL ? undefined : o.value);
+        }}
+        emptyText={emptyText}
+      />
+    </div>
+  );
+});
 
 function unwrapJsonValue(raw: unknown, key: string): unknown {
   if (raw && typeof raw === "object" && "toJSON" in raw && typeof raw.toJSON === "function") {
@@ -287,12 +373,19 @@ async function runAuditExport(req: ExportRequest, refs: ExportRefs) {
     if (isCancelled()) {
       return { count: 0, truncated: false, aborted: true };
     }
-    const content =
+    const parts =
       req.format === "csv"
-        ? formatAuditCsv(items, { includeTenant: req.platform })
-        : formatAuditJson(items);
+        ? await formatAuditCsvPartsAsync(
+            items,
+            { includeTenant: req.platform },
+            req.controller.signal,
+          )
+        : await formatAuditJsonPartsAsync(items, req.controller.signal);
+    if (isCancelled()) {
+      return { count: 0, truncated: false, aborted: true };
+    }
     const mime = req.format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
-    saveDownload(new Blob([content], { type: mime }), auditExportFilename(req.tenant, req.format));
+    saveDownload(new Blob(parts, { type: mime }), auditExportFilename(req.tenant, req.format));
     return { count: items.length, truncated, aborted: false };
   } catch (err) {
     if (isCancelled()) {
@@ -354,8 +447,8 @@ const AuditPageContent = memo(function AuditPageContent({
   const actorFilter = useSyncedDebouncedFilter(search.actor, (actor) => {
     if (platform) set({ actor });
   });
-  const [actionSearch, setActionSearch] = useState("");
-  const [resourceSearch, setResourceSearch] = useState("");
+  const [actorPickerOpenedFor, setActorPickerOpenedFor] = useState<string | null>(null);
+  const actorPickerOpened = Boolean(tenant) && actorPickerOpenedFor === tenant;
   const query = useQuery({
     ...auditQuery(tenant, search),
     enabled: activeTab === "logs",
@@ -370,9 +463,17 @@ const AuditPageContent = memo(function AuditPageContent({
       .filter((e) => e.actor_type !== "system" && !e.actor_id.startsWith("sa_"))
       .map((e) => e.actor_id),
   );
+  const hasServiceAccountActor =
+    Boolean(search.actor?.startsWith("sa_")) ||
+    (query.data?.items ?? []).some((e) => e.actor_id.startsWith("sa_"));
+  const needServiceAccounts =
+    Boolean(tenant) &&
+    activeTab === "logs" &&
+    canViewServiceAccounts &&
+    (hasServiceAccountActor || actorPickerOpened);
   const serviceAccounts = useQuery({
     ...serviceAccountsQuery(tenant ?? ""),
-    enabled: Boolean(tenant) && activeTab === "logs" && canViewServiceAccounts,
+    enabled: needServiceAccounts,
   });
   const serviceAccountById = new Map(
     (serviceAccounts.data?.items ?? []).map((sa) => [sa.id, sa.name]),
@@ -616,24 +717,11 @@ const AuditPageContent = memo(function AuditPageContent({
     },
   ];
 
-  const bundle = i18n.getResourceBundle(i18n.language, "audit") as
-    | { actions?: Record<string, string>; resourceTypes?: Record<string, string> }
-    | undefined;
-  const knownActions = Object.keys(bundle?.actions ?? {});
-  const filteredActionOptions = buildFilterOptions(
-    knownActions.map((key) => ({ value: key, label: actionLabel(key) })),
-    actionSearch,
-    t("audit:allActions"),
-  );
+  const bundle = i18n.getResourceBundle(i18n.language, "audit") as AuditResourceBundle | undefined;
+  const { actionOptions, resourceTypeOptions } = getAuditBundleOptions(bundle, i18n.language);
   const selectedActionOption: SearchPickerOption | null = search.action
     ? { value: search.action, label: actionLabel(search.action) }
     : null;
-  const knownResourceTypes = Object.keys(bundle?.resourceTypes ?? {});
-  const filteredResourceTypeOptions = buildFilterOptions(
-    knownResourceTypes.map((key) => ({ value: key, label: resourceTypeLabel(key) })),
-    resourceSearch,
-    t("audit:allResourceTypes"),
-  );
   const selectedResourceTypeOption: SearchPickerOption | null = search.resource_type
     ? { value: search.resource_type, label: resourceTypeLabel(search.resource_type) }
     : null;
@@ -724,41 +812,34 @@ const AuditPageContent = memo(function AuditPageContent({
                 { value: "system", label: t("audit:system") },
                 ...serviceAccountOptions,
               ]}
+              onOpenChange={(open) => {
+                if (open && tenant) setActorPickerOpenedFor(tenant);
+              }}
               onChange={(actor) => set({ actor })}
             />
           )}
-          <div className="w-52">
-            <SearchPicker
-              label={t("audit:fields.action")}
-              placeholder={t("audit:actionPlaceholder")}
-              searchPlaceholder={t("audit:actionPlaceholder")}
-              value={selectedActionOption}
-              options={filteredActionOptions}
-              search={actionSearch}
-              onSearchChange={setActionSearch}
-              onChange={(o) => {
-                setActionSearch("");
-                set({ action: o.value === ALL ? undefined : o.value });
-              }}
-              emptyText={t("audit:actionEmpty")}
-            />
-          </div>
-          <div className="w-44">
-            <SearchPicker
-              label={t("audit:fields.resourceType")}
-              placeholder={t("audit:allResourceTypes")}
-              searchPlaceholder={t("audit:resourceSearchPlaceholder")}
-              value={selectedResourceTypeOption}
-              options={filteredResourceTypeOptions}
-              search={resourceSearch}
-              onSearchChange={setResourceSearch}
-              onChange={(o) => {
-                setResourceSearch("");
-                set({ resource_type: o.value === ALL ? undefined : o.value });
-              }}
-              emptyText={t("audit:resourceEmpty")}
-            />
-          </div>
+          <AuditFilterSearchPicker
+            className="w-52"
+            label={t("audit:fields.action")}
+            placeholder={t("audit:actionPlaceholder")}
+            searchPlaceholder={t("audit:actionPlaceholder")}
+            allLabel={t("audit:allActions")}
+            emptyText={t("audit:actionEmpty")}
+            value={selectedActionOption}
+            baseOptions={actionOptions}
+            onSelect={(action) => set({ action })}
+          />
+          <AuditFilterSearchPicker
+            className="w-44"
+            label={t("audit:fields.resourceType")}
+            placeholder={t("audit:allResourceTypes")}
+            searchPlaceholder={t("audit:resourceSearchPlaceholder")}
+            allLabel={t("audit:allResourceTypes")}
+            emptyText={t("audit:resourceEmpty")}
+            value={selectedResourceTypeOption}
+            baseOptions={resourceTypeOptions}
+            onSelect={(resource_type) => set({ resource_type })}
+          />
           <OptionSelect
             className="w-28"
             label={t("audit:fields.result")}
@@ -776,8 +857,6 @@ const AuditPageContent = memo(function AuditPageContent({
               size="sm"
               onClick={() => {
                 actorFilter.clear();
-                setActionSearch("");
-                setResourceSearch("");
                 set({
                   actor: undefined,
                   action: undefined,
