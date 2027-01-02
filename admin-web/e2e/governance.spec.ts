@@ -24,6 +24,87 @@ test.describe("dashboard, audit and settings", () => {
     await expect(page.getByText("创建项目")).toBeVisible();
   });
 
+  test("capacity chart clamps long unbroken tooltips and axis labels inside 375px viewport", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    const baseTarget = state.targets[0]!;
+    state.targets = Array.from({ length: 20 }, (_, i) => {
+      const id = `tgt_cap_${i}`;
+      const name =
+        i === 0
+          ? "ultra-long-unbroken-machine-hostname-production-cluster-00000000000000000000000000000000"
+          : i === 19
+            ? "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW19"
+            : `cap-machine-${i}`;
+      state.nodes[id] = [makeNode(`nod_cap_${i}`, { hostname: `host-${i}` })];
+      return { ...baseTarget, id, name };
+    });
+
+    await page.goto("./t/acme");
+    const capacitySvg = page.locator('[data-slot="chart"] svg[role="application"]').nth(1);
+    await expect(capacitySvg).toBeVisible();
+    await capacitySvg.scrollIntoViewIfNeeded();
+    await capacitySvg.focus();
+
+    const checkClamped = async (key: "Home" | "End", expectedFragment: string) => {
+      await page.keyboard.press(key);
+      const chart = capacitySvg.locator("xpath=ancestor::*[@data-slot='chart'][1]");
+      const tooltip = chart.locator("[data-chart-tooltip]");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(expectedFragment);
+
+      const metrics = await chart.evaluate((chartEl) => {
+        const tt = chartEl.querySelector<HTMLElement>("[data-chart-tooltip]");
+        const inner = tt?.firstElementChild as HTMLElement | null;
+        const svg = chartEl.querySelector<SVGSVGElement>("svg");
+        const chartRect = chartEl.getBoundingClientRect();
+        const ttRect = tt?.getBoundingClientRect();
+        const minTextX = svg
+          ? Math.min(
+              ...Array.from(svg.querySelectorAll<SVGTextElement>("text")).map((t) => t.getBBox().x),
+            )
+          : 0;
+        return {
+          chartRect: {
+            left: chartRect.left,
+            right: chartRect.right,
+            top: chartRect.top,
+            bottom: chartRect.bottom,
+          },
+          ttRect: ttRect
+            ? {
+                left: ttRect.left,
+                right: ttRect.right,
+                top: ttRect.top,
+                bottom: ttRect.bottom,
+              }
+            : null,
+          chartOverflowX: chartEl.scrollWidth - chartEl.clientWidth,
+          ttOverflowX: tt ? tt.scrollWidth - tt.clientWidth : 999,
+          innerOverflowX: inner ? inner.scrollWidth - inner.clientWidth : 999,
+          docOverflowX: document.documentElement.scrollWidth - window.innerWidth,
+          minTextX,
+        };
+      });
+
+      expect(metrics.ttRect).not.toBeNull();
+      expect(metrics.ttRect!.left).toBeGreaterThanOrEqual(metrics.chartRect.left - 0.5);
+      expect(metrics.ttRect!.right).toBeLessThanOrEqual(metrics.chartRect.right + 0.5);
+      expect(metrics.ttRect!.top).toBeGreaterThanOrEqual(metrics.chartRect.top - 0.5);
+      expect(metrics.ttRect!.bottom).toBeLessThanOrEqual(metrics.chartRect.bottom + 0.5);
+      expect(metrics.chartOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.ttOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.innerOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.docOverflowX).toBeLessThanOrEqual(0);
+      expect(metrics.minTextX).toBeGreaterThanOrEqual(0);
+    };
+
+    await checkClamped("Home", "ultra-long-unbroken-machine-hostname");
+    await checkClamped("End", "WWWWWWWW");
+  });
+
   test("audit log filters through the URL and opens the detail drawer", async ({ page }) => {
     await mockApi(page, { persona: "auditor" });
     await page.goto("./t/acme/audit?result=failure");
