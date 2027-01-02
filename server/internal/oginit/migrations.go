@@ -13,47 +13,183 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const t3MigrationsQuery = "SELECT migration_id, COALESCE(name, '') FROM effect_sql_migrations ORDER BY migration_id;"
+
+var errT3MigrationsMissing = errors.New("t3 migrations table does not exist")
 
 type diskUsageOutput struct {
 	WorkspaceDiskBytes int64 `json:"workspace_disk_bytes"`
 	AgentHomeDiskBytes int64 `json:"agent_home_disk_bytes"`
 }
 
+func joinDirChild(dir, name string) string {
+	if dir == "/" {
+		return "/" + name
+	}
+	return dir + "/" + name
+}
+
+func scanDirDiskBytes(dir string, subdirs []string) (int64, []string) {
+	subdirs = subdirs[:0]
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil || fd < 0 {
+		return 0, subdirs
+	}
+	f := os.NewFile(uintptr(fd), dir)
+	var localTotal int64
+	var st unix.Stat_t
+	for {
+		entries, rerr := f.ReadDir(256)
+		for _, d := range entries {
+			typ := d.Type()
+			if typ&fs.ModeSymlink != 0 {
+				continue
+			}
+			if typ.IsRegular() {
+				if unix.Fstatat(fd, d.Name(), &st, unix.AT_SYMLINK_NOFOLLOW) == nil && uint32(st.Mode)&unix.S_IFMT == unix.S_IFREG {
+					localTotal += st.Size
+				}
+				continue
+			}
+			if typ.IsDir() {
+				subdirs = append(subdirs, joinDirChild(dir, d.Name()))
+				continue
+			}
+			if typ == 0 {
+				if unix.Fstatat(fd, d.Name(), &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+					switch uint32(st.Mode) & unix.S_IFMT {
+					case unix.S_IFREG:
+						localTotal += st.Size
+					case unix.S_IFDIR:
+						subdirs = append(subdirs, joinDirChild(dir, d.Name()))
+					}
+				}
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	_ = f.Close()
+	return localTotal, subdirs
+}
+
 func dirDiskBytes(root string) int64 {
 	if root == "" {
 		return 0
 	}
-	var total int64
-	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // best-effort usage collection
+	info, err := os.Lstat(root)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return 0
+	}
+	if info.Mode().IsRegular() {
+		return info.Size()
+	}
+	if !info.IsDir() {
+		return 0
+	}
+	cleanRoot := filepath.Clean(root)
+	firstBytes, subdirs := scanDirDiskBytes(cleanRoot, nil)
+	if len(subdirs) == 0 {
+		return firstBytes
+	}
+
+	workers := min(max(runtime.GOMAXPROCS(0)*2, 2), 8)
+	var total atomic.Int64
+	total.Store(firstBytes)
+
+	var mu sync.Mutex
+	cond := sync.NewCond(&mu)
+	queue := subdirs
+	pending := len(queue)
+
+	runWorker := func() {
+		var localTotal int64
+		var localSubs []string
+		for {
+			mu.Lock()
+			for len(queue) == 0 && pending > 0 {
+				cond.Wait()
+			}
+			if len(queue) == 0 {
+				mu.Unlock()
+				if localTotal != 0 {
+					total.Add(localTotal)
+				}
+				return
+			}
+			dir := queue[len(queue)-1]
+			queue = queue[:len(queue)-1]
+			mu.Unlock()
+
+			for {
+				n, subs := scanDirDiskBytes(dir, localSubs)
+				localTotal += n
+				localSubs = subs
+				if len(subs) == 0 {
+					mu.Lock()
+					pending--
+					if pending == 0 {
+						cond.Broadcast()
+					}
+					mu.Unlock()
+					break
+				}
+				if len(subs) == 1 {
+					dir = subs[0]
+					continue
+				}
+				dir = subs[0]
+				mu.Lock()
+				queue = append(queue, subs[1:]...)
+				pending += len(subs) - 1
+				cond.Broadcast()
+				mu.Unlock()
+			}
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if info, ierr := d.Info(); ierr == nil && info.Mode().IsRegular() {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(workers - 1)
+	for range workers - 1 {
+		go func() {
+			defer wg.Done()
+			runWorker()
+		}()
+	}
+	runWorker()
+	wg.Wait()
+	return total.Load()
 }
 
 func DiskUsageCommand(workspaceDir, homeDir string) error {
+	var wsBytes, homeBytes int64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		homeBytes = dirDiskBytes(homeDir)
+	}()
+	wsBytes = dirDiskBytes(workspaceDir)
+	wg.Wait()
 	return json.NewEncoder(os.Stdout).Encode(diskUsageOutput{
-		WorkspaceDiskBytes: dirDiskBytes(workspaceDir),
-		AgentHomeDiskBytes: dirDiskBytes(homeDir),
+		WorkspaceDiskBytes: wsBytes,
+		AgentHomeDiskBytes: homeBytes,
 	})
 }
 
 func (a *AgentExec) DiskUsage(ctx context.Context) (workspaceBytes, agentHomeBytes int64, err error) {
-	out, err := a.runFor(ctx, 5*time.Second, nil, a.Self, "disk-usage", a.Workspace, a.Home)
+	out, err := a.runFor(ctx, diskUsageRefreshTimeout, nil, a.Self, "disk-usage", a.Workspace, a.Home)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -135,16 +271,50 @@ func (a *AgentExec) T3MigrationCredentials() (uint32, uint32) {
 	return a.UID, a.GID
 }
 
+func canTrustMissingDB(dbPath string, uid, gid uint32, hasACL func(string) bool) bool {
+	ancestors, ok := migrationAncestorDirs(filepath.Clean(dbPath))
+	if !ok {
+		return false
+	}
+	missingParent := false
+	for _, dir := range ancestors {
+		dk, ok := statDirKey(dir, uid, gid, hasACL)
+		if !ok {
+			return false
+		}
+		if missingParent && dk.exists {
+			return false
+		}
+		if !dk.exists {
+			missingParent = true
+		}
+	}
+	return true
+}
+
 func (a *AgentExec) ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error) {
-	out, err := a.runFor(ctx, 10*time.Second, nil, a.Self, "read-t3-migrations", a.T3Home)
+	db := a.T3MigrationDBPath()
+	if db == "" {
+		return nil, nil
+	}
+	if _, err := os.Lstat(db); errors.Is(err, os.ErrNotExist) {
+		uid, gid := a.T3MigrationCredentials()
+		if canTrustMissingDB(db, uid, gid, pathHasAccessACL) {
+			return nil, nil
+		}
+	}
+	sqliteBin := SQLiteBin
+	if a.sqliteBin != "" {
+		sqliteBin = a.sqliteBin
+	}
+	out, err := a.runFor(ctx, 10*time.Second, nil, sqliteBin, "-readonly", "-noheader", "-separator", "\t", db, t3MigrationsQuery)
 	if err != nil {
+		if errors.Is(err, errT3MigrationsMissing) {
+			return nil, nil
+		}
 		return nil, err
 	}
-	var res t3MigrationsOutput
-	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
-		return nil, fmt.Errorf("read-t3-migrations output: %w", err)
-	}
-	return res.Migrations, nil
+	return parseT3MigrationsOutput(out)
 }
 
 func ProbeT3LoopbackReady(ctx context.Context, port int) bool {

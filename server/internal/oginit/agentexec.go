@@ -17,11 +17,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/opengent7/opengent/server/internal/snapshot"
 )
@@ -38,6 +43,7 @@ type AgentExec struct {
 	HTTPClient      *http.Client
 	LoopbackBaseURL string
 	skipCredentials bool
+	sqliteBin       string
 
 	authMu         sync.Mutex
 	auth           *t3AuthBoot
@@ -45,6 +51,9 @@ type AgentExec struct {
 	helperPath     string
 	projClientOnce sync.Once
 	projClient     *http.Client
+	skillCacheMu   sync.Mutex
+	skillCache     map[string]cachedSkillFingerprint
+	skillNow       func() time.Time
 }
 
 type CapabilityApplyError struct {
@@ -234,20 +243,450 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		if path == SQLiteBin && strings.Contains(stderr.String(), "no such table: scheduled_tasks") {
-			err = errors.Join(err, errScheduledTasksMissing)
+		if path == SQLiteBin || (a.sqliteBin != "" && path == a.sqliteBin) {
+			stderrStr := stderr.String()
+			if strings.Contains(stderrStr, "no such table: scheduled_tasks") {
+				err = errors.Join(err, errScheduledTasksMissing)
+			}
+			if strings.Contains(stderrStr, "no such table: effect_sql_migrations") {
+				err = errors.Join(err, errT3MigrationsMissing)
+			}
 		}
 		return nil, commandError(path, args, err)
 	}
 	return stdout.Bytes(), nil
 }
 
-func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
+const (
+	skillStatCacheRacyGuard  = 20 * time.Millisecond
+	maxSkillStatCacheEntries = 512
+	skillMarkerFileName      = ".opengent-managed.json"
+)
+
+type skillStatEntry struct {
+	rel   string
+	isDir bool
+	stat  fileStatKey
+}
+
+type skillDirSnapshot struct {
+	opengent   fileStatKey
+	skillsRoot fileStatKey
+	entries    []skillStatEntry
+}
+
+type cachedSkillFingerprint struct {
+	id           string
+	tag          string
+	rawZipDigest [sha256.Size]byte
+	zipHex       string
+	snap         skillDirSnapshot
+}
+
+type skillPlanEntry struct {
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Agents json.RawMessage `json:"agents,omitempty"`
+	Tag    string          `json:"tag"`
+	Zip    json.RawMessage `json:"zip,omitempty"`
+}
+
+func (a *AgentExec) currentSkillTime() time.Time {
+	if a.skillNow != nil {
+		return a.skillNow()
+	}
+	return time.Now()
+}
+
+func validCachedSkillName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\")
+}
+
+func lstatDirKeyNoSymlink(p string) (fileStatKey, bool) {
+	info, err := os.Lstat(p)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fileStatKey{}, false
+	}
+	return statFileKeyFromInfo(info)
+}
+
+func sameDirIdentity(a, b fileStatKey) bool {
+	return a.exists && b.exists &&
+		a.dev == b.dev &&
+		a.ino == b.ino &&
+		a.mode == b.mode &&
+		a.uid == b.uid &&
+		a.gid == b.gid
+}
+
+func snapshotEqual(a, b skillDirSnapshot) bool {
+	if !sameDirIdentity(a.opengent, b.opengent) || !sameDirIdentity(a.skillsRoot, b.skillsRoot) {
+		return false
+	}
+	if len(a.entries) != len(b.entries) {
+		return false
+	}
+	for i := range a.entries {
+		if a.entries[i] != b.entries[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func snapshotCtimOlderThan(snap skillDirSnapshot, cutoff time.Time) bool {
+	for _, e := range snap.entries {
+		if !time.Unix(e.stat.chgTimeSec, e.stat.chgTimeNsec).Before(cutoff) {
+			return false
+		}
+	}
+	return len(snap.entries) > 0
+}
+
+func captureSkillDirSnapshot(home, skillName string) (skillDirSnapshot, bool) {
+	if home == "" || !validCachedSkillName(skillName) {
+		return skillDirSnapshot{}, false
+	}
+	opengentDir := filepath.Join(home, ".opengent")
+	opengentKey, ok := lstatDirKeyNoSymlink(opengentDir)
+	if !ok {
+		return skillDirSnapshot{}, false
+	}
+	skillsDir := filepath.Join(opengentDir, "skills")
+	skillsRootKey, ok := lstatDirKeyNoSymlink(skillsDir)
+	if !ok {
+		return skillDirSnapshot{}, false
+	}
+	skillRoot := filepath.Join(skillsDir, skillName)
+	rootKey, ok := lstatDirKeyNoSymlink(skillRoot)
+	if !ok {
+		return skillDirSnapshot{}, false
+	}
+
+	entries := []skillStatEntry{{rel: ".", isDir: true, stat: rootKey}}
+	hasMarker := false
+	var walk func(absDir, relPrefix string, expectedKey fileStatKey) bool
+	walk = func(absDir, relPrefix string, expectedKey fileStatKey) bool {
+		fd, err := unix.Open(absDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil || fd < 0 {
+			return false
+		}
+		f := os.NewFile(uintptr(fd), absDir)
+		fi, serr := f.Stat()
+		if serr != nil {
+			_ = f.Close()
+			return false
+		}
+		openKey, ok := statFileKeyFromInfo(fi)
+		if !ok || openKey.dev != expectedKey.dev || openKey.ino != expectedKey.ino {
+			_ = f.Close()
+			return false
+		}
+		dirEntries, rerr := f.ReadDir(-1)
+		_ = f.Close()
+		if rerr != nil {
+			return false
+		}
+		for _, d := range dirEntries {
+			if d.Type()&os.ModeSymlink != 0 {
+				return false
+			}
+			name := d.Name()
+			childAbs := joinDirChild(absDir, name)
+			childRel := name
+			if relPrefix != "" {
+				childRel = relPrefix + "/" + name
+			}
+			cfi, lerr := os.Lstat(childAbs)
+			if lerr != nil || cfi.Mode()&os.ModeSymlink != 0 {
+				return false
+			}
+			sk, ok := statFileKeyFromInfo(cfi)
+			if !ok {
+				return false
+			}
+			if cfi.IsDir() {
+				entries = append(entries, skillStatEntry{rel: childRel, isDir: true, stat: sk})
+				if !walk(childAbs, childRel, sk) {
+					return false
+				}
+				continue
+			}
+			if !cfi.Mode().IsRegular() {
+				return false
+			}
+			if relPrefix == "" && name == skillMarkerFileName {
+				hasMarker = true
+			}
+			entries = append(entries, skillStatEntry{rel: childRel, isDir: false, stat: sk})
+		}
+		return true
+	}
+	if !walk(skillRoot, "", rootKey) || !hasMarker {
+		return skillDirSnapshot{}, false
+	}
+	slices.SortFunc(entries, func(a, b skillStatEntry) int {
+		return cmp.Compare(a.rel, b.rel)
+	})
+	return skillDirSnapshot{
+		opengent:   opengentKey,
+		skillsRoot: skillsRootKey,
+		entries:    entries,
+	}, true
+}
+
+func (a *AgentExec) runCapabilitiesPlan(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	out, err := a.runFor(ctx, 8*time.Minute, plan, a.Self, "write-capabilities")
 	if err != nil {
 		return CapabilityReport{}, err
 	}
 	return decodeCapabilityReport(out)
+}
+
+func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(plan, &rawMap); err != nil || rawMap == nil {
+		return a.runCapabilitiesPlan(ctx, plan)
+	}
+	_, hadUntrustedPreVerified := rawMap["pre_verified_skills"]
+	delete(rawMap, "pre_verified_skills")
+
+	sanitizedPlan := plan
+	if hadUntrustedPreVerified {
+		b, err := json.Marshal(rawMap)
+		if err != nil {
+			return a.runCapabilitiesPlan(ctx, plan)
+		}
+		sanitizedPlan = b
+	}
+
+	rawSkills, hasSkills := rawMap["skills"]
+	if a.Home == "" || !hasSkills || len(bytes.TrimSpace(rawSkills)) == 0 {
+		return a.runCapabilitiesPlan(ctx, sanitizedPlan)
+	}
+	var skills []skillPlanEntry
+	if err := json.Unmarshal(rawSkills, &skills); err != nil || len(skills) == 0 {
+		return a.runCapabilitiesPlan(ctx, sanitizedPlan)
+	}
+
+	nameCount := make(map[string]int, len(skills))
+	for _, s := range skills {
+		nameCount[s.Name]++
+	}
+
+	type skillCheck struct {
+		eligible     bool
+		rawZipDigest [sha256.Size]byte
+		preVerified  string
+		preSnap      skillDirSnapshot
+		hasPreSnap   bool
+		invalidate   bool
+	}
+	checks := make([]skillCheck, len(skills))
+	cutoff := a.currentSkillTime().Add(-skillStatCacheRacyGuard)
+
+	a.skillCacheMu.Lock()
+	cachedSnapshot := make(map[string]cachedSkillFingerprint, len(a.skillCache))
+	for _, s := range skills {
+		if c, ok := a.skillCache[s.Name]; ok {
+			cachedSnapshot[s.Name] = c
+		}
+	}
+	a.skillCacheMu.Unlock()
+
+	checkOne := func(i int) {
+		s := skills[i]
+		if !validCachedSkillName(s.Name) || nameCount[s.Name] != 1 || s.Tag == "" {
+			return
+		}
+		trimmedZip := bytes.TrimSpace(s.Zip)
+		if len(trimmedZip) == 0 || bytes.Equal(trimmedZip, []byte("null")) {
+			return
+		}
+		rawDigest := sha256.Sum256(trimmedZip)
+		curSnap, snapOK := captureSkillDirSnapshot(a.Home, s.Name)
+		chk := skillCheck{eligible: true, rawZipDigest: rawDigest}
+		cached, hasCached := cachedSnapshot[s.Name]
+		if hasCached && snapOK &&
+			cached.id == s.ID &&
+			cached.tag == s.Tag &&
+			cached.rawZipDigest == rawDigest &&
+			snapshotEqual(cached.snap, curSnap) &&
+			snapshotCtimOlderThan(curSnap, cutoff) {
+			chk.preVerified = cached.zipHex
+		} else {
+			if hasCached {
+				chk.invalidate = true
+			}
+			if snapOK && snapshotCtimOlderThan(curSnap, cutoff) {
+				chk.preSnap = curSnap
+				chk.hasPreSnap = true
+			}
+		}
+		checks[i] = chk
+	}
+
+	workers := min(max(runtime.GOMAXPROCS(0), 1), 4)
+	workers = min(workers, len(skills))
+	if workers <= 1 {
+		for i := range skills {
+			checkOne(i)
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					i := int(next.Add(1) - 1)
+					if i >= len(skills) {
+						return
+					}
+					checkOne(i)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	preVerified := make(map[string]string)
+	var toInvalidate []string
+	for i, chk := range checks {
+		if chk.preVerified != "" {
+			preVerified[skills[i].Name] = chk.preVerified
+		} else if chk.invalidate {
+			toInvalidate = append(toInvalidate, skills[i].Name)
+		}
+	}
+	if len(toInvalidate) > 0 {
+		a.skillCacheMu.Lock()
+		for _, name := range toInvalidate {
+			delete(a.skillCache, name)
+		}
+		a.skillCacheMu.Unlock()
+	}
+
+	childPlan := sanitizedPlan
+	if len(preVerified) > 0 {
+		trimmed := make([]skillPlanEntry, len(skills))
+		copy(trimmed, skills)
+		for i := range trimmed {
+			if _, ok := preVerified[trimmed[i].Name]; ok {
+				trimmed[i].Zip = nil
+			}
+		}
+		skillsJSON, err1 := json.Marshal(trimmed)
+		pvJSON, err2 := json.Marshal(preVerified)
+		if err1 == nil && err2 == nil {
+			rawMap["skills"] = skillsJSON
+			rawMap["pre_verified_skills"] = pvJSON
+			if b, err3 := json.Marshal(rawMap); err3 == nil {
+				childPlan = b
+			} else {
+				preVerified = nil
+			}
+		} else {
+			preVerified = nil
+		}
+	}
+
+	rep, err := a.runCapabilitiesPlan(ctx, childPlan)
+	if err != nil {
+		if len(preVerified) > 0 {
+			a.skillCacheMu.Lock()
+			for name := range preVerified {
+				delete(a.skillCache, name)
+			}
+			a.skillCacheMu.Unlock()
+			return a.runCapabilitiesPlan(ctx, sanitizedPlan)
+		}
+		return rep, err
+	}
+
+	type cacheUpdate struct {
+		name string
+		fp   cachedSkillFingerprint
+	}
+	var candidateIdx []int
+	for i, chk := range checks {
+		if chk.eligible && chk.preVerified == "" && chk.hasPreSnap {
+			candidateIdx = append(candidateIdx, i)
+		}
+	}
+	updates := make([]cacheUpdate, len(candidateIdx))
+	if len(candidateIdx) > 0 {
+		postCheck := func(pos int) {
+			i := candidateIdx[pos]
+			s := skills[i]
+			postSnap, postOK := captureSkillDirSnapshot(a.Home, s.Name)
+			if !postOK || !snapshotEqual(checks[i].preSnap, postSnap) {
+				return
+			}
+			var zipBytes []byte
+			if err := json.Unmarshal(s.Zip, &zipBytes); err != nil || len(zipBytes) == 0 {
+				return
+			}
+			zipSum := sha256.Sum256(zipBytes)
+			updates[pos] = cacheUpdate{
+				name: s.Name,
+				fp: cachedSkillFingerprint{
+					id:           s.ID,
+					tag:          s.Tag,
+					rawZipDigest: checks[i].rawZipDigest,
+					zipHex:       hex.EncodeToString(zipSum[:]),
+					snap:         postSnap,
+				},
+			}
+		}
+		pWorkers := min(max(runtime.GOMAXPROCS(0), 1), 4)
+		pWorkers = min(pWorkers, len(candidateIdx))
+		if pWorkers <= 1 {
+			for pos := range candidateIdx {
+				postCheck(pos)
+			}
+		} else {
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			wg.Add(pWorkers)
+			for range pWorkers {
+				go func() {
+					defer wg.Done()
+					for {
+						pos := int(next.Add(1) - 1)
+						if pos >= len(candidateIdx) {
+							return
+						}
+						postCheck(pos)
+					}
+				}()
+			}
+			wg.Wait()
+		}
+	}
+
+	a.skillCacheMu.Lock()
+	if a.skillCache == nil {
+		a.skillCache = make(map[string]cachedSkillFingerprint)
+	}
+	for name := range a.skillCache {
+		if nameCount[name] == 0 {
+			delete(a.skillCache, name)
+		}
+	}
+	for _, u := range updates {
+		if u.name == "" {
+			continue
+		}
+		if len(a.skillCache) >= maxSkillStatCacheEntries {
+			clear(a.skillCache)
+		}
+		a.skillCache[u.name] = u.fp
+	}
+	a.skillCacheMu.Unlock()
+
+	return rep, nil
 }
 
 func decodeCapabilityReport(out []byte) (CapabilityReport, error) {

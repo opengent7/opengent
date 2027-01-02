@@ -319,3 +319,25 @@ func TestApplyPreSyncedSkillsRemovesManagedLinksWhenStoreMarkerTampered(t *testi
 		})
 	}
 }
+
+func TestApplyPropagatesPartialVerifiedSkillsWhenOneSkillFails(t *testing.T) {
+	home := t.TempDir()
+	plan := capsync.Plan{
+		Skills: []capsync.Skill{
+			{ID: "skl_ok", Name: "healthy-skill", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "ok"})},
+			{ID: "skl_bad", Name: "bad-zip-skill", Tag: "1", Zip: []byte("not-a-valid-zip")},
+		},
+	}
+	rep := Apply(context.Background(), home, plan, noRunner{})
+	if len(rep.Failures) != 1 {
+		t.Fatalf("invalid skill must be reported once (not re-run 7x across adapters), got %d failures: %v", len(rep.Failures), rep.Failures)
+	}
+	for _, dir := range []string{claudecode.SkillsDir, codex.SkillsDir, opencode.SkillsDir, pi.SkillsDir, antigravity.SkillsDir, qwencode.SkillsDir, cursor.SkillsDir} {
+		if b, err := os.ReadFile(filepath.Join(home, dir, "healthy-skill", "SKILL.md")); err != nil || string(b) != "ok" { //nolint:gosec // test temp dir
+			t.Fatalf("%s missing healthy-skill: err=%v got=%q", dir, err, string(b))
+		}
+		if _, err := os.Lstat(filepath.Join(home, dir, "bad-zip-skill")); !os.IsNotExist(err) {
+			t.Fatalf("%s must not link bad-zip-skill: err=%v", dir, err)
+		}
+	}
+}

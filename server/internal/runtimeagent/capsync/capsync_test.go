@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -517,5 +520,130 @@ func TestSyncSkillDirsPermissionOnlyTamperingRebuilds(t *testing.T) {
 	}
 	if fi, err := os.Lstat(scriptPath); err != nil || fi.Mode().Perm() != 0o555 {
 		t.Fatalf("script chmod 0755 was not repaired to 0555: err=%v mode=%04o", err, fi.Mode().Perm())
+	}
+}
+
+func build30Skills1500Files12MiB(tb testing.TB) []Skill {
+	tb.Helper()
+	const (
+		numSkills    = 30
+		filesPerDir  = 50
+		bytesPerFile = 8 * 1024
+	)
+	skills := make([]Skill, 0, numSkills)
+	for s := range numSkills {
+		name := fmt.Sprintf("skill-%02d", s)
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for f := range filesPerDir {
+			sub := fmt.Sprintf("dir%d/file-%02d.md", f%5, f)
+			if f == 0 {
+				sub = "SKILL.md"
+			}
+			w, err := zw.Create(sub)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			body := fmt.Sprintf("# %s %s\n", name, sub)
+			pad := strings.Repeat("abcdefghij", (bytesPerFile/10)+1)
+			if _, err := w.Write([]byte(body + pad[:bytesPerFile-len(body)])); err != nil {
+				tb.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			tb.Fatal(err)
+		}
+		skills = append(skills, Skill{
+			ID:   fmt.Sprintf("skl_%02d", s),
+			Name: name,
+			Tag:  "1.0.0-og.1",
+			Zip:  buf.Bytes(),
+		})
+	}
+	return skills
+}
+
+func TestSyncSkillDirsPreVerifiedAndFallback(t *testing.T) {
+	home := t.TempDir()
+	skill := Skill{ID: "skl_1", Name: "review", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "v1"})}
+	sum := sha256.Sum256(skill.Zip)
+	zipHex := hex.EncodeToString(sum[:])
+
+	rep := &Report{}
+	e := Env{Home: home, Runner: noRunner{}, Report: rep}
+	verified, err := SyncSkillDirs(e, SkillStore, []Skill{skill})
+	if err != nil || !verified["review"] {
+		t.Fatalf("initial sync failed: verified=%v err=%v", verified, err)
+	}
+
+	stripped := skill
+	stripped.Zip = nil
+	rep2 := &Report{}
+	e2 := Env{Home: home, Runner: noRunner{}, Report: rep2, PreVerifiedSkills: map[string]string{"review": zipHex}}
+	verified2, err := SyncSkillDirs(e2, SkillStore, []Skill{stripped})
+	if err != nil || !verified2["review"] || len(rep2.Failures) != 0 {
+		t.Fatalf("pre-verified sync failed: verified=%v err=%v failures=%v", verified2, err, rep2.Failures)
+	}
+
+	rep3 := &Report{}
+	e3 := Env{Home: home, Runner: noRunner{}, Report: rep3, PreVerifiedSkills: map[string]string{"review": "wrong-hex"}}
+	verified3, err := SyncSkillDirs(e3, SkillStore, []Skill{stripped})
+	if err != nil || verified3["review"] || len(rep3.Failures) == 0 {
+		t.Fatalf("mismatched pre-verified hex with empty zip must fail: verified=%v err=%v failures=%v", verified3, err, rep3.Failures)
+	}
+}
+
+func BenchmarkSyncSkillDirs30Skills1500Files12MiB_SteadyState(b *testing.B) {
+	home := b.TempDir()
+	skills := build30Skills1500Files12MiB(b)
+	initRep := &Report{}
+	if _, err := SyncSkillDirs(Env{Home: home, Runner: noRunner{}, Report: initRep}, SkillStore, skills); err != nil || len(initRep.Failures) > 0 {
+		b.Fatalf("init sync: err=%v failures=%v", err, initRep.Failures)
+	}
+
+	b.Run("cold_streaming_verify", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			rep := &Report{}
+			verified, err := SyncSkillDirs(Env{Home: home, Runner: noRunner{}, Report: rep}, SkillStore, skills)
+			if err != nil || len(rep.Failures) > 0 || len(verified) != len(skills) {
+				b.Fatalf("steady sync: verified=%d err=%v failures=%v", len(verified), err, rep.Failures)
+			}
+		}
+	})
+
+	preVerified := make(map[string]string, len(skills))
+	stripped := make([]Skill, len(skills))
+	for i, s := range skills {
+		sum := sha256.Sum256(s.Zip)
+		preVerified[s.Name] = hex.EncodeToString(sum[:])
+		s.Zip = nil
+		stripped[i] = s
+	}
+	b.Run("pre_verified_stat_cache_fast_path", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			rep := &Report{}
+			verified, err := SyncSkillDirs(Env{Home: home, Runner: noRunner{}, Report: rep, PreVerifiedSkills: preVerified}, SkillStore, stripped)
+			if err != nil || len(rep.Failures) > 0 || len(verified) != len(skills) {
+				b.Fatalf("pre-verified sync: verified=%d err=%v failures=%v", len(verified), err, rep.Failures)
+			}
+		}
+	})
+}
+
+func BenchmarkSyncSkillDirs30Skills1500Files12MiB_Fresh(b *testing.B) {
+	skills := build30Skills1500Files12MiB(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		home := b.TempDir()
+		rep := &Report{}
+		verified, err := SyncSkillDirs(Env{Home: home, Runner: noRunner{}, Report: rep}, SkillStore, skills)
+		if err != nil || len(rep.Failures) > 0 || len(verified) != len(skills) {
+			b.Fatalf("fresh sync: verified=%d err=%v failures=%v", len(verified), err, rep.Failures)
+		}
 	}
 }
