@@ -343,6 +343,8 @@ func TestSharedDataProtectedFixturePropagatesCleanupErrorsAndRecovers(t *testing
 		t.Parallel()
 		f := &sharedDataProtectedFixture{}
 		t.Cleanup(func() {
+			f.mkdirAll = nil
+			f.removeAll = nil
 			if err := removeDirParallel(f.base); err != nil {
 				t.Errorf("removeDirParallel(%s): %v", f.base, err)
 			}
@@ -352,19 +354,31 @@ func TestSharedDataProtectedFixturePropagatesCleanupErrorsAndRecovers(t *testing
 			t.Fatalf("initial ensureCount(2): %v", err)
 		}
 
+		targetIdentDir := filepath.Join(f.identBase, "ins_0002")
+		ins2Created := make(chan struct{})
+		var ins2Once sync.Once
+		f.mkdirAll = func(path string, perm os.FileMode) error {
+			err := os.MkdirAll(path, perm)
+			if err == nil && path == targetIdentDir {
+				ins2Once.Do(func() { close(ins2Created) })
+			}
+			return err
+		}
+
 		growthErr := errors.New("injected growth failure")
 		rollbackErr := errors.New("injected rollback remove failure")
-		var failRollback atomic.Bool
 		f.removeAll = func(path string) error {
-			if failRollback.Load() {
-				return rollbackErr
+			if path == targetIdentDir {
+				if _, statErr := os.Stat(path); statErr == nil {
+					return rollbackErr
+				}
 			}
 			return os.RemoveAll(path)
 		}
 
 		_, _, err := f.ensureCount(8, true, func(i int) error {
 			if i == 7 {
-				failRollback.Store(true)
+				<-ins2Created
 				return growthErr
 			}
 			return nil
@@ -375,8 +389,12 @@ func TestSharedDataProtectedFixturePropagatesCleanupErrorsAndRecovers(t *testing
 		if f.builtCount != 2 {
 			t.Fatalf("builtCount = %d, want 2", f.builtCount)
 		}
+		if _, statErr := os.Stat(targetIdentDir); statErr != nil {
+			t.Fatalf("expected stale dir %s to remain after failed rollback, stat err = %v", targetIdentDir, statErr)
+		}
 
-		failRollback.Store(false)
+		f.mkdirAll = nil
+		f.removeAll = nil
 		owners, idents, err := f.ensureCount(8, true, nil)
 		if err != nil || len(owners) != 8 || len(idents) != 8 {
 			t.Fatalf("retry after incomplete rollback = (%d, %d, %v)", len(owners), len(idents), err)
