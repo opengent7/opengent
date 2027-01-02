@@ -54,10 +54,6 @@ func openDirNoFollow(dir string) (int, unix.Stat_t, error) {
 	return curFD, st, nil
 }
 
-func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
-	return verifyTmpfsDirPlatformWithSnapshot(dir, expectedUID, expectedGID, nil)
-}
-
 func verifyTmpfsDirPlatformWithSnapshot(dir string, expectedUID, expectedGID uint32, snap *tmpfsProcSnapshot) error {
 	fd, st, err := openDirNoFollow(dir)
 	if err != nil {
