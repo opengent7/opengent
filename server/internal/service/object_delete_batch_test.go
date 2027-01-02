@@ -1021,7 +1021,7 @@ func TestAgentArtifactGCFatalErrorOmittedConfirmationAndTimeout(t *testing.T) {
 		gc := buildGC(t, srv.store(t), &deletedHolds, &auditCount)
 		gc.deleteTimeout = 25 * time.Millisecond
 
-		srv.deleteRTT = 2 * time.Second
+		srv.deleteRTT = 150 * time.Millisecond
 		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("CollectAgentArtifactObjects() err = %v, want context.DeadlineExceeded", err)

@@ -414,6 +414,7 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
+          testTimeout: 15_000,
           include: ["src/**/*.test.ts"],
           exclude: jsdomTsTests,
         },

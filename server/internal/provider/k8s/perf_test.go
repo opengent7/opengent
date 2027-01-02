@@ -732,6 +732,17 @@ func waitHTTPTransportGoroutineDelta(before int, timeout time.Duration) int {
 	}
 }
 
+func baselineHTTPTransportGoroutines(t *testing.T, timeout time.Duration) int {
+	t.Helper()
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+	if leftover := waitHTTPTransportGoroutineDelta(0, timeout); leftover > 0 {
+		t.Fatalf("unexpected %d lingering HTTP transport goroutines before test baseline", leftover)
+	}
+	return 0
+}
+
 func TestCountHTTPTransportGoroutinesSelfCheck(t *testing.T) {
 	t.Run("detects live HTTP/2 ClientConn readLoop and drops to zero on CloseIdleConnections", func(t *testing.T) {
 		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -743,7 +754,7 @@ func TestCountHTTPTransportGoroutinesSelfCheck(t *testing.T) {
 
 		tr := srv.Client().Transport.(*http.Transport).Clone()
 		cl := &http.Client{Transport: tr}
-		before := countHTTPTransportGoroutines()
+		before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 		resp, err := cl.Get(srv.URL)
 		if err != nil {
 			tr.CloseIdleConnections()
@@ -773,7 +784,7 @@ func TestCountHTTPTransportGoroutinesSelfCheck(t *testing.T) {
 
 		tr := &http.Transport{}
 		cl := &http.Client{Transport: tr}
-		before := countHTTPTransportGoroutines()
+		before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 		resp, err := cl.Get(srv.URL)
 		if err != nil {
 			tr.CloseIdleConnections()
@@ -796,7 +807,7 @@ func TestK8sCheckGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
 	ctx := context.Background()
 	now := time.Now()
-	before := countHTTPTransportGoroutines()
+	before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 	for range 25 {
 		res := Check(ctx, cfg, now)
 		if !res.OK() {
@@ -816,7 +827,7 @@ func TestK8sCheckGoroutineLeak25Calls(t *testing.T) {
 func TestK8sBuildsReadyGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
 	ctx := context.Background()
-	before := countHTTPTransportGoroutines()
+	before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 	for range 25 {
 		reason, err := BuildsReady(ctx, cfg)
 		if err != nil || reason != "" {
@@ -835,7 +846,7 @@ func TestK8sBuildsReadyGoroutineLeak25Calls(t *testing.T) {
 
 func TestK8sImageBuildsInstalledGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
-	before := countHTTPTransportGoroutines()
+	before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 	for range 25 {
 		ok, err := ImageBuildsInstalled(cfg)
 		if err != nil || !ok {
@@ -903,7 +914,7 @@ func TestK8sCheckCanceledMidFlightNoLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before := countHTTPTransportGoroutines()
+	before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 
 	for range 10 {
 		ssarHits.Store(0)

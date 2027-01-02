@@ -289,12 +289,46 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Errorf("web-build step order must be install < restore < build < upload < save, got %d < %d < %d < %d < %d", wbInstall, wbRestore, wbBuild, wbUpload, wbSave)
 	}
 
-	webTestStepsText := fmt.Sprintf("%v", doc.Jobs["web-test"].Steps)
+	webTestJob := doc.Jobs["web-test"]
+	webTestStepsText := fmt.Sprintf("%v", webTestJob.Steps)
 	if !strings.Contains(webTestStepsText, `--changed="$BASE_SHA"`) {
 		t.Error("web-test must run --changed on PRs when web-full is false")
 	}
 	if !strings.Contains(webTestStepsText, "scripts/ci/web-shard.mjs --mode unit") {
 		t.Error("web-test must assign balanced Vitest files via scripts/ci/web-shard.mjs --mode unit on full runs")
+	}
+	wtInstall, wtRestore, wtRun, wtSave := -1, -1, -1, -1
+	for i, step := range webTestJob.Steps {
+		if strings.Contains(step.Run, "pnpm install --frozen-lockfile") {
+			wtInstall = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/cache/restore@") && step.ID == "react-compiler-bailouts-cache" {
+			wtRestore = i
+			keyStr, _ := step.With["key"].(string)
+			restoreStr, _ := step.With["restore-keys"].(string)
+			if !strings.HasPrefix(keyStr, "react-compiler-bailouts-admin-web-v1-") ||
+				!strings.Contains(keyStr, "needs.changes.outputs.cache-week") ||
+				!strings.Contains(restoreStr, "react-compiler-bailouts-admin-web-v1-") ||
+				!strings.Contains(restoreStr, "needs.changes.outputs.cache-week") {
+				t.Errorf("web-test bailouts cache must rotate weekly via cache-week, got key=%q restore-keys=%q", keyStr, restoreStr)
+			}
+		}
+		if step.ID == "unit-tests" {
+			wtRun = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/cache/save@") {
+			wtSave = i
+			if !strings.Contains(step.If, "github.event_name == 'push'") ||
+				!strings.Contains(step.If, "steps.unit-tests.outputs.save_bailout_cache == 'true'") ||
+				!strings.Contains(step.If, "steps.react-compiler-bailouts-cache.outputs.cache-hit != 'true'") {
+				t.Errorf("web-test bailouts cache save must be push-only on the bailouts shard cache miss, got if=%q", step.If)
+			}
+		}
+	}
+	if wtInstall < 0 || wtRestore < 0 || wtRun < 0 || wtSave < 0 {
+		t.Errorf("web-test missing expected bailouts cache steps: install=%d restore=%d run=%d save=%d", wtInstall, wtRestore, wtRun, wtSave)
+	} else if wtInstall >= wtRestore || wtRestore >= wtRun || wtRun >= wtSave {
+		t.Errorf("web-test step order must be install < restore < run < save, got %d < %d < %d < %d", wtInstall, wtRestore, wtRun, wtSave)
 	}
 
 	goContractsStepsText := fmt.Sprintf("%v", doc.Jobs["go-contracts"].Steps)
@@ -415,7 +449,8 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		}
 	}
 
-	e2eStepsText := fmt.Sprintf("%v", doc.Jobs["e2e-m1b"].Steps)
+	e2eJob := doc.Jobs["e2e-m1b"]
+	e2eStepsText := fmt.Sprintf("%v", e2eJob.Steps)
 	if !strings.Contains(e2eStepsText, `IMAGE_TARGETS="server gateway node egress"`) {
 		t.Error(`e2e-m1b must scope make image-binaries to IMAGE_TARGETS="server gateway node egress"`)
 	}
@@ -424,6 +459,23 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	}
 	if !strings.Contains(e2eStepsText, "needs.changes.outputs.cache-week") {
 		t.Error("e2e-m1b rolling cache key must use weekly bucket needs.changes.outputs.cache-week")
+	}
+	e2eInstall, e2eRestoreRC, e2eRun := -1, -1, -1
+	for i, step := range e2eJob.Steps {
+		if strings.Contains(step.Run, "pnpm install --frozen-lockfile") {
+			e2eInstall = i
+		}
+		if strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+			if p, _ := step.With["path"].(string); strings.TrimSpace(p) == "admin-web/node_modules/.cache/react-compiler" {
+				e2eRestoreRC = i
+			}
+		}
+		if strings.Contains(step.Run, "make e2e-m1b") {
+			e2eRun = i
+		}
+	}
+	if e2eInstall < 0 || e2eRestoreRC < 0 || e2eRun < 0 || e2eInstall >= e2eRestoreRC || e2eRestoreRC >= e2eRun {
+		t.Errorf("e2e-m1b must restore React Compiler build cache between pnpm install and make e2e-m1b: install=%d restore=%d run=%d", e2eInstall, e2eRestoreRC, e2eRun)
 	}
 
 	imagesRaw, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "images.yml"))

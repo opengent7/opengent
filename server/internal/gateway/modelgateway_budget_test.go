@@ -1587,6 +1587,10 @@ func TestBudgetGuardCanceledContextNeverAcquiresConcurrency(t *testing.T) {
 				t.Fatalf("iter %d: leaked %d inflight slots after simultaneous cancel", i, inf)
 			}
 		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for guard.refreshingTotalCount() != 0 && time.Now().Before(deadline) {
+			time.Sleep(2 * time.Millisecond)
+		}
 		if ref := guard.refreshingTotalCount(); ref != 0 {
 			t.Fatalf("leaked %d refreshing trackers after simultaneous cancels", ref)
 		}

@@ -821,6 +821,22 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		lockHolder.Release()
 		t.Fatalf("take external advisory lock: %v", err)
 	}
+	const advisoryLockForKeySQL = `SELECT count(*) FROM pg_locks
+		WHERE locktype = 'advisory'
+		  AND granted = $2
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		  AND objsubid = 1
+		  AND classid = (((hashtextextended($1::text, 0) >> 32) & 4294967295)::bigint)::oid
+		  AND objid = ((hashtextextended($1::text, 0) & 4294967295)::bigint)::oid`
+	var heldWhileLocked int64
+	if err := db.Pool().QueryRow(ctx, advisoryLockForKeySQL, lockKey, true).Scan(&heldWhileLocked); err != nil {
+		lockHolder.Release()
+		t.Fatalf("verify held advisory lock visibility: %v", err)
+	}
+	if heldWhileLocked != 1 {
+		lockHolder.Release()
+		t.Fatalf("expected 1 held advisory lock for lockKey while locked, got %d", heldWhileLocked)
+	}
 	boundedSvc := service.NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{}).
 		WithHealthClient(realHealthClient).
 		WithResetPrepareTimeout(200 * time.Millisecond)
@@ -830,7 +846,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	assertNoWaitingAdvisoryLocks := func(op string) {
 		t.Helper()
 		var waiting int64
-		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting); err != nil {
+		if err := db.Pool().QueryRow(ctx, advisoryLockForKeySQL, lockKey, false).Scan(&waiting); err != nil {
 			t.Fatalf("check waiting advisory locks after %s: %v", op, err)
 		}
 		if waiting != 0 {
@@ -879,7 +895,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 		t.Fatalf("release external advisory lock: %v", err)
 	}
 	lockHolder.Release()
-	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&heldAdvisory); err != nil {
+	if err := db.Pool().QueryRow(ctx, advisoryLockForKeySQL, lockKey, true).Scan(&heldAdvisory); err != nil {
 		t.Fatalf("check pg_locks advisory after timeout: %v", err)
 	}
 	if heldAdvisory != 0 {

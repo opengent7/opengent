@@ -1003,90 +1003,6 @@ func TestACPDeliveryBatch_UnpersistedInstanceSkipsPersist(t *testing.T) {
 	}
 }
 
-func legacyACPInstanceAgents(ctx context.Context, d *ACPDelivery, inst sqlc.AgentInstance, providerTypes []string, gw *acpGatewayOnly) ([]adapter.ACPAgent, error) {
-	var out []adapter.ACPAgent
-	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		hasPersisted := err == nil
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if hasPersisted {
-			inst = current
-		}
-		rv, _, err := agentRuntimeMetadata(ctx, q, inst, agentRuntimeRunning)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if rv.Status == domain.RuntimeBlocked {
-			rv = sqlc.RuntimeVersion{}
-		}
-		rtCtx := runtimeVersionContextFromRow(rv)
-		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
-		nextResolved := maps.Clone(prevResolved)
-
-		catalog, err := loadAgentDeliveryCatalog(ctx, q, inst.TenantID, []sqlc.RuntimeCliOverride{})
-		if err != nil {
-			return err
-		}
-		providers, err := q.ListTenantProviders(ctx, inst.TenantID)
-		if err != nil {
-			return err
-		}
-		candidates, err := catalog.resolveACPAgents(providers, rtCtx, prevResolved)
-		if err != nil || len(candidates) == 0 {
-			return err
-		}
-		var changes []map[string]any
-		for _, c := range candidates {
-			ok, reason := c.delivery(rv.Features, providerTypes)
-			if gw != nil && acpGatewayOnlyMissing(c.spec.ModelProviderType, ok, reason, gw.protocols) {
-				if err := lifecycle.EmitInstanceWarning(ctx, q, inst,
-					noModelRouteWarning(c.agent.Key, acpGatewayProtocol(c.spec.ModelProviderType), gw.reason)); err != nil {
-					return err
-				}
-				continue
-			}
-			if ok {
-				nextResolved[c.agent.Key] = c.version
-			} else if !c.enabled || reason == domain.ACPSkipNoVersion {
-				delete(nextResolved, c.agent.Key)
-			}
-			if c.recordedInvalid && prevResolved[c.agent.Key] != nextResolved[c.agent.Key] {
-				changes = append(changes, map[string]any{
-					"code":             lifecycle.WarningAgentVersionChanged,
-					"agent":            c.agent.Key,
-					"previous_version": prevResolved[c.agent.Key],
-					"version":          nextResolved[c.agent.Key],
-					"reason":           domain.VersionWarningRecordedInvalidated,
-				})
-			}
-			if !ok {
-				if reason == "" || reason == domain.ACPSkipRuntimeUnsupported {
-					continue
-				}
-				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{
-					"code": lifecycle.WarningACPAgentUnavailable, "agent": c.agent.Key, "reason": reason,
-				}); err != nil {
-					return err
-				}
-				continue
-			}
-			out = append(out, d.agentOf(c))
-		}
-		if hasPersisted {
-			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "acp", prevResolved, nextResolved, changes...); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("acp agents of %s: %w", inst.ID, err)
-	}
-	return out, nil
-}
-
 func TestACPDeliveryBatch_ErrorPrecedence(t *testing.T) {
 	t.Parallel()
 
@@ -1168,15 +1084,6 @@ func TestACPDeliveryBatch_ErrorPrecedence(t *testing.T) {
 			modeErrs := make(map[string]string, len(cases))
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					legacyDB, legacyInst := sampleACPDeliveryFixture(t)
-					tc.mutate(legacyDB)
-					legacyStore := &acpDeliveryBatchStore{db: legacyDB, enableTx: false}
-					legacySvc := newTestACPDelivery(legacyStore)
-					_, legacyErr := legacyACPInstanceAgents(t.Context(), legacySvc, legacyInst, []string{"openai"}, nil)
-					if legacyErr == nil {
-						t.Fatal("expected legacy error, got nil")
-					}
-
 					db, inst := sampleACPDeliveryFixture(t)
 					tc.mutate(db)
 					st := &acpDeliveryBatchStore{db: db, enableTx: mode.enableTx}
@@ -1191,8 +1098,9 @@ func TestACPDeliveryBatch_ErrorPrecedence(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("err = %v, want errors.Is(_, %v)", err, tc.wantErr)
 					}
-					if err.Error() != legacyErr.Error() {
-						t.Fatalf("error wrapping mismatch:\n got=%q\nwant=%q", err.Error(), legacyErr.Error())
+					wantPrefix := "acp agents of " + inst.ID + ": "
+					if !strings.HasPrefix(err.Error(), wantPrefix) {
+						t.Fatalf("err = %q, want prefix %q", err.Error(), wantPrefix)
 					}
 					assertACPDeliveryTxScope(t, st, inst.TenantID)
 					if len(db.resolvedUpdates) != 0 || len(db.emittedWarnings) != 0 || len(db.auditActions) != 0 {

@@ -365,7 +365,7 @@ describe("AgentCatalogPage", () => {
     const npmInput = dialog.getByLabelText(i18n.t("platform:agents.packages.npmSpec"));
     const integrityInput = dialog.getByLabelText(i18n.t("platform:agents.packages.integrity"));
     await fillInput(user, verInput, "2.3.0");
-    await user.type(integrityInput, `sha512-${"a".repeat(86)}==`);
+    await fillInput(user, integrityInput, `sha512-${"a".repeat(86)}==`);
     await user.click(
       dialog.getByRole("checkbox", { name: i18n.t("platform:agents.publishStableNow") }),
     );
@@ -418,7 +418,7 @@ describe("AgentCatalogPage", () => {
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
-    await user.type(input, "🚀".repeat(101));
+    await fillInput(user, input, "🚀".repeat(101));
     expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
 

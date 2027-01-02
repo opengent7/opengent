@@ -101,7 +101,7 @@ func TestTemplateIdentitySweep(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			err := (&e2bwire.Client{}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, sandbox.Template{Name: "owned", ResourceID: tc.stored, ConfigurationChanged: tc.changed})
+			err := (&e2bwire.Client{HTTP: srv.Client()}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, sandbox.Template{Name: "owned", ResourceID: tc.stored, ConfigurationChanged: tc.changed})
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.deletes, deletes.Load())
 			assert.Equal(t, tc.pages, pages.Load())
@@ -189,9 +189,9 @@ func TestTemplateIdentityBuild(t *testing.T) {
 				defer srv.Close()
 				var history templateHistory
 				drivers := map[string]sandbox.TemplatePreparer{
-					"e2b":         &e2b.Driver{Templates: &history},
-					"space":       &space.Driver{Templates: &history},
-					"cubesandbox": &cubesandbox.Driver{Templates: &history},
+					"e2b":         &e2b.Driver{HTTP: srv.Client(), Templates: &history},
+					"space":       &space.Driver{HTTP: srv.Client(), Templates: &history},
+					"cubesandbox": &cubesandbox.Driver{HTTP: srv.Client(), Templates: &history},
 				}
 				err := drivers[driver].Prepare(t.Context(), sandbox.Target{Endpoint: srv.URL}, "image", provider.Resources{})
 				if tc.status == "conflict" {
@@ -240,7 +240,7 @@ func TestTemplateBuildRegistrationFailure(t *testing.T) {
 				_, _ = io.WriteString(w, `{"status":"ready"}`)
 			}))
 			defer srv.Close()
-			c := e2bwire.Client{Templates: failedTemplateWrite{status}}
+			c := e2bwire.Client{HTTP: srv.Client(), Templates: failedTemplateWrite{status}}
 			target := sandbox.Target{Endpoint: srv.URL}
 			tpl := sandbox.Template{Name: "alias", Image: "source:v1"}
 			err := c.RecordBuild(t.Context(), target, &tpl, "", "new", "job")
@@ -271,7 +271,7 @@ func TestStartBuildUnconfirmed(t *testing.T) {
 			}))
 			defer remote.Close()
 			var history templateHistory
-			client := e2bwire.Client{Templates: &history}
+			client := e2bwire.Client{HTTP: remote.Client(), Templates: &history}
 			target := sandbox.Target{Endpoint: remote.URL}
 			rec := sandbox.Template{Name: "template", ResourceID: "id", BuildID: "job", Status: "building"}
 			err := client.StartBuild(t.Context(), target, rec, nil, password)
@@ -327,9 +327,9 @@ func TestTemplatePublicationBeforeEnsure(t *testing.T) {
 				defer srv.Close()
 				var history templateHistory
 				drivers := map[string]sandbox.Driver{
-					"e2b":         &e2b.Driver{Templates: &history},
-					"space":       &space.Driver{Templates: &history},
-					"cubesandbox": &cubesandbox.Driver{Templates: &history},
+					"e2b":         &e2b.Driver{HTTP: srv.Client(), Templates: &history},
+					"space":       &space.Driver{HTTP: srv.Client(), Templates: &history},
+					"cubesandbox": &cubesandbox.Driver{HTTP: srv.Client(), Templates: &history},
 				}
 				req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_publish", TenantID: "tnt_1"}, Image: "source:v1", AllowCreateData: true}
 				err := drivers[driver].Ensure(t.Context(), sandbox.Target{Endpoint: srv.URL}, req)
@@ -394,7 +394,7 @@ func TestSpaceLegacyTemplateCleanup(t *testing.T) {
 			}))
 			defer srv.Close()
 			tpl := sandbox.Template{Name: "owned", ResourceID: "original", BuildID: tc.build}
-			err := (&space.Driver{}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, tpl)
+			err := (&space.Driver{HTTP: srv.Client()}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, tpl)
 			if tc.name == "removed" {
 				require.NoError(t, err)
 			} else {
@@ -460,7 +460,11 @@ func TestTemplateSweepHiddenAlias(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				drivers := map[string]sandbox.TemplateRemover{"e2b": &e2b.Driver{}, "space": &space.Driver{}, "cubesandbox": &cubesandbox.Driver{}}
+				drivers := map[string]sandbox.TemplateRemover{
+					"e2b":         &e2b.Driver{HTTP: srv.Client()},
+					"space":       &space.Driver{HTTP: srv.Client()},
+					"cubesandbox": &cubesandbox.Driver{HTTP: srv.Client()},
+				}
 				err := drivers[driver].RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, sandbox.Template{Name: "owned", ResourceID: "original", BuildID: "job"})
 				if tc.detail == 404 {
 					require.NoError(t, err)
@@ -515,7 +519,7 @@ func TestSpaceSweepBuildAndAlias(t *testing.T) {
 						}
 					}))
 					defer srv.Close()
-					err := (&space.Driver{}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, sandbox.Template{Name: "owned", ResourceID: "original", BuildID: "job"})
+					err := (&space.Driver{HTTP: srv.Client()}).RemoveTemplate(t.Context(), sandbox.Target{Endpoint: srv.URL}, sandbox.Template{Name: "owned", ResourceID: "original", BuildID: "job"})
 					require.EqualValues(t, 1, deletes.Load())
 					require.EqualValues(t, 1, checks.Load())
 					if build == 404 && alias == "missing" {
@@ -640,9 +644,9 @@ func testTemplateRetryIdentity(t *testing.T, driver string, visible bool, old, n
 		}
 	}))
 	defer srv.Close()
-	var d sandbox.TemplatePreparer = &e2b.Driver{Templates: reg}
+	var d sandbox.TemplatePreparer = &e2b.Driver{HTTP: srv.Client(), Templates: reg}
 	if driver == "cubesandbox" {
-		d = &cubesandbox.Driver{Templates: reg}
+		d = &cubesandbox.Driver{HTTP: srv.Client(), Templates: reg}
 	}
 	err := d.Prepare(t.Context(), sandbox.Target{Endpoint: srv.URL}, "image", provider.Resources{})
 	absent := !visible && (old == "missing" || old == "ready missing")
@@ -753,7 +757,7 @@ func testE2BBuildOrder(t *testing.T, prior, status, order string, visible, rever
 		}
 	}))
 	defer srv.Close()
-	driver := &e2b.Driver{Templates: reg}
+	driver := &e2b.Driver{HTTP: srv.Client(), Templates: reg}
 	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_order", TenantID: "tnt_1"}, Image: "source:v1", AllowCreateData: true}
 	req.RegistryAuth = &provider.RegistryAuth{Username: "fixture", Password: "fixture"}
 	err := driver.EnsureWithToken(t.Context(), sandbox.Target{Endpoint: srv.URL}, req, "fixture")

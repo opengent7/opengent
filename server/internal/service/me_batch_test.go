@@ -21,6 +21,76 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
+type meErrorRow struct{ err error }
+
+func (r meErrorRow) Scan(...any) error { return r.err }
+
+type meUserRow struct{ u sqlc.User }
+
+func (r meUserRow) Scan(dest ...any) error {
+	if len(dest) != 19 {
+		return fmt.Errorf("unexpected GetUser scan count %d", len(dest))
+	}
+	*dest[0].(*string) = r.u.ID
+	*dest[1].(*string) = r.u.Email
+	*dest[2].(*string) = r.u.Name
+	*dest[3].(*pgtype.Text) = r.u.PasswordHash
+	*dest[4].(*string) = r.u.Status
+	*dest[5].(*bool) = r.u.IsSuperAdmin
+	*dest[6].(*bool) = r.u.MustChangePassword
+	*dest[7].(*pgtype.Text) = r.u.Locale
+	*dest[8].(*pgtype.Text) = r.u.Timezone
+	*dest[9].(*[]byte) = r.u.Preferences
+	*dest[10].(*pgtype.Text) = r.u.LastTenantID
+	*dest[11].(*pgtype.Timestamptz) = r.u.LastLoginAt
+	*dest[12].(*pgtype.Timestamptz) = r.u.CreatedAt
+	*dest[13].(*pgtype.Timestamptz) = r.u.UpdatedAt
+	*dest[14].(*int32) = r.u.FailedLoginCount
+	*dest[15].(*pgtype.Timestamptz) = r.u.LockedUntil
+	*dest[16].(*pgtype.Timestamptz) = r.u.PasswordChangedAt
+	*dest[17].(*pgtype.Timestamptz) = r.u.PreferencesUpdatedAt
+	*dest[18].(*string) = r.u.Kind
+	return nil
+}
+
+type meMembershipRows struct {
+	pgx.Rows
+	rows []sqlc.ListMembershipsForUserRow
+	idx  int
+}
+
+func (r *meMembershipRows) Close()                                       {}
+func (r *meMembershipRows) Err() error                                   { return nil }
+func (r *meMembershipRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("SELECT") }
+func (r *meMembershipRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *meMembershipRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *meMembershipRows) Scan(dest ...any) error {
+	if len(dest) != 12 {
+		return fmt.Errorf("unexpected ListMembershipsForUser scan count %d", len(dest))
+	}
+	row := r.rows[r.idx-1]
+	*dest[0].(*string) = row.TenantID
+	*dest[1].(*string) = row.UserID
+	*dest[2].(*string) = row.Role
+	*dest[3].(*string) = row.Status
+	*dest[4].(*pgtype.Timestamptz) = row.LastActiveAt
+	*dest[5].(*pgtype.Timestamptz) = row.CreatedAt
+	*dest[6].(*pgtype.Timestamptz) = row.UpdatedAt
+	*dest[7].(*[]byte) = row.QuotaOverrides
+	*dest[8].(*string) = row.TenantName
+	*dest[9].(*string) = row.TenantSlug
+	*dest[10].(*string) = row.TenantStatus
+	*dest[11].(*bool) = row.ManagesProjects
+	return nil
+}
+
 type meBatchFakeDB struct {
 	mu sync.Mutex
 

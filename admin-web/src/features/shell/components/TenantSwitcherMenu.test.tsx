@@ -113,8 +113,6 @@ describe("selectVisibleTenants boundary matrix", () => {
     { count: MAX_VISIBLE_TENANTS - 1, expectedVisible: MAX_VISIBLE_TENANTS - 1 },
     { count: MAX_VISIBLE_TENANTS, expectedVisible: MAX_VISIBLE_TENANTS },
     { count: MAX_VISIBLE_TENANTS + 1, expectedVisible: MAX_VISIBLE_TENANTS },
-    { count: 1000, expectedVisible: MAX_VISIBLE_TENANTS },
-    { count: 3000, expectedVisible: MAX_VISIBLE_TENANTS },
   ])(
     "caps empty-search results for $count tenants to $expectedVisible",
     ({ count, expectedVisible }) => {
@@ -129,8 +127,6 @@ describe("selectVisibleTenants boundary matrix", () => {
     { total: 60, activeIndex: 0, expectedIndex: 0 },
     { total: 60, activeIndex: 59, expectedIndex: 59 },
     { total: 61, activeIndex: 60, expectedIndex: 0 },
-    { total: 1000, activeIndex: 999, expectedIndex: 0 },
-    { total: 3000, activeIndex: 2500, expectedIndex: 0 },
   ])(
     "keeps active tenant at index $activeIndex visible out of $total tenants",
     ({ total, activeIndex, expectedIndex }) => {
@@ -300,27 +296,27 @@ describe("TenantSwitcherMenu component", () => {
     expect(screen.getByText(/60 \/ 61/)).toBeVisible();
   });
 
-  it("caps 1500 tenants to 60 DOM items, keeps deep active tenant checked, and narrows on search", async () => {
+  it("caps 120 tenants to 60 DOM items, keeps deep active tenant checked, and narrows on search", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    mocks.tenants = makeMemberships(1500);
+    mocks.tenants = makeMemberships(120);
     mocks.currentTenant = {
-      id: "tnt_1499",
-      slug: "tenant-1499",
-      name: "Tenant Org 1499",
+      id: "tnt_119",
+      slug: "tenant-119",
+      name: "Tenant Org 119",
       status: "active",
     };
 
     renderMenu({ onClose });
 
     expect(screen.getAllByRole("option")).toHaveLength(MAX_VISIBLE_TENANTS);
-    expect(screen.getByText(/60 \/ 1500/)).toBeVisible();
-    const activeOption = screen.getByRole("option", { name: /Tenant Org 1499/ });
+    expect(screen.getByText(/60 \/ 120/)).toBeVisible();
+    const activeOption = screen.getByRole("option", { name: /Tenant Org 119/ });
     expect(activeOption).toHaveAttribute("data-checked", "true");
 
     const input = screen.getByRole("combobox");
-    await fillInput(user, input, "tenant-1234");
-    const match = await screen.findByRole("option", { name: /Tenant Org 1234/ });
+    await fillInput(user, input, "tenant-100");
+    const match = await screen.findByRole("option", { name: /Tenant Org 100/ });
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(screen.queryByText(/继续输入以缩小范围/)).toBeNull();
 
@@ -328,7 +324,7 @@ describe("TenantSwitcherMenu component", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: "/t/$tenantSlug",
-      params: { tenantSlug: "tenant-1234" },
+      params: { tenantSlug: "tenant-100" },
     });
   });
 

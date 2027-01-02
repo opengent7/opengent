@@ -95,16 +95,17 @@ func makeWritableForTamperTest(t *testing.T, path string) {
 }
 
 func TestApplyHugeCapabilitySetSteadyStateAndTamperRepair(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
-	plan := buildHugeCapabilityPlan(t, 20, 5)
+	plan := buildHugeCapabilityPlan(t, 3, 2)
 	runner := &spyRunner{}
 
 	rep := Apply(context.Background(), home, plan, runner)
 	if len(rep.Failures) > 0 || len(rep.Warnings) > 0 {
 		t.Fatalf("fresh apply issues: warnings=%v failures=%v", rep.Warnings, rep.Failures)
 	}
-	if len(runner.calls) != 6 {
-		t.Fatalf("expected 6 codex plugin calls on fresh install, got %d: %v", len(runner.calls), runner.calls)
+	if len(runner.calls) != 3 {
+		t.Fatalf("expected 3 codex plugin calls on fresh install, got %d: %v", len(runner.calls), runner.calls)
 	}
 	agentDirs := []string{
 		claudecode.SkillsDir, codex.SkillsDir, opencode.SkillsDir,

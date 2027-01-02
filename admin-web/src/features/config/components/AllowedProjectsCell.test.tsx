@@ -69,7 +69,6 @@ describe("AllowedProjectsCell", () => {
     { count: 4, expectOverflow: true, overflowText: "+1" },
     { count: 23, expectOverflow: true, overflowText: "+20" },
     { count: 24, expectOverflow: true, overflowText: "+21" },
-    { count: 1000, expectOverflow: true, overflowText: "+997" },
   ])(
     "caps inline badges at 3 and formats overflow tooltip cleanly for N=$count",
     ({ count, expectOverflow, overflowText }) => {

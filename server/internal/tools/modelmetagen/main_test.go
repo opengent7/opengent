@@ -11,6 +11,7 @@ import (
 )
 
 func TestModelMetaGenDoesNotImportModelMeta(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("go", "list", "-f", `{{join .Deps "\n"}}`, ".")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -47,6 +48,7 @@ func copyFile(t *testing.T, src, dst string) {
 }
 
 func TestModelMetaGenBootstrapsMissingBundledCatalog(t *testing.T) {
+	t.Parallel()
 	serverRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatalf("resolve server root: %v", err)

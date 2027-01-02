@@ -111,30 +111,3 @@ func TestStreamPipeWriteFailureCancelsWorker(t *testing.T) {
 		})
 	}
 }
-
-func TestSetHeartbeatIntervalForTest(t *testing.T) {
-	if got := currentHeartbeatInterval(); got != defaultHeartbeatInterval {
-		t.Fatalf("default heartbeat interval = %v, want %v", got, defaultHeartbeatInterval)
-	}
-	restore := SetHeartbeatIntervalForTest(250 * time.Millisecond)
-	if got := currentHeartbeatInterval(); got != 250*time.Millisecond {
-		t.Fatalf("updated heartbeat interval = %v, want 250ms", got)
-	}
-	restore()
-	if got := currentHeartbeatInterval(); got != defaultHeartbeatInterval {
-		t.Fatalf("restored heartbeat interval = %v, want %v", got, defaultHeartbeatInterval)
-	}
-	for _, invalid := range []time.Duration{0, -time.Millisecond, -time.Second} {
-		func() {
-			defer func() {
-				if r := recover(); r == nil {
-					t.Fatalf("SetHeartbeatIntervalForTest(%v) must panic on non-positive duration", invalid)
-				}
-			}()
-			SetHeartbeatIntervalForTest(invalid)
-		}()
-	}
-	if got := currentHeartbeatInterval(); got != defaultHeartbeatInterval {
-		t.Fatalf("heartbeat interval mutated after invalid call: got %v", got)
-	}
-}

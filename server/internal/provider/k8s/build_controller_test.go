@@ -401,7 +401,7 @@ func TestBuildsReadyAndImageBuildsInstalledHardenedConfig(t *testing.T) {
 		parsed.Config.ContentType = "application/json"
 		parsed.Config.AcceptContentTypes = "application/json"
 
-		before := countHTTPTransportGoroutines()
+		before := baselineHTTPTransportGoroutines(t, 2*time.Second)
 		if ok, err := ImageBuildsInstalled(parsed.Config); err != nil || !ok {
 			t.Fatalf("ImageBuildsInstalled(hardened) = (%v, %v)", ok, err)
 		}

@@ -692,6 +692,7 @@ func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
 }
 
 func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -701,12 +702,13 @@ func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
 		{name: "json without items", body: `{"status":"ok"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			d := &Driver{HTTP: srv.Client()}
+			d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond}
 			res := d.Check(context.Background(), sandbox.Target{Endpoint: srv.URL, APIKey: "probe"})
 			if res.OK() || res.Authorized || res.Reachable {
 				t.Fatalf("non-opensandbox 200 (%s) must not report reachable/authorized: %+v", tc.name, res)

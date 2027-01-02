@@ -226,7 +226,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const dialog = within(await openAddDialog());
 
     expect(dialog.queryByRole("checkbox", { name: label("trusted_issuer") })).toBeNull();
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
     await user.click(
       dialog.getByRole("button", { name: i18n.t("platform:runtimes.offlineOptionsToggle") }),
     );
@@ -261,7 +261,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const user = userEvent.setup();
     const dialog = within(await openAddDialog());
 
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
     await user.click(
       dialog.getByRole("button", { name: i18n.t("platform:runtimes.offlineOptionsToggle") }),
     );
@@ -310,7 +310,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const user = userEvent.setup();
     const dialog = within(await openAddDialog());
 
-    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
+    await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.image")), digest);
     const toggle = dialog.getByRole("button", {
       name: i18n.t("platform:runtimes.offlineOptionsToggle"),
     });
@@ -352,7 +352,8 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     );
     await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.version")), "0.5.0");
     await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
-    await user.type(
+    await fillInput(
+      user,
       dialog.getByLabelText(i18n.t("platform:runtimes.image")),
       `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
     );
@@ -392,7 +393,11 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const imageInput = dialog.getByLabelText(i18n.t("platform:runtimes.image"));
     await fillInput(user, versionInput, "0.5.9");
     await fillInput(user, dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
-    await user.type(imageInput, `registry.example.com/opengent/runtime@sha256:${"e".repeat(64)}`);
+    await fillInput(
+      user,
+      imageInput,
+      `registry.example.com/opengent/runtime@sha256:${"e".repeat(64)}`,
+    );
     await user.click(
       dialog.getByRole("checkbox", { name: i18n.t("platform:runtimes.publishNow") }),
     );
@@ -516,7 +521,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     const dialog = within(await openAddDialog());
 
     const imageInput = dialog.getByLabelText(i18n.t("platform:runtimes.image"));
-    await user.type(imageInput, digest);
+    await fillInput(user, imageInput, digest);
     const offlineToggle = dialog.getByRole("button", {
       name: i18n.t("platform:runtimes.offlineOptionsToggle"),
     });

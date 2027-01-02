@@ -145,9 +145,9 @@ func TestRuntimeTemplateIdentity(t *testing.T) {
 					reg.ResourceID = ""
 				}
 				drivers := map[string]sandbox.EnsureTokenDriver{
-					"e2b":         &e2b.Driver{Templates: reg, PollInterval: time.Millisecond},
-					"space":       &space.Driver{Templates: reg, PollInterval: time.Millisecond},
-					"cubesandbox": &cubesandbox.Driver{Templates: reg, PollInterval: time.Millisecond},
+					"e2b":         &e2b.Driver{HTTP: srv.Client(), Templates: reg, PollInterval: time.Millisecond},
+					"space":       &space.Driver{HTTP: srv.Client(), Templates: reg, PollInterval: time.Millisecond},
+					"cubesandbox": &cubesandbox.Driver{HTTP: srv.Client(), Templates: reg, PollInterval: time.Millisecond},
 				}
 				target := sandbox.Target{Endpoint: srv.URL, SandboxURL: srv.URL, TenantID: "tenant"}
 				req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins", TenantID: "tenant"}, Image: "source:v1", AllowCreateData: true}
