@@ -261,6 +261,23 @@ export function queryRetryDelay(attemptIndex: number, error: unknown): number {
   return hint > exponential ? hint : exponential;
 }
 
+export function isRateLimitCooldownActive(
+  state:
+    | {
+        status?: string;
+        error?: unknown;
+        errorUpdatedAt?: number;
+        dataUpdatedAt?: number;
+      }
+    | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!state?.error || !state.errorUpdatedAt) return false;
+  if (state.dataUpdatedAt && state.dataUpdatedAt >= state.errorUpdatedAt) return false;
+  const delayMs = retryAfterMs(state.error);
+  return delayMs > 0 && state.errorUpdatedAt + delayMs > nowMs;
+}
+
 export async function ensureRouteQueryData<TQueryFnData, TError, TData, TQueryKey extends QueryKey>(
   queryClient: QueryClient,
   options: EnsureQueryDataOptions<TQueryFnData, TError, TData, TQueryKey>,
@@ -277,6 +294,9 @@ export async function ensureRouteQueryData<TQueryFnData, TError, TData, TQueryKe
     if (Date.now() - state.dataUpdatedAt < staleTime) {
       return state.data as TData;
     }
+  }
+  if (state && state.data === undefined && isRateLimitCooldownActive(state)) {
+    throw state.error;
   }
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new TypeError("Network offline");
@@ -359,6 +379,8 @@ export function createQueryClient(options?: { maxInactiveQueries?: number }): Qu
       queries: {
         retry: shouldRetry,
         retryDelay: queryRetryDelay,
+        retryOnMount: (query) => !isRateLimitCooldownActive(query.state),
+        refetchOnMount: (query) => !isRateLimitCooldownActive(query.state),
         staleTime: 15_000,
         structuralSharing: boundedStructuralSharing,
         refetchOnWindowFocus: false,
@@ -370,6 +392,24 @@ export function createQueryClient(options?: { maxInactiveQueries?: number }): Qu
       mutations: { retry: false, networkMode: "always" },
     },
   });
+
+  const basePrefetchQuery = client.prefetchQuery.bind(client);
+  client.prefetchQuery = ((options) => {
+    const state = client.getQueryState(options.queryKey);
+    if (isRateLimitCooldownActive(state)) {
+      return Promise.resolve();
+    }
+    return basePrefetchQuery(options);
+  }) as typeof client.prefetchQuery;
+
+  const basePrefetchInfiniteQuery = client.prefetchInfiniteQuery.bind(client);
+  client.prefetchInfiniteQuery = ((options) => {
+    const state = client.getQueryState(options.queryKey);
+    if (isRateLimitCooldownActive(state)) {
+      return Promise.resolve();
+    }
+    return basePrefetchInfiniteQuery(options);
+  }) as typeof client.prefetchInfiniteQuery;
 
   const cache = client.getQueryCache();
   const inactiveQueries = new Set<Query>();

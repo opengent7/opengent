@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/b
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
   preloadStaleTime: 0,
   loader: ({ context, params, preload }) => {
+    if (!context?.queryClient) return;
     const { queryClient } = context;
     const { tenantSlug, buildId } = params;
     void queryClient.prefetchQuery(buildQuery(tenantSlug, buildId));

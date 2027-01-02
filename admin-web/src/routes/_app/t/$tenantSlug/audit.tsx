@@ -1,11 +1,9 @@
 import { createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
 
 import { requireCan } from "~/features/access/guard";
-import { can } from "~/features/access/permissions";
 import { auditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
 import { AuditPage } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
-import { serviceAccountsQuery } from "~/features/service-accounts/api";
 import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
 
 const AUDIT_TABS = ["logs", "mcp_proxy"] as const;
@@ -31,7 +29,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
   loaderDeps: ({ search }) => ({ search }),
   loader: ({ context, params, deps, preload }) => {
     if (preload) return;
-    const { queryClient, access } = context;
+    const { queryClient } = context;
     const { tenantSlug } = params;
     const { search } = deps;
     if (search.tab === "mcp_proxy") {
@@ -44,9 +42,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
       );
     } else {
       void queryClient.prefetchQuery(auditQuery(tenantSlug, search));
-      if (can(access, "service_accounts.view")) {
-        void queryClient.prefetchQuery(serviceAccountsQuery(tenantSlug));
-      }
     }
   },
   component: AuditRoute,

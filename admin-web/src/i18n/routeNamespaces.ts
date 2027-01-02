@@ -200,14 +200,20 @@ function appRouteExtras(p: string, params: URLSearchParams): readonly Namespace[
     if (sub.startsWith("/config/route-groups/")) {
       return ["modelGateway", "gatewaySwitches", "projects", "settings"];
     }
+    if (sub === "/config/model-gateway") {
+      return params.get("drawer") === "settings"
+        ? ["modelGateway", "config", "gatewaySwitches", "settings"]
+        : ["modelGateway", "config"];
+    }
+    if (sub.startsWith("/config/model-gateway/")) {
+      return ["modelGateway", "config", "gatewaySwitches"];
+    }
     if (
-      sub === "/config/model-gateway" ||
-      sub.startsWith("/config/model-gateway/") ||
       sub === "/config/model-gateway-health" ||
       sub === "/config/model-gateway-pii" ||
       sub === "/config/model-gateway-plugins"
     ) {
-      return ["modelGateway", "config", "gatewaySwitches", "projects", "settings"];
+      return ["modelGateway"];
     }
     if (sub === "/config/model-providers") {
       return ["config", "modelGateway", "projects", "settings", "visibilitySwitches"];

@@ -932,6 +932,122 @@ describe("eviction bypass & timeout boundary matrix", () => {
     await vi.advanceTimersByTimeAsync(59_000);
     expect(attempts).toBe(2);
     unsub();
+    qc.unmount();
+    qc.clear();
+  });
+
+  it("blocks remount retries, repeat prefetches, and ensureRouteQueryData during 429 Retry-After cooldown and recovers after expiry", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    const rateLimited = new OpenGentApiError(429, "RATE_LIMITED", "slow down", {
+      retry_after_seconds: 60,
+    });
+
+    let calls = 0;
+    const key = ["tenant", "acme", "cooldown-remount"] as const;
+    const queryFn = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw rateLimited;
+      return "recovered";
+    });
+
+    await qc.prefetchQuery({ queryKey: key, queryFn });
+    expect(calls).toBe(1);
+    expect(qc.getQueryState(key)?.status).toBe("error");
+
+    await vi.advanceTimersByTimeAsync(2);
+    const obs1 = new QueryObserver(qc, { queryKey: key, queryFn });
+    const unsub1 = obs1.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calls).toBe(1);
+    expect(obs1.getCurrentResult().status).toBe("error");
+    unsub1();
+
+    await qc.prefetchQuery({ queryKey: key, queryFn });
+    expect(calls).toBe(1);
+
+    await expect(ensureRouteQueryData(qc, { queryKey: key, queryFn })).rejects.toBe(rateLimited);
+    expect(calls).toBe(1);
+
+    const infKey = ["tenant", "acme", "cooldown-infinite"] as const;
+    let infCalls = 0;
+    const infQueryFn = vi.fn(async () => {
+      infCalls += 1;
+      throw rateLimited;
+    });
+    await qc.prefetchInfiniteQuery({
+      queryKey: infKey,
+      queryFn: infQueryFn,
+      initialPageParam: undefined as string | undefined,
+    });
+    expect(infCalls).toBe(1);
+    await qc.prefetchInfiniteQuery({
+      queryKey: infKey,
+      queryFn: infQueryFn,
+      initialPageParam: undefined as string | undefined,
+    });
+    expect(infCalls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    const obs2 = new QueryObserver(qc, { queryKey: key, queryFn });
+    const unsub2 = obs2.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(calls).toBe(2);
+    expect(obs2.getCurrentResult().status).toBe("success");
+    expect(obs2.getCurrentResult().data).toBe("recovered");
+    unsub2();
+
+    let serverErrCalls = 0;
+    const errKey = ["tenant", "acme", "non-429-remount"] as const;
+    const errQueryFn = vi.fn(async () => {
+      serverErrCalls += 1;
+      if (serverErrCalls === 1) throw new OpenGentApiError(500, "INTERNAL", "boom");
+      return "ok-after-500";
+    });
+    await qc.prefetchQuery({ queryKey: errKey, queryFn: errQueryFn, retry: false });
+    expect(serverErrCalls).toBe(1);
+    const obsErr = new QueryObserver(qc, { queryKey: errKey, queryFn: errQueryFn });
+    const unsubErr = obsErr.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(serverErrCalls).toBe(2);
+    expect(obsErr.getCurrentResult().data).toBe("ok-after-500");
+    unsubErr();
+
+    let staleCalls = 0;
+    const staleKey = ["tenant", "acme", "stale-429-remount"] as const;
+    const staleQueryFn = vi.fn(async () => {
+      staleCalls += 1;
+      if (staleCalls === 1) return "v1";
+      if (staleCalls === 2) throw rateLimited;
+      return "v2";
+    });
+    await qc.fetchQuery({ queryKey: staleKey, queryFn: staleQueryFn, staleTime: 1_000 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await qc.prefetchQuery({ queryKey: staleKey, queryFn: staleQueryFn, staleTime: 1_000 });
+    expect(staleCalls).toBe(2);
+    const staleObs1 = new QueryObserver(qc, {
+      queryKey: staleKey,
+      queryFn: staleQueryFn,
+      staleTime: 1_000,
+    });
+    const unsubStale1 = staleObs1.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(staleCalls).toBe(2);
+    unsubStale1();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    const staleObs2 = new QueryObserver(qc, {
+      queryKey: staleKey,
+      queryFn: staleQueryFn,
+      staleTime: 1_000,
+    });
+    const unsubStale2 = staleObs2.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(staleCalls).toBe(3);
+    expect(staleObs2.getCurrentResult().data).toBe("v2");
+    unsubStale2();
+
+    qc.unmount();
     qc.clear();
   });
 

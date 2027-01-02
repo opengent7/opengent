@@ -55,6 +55,26 @@
     "succeeded": "Succeeded",
     "failed": "Failed"
   },
+  "operationType": {
+    "create": "Create",
+    "start": "Start",
+    "stop": "Stop",
+    "delete": "Delete",
+    "purge": "Purge",
+    "undelete": "Undo delete",
+    "retry": "Retry",
+    "hibernate": "Hibernate",
+    "wake": "Wake",
+    "restart": "Restart",
+    "keep_awake": "Keep awake",
+    "snapshot": "Snapshot",
+    "rebuild": "Rebuild",
+    "reclaim": "Reclaim",
+    "restore": "Restore archive"
+  },
+  "operationActor": {
+    "system": "System"
+  },
   "firewall": {
     "unknown": "Not reported",
     "healthy": "Healthy",

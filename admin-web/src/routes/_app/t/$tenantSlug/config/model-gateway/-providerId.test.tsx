@@ -546,4 +546,34 @@ describe("$providerId route loader", () => {
       errQc.clear();
     });
   });
+
+  it("skips gatewayAccountsQuery for cached external_connector on default and models tabs", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const extProvider = makeProvider("external_connector", "prv_ext", { fetch_models: false });
+    qc.setQueryData(gatewayProviderQuery("acme", "prv_ext").queryKey, extProvider);
+    const { listAccounts, listCatalog } = mockCommonSpies(extProvider);
+
+    await runLoader({
+      context: { queryClient: qc },
+      params: { tenantSlug: "acme", providerId: "prv_ext" },
+      deps: { tab: undefined },
+      abortController: new AbortController(),
+    });
+    await flushMicrotasks();
+
+    expect(listAccounts).toHaveBeenCalledTimes(0);
+    expect(listCatalog).toHaveBeenCalledTimes(0);
+
+    await runLoader({
+      context: { queryClient: qc },
+      params: { tenantSlug: "acme", providerId: "prv_ext" },
+      deps: { tab: "models" },
+      abortController: new AbortController(),
+    });
+    await flushMicrotasks();
+
+    expect(listCatalog).toHaveBeenCalledTimes(1);
+    expect(listAccounts).toHaveBeenCalledTimes(0);
+    qc.clear();
+  });
 });

@@ -717,64 +717,94 @@ export function detectLocale(opts: { user?: string; tenant?: string } = {}): Loc
 }
 
 let localeReqSeq = 0;
+let pendingLocaleIsUser = false;
+let cancelledTargetLocale: Locale | undefined;
 
 const userLocaleListeners = new Set<(locale: Locale) => void>();
+
+export function cancelPendingAutoLocale(expectedLocale?: Locale): void {
+  if (!pendingLocaleIsUser) {
+    localeReqSeq += 1;
+    cancelledTargetLocale = expectedLocale;
+  }
+}
 
 async function applyLocale(
   locale: Locale,
   remember: boolean,
   notifyUserListeners: boolean,
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  if (signal?.aborted) return false;
   const seq = ++localeReqSeq;
-  const activeNamespaces = getActiveRouteNamespaces();
-  const shouldAwaitZod = zodLocaleActivated || notifyUserListeners;
-  let zodSeq = 0;
-  let zodCfg: Record<string, unknown> | null = null;
-  if (shouldAwaitZod) {
-    zodLocaleActivated = true;
-    pendingZodBootCleanup?.();
-    zodSeq = ++zodLocaleSeq;
-    const [, loadedZod] = await Promise.all([
-      ensureNamespaces(activeNamespaces, locale),
-      loadZodLocale(locale).catch(() => null),
-    ]);
-    zodCfg = loadedZod;
-  } else {
-    await ensureNamespaces(activeNamespaces, locale);
-  }
-  if (seq !== localeReqSeq) return false;
-  if (zodCfg && zodSeq === zodLocaleSeq) {
-    applyZodConfig(zodCfg);
-  }
-  if (remember) {
-    try {
-      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-    } catch {}
-  }
-  if (typeof document !== "undefined") document.documentElement.lang = locale;
-  i18n.options.ns = activeNamespaces;
-  if (shouldAwaitZod) {
-    applyingLocaleDepth++;
-    try {
+  pendingLocaleIsUser = notifyUserListeners;
+  cancelledTargetLocale = undefined;
+  try {
+    const activeNamespaces = getActiveRouteNamespaces();
+    const shouldAwaitZod = zodLocaleActivated || notifyUserListeners;
+    let zodSeq = 0;
+    let zodCfg: Record<string, unknown> | null = null;
+    if (shouldAwaitZod) {
+      zodLocaleActivated = true;
+      pendingZodBootCleanup?.();
+      zodSeq = ++zodLocaleSeq;
+      const [, loadedZod] = await Promise.all([
+        ensureNamespaces(activeNamespaces, locale),
+        loadZodLocale(locale).catch(() => null),
+      ]);
+      zodCfg = loadedZod;
+    } else {
+      await ensureNamespaces(activeNamespaces, locale);
+    }
+    if (seq !== localeReqSeq || signal?.aborted) return false;
+    if (zodCfg && zodSeq === zodLocaleSeq) {
+      applyZodConfig(zodCfg);
+    }
+    if (remember) {
+      try {
+        localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+      } catch {}
+    }
+    const previousLocale = isLocale(i18n.language) ? i18n.language : undefined;
+    if (typeof document !== "undefined") document.documentElement.lang = locale;
+    i18n.options.ns = activeNamespaces;
+    if (shouldAwaitZod) {
+      applyingLocaleDepth++;
+      try {
+        await i18n.changeLanguage(locale);
+      } finally {
+        applyingLocaleDepth--;
+      }
+    } else {
       await i18n.changeLanguage(locale);
-    } finally {
-      applyingLocaleDepth--;
     }
-  } else {
-    await i18n.changeLanguage(locale);
-  }
-  if (seq !== localeReqSeq) return false;
-  if (notifyUserListeners) {
-    for (const l of Array.from(userLocaleListeners)) {
-      if (seq !== localeReqSeq) return false;
-      l(locale);
+    if (seq !== localeReqSeq || signal?.aborted) {
+      const restoreLocale = seq !== localeReqSeq ? cancelledTargetLocale : previousLocale;
+      if (restoreLocale && i18n.language !== restoreLocale) {
+        if (seq !== localeReqSeq) {
+          cancelledTargetLocale = undefined;
+        }
+        if (typeof document !== "undefined") document.documentElement.lang = restoreLocale;
+        await i18n.changeLanguage(restoreLocale);
+      }
+      return false;
+    }
+    if (notifyUserListeners) {
+      for (const l of Array.from(userLocaleListeners)) {
+        if (seq !== localeReqSeq || signal?.aborted) return false;
+        l(locale);
+      }
+    }
+    return true;
+  } finally {
+    if (seq === localeReqSeq) {
+      pendingLocaleIsUser = false;
     }
   }
-  return true;
 }
 
-export function setLocale(locale: Locale, remember = true): Promise<boolean> {
-  return applyLocale(locale, remember, false);
+export function setLocale(locale: Locale, remember = true, signal?: AbortSignal): Promise<boolean> {
+  return applyLocale(locale, remember, false, signal);
 }
 
 export async function chooseLocale(locale: Locale): Promise<void> {

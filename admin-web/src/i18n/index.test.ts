@@ -1,7 +1,14 @@
 import i18n from "i18next";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chooseLocale, initI18n, type Locale, onUserLocaleChange } from "~/i18n";
+import {
+  cancelPendingAutoLocale,
+  chooseLocale,
+  initI18n,
+  type Locale,
+  onUserLocaleChange,
+  setLocale,
+} from "~/i18n";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -78,5 +85,60 @@ describe("chooseLocale ordering", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it("cancels an in-flight automatic setLocale without cancelling a user-initiated chooseLocale", async () => {
+    await initI18n("en-US");
+    const origChange = i18n.changeLanguage.bind(i18n);
+    let releaseChange!: () => void;
+    let changeStarted!: () => void;
+    const started = new Promise<void>((r) => {
+      changeStarted = r;
+    });
+
+    vi.spyOn(i18n, "changeLanguage").mockImplementation(((lng?: string) => {
+      if (lng === "zh-CN") {
+        changeStarted();
+        return new Promise((resolve) => {
+          releaseChange = () => {
+            void origChange(lng).then(resolve);
+          };
+        }) as ReturnType<typeof i18n.changeLanguage>;
+      }
+      return origChange(lng);
+    }) as typeof i18n.changeLanguage);
+
+    const autoPromise = setLocale("zh-CN", false);
+    await started;
+    cancelPendingAutoLocale();
+    releaseChange();
+    await expect(autoPromise).resolves.toBe(false);
+
+    vi.restoreAllMocks();
+    await initI18n("en-US");
+    let releaseUser!: () => void;
+    let userStarted!: () => void;
+    const userStartedPromise = new Promise<void>((r) => {
+      userStarted = r;
+    });
+    const origChange2 = i18n.changeLanguage.bind(i18n);
+    vi.spyOn(i18n, "changeLanguage").mockImplementation(((lng?: string) => {
+      if (lng === "zh-CN") {
+        userStarted();
+        return new Promise((resolve) => {
+          releaseUser = () => {
+            void origChange2(lng).then(resolve);
+          };
+        }) as ReturnType<typeof i18n.changeLanguage>;
+      }
+      return origChange2(lng);
+    }) as typeof i18n.changeLanguage);
+
+    const userPromise = chooseLocale("zh-CN");
+    await userStartedPromise;
+    cancelPendingAutoLocale();
+    releaseUser();
+    await userPromise;
+    expect(i18n.language).toBe("zh-CN");
   });
 });

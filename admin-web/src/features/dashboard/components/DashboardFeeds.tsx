@@ -261,13 +261,7 @@ function MoreLink({ to, tenant, children }: MoreLinkProps) {
 }
 
 function RecentTasks({ tenant }: FeedsProps) {
-  const {
-    t,
-    i18n,
-    loading: nsLoading,
-    error: nsError,
-    retry: retryNs,
-  } = useDeferredNamespace("instances");
+  const { t, i18n } = useTranslation(["dashboard", "status"]);
   const [scope, setScope] = useState<"user" | "all">("user");
   const q = useQuery(dashboardOperationsQuery(tenant, scope === "user" ? "user" : undefined));
   const items = (q.data?.items ?? []).slice(0, LIMIT);
@@ -278,24 +272,15 @@ function RecentTasks({ tenant }: FeedsProps) {
       .map((op) => op.requested_by!),
   );
   const opTypeLabel = (type: string) => {
-    const key = `instances:operation.types.${type}`;
+    const key = `status:operationType.${type}`;
     return i18n.exists(key) ? t(key as never) : type;
   };
   return (
     <FeedCard
       title={t("dashboard:feeds.tasks")}
-      loading={q.isPending || nsLoading}
-      error={q.error ?? nsError}
-      onRetry={
-        q.error
-          ? () => {
-              void q.refetch();
-              if (nsError) retryNs();
-            }
-          : nsError
-            ? retryNs
-            : undefined
-      }
+      loading={q.isPending}
+      error={q.error}
+      onRetry={q.error ? () => void q.refetch() : undefined}
       empty={items.length === 0}
       more={
         <div className="flex items-center gap-2.5">
@@ -324,7 +309,7 @@ function RecentTasks({ tenant }: FeedsProps) {
       {items.map((op) => {
         const actor =
           op.actor_type === "system"
-            ? t("instances:activity.system")
+            ? t("status:operationActor.system")
             : op.requested_by
               ? members.name(op.requested_by)
               : "";

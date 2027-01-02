@@ -55,6 +55,26 @@
     "succeeded": "已完成",
     "failed": "失败"
   },
+  "operationType": {
+    "create": "创建",
+    "start": "启动",
+    "stop": "停止",
+    "delete": "删除",
+    "purge": "彻底删除",
+    "undelete": "撤销删除",
+    "retry": "重试",
+    "hibernate": "休眠",
+    "wake": "唤醒",
+    "restart": "重启",
+    "keep_awake": "保持唤醒",
+    "snapshot": "创建快照",
+    "rebuild": "重建",
+    "reclaim": "回收",
+    "restore": "恢复归档"
+  },
+  "operationActor": {
+    "system": "系统"
+  },
   "firewall": {
     "unknown": "未上报",
     "healthy": "健康",

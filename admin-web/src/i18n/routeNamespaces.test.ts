@@ -14,12 +14,18 @@ const VALID_NAMESPACES = new Set<string>(NAMESPACES);
 const ALLOWED_DEFERRED_BY_ROUTE: Readonly<Record<string, readonly string[]>> = {
   "routes/_app/platform/audit.tsx": ["capabilities"],
   "routes/_app/t/$tenantSlug/audit.tsx": ["capabilities"],
+  "routes/_app/t/$tenantSlug/config/model-gateway/index.tsx": [
+    "gatewaySwitches",
+    "projects",
+    "settings",
+  ],
+  "routes/_app/t/$tenantSlug/config/model-gateway/$providerId.tsx": ["projects", "settings"],
   "routes/_app/t/$tenantSlug/config/model-virtual-keys.tsx": [
     "gatewaySwitches",
     "modelGateway",
     "settings",
   ],
-  "routes/_app/t/$tenantSlug/index.tsx": ["audit", "instances"],
+  "routes/_app/t/$tenantSlug/index.tsx": ["audit"],
   "routes/_app/platform/runtimes.tsx": ["agents", "settings"],
   "routes/_app/platform/settings.tsx": [
     "agents",
@@ -221,7 +227,7 @@ describe("routeNamespaces coverage guard", () => {
   it("keeps documented deferred-namespace exceptions accurate", () => {
     const dashboardFeeds =
       SOURCE_BY_REL.get("features/dashboard/components/DashboardFeeds.tsx") ?? "";
-    expect(dashboardFeeds).toContain('useDeferredNamespace("instances")');
+    expect(dashboardFeeds).not.toContain('useDeferredNamespace("instances")');
     expect(dashboardFeeds).toContain('useDeferredNamespace("audit")');
 
     const loginPage = SOURCE_BY_REL.get("features/auth/components/LoginPage.tsx") ?? "";
@@ -327,6 +333,34 @@ describe("routeNamespaces coverage guard", () => {
     ]);
     expect(routeNamespacesForPath("/admin/t/acme/instances")).not.toContain("sandboxSwitches");
     expect(routeNamespacesForPath("/admin/t/acme/instances")).not.toContain("visibilitySwitches");
+
+    expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "modelGateway",
+      "config",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway?drawer=settings")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "modelGateway",
+      "config",
+      "gatewaySwitches",
+      "settings",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway/prv_1")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "modelGateway",
+      "config",
+      "gatewaySwitches",
+    ]);
   });
 
   it.each([

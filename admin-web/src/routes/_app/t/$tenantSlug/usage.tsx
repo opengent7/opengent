@@ -24,14 +24,18 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/usage")({
     const { queryClient, access, me, tenant } = context;
     const { tenantSlug } = params;
     const { search } = deps;
-    void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
+    const canResources = can(access, "resource_usage.view");
+    const view = canResources ? search.view : "llm";
+    const llmView =
+      search.llm_view === "backend_costs" && !isTenantAdmin(access) ? "report" : search.llm_view;
+    if (search.project_id && (view === "resources" || llmView !== "backend_costs")) {
+      void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
+    }
     const tz = search.tz ?? resolveTimeZone(me.user.timezone, tenant.default_timezone);
     const defaults = defaultUsageRange(tz);
     const from = search.from ?? defaults.from;
     const to = search.to ?? defaults.to;
     if (!validUsageRange(from, to)) return;
-    const canResources = can(access, "resource_usage.view");
-    const view = canResources ? search.view : "llm";
     if (view === "resources") {
       void queryClient.prefetchQuery(
         usageReportQuery(
@@ -40,7 +44,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/usage")({
           search.cursor,
         ),
       );
-    } else {
+    } else if (llmView === "report") {
       const filters: LlmUsageFilters = {
         from,
         to,
@@ -53,13 +57,9 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/usage")({
           ? { ...filters, granularity: "hour" }
           : filters;
       void queryClient.prefetchQuery(llmUsageOverviewQuery(access.tenant.id, overviewFilters));
-      const llmView =
-        search.llm_view === "backend_costs" && !isTenantAdmin(access) ? "report" : search.llm_view;
-      if (llmView === "report") {
-        void queryClient.prefetchQuery(
-          llmUsageReportQuery(access.tenant.id, filters, search.llm_group_by, search.llm_cursor),
-        );
-      }
+      void queryClient.prefetchQuery(
+        llmUsageReportQuery(access.tenant.id, filters, search.llm_group_by, search.llm_cursor),
+      );
     }
   },
   component: UsageRoute,

@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   login: vi.fn(),
   logout: vi.fn(),
   setTokens: vi.fn(),
+  meGet: vi.fn(),
+  tenantGet: vi.fn(),
 }));
 
 vi.mock("~/api/client", () => ({
@@ -23,6 +25,12 @@ vi.mock("~/api/client", () => ({
       refreshToken: mocks.refreshToken,
       login: mocks.login,
       logout: mocks.logout,
+    },
+    me: {
+      get: mocks.meGet,
+    },
+    tenants: {
+      get: mocks.tenantGet,
     },
     session: {},
     setTokens: mocks.setTokens,
@@ -43,6 +51,7 @@ import {
 import {
   advanceSessionEpoch,
   completeOIDCLogin,
+  consumeBootPrefetch,
   getOIDCVerificationInfo,
   getSessionEpoch,
   isSigningOut,
@@ -1204,6 +1213,287 @@ describe("preLogoutBeforeAuth bounded timeout", () => {
     } finally {
       clearLocallyLoggedOut();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("primeBootSession chained boot data prefetch", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearLocallyLoggedOut();
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+  });
+
+  it("chains GET /me and GET /tenants/:slug onto boot refresh and delivers settled data once", async () => {
+    const mePayload = { user: { id: "usr_1", must_change_password: false }, tenants: [] };
+    const tenantPayload = { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" };
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "boot_tok_1",
+      must_change_password: false,
+    });
+    mocks.meGet.mockResolvedValueOnce(mePayload);
+    mocks.tenantGet.mockResolvedValueOnce(tenantPayload);
+
+    primeBootSession({ pathname: "/admin/t/acme/usage" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+    expect(mocks.meGet).toHaveBeenCalledTimes(1);
+    expect(mocks.tenantGet).toHaveBeenCalledTimes(1);
+    expect(mocks.tenantGet).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { tenant: "acme" }, signal: expect.any(AbortSignal) }),
+    );
+
+    await expect(restoreSession()).resolves.toBe(true);
+    const consumed = consumeBootPrefetch("acme");
+    expect(consumed.me?.data).toEqual(mePayload);
+    expect(consumed.tenant?.slug).toBe("acme");
+    expect(consumed.tenant?.data).toEqual(tenantPayload);
+    expect(consumeBootPrefetch("acme")).toEqual({});
+  });
+
+  it("shares in-flight GET /me and GET /tenants/:slug promises and aborts unused tenant on slug mismatch", async () => {
+    let resolveMe!: (v: unknown) => void;
+    let tenantSignal: AbortSignal | undefined;
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "boot_tok_inflight",
+      must_change_password: false,
+    });
+    mocks.meGet.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveMe = resolve;
+        }),
+    );
+    mocks.tenantGet.mockImplementationOnce((opts: { signal?: AbortSignal }) => {
+      tenantSignal = opts.signal;
+      return new Promise(() => undefined);
+    });
+
+    primeBootSession({ pathname: "/admin/t/acme" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    await expect(restoreSession()).resolves.toBe(true);
+    const consumed = consumeBootPrefetch("globex");
+    expect(tenantSignal?.aborted).toBe(true);
+    expect(consumed.tenant).toBeUndefined();
+
+    const inflightMe = consumed.me?.takeInflight();
+    expect(inflightMe).toBeDefined();
+    expect(consumed.me?.takeInflight()).toBeUndefined();
+    const mePayload = { user: { id: "usr_2", must_change_password: false }, tenants: [] };
+    resolveMe(mePayload);
+    await expect(inflightMe).resolves.toEqual(mePayload);
+  });
+
+  it("never prefetches /me or /tenants on 401 refresh or standalone auth paths", async () => {
+    mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+    primeBootSession({ pathname: "/admin/t/acme" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.meGet).not.toHaveBeenCalled();
+    expect(mocks.tenantGet).not.toHaveBeenCalled();
+    await expect(restoreSession()).resolves.toBe(false);
+
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "boot_tok_standalone",
+      must_change_password: false,
+    });
+    primeBootSession({ pathname: "/admin/no-access" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.meGet).not.toHaveBeenCalled();
+    expect(mocks.tenantGet).not.toHaveBeenCalled();
+  });
+
+  it("aborts and discards boot prefetch when session epoch advances, user signs out, or cross-tab loginGen bumps", async () => {
+    let meSignal: AbortSignal | undefined;
+    let tenantSignal: AbortSignal | undefined;
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "boot_tok_a",
+      must_change_password: false,
+    });
+    mocks.meGet.mockImplementationOnce((opts: { signal?: AbortSignal }) => {
+      meSignal = opts.signal;
+      return new Promise(() => undefined);
+    });
+    mocks.tenantGet.mockImplementationOnce((opts: { signal?: AbortSignal }) => {
+      tenantSignal = opts.signal;
+      return new Promise(() => undefined);
+    });
+
+    primeBootSession({ pathname: "/admin/t/acme" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(meSignal?.aborted).toBe(false);
+    expect(tenantSignal?.aborted).toBe(false);
+
+    advanceSessionEpoch();
+    expect(meSignal?.aborted).toBe(true);
+    expect(tenantSignal?.aborted).toBe(true);
+    expect(consumeBootPrefetch("acme")).toEqual({});
+
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+    let resolveRefresh!: (v: { access_token: string; must_change_password: boolean }) => void;
+    mocks.refreshToken.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    primeBootSession({ pathname: "/admin/t/acme" });
+    await new Promise((r) => setTimeout(r, 0));
+    bumpLoginGen();
+    resolveRefresh({ access_token: "stale_account_a", must_change_password: false });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mocks.meGet).toHaveBeenCalledTimes(1);
+    expect(mocks.tenantGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("replays terminal 403/404 tenant error once without duplicate fetch and skips prefetch when offline", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "boot_tok_403",
+        must_change_password: false,
+      });
+      mocks.meGet.mockResolvedValueOnce({ user: { id: "usr_1" }, tenants: [] });
+      mocks.tenantGet.mockRejectedValueOnce(new OpenGentApiError(403, "FORBIDDEN", "denied"));
+
+      primeBootSession({ pathname: "/admin/t/secret" });
+      await new Promise((r) => setTimeout(r, 0));
+      await expect(restoreSession()).resolves.toBe(true);
+
+      const consumed = consumeBootPrefetch("secret");
+      await expect(consumed.tenant?.takeInflight()).rejects.toThrow("denied");
+      expect(consumed.tenant?.takeInflight()).toBeUndefined();
+      expect(unhandled).not.toHaveBeenCalled();
+
+      const { api } = await import("~/api/client");
+      (api.session as { accessToken?: string }).accessToken = undefined;
+      Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "boot_tok_offline",
+        must_change_password: false,
+      });
+      primeBootSession({ pathname: "/admin/t/acme" });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mocks.meGet).toHaveBeenCalledTimes(1);
+      expect(mocks.tenantGet).toHaveBeenCalledTimes(1);
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("replays active /me and tenant 429 cooldowns and tenant 403/404, while dropping expired 429s and 500s", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    vi.useFakeTimers();
+    try {
+      const { api } = await import("~/api/client");
+      const cases = [
+        {
+          label: "me 429 active cooldown",
+          target: "me" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow me", { retry_after_seconds: 60 }),
+          advanceMs: 1_000,
+          shouldReplay: true,
+        },
+        {
+          label: "me 429 expired cooldown",
+          target: "me" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow me", { retry_after_seconds: 10 }),
+          advanceMs: 11_000,
+          shouldReplay: false,
+        },
+        {
+          label: "me 500 transient",
+          target: "me" as const,
+          error: new OpenGentApiError(500, "INTERNAL", "boom"),
+          advanceMs: 0,
+          shouldReplay: false,
+        },
+        {
+          label: "tenant 403 terminal",
+          target: "tenant" as const,
+          error: new OpenGentApiError(403, "FORBIDDEN", "denied"),
+          advanceMs: 0,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 404 terminal",
+          target: "tenant" as const,
+          error: new OpenGentApiError(404, "NOT_FOUND", "missing"),
+          advanceMs: 0,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 429 active cooldown",
+          target: "tenant" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow tenant", {
+            retry_after_seconds: 60,
+          }),
+          advanceMs: 5_000,
+          shouldReplay: true,
+        },
+        {
+          label: "tenant 429 expired cooldown",
+          target: "tenant" as const,
+          error: new OpenGentApiError(429, "RATE_LIMITED", "slow tenant", {
+            retry_after_seconds: 10,
+          }),
+          advanceMs: 11_000,
+          shouldReplay: false,
+        },
+        {
+          label: "tenant 500 transient",
+          target: "tenant" as const,
+          error: new OpenGentApiError(500, "INTERNAL", "boom"),
+          advanceMs: 0,
+          shouldReplay: false,
+        },
+      ];
+
+      for (const c of cases) {
+        (api.session as { accessToken?: string }).accessToken = undefined;
+        mocks.refreshToken.mockResolvedValueOnce({
+          access_token: `tok_${c.label}`,
+          must_change_password: false,
+        });
+        if (c.target === "me") {
+          mocks.meGet.mockRejectedValueOnce(c.error);
+          mocks.tenantGet.mockResolvedValueOnce({ id: "tnt_acme", slug: "acme" });
+        } else {
+          mocks.meGet.mockResolvedValueOnce({ user: { id: "usr_1" }, tenants: [] });
+          mocks.tenantGet.mockRejectedValueOnce(c.error);
+        }
+        primeBootSession({ pathname: "/admin/t/acme" });
+        await vi.advanceTimersByTimeAsync(10);
+        await expect(restoreSession()).resolves.toBe(true);
+        if (c.advanceMs > 0) {
+          await vi.advanceTimersByTimeAsync(c.advanceMs);
+        }
+
+        const consumed = consumeBootPrefetch("acme");
+        const slot = c.target === "me" ? consumed.me : consumed.tenant;
+        const replayed = slot?.takeInflight();
+        if (c.shouldReplay) {
+          expect(replayed, c.label).toBeDefined();
+          await expect(replayed).rejects.toBe(c.error);
+        } else {
+          expect(replayed, c.label).toBeUndefined();
+        }
+        expect(slot?.takeInflight(), `${c.label} single-use`).toBeUndefined();
+      }
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      process.off("unhandledRejection", unhandled);
     }
   });
 });

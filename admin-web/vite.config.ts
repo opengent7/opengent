@@ -48,6 +48,7 @@ const jsdomTsTests = [
   "src/lib/scrollRestoration.test.ts",
   "src/lib/status.test.ts",
   "src/router.test.ts",
+  "src/routes/routeLoaders.test.ts",
   "src/theme/brand.test.ts",
   "src/theme/theme.test.ts",
 ];
@@ -63,6 +64,7 @@ export default defineConfig({
   plugins: [
     tanstackRouter({
       autoCodeSplitting: true,
+      routeFileIgnorePattern: "\\.test\\.tsx?$",
       codeSplittingOptions: {
         defaultBehavior: [
           ["loader"],
@@ -253,8 +255,22 @@ export default defineConfig({
               priority: 18,
             },
             {
+              name: "vendor-baseui-toast",
+              test: /node_modules\/@base-ui\/react\/toast\//,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 18,
+            },
+            {
+              name: "vendor-baseui-dialog",
+              test: /node_modules\/@base-ui\/react\/dialog\//,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 18,
+            },
+            {
               name: "vendor-baseui-app",
-              test: /node_modules\/@base-ui\/react\/(dialog|alert-dialog|select|scroll-area|switch|checkbox|checkbox-group)\//,
+              test: /node_modules\/@base-ui\/react\/(alert-dialog|select|scroll-area|switch|checkbox|checkbox-group)\//,
               includeDependenciesRecursively: false,
               priority: 18,
             },
@@ -267,7 +283,7 @@ export default defineConfig({
             },
             {
               name: "vendor-baseui-floating",
-              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|toast|tooltip|input|field|toolbar|menubar|context-menu|direction-provider|csp-provider)\//,
+              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|tooltip|input|field|toolbar|menubar|context-menu|direction-provider|csp-provider)\//,
               includeDependenciesRecursively: false,
               priority: 17,
             },
@@ -293,10 +309,38 @@ export default defineConfig({
               priority: 15,
             },
             {
-              name: "app-ui",
-              test: /src\/hooks\/(?!useApiMutation\.ts$|use-mobile\.ts$|useTimeZoneFormats\.ts$)[^/]+\.ts$|src\/components\/(?!ui\/(chart|command|button|alert|card|empty|field|label|separator|skeleton|spinner|toast|tooltip|dropdown-menu|popover|avatar|kbd|sidebar|badge|toggle|toggle-group)\.tsx$|DataTable\.tsx$|FilterSelect\.tsx$|SearchPicker\.tsx$|LocaleTimeZoneFields\.tsx$|ErrorAlert\.tsx$|CopyButton\.tsx$|BrandMark\.tsx$|PageHeader\.tsx$|StatusBadge\.tsx$|OverviewPrimitives\.tsx$|SetupChecklistCard\.tsx$|StepBadge\.tsx$|BackLink\.tsx$|icons\.ts$)/,
+              name: "lazy-boundaries",
+              test: /src\/components\/Lazy(?:Panel|Dialog)Boundary\.tsx$/,
               includeDependenciesRecursively: false,
-              minShareCount: 2,
+              minSize: 0,
+              priority: 15,
+            },
+            {
+              name: "app-hooks",
+              test: /src\/hooks\/(?:useRowWindow|useCursorPage|useSecondTick|useDebouncedValue|useDirtyGuard|useSyncedDebouncedFilter)\.ts$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 15,
+            },
+            {
+              name: "app-dialog-ui",
+              test: /src\/components\/ui\/(?:dialog|modal-surface)\.tsx$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 14,
+            },
+            {
+              name: "app-overlay-ui",
+              test: /src\/components\/(?:ConfirmDialog|ui\/(?:alert-dialog|sheet))\.tsx$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 14,
+            },
+            {
+              name: "app-form-ui",
+              test: /src\/components\/(?:ArchiveDropzone|FormDialogFooter|SearchInput|DebouncedSearchInput|ui\/(?:select|input|input-group|textarea|switch|checkbox|radio-card-group))\.tsx$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
               priority: 14,
             },
             {

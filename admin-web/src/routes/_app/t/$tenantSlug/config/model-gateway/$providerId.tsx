@@ -68,7 +68,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway/$
     }
     if (deps.tab === "models") {
       void queryClient.prefetchQuery(catalogEntriesQuery(tenantSlug, providerId));
-    } else if (wantsAccountsTab) {
+    } else if (wantsAccountsTab && cachedKind !== "external_connector") {
       void queryClient.prefetchQuery(gatewayAccountsQuery(tenantSlug, providerId));
     }
     if (
