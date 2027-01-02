@@ -12,7 +12,10 @@ BEGIN
         RETURN NULL;
     END IF;
     IF OLD.revoked_at IS NULL AND OLD.expires_at > now()
-       AND (NEW.revoked_at IS NOT NULL OR NEW.expires_at < OLD.expires_at) THEN
+       AND (NEW.revoked_at IS NOT NULL
+            OR NEW.expires_at < OLD.expires_at
+            OR NEW.user_id IS DISTINCT FROM OLD.user_id
+            OR NEW.family_id IS DISTINCT FROM OLD.family_id) THEN
         PERFORM og_notify_access(NULL, OLD.user_id);
     END IF;
     RETURN NULL;
@@ -32,6 +35,7 @@ BEGIN
     IF OLD.revoked_at IS NULL AND (OLD.expires_at IS NULL OR OLD.expires_at > now())
        AND (NEW.revoked_at IS NOT NULL
             OR NEW.scopes IS DISTINCT FROM OLD.scopes
+            OR NEW.user_id IS DISTINCT FROM OLD.user_id
             OR (NEW.expires_at IS NOT NULL AND (OLD.expires_at IS NULL OR NEW.expires_at < OLD.expires_at))) THEN
         PERFORM og_notify_access(NULL, OLD.user_id);
     END IF;

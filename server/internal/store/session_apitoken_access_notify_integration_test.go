@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -59,21 +60,27 @@ func TestSessionAndAPITokenAccessNotifyTriggers(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: unexpected notification %s", desc, n.Payload)
 		}
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			t.Fatalf("%s: notification listener failed: %v", desc, err)
+		}
 	}
 
 	userID := ids.New(ids.User)
+	otherUserID := ids.New(ids.User)
 	now := time.Now().UTC()
 	future := now.Add(time.Hour)
 	past := now.Add(-time.Hour)
 	ts := func(v time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: v, Valid: true} }
 
-	if err := s.WithScope(ctx, Scope{Platform: true}, func(q *sqlc.Queries) error {
-		_, err := q.CreateUser(ctx, sqlc.CreateUserParams{
-			ID: userID, Email: userID + "@example.com", Name: "Notify Test", PasswordHash: pgtype.Text{String: "x", Valid: true},
-		})
-		return err
-	}); err != nil {
-		t.Fatalf("create user: %v", err)
+	for _, uid := range []string{userID, otherUserID} {
+		if err := s.WithScope(ctx, Scope{Platform: true}, func(q *sqlc.Queries) error {
+			_, err := q.CreateUser(ctx, sqlc.CreateUserParams{
+				ID: uid, Email: uid + "@example.com", Name: "Notify Test", PasswordHash: pgtype.Text{String: "x", Valid: true},
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("create user %s: %v", uid, err)
+		}
 	}
 
 	sesActive := ids.New(ids.Session)
@@ -117,6 +124,16 @@ func TestSessionAndAPITokenAccessNotifyTriggers(t *testing.T) {
 		t.Fatalf("shorten active session expiry: %v", err)
 	}
 	expectAccessChanged(userID, "shorten active session expiry")
+
+	if _, err := s.pool.Exec(ctx, `UPDATE auth_sessions SET family_id = $2 WHERE id = $1`, sesShorten, ids.New(ids.Session)); err != nil {
+		t.Fatalf("change active session family_id: %v", err)
+	}
+	expectAccessChanged(userID, "change active session family_id")
+
+	if _, err := s.pool.Exec(ctx, `UPDATE auth_sessions SET user_id = $2 WHERE id = $1`, sesShorten, otherUserID); err != nil {
+		t.Fatalf("reassign active session user_id: %v", err)
+	}
+	expectAccessChanged(userID, "reassign active session user_id")
 
 	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE id = $1`, sesDeleteActive); err != nil {
 		t.Fatalf("delete active session: %v", err)
@@ -192,6 +209,11 @@ func TestSessionAndAPITokenAccessNotifyTriggers(t *testing.T) {
 		t.Fatalf("shorten api token expiry: %v", err)
 	}
 	expectAccessChanged(userID, "shorten active api token expiry")
+
+	if _, err := s.pool.Exec(ctx, `UPDATE api_tokens SET user_id = $2 WHERE id = $1`, tokShorten, otherUserID); err != nil {
+		t.Fatalf("reassign active api token user_id: %v", err)
+	}
+	expectAccessChanged(userID, "reassign active api token user_id")
 
 	if _, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE id = $1`, tokDeleteActive); err != nil {
 		t.Fatalf("delete active api token: %v", err)

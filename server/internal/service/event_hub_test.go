@@ -2076,7 +2076,7 @@ func makeBenchmarkWireBacklog(tenantID string, count int) []wireEvent {
 	return out
 }
 
-func BenchmarkEventStreamBacklog1000(b *testing.B) {
+func BenchmarkEventStreamBacklog1000Drain(b *testing.B) {
 	templateBacklog := makeBenchmarkWireBacklog("tnt_1", maxBacklog)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -2127,7 +2127,7 @@ func BenchmarkEventStreamBacklog1000(b *testing.B) {
 	}
 }
 
-func BenchmarkEventStreamReconnectStorm_100Clients_200Backlog(b *testing.B) {
+func BenchmarkEventStreamReconnectStorm_100Clients_200BacklogDrain(b *testing.B) {
 	const (
 		numClients  = 100
 		backlogSize = 200
@@ -2195,7 +2195,7 @@ func BenchmarkEventStreamReconnectStorm_100Clients_200Backlog(b *testing.B) {
 	}
 }
 
-func BenchmarkEventStreamLiveBurst_200Subs_50Events(b *testing.B) {
+func BenchmarkEventStreamLiveBurst_200Subs_50EventsDrain(b *testing.B) {
 	const (
 		numSubs   = 200
 		burstSize = 50
@@ -2345,20 +2345,21 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 	})
 
 	t.Run("mid-backlog wall-clock session expiry fails closed without DB trigger", func(t *testing.T) {
-		t0 := time.Unix(1_800_000_000, 0).UTC()
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		exp := t0.Add(5 * time.Second)
 		clockNow := t0
 		bus := newFakeEventBus(256)
 		authStore := newFakeEventAuthStore()
-		authStore.sessionExpiry["ses_1"] = t0.Add(5 * time.Second)
+		authStore.sessionExpiry["ses_1"] = exp
 		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
 		defer st.closeSubscription()
+		require.Equal(t, exp, st.identityExpiresAt)
 		st.now = func() time.Time { return clockNow }
 		st.lastAuthCheck = t0
-		st.identityExpiresAt = t0.Add(5 * time.Second)
 		st.backlog = makeBenchmarkWireBacklog("tnt_1", 50)
 		st.last = 50
 
@@ -2368,7 +2369,7 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 			require.Equal(t, int64(i+1), ev.Seq)
 		}
 
-		clockNow = t0.Add(5 * time.Second)
+		clockNow = exp
 		ev, ok := st.Next(ctx, nil, nil)
 		require.False(t, ok, "expired session must fail closed mid-backlog without waiting for DB trigger or 15s interval")
 		require.Equal(t, Event{}, ev)
@@ -2376,20 +2377,21 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 	})
 
 	t.Run("mid-backlog wall-clock session expiry allows rotated session with extended expiry", func(t *testing.T) {
-		t0 := time.Unix(1_800_000_000, 0).UTC()
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		exp := t0.Add(5 * time.Second)
 		clockNow := t0
 		bus := newFakeEventBus(256)
 		authStore := newFakeEventAuthStore()
-		authStore.sessionExpiry["ses_1"] = t0.Add(5 * time.Second)
+		authStore.sessionExpiry["ses_1"] = exp
 		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
 		defer st.closeSubscription()
+		require.Equal(t, exp, st.identityExpiresAt)
 		st.now = func() time.Time { return clockNow }
 		st.lastAuthCheck = t0
-		st.identityExpiresAt = t0.Add(5 * time.Second)
 		st.backlog = makeBenchmarkWireBacklog("tnt_1", 20)
 		st.last = 20
 
@@ -2401,7 +2403,7 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 		authStore.mu.Lock()
 		authStore.sessionExpiry["ses_1"] = extended
 		authStore.mu.Unlock()
-		clockNow = t0.Add(5 * time.Second)
+		clockNow = exp
 
 		ev2, ok := st.Next(ctx, nil, nil)
 		require.True(t, ok, "rotated session family with extended expiry must keep streaming")
@@ -2410,7 +2412,7 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 	})
 
 	t.Run("mid-backlog wall-clock API token expiry fails closed without DB trigger", func(t *testing.T) {
-		t0 := time.Unix(1_800_000_000, 0).UTC()
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 		clockNow := t0
 		tokExp := t0.Add(4 * time.Second)
 		bus := newFakeEventBus(256)
@@ -2447,21 +2449,22 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 	})
 
 	t.Run("live event arriving after wall-clock session expiry fails closed without emitting event", func(t *testing.T) {
-		t0 := time.Unix(1_800_000_000, 0).UTC()
+		t0 := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+		exp := t0.Add(3 * time.Second)
 		var clockNano atomic.Int64
 		clockNano.Store(t0.UnixNano())
 		bus := newFakeEventBus(256)
 		authStore := newFakeEventAuthStore()
-		authStore.sessionExpiry["ses_1"] = t0.Add(3 * time.Second)
+		authStore.sessionExpiry["ses_1"] = exp
 		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
 		defer st.closeSubscription()
+		require.Equal(t, exp, st.identityExpiresAt)
 		st.now = func() time.Time { return time.Unix(0, clockNano.Load()).UTC() }
 		st.lastAuthCheck = t0
-		st.identityExpiresAt = t0.Add(3 * time.Second)
 
 		resCh := make(chan eventNextResult, 1)
 		go func() {
@@ -2592,4 +2595,161 @@ func TestEventStreamBacklogBadConditions(t *testing.T) {
 		}
 		require.NoError(t, ctx.Err())
 	})
+}
+
+func TestEventHubCoalescedFlushMultiWaiterOrdering(t *testing.T) {
+	runtime.GC()
+	baseline := runtime.NumGoroutine()
+
+	bus := newFakeEventBus(256)
+	hub := newEventHub(bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	dispatchedSeq1 := make(chan struct{})
+	releaseSeq1 := make(chan struct{})
+	dispatchedSeq4 := make(chan struct{})
+	releaseSeq4 := make(chan struct{})
+	var seq1Once, seq4Once sync.Once
+	var rel1Once, rel4Once sync.Once
+	release1 := func() { rel1Once.Do(func() { close(releaseSeq1) }) }
+	release4 := func() { rel4Once.Do(func() { close(releaseSeq4) }) }
+	defer release1()
+	defer release4()
+
+	hub.testAfterDispatch = func(ev routedEvent) {
+		switch ev.wire.Seq {
+		case 1:
+			seq1Once.Do(func() { close(dispatchedSeq1) })
+			<-releaseSeq1
+		case 4:
+			seq4Once.Do(func() { close(dispatchedSeq4) })
+			<-releaseSeq4
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	const groupSize = 8
+	subs1 := make([]*hubSubscription, groupSize)
+	subs2 := make([]*hubSubscription, groupSize)
+	for i := range groupSize {
+		sub, err := hub.subscribe(ctx, "tnt_1")
+		require.NoError(t, err)
+		defer sub.close()
+		subs1[i] = sub
+	}
+	for i := range groupSize {
+		sub, err := hub.subscribe(ctx, "tnt_1")
+		require.NoError(t, err)
+		defer sub.close()
+		subs2[i] = sub
+	}
+
+	emitSeq := func(seq int64) {
+		t.Helper()
+		require.True(t, bus.emit([]byte(fmt.Sprintf(
+			`{"seq":%d,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`,
+			seq,
+		))))
+	}
+	drainNonBlockingSeqs := func(ch <-chan routedEvent) []int64 {
+		var got []int64
+		for {
+			select {
+			case ev, ok := <-ch:
+				require.True(t, ok, "subscriber channel unexpectedly closed")
+				got = append(got, ev.wire.Seq)
+			default:
+				return got
+			}
+		}
+	}
+
+	emitSeq(1)
+	emitSeq(2)
+	emitSeq(3)
+	recvWithTimeout(t, dispatchedSeq1, "seq 1 dispatch")
+
+	group1Done := make(chan int, groupSize)
+	for i, sub := range subs1 {
+		go func(idx int, s *hubSubscription) {
+			s.flush(ctx)
+			group1Done <- idx
+		}(i, sub)
+	}
+
+	hub.mu.RLock()
+	gen := hub.gen
+	hub.mu.RUnlock()
+	require.Eventually(t, func() bool {
+		gen.flushMu.Lock()
+		defer gen.flushMu.Unlock()
+		return gen.flushWait != nil
+	}, time.Second, time.Millisecond)
+
+	select {
+	case idx := <-group1Done:
+		t.Fatalf("group 1 waiter %d returned before seq 1..3 barrier completed", idx)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	release1()
+	for range groupSize {
+		recvWithTimeout(t, group1Done, "group 1 coalesced flush completion")
+	}
+	for i, sub := range subs1 {
+		require.Equal(t, []int64{1, 2, 3}, drainNonBlockingSeqs(sub.ch), "group 1 subscriber %d must observe ordered seq 1..3 before flush returns", i)
+	}
+
+	emitSeq(4)
+	emitSeq(5)
+	emitSeq(6)
+	recvWithTimeout(t, dispatchedSeq4, "seq 4 dispatch")
+
+	group1Batch2Done := make(chan int, groupSize)
+	for i, sub := range subs1 {
+		go func(idx int, s *hubSubscription) {
+			s.flush(ctx)
+			group1Batch2Done <- idx
+		}(i, sub)
+	}
+	require.Eventually(t, func() bool {
+		gen.flushMu.Lock()
+		defer gen.flushMu.Unlock()
+		return gen.flushWait != nil
+	}, time.Second, time.Millisecond)
+
+	emitSeq(7)
+	group2Done := make(chan int, groupSize)
+	for i, sub := range subs2 {
+		go func(idx int, s *hubSubscription) {
+			s.flush(ctx)
+			group2Done <- idx
+		}(i, sub)
+	}
+
+	select {
+	case idx := <-group1Batch2Done:
+		t.Fatalf("group 1 batch 2 waiter %d returned before seq 4..7 barrier completed", idx)
+	case idx := <-group2Done:
+		t.Fatalf("group 2 waiter %d returned before seq 4..7 barrier completed", idx)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	release4()
+	for range groupSize {
+		recvWithTimeout(t, group1Batch2Done, "group 1 batch 2 flush completion")
+	}
+	for range groupSize {
+		recvWithTimeout(t, group2Done, "group 2 flush completion")
+	}
+	for i, sub := range subs1 {
+		require.Equal(t, []int64{4, 5, 6, 7}, drainNonBlockingSeqs(sub.ch), "group 1 subscriber %d must observe ordered seq 4..7 before batch 2 flush returns", i)
+	}
+	for i, sub := range subs2 {
+		require.Equal(t, []int64{1, 2, 3, 4, 5, 6, 7}, drainNonBlockingSeqs(sub.ch), "group 2 subscriber %d must observe ordered seq 1..7 before flush returns", i)
+	}
+
+	cancel()
+	waitForGoroutinesToSettle(t, baseline)
 }
