@@ -14,6 +14,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -114,6 +115,7 @@ func (s *AuthService) ExchangeNativeAuthorization(ctx context.Context, in Native
 			return err
 		}
 		reason := ""
+		var lockRemaining time.Duration
 		switch {
 		case !now.Before(c.ExpiresAt.Time):
 			reason = "expired"
@@ -123,11 +125,19 @@ func (s *AuthService) ExchangeNativeAuthorization(ctx context.Context, in Native
 			reason = "pkce_mismatch"
 		case user.Status != "active":
 			reason = "disabled"
+		default:
+			if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
+				lockRemaining = d
+				reason = "account_locked"
+			}
 		}
 		if reason != "" {
 			failure = errInvalidSession
-			if reason == "disabled" {
+			switch reason {
+			case "disabled":
 				failure = errAccountDisabled
+			case "account_locked":
+				failure = accountLocked(lockRemaining)
 			}
 			if err := q.MarkNativeAuthCodeUsed(ctx, sqlc.MarkNativeAuthCodeUsedParams{Now: ts(now), CodeHash: c.CodeHash}); err != nil {
 				return err

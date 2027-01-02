@@ -788,8 +788,11 @@ func untarGz(src, stage string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			rel := path.Join(path.Dir(strings.TrimPrefix(filepath.ToSlash(h.Name), "./")), h.Linkname) //nolint:gosec // 下一行校验链接目标不越出 stage
-			if path.IsAbs(h.Linkname) || !relativeInside(rel) {
+			if h.Linkname == "" || path.IsAbs(h.Linkname) || strings.ContainsAny(h.Linkname, "\\\x00") {
+				return fmt.Errorf("archive link %q escapes the install directory", h.Name)
+			}
+			rel := path.Join(path.Dir(filepath.ToSlash(dst)), h.Linkname) //nolint:gosec // 下一行校验链接目标不越出 stage
+			if !relativeInside(rel) {
 				return fmt.Errorf("archive link %q escapes the install directory", h.Name)
 			}
 			if err := root.MkdirAll(filepath.Dir(dst), 0o700); err != nil {

@@ -819,6 +819,86 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 		t.Fatalf("failed record() corrupted order lengths: order=%d tombOrder=%d", len(tr.order), len(tr.tombstoneOrder))
 	}
 
+	for _, pos := range []struct {
+		name      string
+		targetIdx int
+		extraTomb bool
+	}{
+		{name: "head tombstone at capacity", targetIdx: 0},
+		{name: "middle tombstone at capacity", targetIdx: 1},
+		{name: "tail tombstone at capacity", targetIdx: testTombCap - 1},
+		{name: "middle tombstone over capacity triggers head pop", targetIdx: 1, extraTomb: true},
+	} {
+		t.Run("resurrect_"+pos.name, func(t *testing.T) {
+			rt := newOpTracker()
+			rt.maxInstances, rt.maxTombstones = testInstCap, testTombCap
+			rt.fs = newCrashFS()
+			rt.statePath = "/wal-resurrect/" + opStateFileName
+			for i := 0; i < testInstCap; i++ {
+				id := fmt.Sprintf("ins_del_%04d", i)
+				rt.instances[id] = &instanceOpRecord{
+					Deleted:        true,
+					MaxFenceSeq:    uint64(5000 + i),
+					LastOpBase:     opBase,
+					MaxAttemptByOp: map[string]int64{opBase: 1},
+					OpOrder:        []string{opBase},
+				}
+				rt.order = append(rt.order, id)
+			}
+			tombCount := testTombCap
+			if pos.extraTomb {
+				tombCount = testTombCap + 2
+			}
+			for i := 0; i < tombCount; i++ {
+				id := fmt.Sprintf("ins_res_%05d", i)
+				rt.deletedTombstones[id] = deletedTombstone{
+					MaxFenceSeq:    uint64(7000 + i),
+					DataGeneration: int32(3 + i),
+					DataOwnerOpID:  "op_owner_" + id,
+					DataTenantID:   "tnt_res",
+					LastOpBase:     opBase,
+					LastAttempt:    3,
+				}
+				rt.tombstoneOrder = append(rt.tombstoneOrder, id)
+			}
+			targetID := fmt.Sprintf("ins_res_%05d", pos.targetIdx)
+			wantTomb := rt.deletedTombstones[targetID]
+			origOrder := append([]string(nil), rt.order...)
+			origTombOrder := append([]string(nil), rt.tombstoneOrder...)
+
+			rec, mut, err := rt.ensureRecordLocked(targetID)
+			if err != nil {
+				t.Fatalf("ensureRecordLocked(%s): %v", targetID, err)
+			}
+			if rec.MaxFenceSeq != wantTomb.MaxFenceSeq || !rec.Deleted || !rec.DataDispatched ||
+				rec.DataGeneration != wantTomb.DataGeneration || rec.DataOwnerOpID != wantTomb.DataOwnerOpID ||
+				rec.DataTenantID != wantTomb.DataTenantID || rec.LastOpBase != wantTomb.LastOpBase ||
+				rec.MaxAttemptByOp[opBase] != wantTomb.LastAttempt {
+				t.Fatalf("resurrected record lost tombstone fields: got=%+v want=%+v", rec, wantTomb)
+			}
+			if _, stillTomb := rt.deletedTombstones[targetID]; stillTomb {
+				t.Fatalf("target %s remained in deletedTombstones after resurrection", targetID)
+			}
+			if !pos.extraTomb && len(rt.deletedTombstones) != testTombCap {
+				t.Fatalf("tombstone count = %d, want %d (must not evict another tombstone)", len(rt.deletedTombstones), testTombCap)
+			}
+
+			rt.rollbackRecordMutationLocked(targetID, nil, mut)
+			if rt.instances[targetID] != nil {
+				t.Fatalf("rollback leaked %s in instances", targetID)
+			}
+			if gotTomb, ok := rt.deletedTombstones[targetID]; !ok || gotTomb != wantTomb {
+				t.Fatalf("rollback did not restore target tombstone: ok=%v got=%+v want=%+v", ok, gotTomb, wantTomb)
+			}
+			if !slices.Equal(rt.order, origOrder) {
+				t.Fatalf("rollback order mismatch: got=%v want=%v", rt.order, origOrder)
+			}
+			if !slices.Equal(rt.tombstoneOrder, origTombOrder) {
+				t.Fatalf("rollback tombstoneOrder mismatch: got=%v want=%v", rt.tombstoneOrder, origTombOrder)
+			}
+		})
+	}
+
 	dir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	prov := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}

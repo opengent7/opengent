@@ -1055,67 +1055,9 @@ func (c *Controller) stepMigrationParkDestination(ctx context.Context, drv Migra
 }
 
 func (c *Controller) markMigrationActivationFailed(ctx context.Context, mig sqlc.InstanceTargetMigration, code, msg string) error {
-	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
-			return err
-		}
-		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID}); err != nil {
-			return err
-		}
-		if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
-			return err
-		}
-		if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
-			return err
-		}
-		if _, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID}); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE agent_instances
-			SET state = 'failed', state_changed_at = now(), updated_at = now()
-			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.InstanceID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE operations
-			SET status = 'failed', error_code = $3, error_message = $4, finished_at = now(), updated_at = now()
-			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID, code, msg); err != nil {
-			return err
-		}
-		if _, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
-			TenantID:         mig.TenantID,
-			ID:               mig.ID,
-			Phase:            string(domain.MigrationPhaseActivationFailed),
-			LastErrorCode:    code,
-			LastErrorMessage: msg,
-		}); uerr != nil {
-			return uerr
-		}
-		actionKind := audit.CloudActionStart
-		if code == "OFFLINE_PARK_FAILED" {
-			actionKind = audit.CloudActionStop
-		}
-		return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
-			TenantID:      mig.TenantID,
-			ActionKind:    actionKind,
-			TriggerSource: audit.TriggerMigrationWorker,
-			ActorType:     audit.ActorSystem,
-			ActorID:       "migration_worker",
-			TargetID:      mig.DestinationTargetID,
-			InstanceID:    mig.InstanceID,
-			PlacementID:   strings.TrimSpace(mig.CandidatePlacementID.String),
-			OperationID:   mig.OperationID,
-			MigrationID:   mig.ID,
-			Outcome:       audit.OutcomeFailed,
-			ErrorCode:     code,
-		})
-	})
-}
-
-func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.InstanceTargetMigration, finalState domain.InstanceState, wm domain.CleanBootWatermark) error {
-	if finalState == domain.StateStopped && !domain.CanTransitionOnMigrationPark(domain.StateRebuilding, finalState) {
-		return errs.New(errs.CodeConflict, "invalid offline park state transition")
+	expectedPhase := domain.MigrationPhaseActivatingDestination
+	if code == "OFFLINE_PARK_FAILED" {
+		expectedPhase = domain.MigrationPhaseParkingDestination
 	}
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
@@ -1130,11 +1072,85 @@ func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.Inst
 		if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
 			return err
 		}
-		if _, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID}); err != nil {
+		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
 			return err
 		}
+		if lockedMig.CompletedAt.Valid || lockedMig.Phase != string(expectedPhase) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET state = 'failed', state_changed_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, lockedMig.TenantID, lockedMig.InstanceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET status = 'failed', error_code = $3, error_message = $4, finished_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, lockedMig.TenantID, lockedMig.OperationID, code, msg); err != nil {
+			return err
+		}
+		if _, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID:         lockedMig.TenantID,
+			ID:               lockedMig.ID,
+			Phase:            string(domain.MigrationPhaseActivationFailed),
+			LastErrorCode:    code,
+			LastErrorMessage: msg,
+		}); uerr != nil {
+			return uerr
+		}
+		actionKind := audit.CloudActionStart
+		if code == "OFFLINE_PARK_FAILED" {
+			actionKind = audit.CloudActionStop
+		}
+		return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:      lockedMig.TenantID,
+			ActionKind:    actionKind,
+			TriggerSource: audit.TriggerMigrationWorker,
+			ActorType:     audit.ActorSystem,
+			ActorID:       "migration_worker",
+			TargetID:      lockedMig.DestinationTargetID,
+			InstanceID:    lockedMig.InstanceID,
+			PlacementID:   strings.TrimSpace(lockedMig.CandidatePlacementID.String),
+			OperationID:   lockedMig.OperationID,
+			MigrationID:   lockedMig.ID,
+			Outcome:       audit.OutcomeFailed,
+			ErrorCode:     code,
+		})
+	})
+}
+
+func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.InstanceTargetMigration, finalState domain.InstanceState, wm domain.CleanBootWatermark) error {
+	if finalState == domain.StateStopped && !domain.CanTransitionOnMigrationPark(domain.StateRebuilding, finalState) {
+		return errs.New(errs.CodeConflict, "invalid offline park state transition")
+	}
+	expectedPhase := domain.MigrationPhaseActivatingDestination
+	if finalState == domain.StateStopped {
+		expectedPhase = domain.MigrationPhaseParkingDestination
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID}); err != nil {
+			return err
+		}
+		if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
+			return err
+		}
+		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if lockedMig.CompletedAt.Valid || lockedMig.Phase != string(expectedPhase) {
+			return nil
+		}
 		now := timeNow()
-		if finalState == domain.StateStopped && wm.Valid() && mig.SourceCleanSnapshotID.Valid && mig.SourceCleanSnapshotID.String != "" {
+		if finalState == domain.StateStopped && wm.Valid() && lockedMig.SourceCleanSnapshotID.Valid && lockedMig.SourceCleanSnapshotID.String != "" {
 			if _, err := tx.Exec(ctx, `
 				UPDATE agent_instances
 				SET active_migration_id = NULL,
@@ -1149,9 +1165,9 @@ func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.Inst
 				    verified_clean_origin_migration_id = $8,
 				    updated_at = now()
 				WHERE tenant_id = $1 AND id = $2`,
-				mig.TenantID, mig.InstanceID, string(finalState),
-				mig.SourceCleanSnapshotID.String, mig.DestinationGeneration,
-				now, wm.Canonical(), mig.ID); err != nil {
+				lockedMig.TenantID, lockedMig.InstanceID, string(finalState),
+				lockedMig.SourceCleanSnapshotID.String, lockedMig.DestinationGeneration,
+				now, wm.Canonical(), lockedMig.ID); err != nil {
 				return err
 			}
 		} else {
@@ -1167,34 +1183,34 @@ func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.Inst
 				    state_changed_at = now(),
 				    updated_at = now()
 				WHERE tenant_id = $1 AND id = $2`,
-				mig.TenantID, mig.InstanceID, string(finalState), desired); err != nil {
+				lockedMig.TenantID, lockedMig.InstanceID, string(finalState), desired); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE operations
 			SET status = 'succeeded', finished_at = now(), updated_at = now()
-			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID); err != nil {
+			WHERE tenant_id = $1 AND id = $2`, lockedMig.TenantID, lockedMig.OperationID); err != nil {
 			return err
 		}
 		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
-			TenantID:    mig.TenantID,
-			ID:          mig.ID,
+			TenantID:    lockedMig.TenantID,
+			ID:          lockedMig.ID,
 			Phase:       string(domain.MigrationPhaseSucceeded),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
 		}); err != nil {
 			return err
 		}
 		action := audit.CloudResourceLifecycleAction{
-			TenantID:      mig.TenantID,
+			TenantID:      lockedMig.TenantID,
 			TriggerSource: audit.TriggerMigrationWorker,
 			ActorType:     audit.ActorSystem,
 			ActorID:       "migration_worker",
-			TargetID:      mig.DestinationTargetID,
-			InstanceID:    mig.InstanceID,
-			PlacementID:   strings.TrimSpace(mig.CandidatePlacementID.String),
-			OperationID:   mig.OperationID,
-			MigrationID:   mig.ID,
+			TargetID:      lockedMig.DestinationTargetID,
+			InstanceID:    lockedMig.InstanceID,
+			PlacementID:   strings.TrimSpace(lockedMig.CandidatePlacementID.String),
+			OperationID:   lockedMig.OperationID,
+			MigrationID:   lockedMig.ID,
 			Outcome:       audit.OutcomeSucceeded,
 		}
 		if finalState == domain.StateRunning {
@@ -1202,8 +1218,8 @@ func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.Inst
 			action.BillingState = audit.BillingStateRunningBilled
 			action.ReservedCompute = audit.BoolPtr(true)
 		} else {
-			isNode := mig.DestinationNodeID.Valid && strings.TrimSpace(mig.DestinationNodeID.String) != ""
-			billingState, reservedCompute := resolveStoppedBillingState(ctx, q, mig.TenantID, mig.DestinationTargetID, isNode)
+			isNode := lockedMig.DestinationNodeID.Valid && strings.TrimSpace(lockedMig.DestinationNodeID.String) != ""
+			billingState, reservedCompute := resolveStoppedBillingState(ctx, q, lockedMig.TenantID, lockedMig.DestinationTargetID, isNode)
 			action.ActionKind = audit.CloudActionStop
 			action.BillingState = billingState
 			action.ReservedCompute = audit.BoolPtr(reservedCompute)
@@ -1294,6 +1310,9 @@ func (c *Controller) stepMigrationRollbackSource(ctx context.Context, drv Migrat
 		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
 		if err != nil {
 			return err
+		}
+		if lockedMig.CompletedAt.Valid || lockedMig.Phase != string(domain.MigrationPhaseRollbackSource) {
+			return nil
 		}
 		if lateQuarantined, qerr := q.HasQuarantinedSourceLease(ctx, sqlc.HasQuarantinedSourceLeaseParams{
 			TenantID:    lockedMig.TenantID,
