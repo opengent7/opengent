@@ -830,8 +830,8 @@ func TestV2RestoreDedupCancellationErrorsAndRace(t *testing.T) {
 					errCh <- fmt.Errorf("sha256 mismatch: got %x want %x", got, wantSum)
 					return
 				}
-				if g := gets.Load(); g != int64(len(allEntries)) {
-					errCh <- fmt.Errorf("GETs = %d, want %d", g, len(allEntries))
+				if g := gets.Load(); g != 2 {
+					errCh <- fmt.Errorf("GETs = %d, want 2", g)
 				}
 			}()
 		}

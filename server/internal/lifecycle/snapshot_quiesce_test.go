@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,21 +102,46 @@ func TestEvaluateSnapshotQuiescenceUnifiedDrainAndQuarantine(t *testing.T) {
 
 type memS3SnapshotStorage struct {
 	fakeSnapshotStorage
-	objects map[string]bool
+	mu             sync.RWMutex
+	objects        map[string]bool
+	listCalls      int
+	listPrefixCall int
+	keysScanned    int
 }
 
 func (m *memS3SnapshotStorage) ListKeys(_ context.Context, _ string, prefix string) ([]string, error) {
 	dirPrefix := strings.TrimSuffix(prefix, "/") + "/"
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listCalls++
 	var out []string
 	for k := range m.objects {
 		if strings.HasPrefix(k, dirPrefix) {
 			out = append(out, k)
 		}
 	}
+	m.keysScanned += len(out)
+	return out, nil
+}
+
+func (m *memS3SnapshotStorage) ListKeyPrefix(_ context.Context, _ string, keyPrefix string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listCalls++
+	m.listPrefixCall++
+	var out []string
+	for k := range m.objects {
+		if strings.HasPrefix(k, keyPrefix) {
+			out = append(out, k)
+		}
+	}
+	m.keysScanned += len(out)
 	return out, nil
 }
 
 func (m *memS3SnapshotStorage) DeleteKeys(_ context.Context, _ string, keys []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, k := range keys {
 		delete(m.objects, k)
 	}
@@ -398,4 +424,188 @@ func TestSweepFailedSnapshotCleanupsBatchingAndIsolation(t *testing.T) {
 			t.Fatalf("ListUnpinnedDeferredDeleteSnapshots calls = %d, want 1 (reused initial read batch when Phase 1 quiesced nothing)", db.quiescedRefreshCalled)
 		}
 	})
+}
+
+func TestSweepFailedSnapshotObjectsSkipsRedundantListAndScopesPrefix(t *testing.T) {
+	ctx := context.Background()
+	tenantID := ids.New(ids.Tenant)
+	packsDir, err := packsPrefix(tenantID, "ins_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapPrefix := "tenants/" + tenantID + "/snapshots/ins_1/snp_empty"
+
+	t.Run("v1_empty_skips_second_list", func(t *testing.T) {
+		st := &memS3SnapshotStorage{objects: map[string]bool{}}
+		absent, deleted, err := SweepFailedSnapshotObjects(ctx, st, tenantID, false, "ins_1", "snp_empty", snapPrefix, nil)
+		if err != nil || !absent || deleted != 0 {
+			t.Fatalf("absent=%v deleted=%d err=%v, want true/0/nil", absent, deleted, err)
+		}
+		if st.listCalls != 1 {
+			t.Fatalf("listCalls = %d, want 1 (skip redundant post-delete verification when empty)", st.listCalls)
+		}
+	})
+
+	t.Run("v2_empty_with_2000_healthy_packs_scans_zero_healthy_and_skips_second_list", func(t *testing.T) {
+		objs := make(map[string]bool, 2000)
+		for i := range 2000 {
+			objs[fmt.Sprintf("%s/snp_healthy_%04d-00001.pack", packsDir, i)] = true
+		}
+		st := &memS3SnapshotStorage{objects: objs}
+		absent, deleted, err := SweepFailedSnapshotObjects(ctx, st, tenantID, true, "ins_1", "snp_empty", snapPrefix, map[string]bool{})
+		if err != nil || !absent || deleted != 0 {
+			t.Fatalf("absent=%v deleted=%d err=%v, want true/0/nil", absent, deleted, err)
+		}
+		if st.listPrefixCall != 1 {
+			t.Fatalf("listPrefixCall = %d, want 1", st.listPrefixCall)
+		}
+		if st.listCalls != 2 {
+			t.Fatalf("listCalls = %d, want 2 (1 scoped pack prefix + 1 snap dir, skipping redundant verification)", st.listCalls)
+		}
+		if st.keysScanned != 0 {
+			t.Fatalf("keysScanned = %d, want 0 (must not scan 2000 healthy packs)", st.keysScanned)
+		}
+	})
+}
+
+type delayedMemS3SnapshotStorage struct {
+	fakeSnapshotStorage
+	mu          sync.RWMutex
+	objects     map[string]bool
+	rtt         time.Duration
+	listCalls   int64
+	keysScanned int64
+}
+
+func (m *delayedMemS3SnapshotStorage) sleepRTT(ctx context.Context) error {
+	if m.rtt <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(m.rtt)
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	}
+}
+
+func (m *delayedMemS3SnapshotStorage) ListKeys(ctx context.Context, _ string, prefix string) ([]string, error) {
+	if err := m.sleepRTT(ctx); err != nil {
+		return nil, err
+	}
+	dirPrefix := strings.TrimSuffix(prefix, "/") + "/"
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listCalls++
+	var out []string
+	for k := range m.objects {
+		if strings.HasPrefix(k, dirPrefix) {
+			out = append(out, k)
+		}
+	}
+	m.keysScanned += int64(len(out))
+	return out, nil
+}
+
+func (m *delayedMemS3SnapshotStorage) ListKeyPrefix(ctx context.Context, _ string, keyPrefix string) ([]string, error) {
+	if err := m.sleepRTT(ctx); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listCalls++
+	var out []string
+	for k := range m.objects {
+		if strings.HasPrefix(k, keyPrefix) {
+			out = append(out, k)
+		}
+	}
+	m.keysScanned += int64(len(out))
+	return out, nil
+}
+
+func (m *delayedMemS3SnapshotStorage) DeleteKeys(ctx context.Context, _ string, keys []string) error {
+	if err := m.sleepRTT(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, k := range keys {
+		delete(m.objects, k)
+	}
+	return nil
+}
+
+func BenchmarkSweepFailedSnapshotCleanups_100Failed_2000HealthyPacks(b *testing.B) {
+	fixedNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	origNow := timeNow
+	timeNow = func() time.Time { return fixedNow }
+	b.Cleanup(func() { timeNow = origNow })
+
+	tenantID := ids.New(ids.Tenant)
+	packsDir, err := packsPrefix(tenantID, "ins_bench")
+	if err != nil {
+		b.Fatal(err)
+	}
+	past := pgtype.Timestamptz{Time: fixedNow.Add(-4 * time.Hour), Valid: true}
+
+	pending := make([]sqlc.Snapshot, 100)
+	for i := range 100 {
+		snapID := fmt.Sprintf("snp_fail_%03d", i)
+		pending[i] = sqlc.Snapshot{
+			ID:                   snapID,
+			TenantID:             tenantID,
+			InstanceID:           "ins_bench",
+			Status:               "failed",
+			FormatVersion:        2,
+			ObjectKey:            "tenants/" + tenantID + "/snapshots/ins_bench/" + snapID,
+			PresignState:         "never_presigned",
+			ObjectCleanupPending: true,
+			UpdatedAt:            past,
+		}
+	}
+
+	baseObjects := make(map[string]bool, 2000)
+	for i := range 2000 {
+		baseObjects[fmt.Sprintf("%s/snp_healthy_%04d-00001.pack", packsDir, i)] = true
+	}
+
+	var totalLists int64
+	var totalScanned int64
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		objs := make(map[string]bool, len(baseObjects))
+		for k, v := range baseObjects {
+			objs[k] = v
+		}
+		s3 := &delayedMemS3SnapshotStorage{
+			objects: objs,
+			rtt:     20 * time.Millisecond,
+		}
+		db := &quiesceSweepTestDB{
+			benchSweepFakeDB: benchSweepFakeDB{
+				pendingCleanups: pending,
+				instancePacks:   map[string][]sqlc.SnapshotPack{},
+			},
+		}
+		st := &quiesceSweepTestStore{db: db}
+		ctrl := NewController(Options{
+			Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Store:     st,
+			Snapshots: s3,
+		})
+		b.StartTimer()
+		if err := ctrl.SweepFailedSnapshotCleanups(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		totalLists += s3.listCalls
+		totalScanned += s3.keysScanned
+	}
+	b.ReportMetric(float64(totalLists)/float64(b.N), "list-calls/op")
+	b.ReportMetric(float64(totalScanned)/float64(b.N), "keys-scanned/op")
 }

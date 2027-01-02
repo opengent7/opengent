@@ -154,6 +154,69 @@ func BenchmarkRestoreStaged2000Files200Dirs_BulkSyncFS(b *testing.B) {
 	}
 }
 
+func BenchmarkRestoreStaged2000Files200Dirs_PrePopulatedReset(b *testing.B) {
+	archive := buildWorkspaceTarFixture(b, 200, 2000)
+	policy := restoreSyncStrategy{
+		bulkSync: true,
+		syncFS:   func(int) error { return nil },
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(archive)))
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		base := b.TempDir()
+		dst := Roots{
+			"home":      filepath.Join(base, "home"),
+			"workspace": filepath.Join(base, "workspace"),
+		}
+		for _, dir := range dst {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := restoreArchiveWithStrategy(bytes.NewReader(archive), dst, nil, policy); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		if err := restoreArchiveWithStrategy(bytes.NewReader(archive), dst, nil, policy); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkRestoreStaged2000Files200Dirs_SyncFallback1ms(b *testing.B) {
+	archive := buildWorkspaceTarFixture(b, 200, 2000)
+	policy := restoreSyncStrategy{
+		bulkSync: true,
+		syncFS:   func(int) error { return errSyncFSUnsupported },
+		syncFileFn: func(f *os.File) error {
+			time.Sleep(time.Millisecond)
+			return f.Close()
+		},
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(archive)))
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		base := b.TempDir()
+		dst := Roots{
+			"home":      filepath.Join(base, "home"),
+			"workspace": filepath.Join(base, "workspace"),
+		}
+		for _, dir := range dst {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StartTimer()
+		if err := restoreArchiveWithStrategy(bytes.NewReader(archive), dst, nil, policy); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkV2Backup32MiB(b *testing.B) {
 	key, err := NewKey()
 	if err != nil {

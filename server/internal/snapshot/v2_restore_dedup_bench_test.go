@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	mrand "math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -268,6 +269,114 @@ func BenchmarkV2RestoreDedup(b *testing.B) {
 					b.ReportMetric(float64(packs.bytes.Load())/float64(b.N), "get-B/op")
 				})
 			}
+		})
+	}
+}
+
+func buildFragmentedIncrementalFixture(tb testing.TB, keys *Keys, generations, numChunks, chunkSize int, churnRate float64) (*Index, *countingMemPacks, [32]byte, int64) {
+	tb.Helper()
+	rng := mrand.New(mrand.NewPCG(20270102, 0x9e3779b97f4a7c15)) //nolint:gosec // deterministic fixture
+	packs := &countingMemPacks{data: map[string][]byte{}}
+
+	entries := make([]IndexEntry, numChunks)
+	plains := make([][]byte, numChunks)
+
+	makeChunk := func(gen, slot int) []byte {
+		buf := make([]byte, chunkSize)
+		prefix := fmt.Sprintf("gen=%02d,slot=%05d,", gen, slot)
+		for off := 0; off < len(buf); {
+			off += copy(buf[off:], prefix)
+			if off+8 <= len(buf) {
+				binary.LittleEndian.PutUint64(buf[off:], rng.Uint64())
+				off += 8
+			}
+		}
+		return buf
+	}
+
+	writeGenPack := func(gen int, slots []int) {
+		packName := fmt.Sprintf("gen-%02d-00000", gen)
+		var packBuf []byte
+		for _, slot := range slots {
+			plain := makeChunk(gen, slot)
+			id := keys.ChunkID(plain)
+			blob, err := keys.SealChunk(id, plain)
+			if err != nil {
+				tb.Fatal(err)
+			}
+			entries[slot] = IndexEntry{
+				ID:          id,
+				Pack:        packName,
+				Offset:      uint64(len(packBuf)),
+				Length:      uint32(len(blob)),  //nolint:gosec // benchmark chunk fits uint32
+				PlainLength: uint32(len(plain)), //nolint:gosec // benchmark chunk fits uint32
+			}
+			plains[slot] = plain
+			packBuf = append(packBuf, blob...)
+		}
+		packs.data[packName] = packBuf
+	}
+
+	allSlots := make([]int, numChunks)
+	for i := range numChunks {
+		allSlots[i] = i
+	}
+	writeGenPack(0, allSlots)
+
+	churnCount := max(1, int(float64(numChunks)*churnRate))
+	for gen := 1; gen < generations; gen++ {
+		perm := rng.Perm(numChunks)[:churnCount]
+		slices.Sort(perm)
+		writeGenPack(gen, perm)
+	}
+
+	wantSum, totalBytes := sha256Chunks(plains)
+	return &Index{Entries: entries}, packs, wantSum, totalBytes
+}
+
+func BenchmarkV2RestoreFragmentedIncremental(b *testing.B) {
+	key, err := NewKey()
+	if err != nil {
+		b.Fatal(err)
+	}
+	keys, err := DeriveKeys(key)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	idx, packs, wantSum, totalBytes := buildFragmentedIncrementalFixture(b, keys, 15, 1000, 16<<10, 0.20)
+	verifyHash := sha256.New()
+	if err := RestoreContext(context.Background(), verifyHash, idx, keys, packs.fetch); err != nil {
+		b.Fatalf("parity restore failed: %v", err)
+	}
+	var gotSum [32]byte
+	verifyHash.Sum(gotSum[:0])
+	if gotSum != wantSum {
+		b.Fatalf("sha256 mismatch: got %x want %x", gotSum, wantSum)
+	}
+
+	for _, rtt := range []struct {
+		name  string
+		delay time.Duration
+	}{
+		{name: "RTT0ms", delay: 0},
+		{name: "RTT80ms", delay: 80 * time.Millisecond},
+	} {
+		b.Run(rtt.name, func(b *testing.B) {
+			packs.delay = rtt.delay
+			packs.gets.Store(0)
+			packs.bytes.Store(0)
+			b.ReportAllocs()
+			b.SetBytes(totalBytes)
+			b.ResetTimer()
+			for range b.N {
+				if err := RestoreContext(context.Background(), io.Discard, idx, keys, packs.fetch); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(packs.gets.Load())/float64(b.N), "GETs/op")
+			b.ReportMetric(float64(packs.bytes.Load())/float64(b.N), "get-B/op")
 		})
 	}
 }

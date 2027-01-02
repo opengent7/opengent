@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
@@ -152,6 +154,152 @@ func TestArchiveSnapshotDeleteProtection(t *testing.T) {
 		}
 		if !*deletedRow || len(objs.deleted) != 1 {
 			t.Fatalf("expected snapshot delete to succeed: deletedRow=%v objs=%v", *deletedRow, objs.deleted)
+		}
+	})
+}
+
+type prefixListerSnapshotObjects struct {
+	objects         []objectstore.ObjectInfo
+	listCalls       int
+	listPrefixCalls int
+	lastKeyPrefix   string
+	deleted         []string
+}
+
+func (p *prefixListerSnapshotObjects) PresignPutFor(context.Context, objectstore.Scope, string, time.Duration) (*url.URL, error) {
+	return &url.URL{}, nil
+}
+
+func (p *prefixListerSnapshotObjects) PresignGetFor(context.Context, objectstore.Scope, string, time.Duration) (*url.URL, error) {
+	return &url.URL{}, nil
+}
+
+func (p *prefixListerSnapshotObjects) List(_ context.Context, _ objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error) {
+	p.listCalls++
+	dirPrefix := strings.TrimSuffix(prefix, "/") + "/"
+	var out []objectstore.ObjectInfo
+	for _, o := range p.objects {
+		if strings.HasPrefix(o.Key, dirPrefix) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (p *prefixListerSnapshotObjects) ListKeyPrefix(_ context.Context, _ objectstore.Scope, keyPrefix string) ([]objectstore.ObjectInfo, error) {
+	p.listPrefixCalls++
+	p.lastKeyPrefix = keyPrefix
+	var out []objectstore.ObjectInfo
+	for _, o := range p.objects {
+		if strings.HasPrefix(o.Key, keyPrefix) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (p *prefixListerSnapshotObjects) Delete(_ context.Context, _ objectstore.Scope, key string) error {
+	p.deleted = append(p.deleted, key)
+	return nil
+}
+
+func TestDeleteUnregisteredPacksUsesScopedPrefixAndSkipsDBWhenEmpty(t *testing.T) {
+	tenantID := ids.New(ids.Tenant)
+	sc, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packsDir, err := sc.Key("instances", "ins_1", "packs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("zero_matching_packs_skips_postgres_lookup", func(t *testing.T) {
+		objs := &prefixListerSnapshotObjects{
+			objects: []objectstore.ObjectInfo{
+				{Key: packsDir + "/snp_healthy-00001"},
+				{Key: packsDir + "/snp_healthy-00002"},
+			},
+		}
+		dbQueries := 0
+		q := sqlc.New(mockExecQueryDB{
+			query: func(query string, _ ...any) (pgx.Rows, error) {
+				dbQueries++
+				t.Fatalf("must not query Postgres when scoped ListKeyPrefix returns 0 objects: %s", query)
+				return emptyRows{}, nil
+			},
+		})
+		svc := NewSnapshotService(bothScopeMockStore{q: q}, nil, objs)
+		snap := sqlc.Snapshot{ID: "snp_del", TenantID: tenantID, InstanceID: "ins_1"}
+		if err := svc.deleteUnregisteredPacks(context.Background(), sc, store.Scope{TenantID: tenantID}, snap); err != nil {
+			t.Fatalf("deleteUnregisteredPacks: %v", err)
+		}
+		if objs.listCalls != 0 || objs.listPrefixCalls != 1 {
+			t.Fatalf("listCalls=%d listPrefixCalls=%d, want 0/1", objs.listCalls, objs.listPrefixCalls)
+		}
+		if objs.lastKeyPrefix != packsDir+"/snp_del-" {
+			t.Fatalf("lastKeyPrefix = %q, want %q", objs.lastKeyPrefix, packsDir+"/snp_del-")
+		}
+		if dbQueries != 0 || len(objs.deleted) != 0 {
+			t.Fatalf("dbQueries=%d deleted=%v, want 0/[]", dbQueries, objs.deleted)
+		}
+	})
+
+	t.Run("matching_packs_queries_db_and_deletes_only_unregistered", func(t *testing.T) {
+		objs := &prefixListerSnapshotObjects{
+			objects: []objectstore.ObjectInfo{
+				{Key: packsDir + "/snp_del-00001"},
+				{Key: packsDir + "/snp_del-00002"},
+				{Key: packsDir + "/snp_other-00001"},
+			},
+		}
+		dbQueries := 0
+		q := sqlc.New(mockExecQueryDB{
+			query: func(query string, _ ...any) (pgx.Rows, error) {
+				if strings.Contains(query, "-- name: ListInstanceSnapshotPacks ") {
+					dbQueries++
+					return &snapshotPackSliceRows{items: []sqlc.SnapshotPack{{
+						ID:         "snp_del-00001",
+						TenantID:   tenantID,
+						InstanceID: "ins_1",
+						ObjectKey:  packsDir + "/snp_del-00001",
+						SizeBytes:  100,
+					}}}, nil
+				}
+				t.Fatalf("unexpected Query: %s", query)
+				return emptyRows{}, nil
+			},
+		})
+		svc := NewSnapshotService(bothScopeMockStore{q: q}, nil, objs)
+		snap := sqlc.Snapshot{ID: "snp_del", TenantID: tenantID, InstanceID: "ins_1"}
+		if err := svc.deleteUnregisteredPacks(context.Background(), sc, store.Scope{TenantID: tenantID}, snap); err != nil {
+			t.Fatalf("deleteUnregisteredPacks: %v", err)
+		}
+		if dbQueries != 1 {
+			t.Fatalf("dbQueries = %d, want 1", dbQueries)
+		}
+		if len(objs.deleted) != 1 || objs.deleted[0] != packsDir+"/snp_del-00002" {
+			t.Fatalf("deleted = %v, want [%s/snp_del-00002]", objs.deleted, packsDir)
+		}
+	})
+
+	t.Run("snapshot_storage_adapter_forwards_ListKeyPrefix", func(t *testing.T) {
+		objs := &prefixListerSnapshotObjects{
+			objects: []objectstore.ObjectInfo{
+				{Key: packsDir + "/snp_a-00001.pack"},
+				{Key: packsDir + "/snp_b-00001.pack"},
+			},
+		}
+		st := NewSnapshotStorage(objs, nil)
+		got, err := st.ListKeyPrefix(context.Background(), tenantID, packsDir+"/snp_a-")
+		if err != nil {
+			t.Fatalf("SnapshotStorage.ListKeyPrefix: %v", err)
+		}
+		if objs.listCalls != 0 || objs.listPrefixCalls != 1 {
+			t.Fatalf("listCalls=%d listPrefixCalls=%d, want 0/1", objs.listCalls, objs.listPrefixCalls)
+		}
+		if len(got) != 1 || got[0] != packsDir+"/snp_a-00001.pack" {
+			t.Fatalf("got = %v, want [%s/snp_a-00001.pack]", got, packsDir)
 		}
 	})
 }

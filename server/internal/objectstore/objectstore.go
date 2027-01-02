@@ -223,10 +223,21 @@ func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectI
 	if err != nil {
 		return nil, err
 	}
+	return s.listByPrefix(ctx, listPrefix, prefix)
+}
+
+func (s *Store) ListKeyPrefix(ctx context.Context, scope Scope, keyPrefix string) ([]ObjectInfo, error) {
+	if err := scope.check(keyPrefix); err != nil {
+		return nil, err
+	}
+	return s.listByPrefix(ctx, keyPrefix, keyPrefix)
+}
+
+func (s *Store) listByPrefix(ctx context.Context, listPrefix, rawPrefix string) ([]ObjectInfo, error) {
 	var out []ObjectInfo
 	for obj := range s.cli.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: listPrefix, Recursive: true}) {
 		if obj.Err != nil {
-			return nil, fmt.Errorf("list %s: %w", prefix, obj.Err)
+			return nil, fmt.Errorf("list %s: %w", rawPrefix, obj.Err)
 		}
 		out = append(out, ObjectInfo{Key: obj.Key, Size: obj.Size, ETag: obj.ETag, ContentType: obj.ContentType, LastModified: obj.LastModified})
 	}

@@ -41,6 +41,10 @@ type batchObjectDeleter interface {
 	DeleteBatch(ctx context.Context, scope objectstore.Scope, keys []string) error
 }
 
+type keyPrefixLister interface {
+	ListKeyPrefix(ctx context.Context, scope objectstore.Scope, keyPrefix string) ([]objectstore.ObjectInfo, error)
+}
+
 const fallbackObjectDeleteConcurrency = 16
 
 func deleteObjectsBatch(ctx context.Context, objects objectDeleter, scope objectstore.Scope, keys []string) error {
@@ -421,8 +425,43 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 }
 
 func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os objectstore.Scope, scope store.Scope, snap sqlc.Snapshot) error {
+	packsDir, err := os.Key("instances", snap.InstanceID, "packs")
+	if err != nil {
+		return err
+	}
+	var objs []objectstore.ObjectInfo
+	if lister, ok := s.objects.(keyPrefixLister); ok {
+		packPrefix, err := os.Key("instances", snap.InstanceID, "packs", snap.ID+"-")
+		if err != nil {
+			return err
+		}
+		objs, err = lister.ListKeyPrefix(ctx, os, packPrefix)
+		if err != nil {
+			return err
+		}
+	} else {
+		objs, err = s.objects.List(ctx, os, packsDir)
+		if err != nil {
+			return err
+		}
+	}
+	dirPrefix := packsDir + "/"
+	namePrefix := snap.ID + "-"
+	var matched []objectstore.ObjectInfo
+	for _, o := range objs {
+		if !strings.HasPrefix(o.Key, dirPrefix) {
+			continue
+		}
+		name := strings.TrimPrefix(o.Key, dirPrefix)
+		if strings.HasPrefix(name, namePrefix) {
+			matched = append(matched, o)
+		}
+	}
+	if len(matched) == 0 {
+		return nil
+	}
 	registered := map[string]bool{}
-	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{TenantID: snap.TenantID, InstanceID: snap.InstanceID})
 		for _, p := range packs {
 			registered[p.ID] = true
@@ -432,18 +471,11 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	if err != nil {
 		return err
 	}
-	prefix, err := os.Key("instances", snap.InstanceID, "packs")
-	if err != nil {
-		return err
-	}
-	objs, err := s.objects.List(ctx, os, prefix)
-	if err != nil {
-		return err
-	}
 	var keys []string
-	for _, o := range objs {
-		name := strings.TrimPrefix(o.Key, prefix+"/")
-		if strings.HasPrefix(name, snap.ID+"-") && !registered[name] {
+	for _, o := range matched {
+		name := strings.TrimPrefix(o.Key, dirPrefix)
+		packID := strings.TrimSuffix(name, ".pack")
+		if !registered[name] && !registered[packID] {
 			keys = append(keys, o.Key)
 		}
 	}

@@ -376,8 +376,11 @@ func TestRestoreFallbackRestoresModeAndMtimeBeforeFsync(t *testing.T) {
 		"f000.txt": 0o000,
 		"d500":     0o500,
 	}
-	seenAtSync := map[string]fs.FileMode{}
-	var syncErr error
+	var (
+		syncMu     sync.Mutex
+		seenAtSync = map[string]fs.FileMode{}
+		syncErr    error
+	)
 
 	policy := restoreSyncStrategy{
 		bulkSync: true,
@@ -387,6 +390,7 @@ func TestRestoreFallbackRestoresModeAndMtimeBeforeFsync(t *testing.T) {
 			if err == nil {
 				base := filepath.Base(f.Name())
 				if want, ok := wantModes[base]; ok {
+					syncMu.Lock()
 					seenAtSync[base] = info.Mode().Perm()
 					if info.Mode().Perm() != want {
 						syncErr = errors.Join(syncErr, fmt.Errorf("%s synced with mode %o, want %o", base, info.Mode().Perm(), want))
@@ -394,6 +398,7 @@ func TestRestoreFallbackRestoresModeAndMtimeBeforeFsync(t *testing.T) {
 					if !info.ModTime().Equal(mtime) {
 						syncErr = errors.Join(syncErr, fmt.Errorf("%s synced with mtime %v, want %v", base, info.ModTime(), mtime))
 					}
+					syncMu.Unlock()
 				}
 			}
 			return syncAndCloseRestore(f)
@@ -553,4 +558,71 @@ func TestRestoreCrossFilesystemMatrix(t *testing.T) {
 			t.Fatalf("err = %v, want post-publish EIO", err)
 		}
 	})
+}
+
+func TestRestoreDeepTreeLRUEvictionAndReset(t *testing.T) {
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	mtime := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	writeDir := func(name string, mode int64) {
+		t.Helper()
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: mode, ModTime: mtime}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile := func(name string, mode int64, body string, tm time.Time) {
+		t.Helper()
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: mode, Size: int64(len(body)), ModTime: tm}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeDir("home/", 0o700)
+	writeDir("workspace/", 0o700)
+	for i := range 90 {
+		dir := fmt.Sprintf("workspace/d%03d/", i)
+		writeDir(dir, 0o700)
+		writeFile(fmt.Sprintf("%sf.txt", dir), 0o600, fmt.Sprintf("v-%d", i), mtime)
+	}
+	writeFile("home/dup.txt", 0o644, "first", mtime)
+	writeFile("home/dup.txt", 0o600, "second", mtime)
+	writeFile("home/zero-time.txt", 0o600, "zt", time.Time{})
+	writeFile("home/sticky.txt", 0o1600, "st", mtime)
+
+	deep := "workspace"
+	for i := range 70 {
+		deep += fmt.Sprintf("/n%02d", i)
+		writeDir(deep+"/", 0o700)
+	}
+	writeFile(deep+"/leaf.txt", 0o600, "deep-leaf", mtime)
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := restoreRoots(t)
+	policy := restoreSyncStrategy{
+		bulkSync: true,
+		syncFS:   func(int) error { return errSyncFSUnsupported },
+	}
+	for range 2 {
+		if err := restoreArchiveWithStrategy(bytes.NewReader(archive.Bytes()), dst, nil, policy); err != nil {
+			t.Fatalf("restoreArchiveWithStrategy failed: %v", err)
+		}
+	}
+	checkRestoreFile(t, filepath.Join(dst["home"], "dup.txt"), "second")
+	info, err := os.Stat(filepath.Join(dst["home"], "dup.txt"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("dup.txt mode = %o, err=%v; want 0600", info.Mode().Perm(), err)
+	}
+	stInfo, err := os.Stat(filepath.Join(dst["home"], "sticky.txt"))
+	if err != nil || stInfo.Mode()&fs.ModeSticky == 0 {
+		t.Fatalf("sticky.txt mode = %v, err=%v; want ModeSticky", stInfo.Mode(), err)
+	}
+	leafPath := dst["workspace"]
+	for i := range 70 {
+		leafPath = filepath.Join(leafPath, fmt.Sprintf("n%02d", i))
+	}
+	checkRestoreFile(t, filepath.Join(leafPath, "leaf.txt"), "deep-leaf")
 }
