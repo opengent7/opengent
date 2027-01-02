@@ -30,6 +30,7 @@ func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *bytes.
 }
 
 func TestExtract(t *testing.T) {
+	t.Parallel()
 	dst := t.TempDir()
 	r := tarOf(t, []tar.Header{
 		{Name: "usr/bin/", Typeflag: tar.TypeDir, Mode: 0o755},
@@ -62,6 +63,7 @@ func TestExtract(t *testing.T) {
 }
 
 func TestExtractRefusesSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	dst := filepath.Join(parent, "rootfs")
 	if err := os.Mkdir(dst, 0o700); err != nil {
@@ -80,6 +82,7 @@ func TestExtractRefusesSymlinkEscape(t *testing.T) {
 }
 
 func TestInsecureRegistry(t *testing.T) {
+	t.Parallel()
 	for host, want := range map[string]bool{
 		"127.0.0.1:15001": true, "localhost:5000": true, "10.42.0.1:15002": true,
 		"registry.cn-hangzhou.aliyuncs.com": false, "8.8.8.8:5000": false,
@@ -94,6 +97,7 @@ func TestInsecureRegistry(t *testing.T) {
 }
 
 func TestEnsureMountPoints(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o750); err != nil {
 		t.Fatal(err)
@@ -126,6 +130,7 @@ func TestEnsureMountPoints(t *testing.T) {
 }
 
 func TestEnsureMountPointsRefusesParentSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	for _, link := range []string{"home", "etc"} {
 		for _, relative := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/relative=%t", link, relative), func(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestPruneRootfs(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	data := filepath.Join(base, "data")
 	runtimes := filepath.Join(data, "runtimes")
@@ -136,6 +137,7 @@ func TestPruneRootfs(t *testing.T) {
 }
 
 func TestPruneImagesPreservesInFlightDetachedPull(t *testing.T) {
+	t.Parallel()
 	blobArrived := make(chan struct{}, 1)
 	releaseBlob := make(chan struct{})
 	ref, _ := runtimeRegistry(t, func(r *http.Request) {

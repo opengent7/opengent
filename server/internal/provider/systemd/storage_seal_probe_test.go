@@ -12,6 +12,7 @@ import (
 )
 
 func TestInspectInstanceStorageReadOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("active_and_stopped_protected_instance_verified", func(t *testing.T) {

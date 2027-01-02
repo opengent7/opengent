@@ -8,14 +8,217 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 )
+
+type sharedDataProtectedFixture struct {
+	mu           sync.Mutex
+	base         string
+	dataDir      string
+	instancesDir string
+	identBase    string
+	builtCount   int
+	owners       []dataOwnership
+	identDirs    []string
+}
+
+var (
+	sharedFixturesMu sync.Mutex
+	sharedFixtures   = map[bool]*sharedDataProtectedFixture{}
+)
+
+func removeDirParallel(base string) {
+	if base == "" {
+		return
+	}
+	var targets []string
+	for _, sub := range []string{filepath.Join(base, "data", "instances"), filepath.Join(base, "identity")} {
+		entries, err := os.ReadDir(sub)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			targets = append(targets, filepath.Join(sub, e.Name()))
+		}
+	}
+	if len(targets) > 0 {
+		workers := min(max(runtime.GOMAXPROCS(0), 1), 8, len(targets))
+		ch := make(chan string, len(targets))
+		for _, p := range targets {
+			ch <- p
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for p := range ch {
+					_ = os.RemoveAll(p)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	_ = os.RemoveAll(base)
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedFixturesMu.Lock()
+	for _, f := range sharedFixtures {
+		removeDirParallel(f.base)
+	}
+	sharedFixturesMu.Unlock()
+	os.Exit(code)
+}
+
+func getSharedDataProtectedFixture(tb testing.TB, n int, needsToken bool) (*sharedDataProtectedFixture, []dataOwnership, []string) {
+	tb.Helper()
+	sharedFixturesMu.Lock()
+	f, ok := sharedFixtures[needsToken]
+	if !ok {
+		f = &sharedDataProtectedFixture{}
+		sharedFixtures[needsToken] = f
+	}
+	sharedFixturesMu.Unlock()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.base == "" {
+		base, err := os.MkdirTemp("", "og-systemd-fixture-*")
+		if err != nil {
+			tb.Fatal(err)
+		}
+		dataDir := filepath.Join(base, "data")
+		instancesDir := filepath.Join(dataDir, "instances")
+		identBase := filepath.Join(base, "identity")
+		if err := os.MkdirAll(instancesDir, 0o700); err != nil {
+			tb.Fatal(err)
+		}
+		if err := os.MkdirAll(identBase, 0o700); err != nil {
+			tb.Fatal(err)
+		}
+		f.base = base
+		f.dataDir = dataDir
+		f.instancesDir = instancesDir
+		f.identBase = identBase
+	}
+
+	if n > f.builtCount {
+		start := f.builtCount
+		addCount := n - start
+		newOwners := make([]dataOwnership, addCount)
+		newIdentDirs := make([]string, addCount)
+		workers := min(max(runtime.GOMAXPROCS(0), 1), 8, addCount)
+		jobs := make(chan int, addCount)
+		for i := start; i < n; i++ {
+			jobs <- i
+		}
+		close(jobs)
+
+		var (
+			errMu    sync.Mutex
+			firstErr error
+			wg       sync.WaitGroup
+		)
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					id := fmt.Sprintf("ins_%04d", i)
+					dir := filepath.Join(f.instancesDir, id)
+					for _, sub := range []string{dir, filepath.Join(dir, "home"), filepath.Join(dir, "workspace")} {
+						if err := os.MkdirAll(sub, 0o700); err != nil {
+							errMu.Lock()
+							if firstErr == nil {
+								firstErr = err
+							}
+							errMu.Unlock()
+							return
+						}
+					}
+					owner, err := inspectData(dir, dataOwnership{
+						Instance:   id,
+						Tenant:     "tnt_bench",
+						Slot:       i,
+						Generation: 0,
+						Owner:      "op_bench",
+					})
+					if err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+						return
+					}
+					b, err := json.Marshal(owner)
+					if err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+						return
+					}
+					if err := os.WriteFile(filepath.Join(dir, dataOwnerFile), b, 0o600); err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+						return
+					}
+					identDir := filepath.Join(f.identBase, id)
+					if err := os.Mkdir(identDir, 0o700); err != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+						return
+					}
+					if needsToken {
+						if err := os.WriteFile(filepath.Join(identDir, ".needs-token"), []byte("1"), 0o600); err != nil {
+							errMu.Lock()
+							if firstErr == nil {
+								firstErr = err
+							}
+							errMu.Unlock()
+							return
+						}
+					}
+					newOwners[i-start] = owner
+					newIdentDirs[i-start] = identDir
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			tb.Fatal(firstErr)
+		}
+		f.owners = append(f.owners, newOwners...)
+		f.identDirs = append(f.identDirs, newIdentDirs...)
+		f.builtCount = n
+	}
+
+	ownersCopy := make([]dataOwnership, n)
+	copy(ownersCopy, f.owners[:n])
+	identCopy := make([]string, n)
+	copy(identCopy, f.identDirs[:n])
+	return f, ownersCopy, identCopy
+}
 
 func benchSystemdProvider(b *testing.B, n int, spawnDelay time.Duration) (*Provider, *atomic.Int64) {
 	b.Helper()
@@ -134,6 +337,7 @@ func BenchmarkSystemdVolumeUsageCancel10k(b *testing.B) {
 }
 
 func TestSystemdBatch200UnitsMixedAndChunking(t *testing.T) {
+	t.Parallel()
 	var spawns atomic.Int64
 	active := make(map[string]bool)
 	missing := make(map[string]bool)
@@ -241,6 +445,7 @@ func TestSystemdBatch200UnitsMixedAndChunking(t *testing.T) {
 }
 
 func TestSystemdVolumeUsageCancel10kTree(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	p, err := New(Options{DataDir: dataDir, UnitDir: t.TempDir()})
 	if err != nil {
@@ -329,16 +534,7 @@ func benchDataProtectedProvider(tb testing.TB, n int, needsToken bool, realSpawn
 			tb.Skipf("true binary not found for real OS spawn benchmark: %v", err)
 		}
 	}
-	base := tb.TempDir()
-	dataDir := filepath.Join(base, "data")
-	instancesDir := filepath.Join(dataDir, "instances")
-	if err := os.MkdirAll(instancesDir, 0o700); err != nil {
-		tb.Fatal(err)
-	}
-	identBase := filepath.Join(base, "identity")
-	if err := os.MkdirAll(identBase, 0o700); err != nil {
-		tb.Fatal(err)
-	}
+	fixture, owners, identList := getSharedDataProtectedFixture(tb, n, needsToken)
 
 	var spawns atomic.Int64
 	meta := make(map[string]benchUnitMeta, n)
@@ -347,40 +543,9 @@ func benchDataProtectedProvider(tb testing.TB, n int, needsToken bool, realSpawn
 
 	for i := range n {
 		id := fmt.Sprintf("ins_%04d", i)
-		dir := filepath.Join(instancesDir, id)
-		for _, sub := range []string{dir, filepath.Join(dir, "home"), filepath.Join(dir, "workspace")} {
-			if err := os.MkdirAll(sub, 0o700); err != nil {
-				tb.Fatal(err)
-			}
-		}
-		owner, err := inspectData(dir, dataOwnership{
-			Instance:   id,
-			Tenant:     "tnt_bench",
-			Slot:       i,
-			Generation: 0,
-			Owner:      "op_bench",
-		})
-		if err != nil {
-			tb.Fatal(err)
-		}
-		b, err := json.Marshal(owner)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, dataOwnerFile), b, 0o600); err != nil {
-			tb.Fatal(err)
-		}
-
-		identDir := filepath.Join(identBase, id)
-		if err := os.Mkdir(identDir, 0o700); err != nil {
-			tb.Fatal(err)
-		}
-		if needsToken {
-			if err := os.WriteFile(filepath.Join(identDir, ".needs-token"), []byte("1"), 0o600); err != nil {
-				tb.Fatal(err)
-			}
-		}
-		identDirs[dir] = identDir
+		dir := filepath.Join(fixture.instancesDir, id)
+		identDirs[dir] = identList[i]
+		owner := owners[i]
 
 		recs[id] = record{
 			Slot:        i,
@@ -431,7 +596,7 @@ func benchDataProtectedProvider(tb testing.TB, n int, needsToken bool, realSpawn
 		return formatSystemctlShowProps(units, props, meta), nil
 	}
 
-	p, err := New(Options{DataDir: dataDir, UnitDir: filepath.Join(base, "units"), Run: run})
+	p, err := New(Options{DataDir: fixture.dataDir, UnitDir: tb.TempDir(), Run: run})
 	if err != nil {
 		tb.Fatal(err)
 	}

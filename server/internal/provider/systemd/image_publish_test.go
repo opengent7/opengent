@@ -28,6 +28,7 @@ import (
 )
 
 func TestConcurrentPullPreservesPublishedRootfs(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var enabled atomic.Bool
@@ -100,6 +101,7 @@ func TestConcurrentPullPreservesPublishedRootfs(t *testing.T) {
 }
 
 func TestPullDoesNotRemoveAnIncompleteExistingDirectory(t *testing.T) {
+	t.Parallel()
 	ref, digest := runtimeRegistry(t, nil)
 	dir := t.TempDir()
 	final := filepath.Join(dir, rootfsName(digest))
@@ -155,6 +157,7 @@ func runtimeRegistry(t *testing.T, beforeRequest func(*http.Request)) (ref, dige
 }
 
 func TestPullRootfsUsesRegistryToken(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	auths := map[string]bool{}
 	ref, _ := runtimeRegistry(t, func(r *http.Request) {
@@ -184,6 +187,7 @@ func TestPullRootfsUsesRegistryToken(t *testing.T) {
 }
 
 func TestPullRootfsPinnedDigestReusesLocalRootfsWithoutNetwork(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	ref, digest := runtimeRegistry(t, func(*http.Request) {
 		requests.Add(1)
@@ -228,6 +232,7 @@ func TestPullRootfsPinnedDigestReusesLocalRootfsWithoutNetwork(t *testing.T) {
 }
 
 func TestPullRootfsMultiArchIndexUsesLocalCacheWithoutNetwork(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

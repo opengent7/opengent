@@ -62,6 +62,7 @@ func protectedEnsure(p *Provider, s docker.Spec, generation int32, owner string,
 }
 
 func TestProtectedDataInitialRetryAndLoss(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	if err := protectedEnsure(p, s, 0, "op_create", true); err != nil {
 		t.Fatal(err)
@@ -101,6 +102,7 @@ func TestProtectedDataInitialRetryAndLoss(t *testing.T) {
 }
 
 func TestProtectedDataLegacyAdoptionAndMissingEvidence(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	if err := p.Ensure(context.Background(), s); err != nil {
 		t.Fatal(err)
@@ -133,6 +135,7 @@ func TestProtectedDataLegacyAdoptionAndMissingEvidence(t *testing.T) {
 }
 
 func TestProtectedDataAuthorizedRetryAfterRuntimeFailure(t *testing.T) {
+	t.Parallel()
 	fail := true
 	p, s := newDataTestProvider(t, func() error {
 		if fail {
@@ -156,6 +159,7 @@ func TestProtectedDataAuthorizedRetryAfterRuntimeFailure(t *testing.T) {
 }
 
 func TestProtectedDataDetectsDirectoryReplacementAndMarkerLoss(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	if err := protectedEnsure(p, s, 2, "op_create", true); err != nil {
 		t.Fatal(err)
@@ -193,6 +197,7 @@ func TestProtectedDataDetectsDirectoryReplacementAndMarkerLoss(t *testing.T) {
 }
 
 func TestInPlaceIdentityRepairKeepsUnitRunningAndDoesNotReplaceToken(t *testing.T) {
+	t.Parallel()
 	p, spec := newDataTestProvider(t, nil)
 	owner := "op_identity"
 	if err := protectedEnsure(p, spec, 0, owner, true); err != nil {
@@ -316,6 +321,7 @@ func TestInPlaceIdentityRepairKeepsUnitRunningAndDoesNotReplaceToken(t *testing.
 }
 
 func TestLegacyEnsureRejectsMissingOrRedirectedData(t *testing.T) {
+	t.Parallel()
 	for _, attack := range []string{"missing", "symlink", "orphan marker"} {
 		t.Run(attack, func(t *testing.T) {
 			p, s := newDataTestProvider(t, nil)
@@ -355,6 +361,7 @@ func TestLegacyEnsureRejectsMissingOrRedirectedData(t *testing.T) {
 }
 
 func TestProtectedDataInterruptedPublication(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	if err := protectedEnsure(p, s, 0, "op_create", true); err != nil {
 		t.Fatal(err)
@@ -400,6 +407,7 @@ func TestProtectedDataInterruptedPublication(t *testing.T) {
 }
 
 func TestProtectedDataRejectsUnsafeMarkerAndWrongLegacyUID(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	if err := p.Ensure(t.Context(), s); err != nil {
 		t.Fatal(err)
@@ -434,6 +442,7 @@ func TestProtectedDataRejectsUnsafeMarkerAndWrongLegacyUID(t *testing.T) {
 }
 
 func TestSSHIdentityCertificateAndTokenPublication(t *testing.T) {
+	t.Parallel()
 	instance := ids.New(ids.Instance)
 	ca, caPEM, _, err := pki.GenerateCA("test", clock.Real{})
 	if err != nil {
@@ -480,6 +489,7 @@ func TestSSHIdentityCertificateAndTokenPublication(t *testing.T) {
 }
 
 func TestProtectedRetryReloadsUnitAfterFailedDaemonReload(t *testing.T) {
+	t.Parallel()
 	p, s := newDataTestProvider(t, nil)
 	run := p.o.Run
 	reloads := 0

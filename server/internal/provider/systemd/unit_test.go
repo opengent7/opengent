@@ -6,6 +6,7 @@ import (
 )
 
 func TestRenderUnit(t *testing.T) {
+	t.Parallel()
 	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
 	u := RenderUnit(UnitSpec{
 		InstanceID: "ins_01ABC", Rootfs: "/var/lib/opengent/runtimes/sha256-x/rootfs",
@@ -38,6 +39,7 @@ func TestRenderUnit(t *testing.T) {
 }
 
 func TestRenderEnv(t *testing.T) {
+	t.Parallel()
 	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
 	env, err := RenderEnv(map[string]string{"OPENGENT_TUNNEL_TOKEN": `a"b$c\d`, "OPENGENT_INSTANCE_ID": "ins_1"}, id)
 	if err != nil {
@@ -64,6 +66,7 @@ func TestRenderEnv(t *testing.T) {
 }
 
 func TestRewriteAccounts(t *testing.T) {
+	t.Parallel()
 	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
 	passwd := "root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n" //nolint:gosec // 账户文件样例，不是凭据
 	got := string(RewriteAccounts([]byte(passwd), false, id))
@@ -77,6 +80,7 @@ func TestRewriteAccounts(t *testing.T) {
 }
 
 func TestRewriteAccountsPreservesLongGroupLines(t *testing.T) {
+	t.Parallel()
 	members := strings.Repeat("member,", 10000) + "last"
 	input := "large:x:123:" + members + "\r\nagent:x:10001:\r\nog-runtime:x:10002:"
 	want := "large:x:123:" + members + "\nagent:x:200010:\nog-runtime:x:200011:\n"
