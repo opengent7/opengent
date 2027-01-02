@@ -299,17 +299,20 @@ type geminiSpliceField struct {
 }
 
 type geminiSplicer struct {
-	src    []byte
-	out    []byte
-	fields []geminiSpliceField
+	src     []byte
+	out     []byte
+	fields  []geminiSpliceField
+	ownKeys []wire.Span
 }
 
 func spliceGeminiCamel(body []byte, start int) ([]byte, bool) {
 	var fieldBacking [64]geminiSpliceField
+	var keyBacking [64]wire.Span
 	s := geminiSplicer{
-		src:    body,
-		out:    make([]byte, 0, len(body)),
-		fields: fieldBacking[:0],
+		src:     body,
+		out:     make([]byte, 0, len(body)),
+		fields:  fieldBacking[:0],
+		ownKeys: keyBacking[:0],
 	}
 	end, ok := s.spliceValue(start, 0)
 	if !ok || wire.SkipJSONSpace(body, end) != len(body) {
@@ -433,19 +436,40 @@ func (s *geminiSplicer) spliceObject(pos int, depth int) (int, bool) {
 		targetKey := s.out[keyOutStart:keyOutEnd]
 		var valEnd int
 		if isGeminiOwnRaw(targetKey) {
-			valEnd, valid = wire.SkipJSONValue(b, valStart)
-			if !valid {
-				return 0, false
-			}
-			val := b[valStart:valEnd]
-			if string(targetKey) == "response" && !isSimpleGeminiResponse(val) {
-				norm, ok := normalizeGeminiOwnValue(val)
-				if !ok {
+			if string(targetKey) == "response" {
+				valEnd, valid = wire.SkipJSONValue(b, valStart)
+				if !valid {
 					return 0, false
 				}
-				s.out = append(s.out, norm...)
+				val := b[valStart:valEnd]
+				if !isSimpleGeminiResponse(val) {
+					norm, ok := normalizeGeminiOwnValue(val)
+					if !ok {
+						return 0, false
+					}
+					s.out = append(s.out, norm...)
+				} else {
+					s.out = append(s.out, val...)
+				}
 			} else {
-				s.out = append(s.out, val...)
+				var amb bool
+				valEnd, amb, valid = scanNoDupValueAt(b, valStart, depth+1, s.ownKeys)
+				if !valid {
+					return 0, false
+				}
+				if amb {
+					valEnd, valid = wire.SkipJSONValue(b, valStart)
+					if !valid {
+						return 0, false
+					}
+					norm, ok := normalizeGeminiOwnValue(b[valStart:valEnd])
+					if !ok {
+						return 0, false
+					}
+					s.out = append(s.out, norm...)
+				} else {
+					s.out = append(s.out, b[valStart:valEnd]...)
+				}
 			}
 		} else if len(targetKey) == 8 && wire.EqualFoldASCIIBytes(targetKey, "response") {
 			return 0, false
@@ -489,6 +513,155 @@ func (s *geminiSplicer) spliceObject(pos int, depth int) (int, bool) {
 	}
 }
 
+func equalFoldASCII(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func hasDuplicateKeySpans(b []byte, spans []wire.Span) bool {
+	m := len(spans)
+	if m <= 1 {
+		return false
+	}
+	if m <= 32 {
+		for i := range m {
+			ki := b[spans[i].Start:spans[i].End]
+			for j := i + 1; j < m; j++ {
+				if bytes.Equal(ki, b[spans[j].Start:spans[j].End]) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	seen := make(map[string]struct{}, m)
+	for _, sp := range spans {
+		k := string(b[sp.Start:sp.End])
+		if _, dup := seen[k]; dup {
+			return true
+		}
+		seen[k] = struct{}{}
+	}
+	return false
+}
+
+func scanNoDupValueAt(b []byte, pos int, depth int, keys []wire.Span) (end int, amb bool, valid bool) {
+	n := len(b)
+	if pos >= n {
+		return 0, false, false
+	}
+	if depth > geminiMaxFastDepth {
+		return 0, true, true
+	}
+	switch b[pos] {
+	case '{':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false, false
+		}
+		if b[pos] == '}' {
+			return pos + 1, false, true
+		}
+		keyBase := len(keys)
+		for {
+			keyStart := pos
+			keyEnd, hasEsc, _, ok := wire.ScanJSONStringMeta(b, pos)
+			if !ok {
+				return 0, false, false
+			}
+			if hasEsc {
+				return 0, true, true
+			}
+			pos = wire.SkipJSONSpace(b, keyEnd)
+			if pos >= n || b[pos] != ':' {
+				return 0, false, false
+			}
+			valStart := wire.SkipJSONSpace(b, pos+1)
+			if valStart >= n {
+				return 0, false, false
+			}
+			keys = append(keys, wire.Span{Start: keyStart + 1, End: keyEnd - 1})
+			valEnd, subAmb, subValid := scanNoDupValueAt(b, valStart, depth+1, keys)
+			if !subValid {
+				return 0, false, false
+			}
+			if subAmb {
+				return 0, true, true
+			}
+			pos = wire.SkipJSONSpace(b, valEnd)
+			if pos >= n {
+				return 0, false, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false, false
+				}
+				continue
+			}
+			if b[pos] == '}' {
+				if hasDuplicateKeySpans(b, keys[keyBase:]) {
+					return 0, true, true
+				}
+				return pos + 1, false, true
+			}
+			return 0, false, false
+		}
+	case '[':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false, false
+		}
+		if b[pos] == ']' {
+			return pos + 1, false, true
+		}
+		for {
+			next, subAmb, subValid := scanNoDupValueAt(b, pos, depth+1, keys)
+			if !subValid {
+				return 0, false, false
+			}
+			if subAmb {
+				return 0, true, true
+			}
+			pos = wire.SkipJSONSpace(b, next)
+			if pos >= n {
+				return 0, false, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false, false
+				}
+				continue
+			}
+			if b[pos] == ']' {
+				return pos + 1, false, true
+			}
+			return 0, false, false
+		}
+	default:
+		vEnd, ok := wire.SkipJSONValue(b, pos)
+		return vEnd, false, ok
+	}
+}
+
 func (s *geminiSplicer) resolveObjectCollisions(objOutStart, fieldBase int, hasSnake bool) bool {
 	fs := s.fields[fieldBase:]
 	m := len(fs)
@@ -507,24 +680,38 @@ func (s *geminiSplicer) resolveObjectCollisions(objOutStart, fieldBase int, hasS
 			}
 		}
 	}
-	if !hasSnake {
-		return true
-	}
 	var dropMask uint32
+	if hasSnake {
+		for i := range m {
+			ki := s.out[fs[i].keyOutStart:fs[i].keyOutEnd]
+			for j := i + 1; j < m; j++ {
+				kj := s.out[fs[j].keyOutStart:fs[j].keyOutEnd]
+				if !bytes.Equal(ki, kj) {
+					continue
+				}
+				if fs[i].isSnake && fs[j].isSnake {
+					return false
+				}
+				if fs[i].isSnake {
+					dropMask |= uint32(1) << i
+				} else {
+					dropMask |= uint32(1) << j
+				}
+			}
+		}
+	}
 	for i := range m {
+		if dropMask&(uint32(1)<<i) != 0 {
+			continue
+		}
 		ki := s.out[fs[i].keyOutStart:fs[i].keyOutEnd]
 		for j := i + 1; j < m; j++ {
-			kj := s.out[fs[j].keyOutStart:fs[j].keyOutEnd]
-			if !bytes.Equal(ki, kj) {
+			if dropMask&(uint32(1)<<j) != 0 {
 				continue
 			}
-			if fs[i].isSnake && fs[j].isSnake {
+			kj := s.out[fs[j].keyOutStart:fs[j].keyOutEnd]
+			if equalFoldASCII(ki, kj) {
 				return false
-			}
-			if fs[i].isSnake {
-				dropMask |= uint32(1) << i
-			} else {
-				dropMask |= uint32(1) << j
 			}
 		}
 	}
@@ -1288,7 +1475,7 @@ func hasASCIIUpperBytes(b []byte) bool {
 	return false
 }
 
-func scanGeminiSchemaTypeVal(b []byte, pos int) (uint8, int) {
+func scanGeminiSchemaTypeVal(b []byte, pos int, depth int, keys []wire.Span) (uint8, int) {
 	n := len(b)
 	if pos >= n {
 		return geminiSchemaInvalid, 0
@@ -1323,10 +1510,13 @@ func scanGeminiSchemaTypeVal(b []byte, pos int) (uint8, int) {
 					return geminiSchemaTransform, elEnd
 				}
 			} else {
-				var ok bool
-				elEnd, ok = wire.SkipJSONValue(b, pos)
+				var amb, ok bool
+				elEnd, amb, ok = scanNoDupValueAt(b, pos, depth+1, keys)
 				if !ok {
 					return geminiSchemaInvalid, 0
+				}
+				if amb {
+					return geminiSchemaTransform, 0
 				}
 			}
 			pos = wire.SkipJSONSpace(b, elEnd)
@@ -1346,180 +1536,213 @@ func scanGeminiSchemaTypeVal(b []byte, pos int) (uint8, int) {
 			return geminiSchemaInvalid, 0
 		}
 	default:
-		end, ok := wire.SkipJSONValue(b, pos)
+		end, amb, ok := scanNoDupValueAt(b, pos, depth+1, keys)
 		if !ok {
 			return geminiSchemaInvalid, 0
+		}
+		if amb {
+			return geminiSchemaTransform, 0
 		}
 		return geminiSchemaClean, end
 	}
 }
 
-func scanGeminiSchemaNamedMap(b []byte, pos int, depth int, nodes *int) (uint8, int) {
+func scanGeminiSchemaNamedMap(b []byte, pos int, depth int, nodes int, keys []wire.Span) (uint8, int, int) {
 	n := len(b)
 	pos = wire.SkipJSONSpace(b, pos+1)
 	if pos >= n {
-		return geminiSchemaInvalid, 0
+		return geminiSchemaInvalid, 0, nodes
 	}
 	if b[pos] == '}' {
-		return geminiSchemaClean, pos + 1
+		return geminiSchemaClean, pos + 1, nodes
 	}
+	keyBase := len(keys)
 	for {
-		keyEnd, _, _, ok := wire.ScanJSONStringMeta(b, pos)
+		keyStart := pos
+		keyEnd, hasEsc, _, ok := wire.ScanJSONStringMeta(b, pos)
 		if !ok {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
+		}
+		if hasEsc {
+			return geminiSchemaTransform, 0, nodes
 		}
 		pos = wire.SkipJSONSpace(b, keyEnd)
 		if pos >= n || b[pos] != ':' {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 		valStart := wire.SkipJSONSpace(b, pos+1)
 		if valStart >= n {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
-		sub, valEnd := scanGeminiSchemaAt(b, valStart, depth+1, nodes)
+		keys = append(keys, wire.Span{Start: keyStart + 1, End: keyEnd - 1})
+		var sub uint8
+		var valEnd int
+		sub, valEnd, nodes = scanGeminiSchemaAt(b, valStart, depth+1, nodes, keys)
 		if sub != geminiSchemaClean {
-			return sub, valEnd
+			return sub, valEnd, nodes
 		}
 		pos = wire.SkipJSONSpace(b, valEnd)
 		if pos >= n {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
 			if pos >= n {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
 			continue
 		}
 		if b[pos] == '}' {
-			return geminiSchemaClean, pos + 1
+			if hasDuplicateKeySpans(b, keys[keyBase:]) {
+				return geminiSchemaTransform, 0, nodes
+			}
+			return geminiSchemaClean, pos + 1, nodes
 		}
-		return geminiSchemaInvalid, 0
+		return geminiSchemaInvalid, 0, nodes
 	}
 }
 
-func scanGeminiSchemaAt(b []byte, pos int, depth int, nodes *int) (uint8, int) {
-	*nodes++
-	if depth > maxGeminiSchemaDepth || *nodes > maxGeminiSchemaNodes {
-		return geminiSchemaTransform, 0
+func scanGeminiSchemaAt(b []byte, pos int, depth int, nodes int, keys []wire.Span) (uint8, int, int) {
+	nodes++
+	if depth > maxGeminiSchemaDepth || nodes > maxGeminiSchemaNodes {
+		return geminiSchemaTransform, 0, nodes
 	}
 	n := len(b)
 	if pos >= n {
-		return geminiSchemaInvalid, 0
+		return geminiSchemaInvalid, 0, nodes
 	}
 	switch b[pos] {
 	case '{':
 		pos = wire.SkipJSONSpace(b, pos+1)
 		if pos >= n {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 		if b[pos] == '}' {
-			return geminiSchemaClean, pos + 1
+			return geminiSchemaClean, pos + 1, nodes
 		}
+		keyBase := len(keys)
 		for {
 			keyStart := pos
 			keyEnd, hasEsc, _, ok := wire.ScanJSONStringMeta(b, pos)
 			if !ok {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
 			if hasEsc {
-				return geminiSchemaTransform, 0
+				return geminiSchemaTransform, 0, nodes
 			}
 			pos = wire.SkipJSONSpace(b, keyEnd)
 			if pos >= n || b[pos] != ':' {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
 			valStart := wire.SkipJSONSpace(b, pos+1)
 			if valStart >= n {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
+			keys = append(keys, wire.Span{Start: keyStart + 1, End: keyEnd - 1})
 			k := b[keyStart+1 : keyEnd-1]
 			var valEnd int
 			switch string(k) {
 			case "nullable", "propertyOrdering", "example":
-				return geminiSchemaTransform, 0
+				return geminiSchemaTransform, 0, nodes
 			case "type":
-				sub, end := scanGeminiSchemaTypeVal(b, valStart)
+				sub, end := scanGeminiSchemaTypeVal(b, valStart, depth, keys)
 				if sub != geminiSchemaClean {
-					return sub, end
+					return sub, end, nodes
 				}
 				valEnd = end
 			case "default", "const", "enum", "examples":
-				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				var amb bool
+				valEnd, amb, ok = scanNoDupValueAt(b, valStart, depth+1, keys)
 				if !ok {
-					return geminiSchemaInvalid, 0
+					return geminiSchemaInvalid, 0, nodes
+				}
+				if amb {
+					return geminiSchemaTransform, 0, nodes
 				}
 			case "properties", "patternProperties", "$defs", "definitions":
 				if b[valStart] == '{' {
-					sub, end := scanGeminiSchemaNamedMap(b, valStart, depth, nodes)
+					var sub uint8
+					var end int
+					sub, end, nodes = scanGeminiSchemaNamedMap(b, valStart, depth, nodes, keys)
 					if sub != geminiSchemaClean {
-						return sub, end
+						return sub, end, nodes
 					}
 					valEnd = end
 				} else {
-					valEnd, ok = wire.SkipJSONValue(b, valStart)
+					var amb bool
+					valEnd, amb, ok = scanNoDupValueAt(b, valStart, depth+1, keys)
 					if !ok {
-						return geminiSchemaInvalid, 0
+						return geminiSchemaInvalid, 0, nodes
+					}
+					if amb {
+						return geminiSchemaTransform, 0, nodes
 					}
 				}
 			default:
-				sub, end := scanGeminiSchemaAt(b, valStart, depth+1, nodes)
+				var sub uint8
+				var end int
+				sub, end, nodes = scanGeminiSchemaAt(b, valStart, depth+1, nodes, keys)
 				if sub != geminiSchemaClean {
-					return sub, end
+					return sub, end, nodes
 				}
 				valEnd = end
 			}
 			pos = wire.SkipJSONSpace(b, valEnd)
 			if pos >= n {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
 			if b[pos] == ',' {
 				pos = wire.SkipJSONSpace(b, pos+1)
 				if pos >= n {
-					return geminiSchemaInvalid, 0
+					return geminiSchemaInvalid, 0, nodes
 				}
 				continue
 			}
 			if b[pos] == '}' {
-				return geminiSchemaClean, pos + 1
+				if hasDuplicateKeySpans(b, keys[keyBase:]) {
+					return geminiSchemaTransform, 0, nodes
+				}
+				return geminiSchemaClean, pos + 1, nodes
 			}
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 	case '[':
 		pos = wire.SkipJSONSpace(b, pos+1)
 		if pos >= n {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 		if b[pos] == ']' {
-			return geminiSchemaClean, pos + 1
+			return geminiSchemaClean, pos + 1, nodes
 		}
 		for {
-			sub, next := scanGeminiSchemaAt(b, pos, depth+1, nodes)
+			var sub uint8
+			var next int
+			sub, next, nodes = scanGeminiSchemaAt(b, pos, depth+1, nodes, keys)
 			if sub != geminiSchemaClean {
-				return sub, next
+				return sub, next, nodes
 			}
 			pos = wire.SkipJSONSpace(b, next)
 			if pos >= n {
-				return geminiSchemaInvalid, 0
+				return geminiSchemaInvalid, 0, nodes
 			}
 			if b[pos] == ',' {
 				pos = wire.SkipJSONSpace(b, pos+1)
 				if pos >= n {
-					return geminiSchemaInvalid, 0
+					return geminiSchemaInvalid, 0, nodes
 				}
 				continue
 			}
 			if b[pos] == ']' {
-				return geminiSchemaClean, pos + 1
+				return geminiSchemaClean, pos + 1, nodes
 			}
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
 	default:
 		end, ok := wire.SkipJSONValue(b, pos)
 		if !ok {
-			return geminiSchemaInvalid, 0
+			return geminiSchemaInvalid, 0, nodes
 		}
-		return geminiSchemaClean, end
+		return geminiSchemaClean, end, nodes
 	}
 }
 
@@ -1531,8 +1754,8 @@ func geminiOpenAPIToJSONSchema(raw json.RawMessage) json.RawMessage {
 	if pos >= len(raw) {
 		return raw
 	}
-	nodes := 0
-	status, end := scanGeminiSchemaAt(raw, pos, 0, &nodes)
+	var keyBacking [64]wire.Span
+	status, end, _ := scanGeminiSchemaAt(raw, pos, 0, 0, keyBacking[:0])
 	switch status {
 	case geminiSchemaClean:
 		if wire.SkipJSONSpace(raw, end) == len(raw) {

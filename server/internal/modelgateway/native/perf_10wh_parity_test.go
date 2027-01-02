@@ -5,13 +5,53 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
+
+func countBedrockRawMembers(t *testing.T, raw []byte) int {
+	t.Helper()
+	var walk func(b []byte) int
+	walk = func(b []byte) int {
+		b = bytes.TrimSpace(b)
+		if len(b) == 0 {
+			return 0
+		}
+		switch b[0] {
+		case '{':
+			total := 0
+			ok := wire.VisitObjectFields(b, func(f wire.TopLevelField) bool {
+				total++
+				total += walk(f.ValRaw(b))
+				return true
+			})
+			if !ok {
+				t.Fatalf("invalid JSON object: %s", b)
+			}
+			return total
+		case '[':
+			total := 0
+			ok := wire.VisitArraySpans(b, func(start, end int) bool {
+				total += walk(b[start:end])
+				return true
+			})
+			if !ok {
+				t.Fatalf("invalid JSON array: %s", b)
+			}
+			return total
+		default:
+			return 0
+		}
+	}
+	return walk(raw)
+}
 
 func TestTransformChatToBedrockConverseRawJSONPassThroughParity(t *testing.T) {
 	cases := []struct {
-		name string
-		in   string
-		want string
+		name            string
+		in              string
+		want            string
+		checkExactCount bool
 	}{
 		{
 			name: "valid_tool_schema_and_object_args",
@@ -49,6 +89,7 @@ func TestTransformChatToBedrockConverseRawJSONPassThroughParity(t *testing.T) {
 					{"role":"user","content":[{"toolResult":{"toolUseId":"c1","content":[{"text":"done"}]}}]}
 				]
 			}`,
+			checkExactCount: true,
 		},
 		{
 			name: "non_object_and_invalid_tool_args_and_null_schema_fallback",
@@ -93,6 +134,48 @@ func TestTransformChatToBedrockConverseRawJSONPassThroughParity(t *testing.T) {
 					]}
 				]
 			}`,
+			checkExactCount: true,
+		},
+		{
+			name: "sf6_overflow_underflow_large_int_and_duplicate_keys_parity",
+			in: `{
+				"model":"anthropic.claude-sonnet-4-5-v1:0",
+				"tools":[
+					{"type":"function","function":{"name":"t_overflow","parameters":{"type":"object","default":1e400}}},
+					{"type":"function","function":{"name":"t_underflow","parameters":{"type":"object","default":1e-400}}},
+					{"type":"function","function":{"name":"t_dup","parameters":{"type":"object","properties":{"a":{"type":"string"},"a":{"type":"integer"},"b":{"type":"number","default":9007199254740993}}}}},
+					{"type":"function","function":{"name":"t_esc_dup","parameters":{"type":"object","properties":{"a":{"type":"string"},"\u0061":{"type":"boolean"}}}}}
+				],
+				"messages":[
+					{"role":"user","content":"go"},
+					{"role":"assistant","tool_calls":[
+						{"id":"c_ovf","type":"function","function":{"name":"t_overflow","arguments":"{\"n\":1e400}"}},
+						{"id":"c_unf","type":"function","function":{"name":"t_underflow","arguments":"{\"n\":1e-400}"}},
+						{"id":"c_big","type":"function","function":{"name":"t_dup","arguments":"{\"id\":9007199254740993,\"neg\":-0}"}},
+						{"id":"c_dup","type":"function","function":{"name":"t_dup","arguments":"{\"k\":1,\"k\":2,\"nested\":{\"x\":1,\"\u0078\":3}}"}}
+					]}
+				]
+			}`,
+			want: `{
+				"toolConfig":{
+					"tools":[
+						{"toolSpec":{"name":"t_overflow","inputSchema":{"json":{"properties":{},"type":"object"}}}},
+						{"toolSpec":{"name":"t_underflow","inputSchema":{"json":{"type":"object","default":0}}}},
+						{"toolSpec":{"name":"t_dup","inputSchema":{"json":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"number","default":9007199254740992}}}}}},
+						{"toolSpec":{"name":"t_esc_dup","inputSchema":{"json":{"type":"object","properties":{"a":{"type":"boolean"}}}}}}
+					]
+				},
+				"messages":[
+					{"role":"user","content":[{"text":"go"}]},
+					{"role":"assistant","content":[
+						{"toolUse":{"toolUseId":"c_ovf","name":"t_overflow","input":{}}},
+						{"toolUse":{"toolUseId":"c_unf","name":"t_underflow","input":{"n":0}}},
+						{"toolUse":{"toolUseId":"c_big","name":"t_dup","input":{"id":9007199254740992,"neg":-0}}},
+						{"toolUse":{"toolUseId":"c_dup","name":"t_dup","input":{"k":2,"nested":{"x":3}}}}
+					]}
+				]
+			}`,
+			checkExactCount: true,
 		},
 	}
 
@@ -101,6 +184,13 @@ func TestTransformChatToBedrockConverseRawJSONPassThroughParity(t *testing.T) {
 			gotBytes, err := transformChatToBedrockConverse([]byte(tc.in))
 			if err != nil {
 				t.Fatalf("transformChatToBedrockConverse: %v", err)
+			}
+			if tc.checkExactCount {
+				gotMembers := countBedrockRawMembers(t, gotBytes)
+				wantMembers := countBedrockRawMembers(t, []byte(tc.want))
+				if gotMembers != wantMembers {
+					t.Fatalf("raw object member count mismatch: got=%d (%s), want=%d (%s)", gotMembers, gotBytes, wantMembers, tc.want)
+				}
 			}
 			var got, want any
 			decG := json.NewDecoder(bytes.NewReader(gotBytes))

@@ -37,17 +37,18 @@ type aBlock struct {
 }
 
 type aInBlock struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	Source    *aSource        `json:"source,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	IsError   bool            `json:"is_error,omitempty"`
-	Thinking  string          `json:"thinking,omitempty"`
-	Signature string          `json:"signature,omitempty"`
+	Type         string            `json:"type"`
+	Text         string            `json:"text,omitempty"`
+	Source       *aSource          `json:"source,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Input        json.RawMessage   `json:"input,omitempty"`
+	ToolUseID    string            `json:"tool_use_id,omitempty"`
+	Content      json.RawMessage   `json:"content,omitempty"`
+	IsError      bool              `json:"is_error,omitempty"`
+	Thinking     string            `json:"thinking,omitempty"`
+	Signature    string            `json:"signature,omitempty"`
+	CacheControl map[string]string `json:"cache_control,omitempty"`
 }
 
 func ephemeral() map[string]string { return map[string]string{"type": "ephemeral"} }
@@ -267,7 +268,7 @@ func buildAnthropic(r *Request, model string) []byte {
 			case ToolResult:
 				var c any = p.Text
 				if len(p.Images) > 0 {
-					blocks := make([]aBlock, 0, len(p.Images)+1)
+					blocks := make([]aBlock, 0, len(p.Images))
 					if strings.TrimSpace(p.Text) != "" {
 						blocks = append(blocks, aBlock{Type: "text", Text: p.Text})
 					}

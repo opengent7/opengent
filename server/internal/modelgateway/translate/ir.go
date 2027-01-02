@@ -543,7 +543,7 @@ func toolOutput(raw json.RawMessage) (string, []Part) {
 		ImageURL json.RawMessage `json:"image_url"`
 	}
 	if json.Unmarshal(raw, &blocks) != nil {
-		return stringOrText(raw), nil
+		return toolOutputFallback(raw)
 	}
 	var sb strings.Builder
 	var images []Part
@@ -580,6 +580,49 @@ func toolOutput(raw json.RawMessage) (string, []Part) {
 		}
 	}
 	return sb.String(), images
+}
+
+func toolOutputFallback(raw json.RawMessage) (string, []Part) {
+	text := stringOrText(raw)
+	var blocks []struct {
+		Type   string `json:"type"`
+		Source *struct {
+			MediaType string `json:"media_type"`
+			Data      string `json:"data"`
+			URL       string `json:"url"`
+		} `json:"source"`
+		ImageURL json.RawMessage `json:"image_url"`
+	}
+	if firstJSONByte(raw) != '[' || json.Unmarshal(raw, &blocks) != nil {
+		return text, nil
+	}
+	var images []Part
+	for _, b := range blocks {
+		switch b.Type {
+		case "image":
+			if s := b.Source; s != nil && s.Data != "" {
+				images = append(images, Part{Kind: Image, MediaType: s.MediaType, Data: s.Data})
+			} else if s != nil && s.URL != "" {
+				images = append(images, Part{Kind: Image, URL: s.URL})
+			}
+		case "input_image", "image_url":
+			var u string
+			switch firstJSONByte(b.ImageURL) {
+			case '"':
+				_ = json.Unmarshal(b.ImageURL, &u)
+			case '{':
+				var o struct {
+					URL string `json:"url"`
+				}
+				_ = json.Unmarshal(b.ImageURL, &o)
+				u = o.URL
+			}
+			if u != "" {
+				images = append(images, imagePart(u))
+			}
+		}
+	}
+	return text, images
 }
 
 func effortOf(s string) string {

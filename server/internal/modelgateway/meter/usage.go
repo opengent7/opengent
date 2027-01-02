@@ -4,7 +4,6 @@
 package meter
 
 import (
-	"bytes"
 	"encoding/json"
 )
 
@@ -400,9 +399,6 @@ func responsesStopReason(status string, inc *responsesIncompleteDetails, output 
 }
 
 func upstreamStop(b []byte) string {
-	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) && !bytes.Contains(b, []byte(`finishReason"`)) {
-		return ""
-	}
 	var v struct {
 		StopReason string `json:"stop_reason"`
 		Delta      struct {

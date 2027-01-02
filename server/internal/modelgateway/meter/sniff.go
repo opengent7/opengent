@@ -379,16 +379,7 @@ var (
 	sniffAnthThinkDeltaMid = []byte(`,"delta":{"type":"thinking_delta","thinking":`)
 	sniffAnthToolDeltaMid  = []byte(`,"delta":{"type":"input_json_delta","partial_json":`)
 	sniffRespTypePfx       = []byte(`{"type":"response.`)
-	hintStopReason         = []byte(`stop_reason"`)
-	hintFinishReason       = []byte(`finish_reason"`)
-	hintFinishReasonCamel  = []byte(`finishReason"`)
 )
-
-func hasUpstreamStopHint(b []byte) bool {
-	return bytes.Contains(b, hintStopReason) ||
-		bytes.Contains(b, hintFinishReason) ||
-		bytes.Contains(b, hintFinishReasonCamel)
-}
 
 func nonGeminiTopKeyFoldMatch(proto wire.Protocol, k []byte) bool {
 	switch len(k) {
@@ -2389,52 +2380,50 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 	wantAntDeltaContent := s.proto == wire.Anthropic && s.sse && s.firstContent.IsZero() && evType.equals("content_block_delta")
 
 	if len(rawDelta) > 0 && rawDelta[0] == '{' {
-		if wantAntDeltaContent || hasUpstreamStopHint(b) {
-			var dBuf [8]wire.TopLevelField
-			dn, dOver, dok := wire.ScanTopLevelFields(rawDelta, dBuf[:])
-			if dok && !dOver {
-				for i := range dn {
-					df := &dBuf[i]
-					if df.HasEscape || df.HasNonASCII {
+		var dBuf [8]wire.TopLevelField
+		dn, dOver, dok := wire.ScanTopLevelFields(rawDelta, dBuf[:])
+		if dok && !dOver {
+			for i := range dn {
+				df := &dBuf[i]
+				if df.HasEscape || df.HasNonASCII {
+					stopBadType = true
+					break
+				}
+				dk := rawDelta[df.KeyStart+1 : df.KeyEnd-1]
+				dv := rawDelta[df.ValStart:df.ValEnd]
+				switch string(dk) {
+				case "stop_reason":
+					sr, ok := decodeRawStr(dv)
+					if !ok {
 						stopBadType = true
-						break
+					} else if !sr.empty() {
+						deltaStop = sr
 					}
-					dk := rawDelta[df.KeyStart+1 : df.KeyEnd-1]
-					dv := rawDelta[df.ValStart:df.ValEnd]
-					switch string(dk) {
-					case "stop_reason":
-						sr, ok := decodeRawStr(dv)
-						if !ok {
-							stopBadType = true
-						} else if !sr.empty() {
-							deltaStop = sr
-						}
-					case "type":
-						if wantAntDeltaContent {
-							if dt, ok := decodeRawStr(dv); ok {
-								deltaType = dt
-							}
-						}
-					case "text", "thinking", "partial_json":
-						if wantAntDeltaContent && !sawAntDeltaText {
-							if sVal, ok := decodeRawStr(dv); ok && !sVal.empty() {
-								sawAntDeltaText = true
-							}
-						}
-					default:
-						if deltaKeyFoldMatch(dk, wantAntDeltaContent) {
-							stopBadType = true
+				case "type":
+					if wantAntDeltaContent {
+						if dt, ok := decodeRawStr(dv); ok {
+							deltaType = dt
 						}
 					}
-					if stopBadType {
-						break
+				case "text", "thinking", "partial_json":
+					if wantAntDeltaContent && !sawAntDeltaText {
+						if sVal, ok := decodeRawStr(dv); ok && !sVal.empty() {
+							sawAntDeltaText = true
+						}
+					}
+				default:
+					if deltaKeyFoldMatch(dk, wantAntDeltaContent) {
+						stopBadType = true
 					}
 				}
-			} else if dok && dOver {
-				stopBadType = true
+				if stopBadType {
+					break
+				}
 			}
+		} else if dok && dOver {
+			stopBadType = true
 		}
-	} else if len(rawDelta) > 0 && !bytes.Equal(rawDelta, nullLiteral) && (bytes.Contains(b, hintStopReason) || bytes.Contains(b, hintFinishReason)) {
+	} else if len(rawDelta) > 0 && !bytes.Equal(rawDelta, nullLiteral) && (len(rawStopReason) > 0 || len(rawChoices) > 0) {
 		stopBadType = true
 	}
 

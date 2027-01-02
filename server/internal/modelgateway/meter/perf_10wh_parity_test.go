@@ -445,3 +445,136 @@ func TestParseAnthropicUsageFastDifferentialMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestSnifferFoldedAndEscapedStopReasonRegression(t *testing.T) {
+	cases := []struct {
+		name     string
+		proto    wire.Protocol
+		sse      bool
+		payloads []string
+		wantStop string
+	}{
+		{
+			name:     "anthropic_message_delta_uppercase_STOP_REASON",
+			proto:    wire.Anthropic,
+			sse:      true,
+			payloads: []string{`{"type":"message_delta","delta":{"STOP_REASON":"end_turn"}}`},
+			wantStop: "end_turn",
+		},
+		{
+			name:     "anthropic_message_delta_escaped_stop_reason",
+			proto:    wire.Anthropic,
+			sse:      true,
+			payloads: []string{`{"type":"message_delta","delta":{"stop\u005freason":"end_turn"}}`},
+			wantStop: "end_turn",
+		},
+		{
+			name:     "anthropic_message_delta_long_s_folded_stop_reason",
+			proto:    wire.Anthropic,
+			sse:      true,
+			payloads: []string{`{"type":"message_delta","delta":{"\u017ftop_reason":"end_turn"}}`},
+			wantStop: "end_turn",
+		},
+		{
+			name:  "anthropic_content_block_delta_after_first_content_folded_STOP_REASON",
+			proto: wire.Anthropic,
+			sse:   true,
+			payloads: []string{
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"first"}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"second","STOP_REASON":"end_turn"}}`,
+			},
+			wantStop: "end_turn",
+		},
+		{
+			name:  "anthropic_content_block_delta_after_first_content_escaped_stop_reason",
+			proto: wire.Anthropic,
+			sse:   true,
+			payloads: []string{
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"first"}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"second","stop\u005freason":"end_turn"}}`,
+			},
+			wantStop: "end_turn",
+		},
+		{
+			name:     "anthropic_top_level_folded_STOP_REASON",
+			proto:    wire.Anthropic,
+			sse:      false,
+			payloads: []string{`{"id":"m1","STOP_REASON":"max_tokens"}`},
+			wantStop: "max_tokens",
+		},
+		{
+			name:     "anthropic_top_level_escaped_stop_reason",
+			proto:    wire.Anthropic,
+			sse:      false,
+			payloads: []string{`{"id":"m2","stop\u005freason":"tool_use"}`},
+			wantStop: "tool_use",
+		},
+		{
+			name:     "chat_choices_folded_FINISH_REASON",
+			proto:    wire.Chat,
+			sse:      true,
+			payloads: []string{`{"id":"c1","choices":[{"delta":{},"FINISH_REASON":"stop"}]}`},
+			wantStop: "stop",
+		},
+		{
+			name:     "chat_choices_escaped_finish_reason",
+			proto:    wire.Chat,
+			sse:      true,
+			payloads: []string{`{"id":"c2","choices":[{"delta":{},"finish\u005freason":"length"}]}`},
+			wantStop: "length",
+		},
+		{
+			name:     "gemini_candidates_folded_FINISHREASON",
+			proto:    wire.Gemini,
+			sse:      true,
+			payloads: []string{`{"responseId":"g1","candidates":[{"FINISHREASON":"STOP"}]}`},
+			wantStop: "STOP",
+		},
+		{
+			name:     "gemini_candidates_escaped_finishReason",
+			proto:    wire.Gemini,
+			sse:      true,
+			payloads: []string{`{"responseId":"g2","candidates":[{"finish\u0052eason":"MAX_TOKENS"}]}`},
+			wantStop: "MAX_TOKENS",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raws := make([][]byte, len(tc.payloads))
+			for i, p := range tc.payloads {
+				raws[i] = []byte(p)
+			}
+			wantUsage, wantWhole, wantFailed, wantContent := sniffSlowReference(tc.proto, tc.sse, raws)
+			if wantUsage.Stop != tc.wantStop {
+				t.Fatalf("slow reference Stop = %q, want %q", wantUsage.Stop, tc.wantStop)
+			}
+
+			ct := "application/json"
+			if tc.sse {
+				ct = "text/event-stream"
+			}
+			s := NewSniffer(tc.proto, ct)
+			if tc.sse {
+				for _, p := range raws {
+					_, _ = s.Write([]byte("data: "))
+					_, _ = s.Write(p)
+					_, _ = s.Write([]byte("\n\n"))
+				}
+			} else {
+				for _, p := range raws {
+					_, _ = s.Write(p)
+				}
+			}
+			gotUsage := s.Usage()
+			if gotUsage.Stop != tc.wantStop {
+				t.Fatalf("got Stop = %q, want %q", gotUsage.Stop, tc.wantStop)
+			}
+			if gotUsage != wantUsage || s.Whole() != wantWhole || s.Failed() != wantFailed || s.HasContent() != wantContent {
+				t.Fatalf("parity mismatch:\n got:  usage=%+v whole=%v failed=%v content=%v\n want: usage=%+v whole=%v failed=%v content=%v",
+					gotUsage, s.Whole(), s.Failed(), s.HasContent(),
+					wantUsage, wantWhole, wantFailed, wantContent)
+			}
+		})
+	}
+}

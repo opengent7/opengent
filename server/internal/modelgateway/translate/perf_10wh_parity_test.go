@@ -521,6 +521,18 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 				wantText:   "kept",
 				wantImages: 0,
 			},
+			{
+				name:       "malformed_text_type_still_preserves_image",
+				raw:        `[{"type":"text","text":1},{"type":"image","source":{"media_type":"image/png","data":"AA=="}}]`,
+				wantText:   "",
+				wantImages: 1,
+			},
+			{
+				name:       "malformed_tool_name_still_preserves_image_url",
+				raw:        `[{"type":"tool_reference","tool_name":123},{"type":"image_url","image_url":"https://example.com/a.png"}]`,
+				wantText:   "",
+				wantImages: 1,
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -529,6 +541,18 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 					t.Fatalf("toolOutput(%s) = (%q, %d imgs), want (%q, %d imgs)", tc.raw, txt, len(imgs), tc.wantText, tc.wantImages)
 				}
 			})
+		}
+	})
+
+	t.Run("parseAnthropic_rejects_malformed_cache_control", func(t *testing.T) {
+		bad := []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":42}]}]}`)
+		if _, err := ParseRequest(wire.Anthropic, bad); err != ErrInvalidRequest {
+			t.Fatalf("expected ErrInvalidRequest for malformed cache_control, got %v", err)
+		}
+		good := []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]}]}`)
+		req, err := ParseRequest(wire.Anthropic, good)
+		if err != nil || len(req.Messages) != 1 || len(req.Messages[0].Parts) != 1 || req.Messages[0].Parts[0].Text != "hi" {
+			t.Fatalf("expected valid cache_control accepted, got req=%+v err=%v", req, err)
 		}
 	})
 
@@ -551,6 +575,205 @@ func TestAnthropicBlockMarshalAndToolOutputParity(t *testing.T) {
 		}
 		if len(reparsed.Messages) == 0 {
 			t.Fatalf("expected non-empty messages")
+		}
+	})
+}
+
+func countRawJSONObjectMembers(t *testing.T, raw []byte) int {
+	t.Helper()
+	var walk func(b []byte) int
+	walk = func(b []byte) int {
+		b = bytes.TrimSpace(b)
+		if len(b) == 0 {
+			return 0
+		}
+		switch b[0] {
+		case '{':
+			total := 0
+			ok := wire.VisitObjectFields(b, func(f wire.TopLevelField) bool {
+				total++
+				total += walk(f.ValRaw(b))
+				return true
+			})
+			if !ok {
+				t.Fatalf("invalid JSON object: %s", b)
+			}
+			return total
+		case '[':
+			total := 0
+			ok := wire.VisitArraySpans(b, func(start, end int) bool {
+				total += walk(b[start:end])
+				return true
+			})
+			if !ok {
+				t.Fatalf("invalid JSON array: %s", b)
+			}
+			return total
+		default:
+			return 0
+		}
+	}
+	return walk(raw)
+}
+
+func TestGeminiCamelCaseFoldedKeyCollisionsAndDuplicateOwnKeys(t *testing.T) {
+	t.Run("sf4_case_folded_collisions_parseGemini_parity_both_orders", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+		}{
+			{
+				name: "snake_parent_camel_then_capital",
+				body: `{"generation_config":{"maxOutputTokens":5,"MaxOutputTokens":8},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "snake_parent_capital_then_camel",
+				body: `{"generation_config":{"MaxOutputTokens":8,"maxOutputTokens":5},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "snake_leaf_then_capital",
+				body: `{"generation_config":{"max_output_tokens":5,"MaxOutputTokens":8},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "capital_then_snake_leaf",
+				body: `{"generation_config":{"MaxOutputTokens":8,"max_output_tokens":5},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "outer_snake_elsewhere_camel_then_capital",
+				body: `{"system_instruction":{"parts":[{"text":"sys"}]},"generationConfig":{"maxOutputTokens":5,"MaxOutputTokens":8},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "outer_snake_elsewhere_capital_then_camel",
+				body: `{"system_instruction":{"parts":[{"text":"sys"}]},"generationConfig":{"MaxOutputTokens":8,"maxOutputTokens":5},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+			{
+				name: "camel_snake_and_capital_triple",
+				body: `{"generation_config":{"max_output_tokens":1,"maxOutputTokens":5,"MaxOutputTokens":8},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := []byte(tc.body)
+				gotCamel := GeminiCamel(raw)
+				wantCamel := geminiCamelSlow(raw)
+
+				var gotReq, wantReq gRequest
+				if err := json.Unmarshal(gotCamel, &gotReq); err != nil {
+					t.Fatalf("unmarshal got: %v (%s)", err, gotCamel)
+				}
+				if err := json.Unmarshal(wantCamel, &wantReq); err != nil {
+					t.Fatalf("unmarshal want: %v (%s)", err, wantCamel)
+				}
+				if gotReq.GenerationConfig == nil || wantReq.GenerationConfig == nil {
+					t.Fatalf("missing generationConfig: got=%+v want=%+v", gotReq.GenerationConfig, wantReq.GenerationConfig)
+				}
+				if gotReq.GenerationConfig.MaxOutputTokens != wantReq.GenerationConfig.MaxOutputTokens {
+					t.Fatalf("MaxOutputTokens mismatch: got=%d (%s), want=%d (%s)",
+						gotReq.GenerationConfig.MaxOutputTokens, gotCamel,
+						wantReq.GenerationConfig.MaxOutputTokens, wantCamel)
+				}
+				parsed, err := ParseRequest(wire.Gemini, raw)
+				if err != nil {
+					t.Fatalf("ParseRequest: %v", err)
+				}
+				if parsed.MaxTokens != wantReq.GenerationConfig.MaxOutputTokens {
+					t.Fatalf("ParseRequest MaxTokens=%d, want %d", parsed.MaxTokens, wantReq.GenerationConfig.MaxOutputTokens)
+				}
+			})
+		}
+	})
+
+	t.Run("sf5_duplicate_keys_in_geminiOwn_subtrees_deduplicated_on_splice", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+		}{
+			{
+				name: "duplicate_key_in_args",
+				in:   `{"generation_config":{"max_output_tokens":1},"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":{"a":1,"a":2}}}]}]}`,
+			},
+			{
+				name: "escaped_duplicate_key_in_args",
+				in:   `{"generation_config":{"max_output_tokens":1},"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":{"a":1,"\u0061":2}}}]}]}`,
+			},
+			{
+				name: "duplicate_key_in_parameters_json_schema",
+				in:   `{"tools":[{"function_declarations":[{"name":"f","parameters_json_schema":{"type":"object","properties":{"x":{"type":"string"},"x":{"type":"integer"}}}}]}]}`,
+			},
+			{
+				name: "duplicate_key_in_response",
+				in:   `{"contents":[{"role":"user","parts":[{"function_response":{"name":"f","response":{"output":"a","output":"b"}}}]}]}`,
+			},
+			{
+				name: "nested_array_duplicate_key_in_labels",
+				in:   `{"max_output_tokens":1,"labels":{"arr":[{"k":1,"k":2}]}}`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := []byte(tc.in)
+				got := GeminiCamel(raw)
+				want := geminiCamelSlow(raw)
+				gotCount := countRawJSONObjectMembers(t, got)
+				wantCount := countRawJSONObjectMembers(t, want)
+				if gotCount != wantCount {
+					t.Fatalf("raw object member count mismatch: got=%d (%s), want=%d (%s)", gotCount, got, wantCount, want)
+				}
+				gv, _ := decodeJSONUseNumber(t, got)
+				wv, _ := decodeJSONUseNumber(t, want)
+				if !reflect.DeepEqual(gv, wv) {
+					t.Fatalf("decoded mismatch:\n got:  %s\n want: %s", got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("sf5_duplicate_keys_in_geminiOpenAPIToJSONSchema_deduplicated", func(t *testing.T) {
+		cases := []struct {
+			name string
+			in   string
+		}{
+			{
+				name: "duplicate_root_key",
+				in:   `{"type":"object","type":"object"}`,
+			},
+			{
+				name: "duplicate_property_key",
+				in:   `{"type":"object","properties":{"x":{"type":"string"},"x":{"type":"integer"}}}`,
+			},
+			{
+				name: "escaped_duplicate_property_key",
+				in:   `{"type":"object","properties":{"x":{"type":"string"},"\u0078":{"type":"integer"}}}`,
+			},
+			{
+				name: "duplicate_key_in_default_object",
+				in:   `{"type":"object","default":{"a":1,"a":2}}`,
+			},
+			{
+				name: "escaped_duplicate_key_in_default_object",
+				in:   `{"type":"object","default":{"a":1,"\u0061":2}}`,
+			},
+			{
+				name: "duplicate_key_in_const_array_element",
+				in:   `{"type":"object","const":[{"k":1,"k":2}]}`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := json.RawMessage(tc.in)
+				got := geminiOpenAPIToJSONSchema(raw)
+				want := geminiOpenAPIToJSONSchemaSlow(raw)
+				gotCount := countRawJSONObjectMembers(t, got)
+				wantCount := countRawJSONObjectMembers(t, want)
+				if gotCount != wantCount {
+					t.Fatalf("raw object member count mismatch: got=%d (%s), want=%d (%s)", gotCount, got, wantCount, want)
+				}
+				gv, _ := decodeJSONUseNumber(t, got)
+				wv, _ := decodeJSONUseNumber(t, want)
+				if !reflect.DeepEqual(gv, wv) {
+					t.Fatalf("decoded mismatch:\n got:  %s\n want: %s", got, want)
+				}
+			})
 		}
 	})
 }

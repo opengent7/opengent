@@ -8,7 +8,7 @@ import (
 )
 
 func buildPerf10WHChatCamelExtChunks(n int) [][]byte {
-	chunks := make([][]byte, 0, n+3)
+	chunks := make([][]byte, 0, max(n, 0))
 	chunks = append(chunks, []byte("data: {\"id\":\"chatcmpl-ext1\",\"object\":\"chat.completion.chunk\",\"created\":1761000000,\"model\":\"gpt-5-2025-08-07\",\"serviceTier\":\"default\",\"providerName\":\"openai\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n"))
 	for i := range n {
 		chunks = append(chunks, fmt.Appendf(nil, "data: {\"id\":\"chatcmpl-ext1\",\"object\":\"chat.completion.chunk\",\"created\":1761000000,\"model\":\"gpt-5-2025-08-07\",\"serviceTier\":\"default\",\"providerName\":\"openai\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"token_%05d \"},\"finish_reason\":null}]}\n\n", i))
@@ -21,7 +21,7 @@ func buildPerf10WHChatCamelExtChunks(n int) [][]byte {
 }
 
 func buildPerf10WHResponsesDeltaChunks(n int) [][]byte {
-	chunks := make([][]byte, 0, n+3)
+	chunks := make([][]byte, 0, max(n, 0))
 	chunks = append(chunks, []byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_10k\",\"model\":\"gpt-5.4\",\"status\":\"in_progress\"}}\n\n"))
 	for i := range n {
 		chunks = append(chunks, fmt.Appendf(nil, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"token_%05d \"}\n\n", i))
