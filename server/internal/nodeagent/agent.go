@@ -335,6 +335,13 @@ func (a *Agent) Wait() {
 	a.wg.Wait()
 }
 
+func (a *Agent) Close() error {
+	if a == nil || a.ops == nil {
+		return nil
+	}
+	return a.ops.Close()
+}
+
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
 
 func (a *Agent) lockInstance(instanceID string) func() {

@@ -1788,6 +1788,108 @@ func (t *opTracker) compactLocked() error {
 	return nil
 }
 
+func walPathExists(fs walFS, path string) (bool, error) {
+	if _, ok := fs.(osWalFS); ok {
+		_, err := os.Stat(path)
+		if err == nil {
+			return true, nil
+		}
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, err := fs.ReadFile(path)
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (t *opTracker) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.statePath == "" || t.corrupted {
+		return nil
+	}
+	fs := t.getFS()
+	dir := filepath.Dir(t.statePath)
+	v2Path := walV2CheckpointPath(t.statePath)
+	walPath := walLogPath(t.statePath)
+	abortPath := walAbortPath(walPath)
+
+	v2Exists, v2Err := walPathExists(fs, v2Path)
+	if v2Err != nil {
+		return fmt.Errorf("stat v2 node op checkpoint before close %s: %w", v2Path, v2Err)
+	}
+	walExists, walErr := walPathExists(fs, walPath)
+	if walErr != nil {
+		return fmt.Errorf("stat node op wal before close %s: %w", walPath, walErr)
+	}
+	abortExists, abortErr := walPathExists(fs, abortPath)
+	if abortErr != nil {
+		return fmt.Errorf("stat node op wal abort marker before close %s: %w", abortPath, abortErr)
+	}
+	if !v2Exists && !walExists && !abortExists {
+		return nil
+	}
+
+	if walExists || t.walRecords > 0 || t.walBytes > 0 || t.walNeedsReset || t.walHasPendingTrunc {
+		if err := t.compactLocked(); err != nil {
+			return fmt.Errorf("compact node op wal on close: %w", err)
+		}
+		if t.walNeedsReset {
+			return fmt.Errorf("remove node op wal on close %s: stale wal still present", walPath)
+		}
+	}
+	if err := fs.Remove(walPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove node op wal on close %s: %w", walPath, err)
+	}
+	if err := fs.Remove(abortPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove node op wal abort marker on close %s: %w", abortPath, err)
+	}
+	if err := fs.Remove(v2Path + ".tx"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove v2 tx backup on close %s: %w", v2Path+".tx", err)
+	}
+	if err := t.syncDir(dir); err != nil {
+		return fmt.Errorf("sync dir after wal cleanup on close %s: %w", dir, err)
+	}
+
+	flatRaw, _, err := t.encodeAndPrepareWALWithEpoch(0, false)
+	if err != nil {
+		return fmt.Errorf("encode flat legacy node op state on close: %w", err)
+	}
+	if err := t.writeAndRenameWAL(t.statePath, flatRaw); err != nil {
+		return fmt.Errorf("write flat legacy node op state on close: %w", err)
+	}
+	t.v2Active = false
+	t.v2SentinelWritten = false
+	t.walBaseSynced = false
+	t.walBasePath = ""
+	t.walSeq = 0
+	t.walBytes = 0
+	t.walRecords = 0
+	t.walFileSyncedDir = false
+	t.walNeedsReset = false
+	t.walHasPendingTrunc = false
+	t.walNextCompactAt = 0
+
+	if err := t.syncDir(dir); err != nil {
+		return fmt.Errorf("sync flat legacy node op state dir on close: %w", err)
+	}
+	if err := fs.Remove(v2Path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove v2 checkpoint on close %s: %w", v2Path, err)
+	}
+	if err := t.syncDir(dir); err != nil {
+		return fmt.Errorf("sync dir after removing v2 checkpoint on close %s: %w", dir, err)
+	}
+	t.walEpoch = 0
+	return nil
+}
+
 func (t *opTracker) resetWALAfterCheckpointLocked(nextEpoch uint64, v2 bool) {
 	hadWAL := t.walRecords > 0 || t.walBytes > 0 || t.walNeedsReset || t.walHasPendingTrunc
 	t.walEpoch = nextEpoch

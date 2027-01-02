@@ -340,6 +340,9 @@ func runAgentTunnel(
 	logger.Info("node agent started", logArgs...)
 	err := tun.Run(ctx)
 	agent.Wait()
+	if cerr := agent.Close(); cerr != nil {
+		logger.WarnContext(ctx, "close node agent op state", "error", cerr)
+	}
 	return err
 }
 

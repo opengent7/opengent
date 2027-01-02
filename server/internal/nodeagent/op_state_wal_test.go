@@ -2247,3 +2247,258 @@ func TestDeltaWALBootstrapCrashWindowRollbackThenReupgradePreservesLegacyUpdates
 		}
 	})
 }
+
+func loadAs014bfbed6FromFS(fs walFS, dir string) (persistedOpState, error) {
+	raw, err := fs.ReadFile(filepath.Join(dir, opStateFileName))
+	if os.IsNotExist(err) {
+		return persistedOpState{
+			Instances:         map[string]*instanceOpRecord{},
+			DeletedTombstones: map[string]deletedTombstone{},
+		}, nil
+	}
+	if err != nil {
+		return persistedOpState{}, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return persistedOpState{}, errors.New("top-level JSON value must be an object")
+	}
+	var legacy legacy014bfbed6PersistedOpState
+	if err := json.Unmarshal(trimmed, &legacy); err != nil {
+		return persistedOpState{}, err
+	}
+	st := persistedOpState{
+		Instances:         legacy.Instances,
+		Order:             legacy.Order,
+		DeletedTombstones: legacy.DeletedTombstones,
+		TombstoneOrder:    legacy.TombstoneOrder,
+	}
+	if st.Instances == nil {
+		st.Instances = map[string]*instanceOpRecord{}
+	}
+	if st.DeletedTombstones == nil {
+		st.DeletedTombstones = map[string]deletedTombstone{}
+	}
+	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
+		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
+	}
+	if err := validatePersistedOpStateWithCaps(&st, maxTrackedInstances, maxDeletedTombstones); err != nil {
+		return persistedOpState{}, err
+	}
+	return st, nil
+}
+
+func TestDeltaWALCleanCloseDowngradeTo014bfbed6AndCrashMatrix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("clean_close_materializes_flat_014bfbed6_state_and_cleanly_rebootstraps", func(t *testing.T) {
+		dir := t.TempDir()
+		prov := newIDAwareFake()
+		prov.tokens["ins_live_1"] = "ctr-close-1"
+		a := New(prov, "test", quiet)
+		a.ops.maxInstances = 3
+		a.ops.maxTombstones = 4
+		if err := a.ops.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+
+		op1, op2, op3, op4, op5 := ids.New(ids.Operation), ids.New(ids.Operation), ids.New(ids.Operation), ids.New(ids.Operation), ids.New(ids.Operation)
+		if err := a.ops.begin("ins_del_evict", "ensure", op1+".1", 10); err != nil {
+			t.Fatal(err)
+		}
+		delRes := &tunnelv1.OperationResult{OperationId: op2 + ".1", Ok: true}
+		if err := a.ops.begin("ins_del_evict", "delete", op2+".1", 11); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.ops.record("ins_del_evict", "delete", op2+".1", 11, delRes); err != nil {
+			t.Fatal(err)
+		}
+		a.ops.markDelivered("ins_del_evict", delRes)
+
+		for idx, id := range []string{"ins_live_1", "ins_live_2", "ins_live_3"} {
+			op := []string{op3, op4, op5}[idx] + ".1"
+			fence := uint64(20 + idx) //nolint:gosec // small constant
+			if err := a.ops.begin(id, "ensure", op, fence); err != nil {
+				t.Fatal(err)
+			}
+			if idx == 0 {
+				if err := a.ops.recordWithToken(id, "ensure", op, fence, &tunnelv1.OperationResult{OperationId: op, Ok: true}, "ctr-close-1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		if _, hasTomb := a.ops.deletedTombstones["ins_del_evict"]; !hasTomb {
+			t.Fatal("expected ins_del_evict tombstone before Close")
+		}
+		if _, err := os.Stat(filepath.Join(dir, opStateWALFileName)); err != nil {
+			t.Fatalf("expected active WAL before Close: %v", err)
+		}
+		wantFinal := clonePersistedState(trackerSnapshot(a.ops))
+
+		if err := a.Close(); err != nil {
+			t.Fatalf("Agent.Close() failed: %v", err)
+		}
+		if err := a.Close(); err != nil {
+			t.Fatalf("second Agent.Close() (idempotent) failed: %v", err)
+		}
+
+		for _, removed := range []string{opStateV2FileName, opStateV2FileName + ".tx", opStateWALFileName, opStateWALFileName + ".abort"} {
+			if _, err := os.Stat(filepath.Join(dir, removed)); !os.IsNotExist(err) {
+				t.Fatalf("expected %s removed after clean Close, got err=%v", removed, err)
+			}
+		}
+		rawFlat, err := os.ReadFile(filepath.Join(dir, opStateFileName))
+		if err != nil {
+			t.Fatalf("read flat node-op-state.json after Close: %v", err)
+		}
+		for _, forbidden := range []string{`"wal_epoch"`, `"wal_seq"`, `"format_version"`, `"sha256"`} {
+			if bytes.Contains(rawFlat, []byte(forbidden)) {
+				t.Fatalf("flat node-op-state.json after Close unexpectedly contains %s", forbidden)
+			}
+		}
+
+		oldLoaded, err := loadAs014bfbed6FromFS(osWalFS{}, dir)
+		if err != nil {
+			t.Fatalf("014bfbed6 reader failed after clean Close: %v", err)
+		}
+		if !statesEqual(oldLoaded, wantFinal) {
+			t.Fatalf("014bfbed6 reader state mismatch after clean Close!\ngot:  %+v\nwant: %+v", oldLoaded, wantFinal)
+		}
+
+		restarted := newOpTracker()
+		restarted.maxInstances = 3
+		restarted.maxTombstones = 4
+		if err := restarted.loadFromDir(dir); err != nil {
+			t.Fatalf("new binary loadFromDir after clean Close failed: %v", err)
+		}
+		if !statesEqual(trackerSnapshot(restarted), wantFinal) {
+			t.Fatal("new binary state mismatch after clean Close")
+		}
+		opNext := ids.New(ids.Operation) + ".1"
+		if err := restarted.begin("ins_live_2", "stop", opNext, 50); err != nil {
+			t.Fatalf("re-bootstrap v2 after clean Close failed: %v", err)
+		}
+		if err := restarted.record("ins_live_2", "stop", opNext, 50, &tunnelv1.OperationResult{OperationId: opNext, Ok: true}); err != nil {
+			t.Fatalf("delta append after re-bootstrap failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, opStateV2FileName)); err != nil {
+			t.Fatalf("expected v2 checkpoint after re-bootstrap: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, opStateWALFileName)); err != nil {
+			t.Fatalf("expected delta WAL after re-bootstrap: %v", err)
+		}
+		if _, err := loadAs014bfbed6Binary(dir); err == nil {
+			t.Fatal("014bfbed6 must fail closed again once v2 re-bootstrapped without Close")
+		}
+	})
+
+	t.Run("crash_matrix_every_syscall_of_close_preserves_new_and_014bfbed6_safety", func(t *testing.T) {
+		const dir = "/close-mc"
+		seedCloseState := func(t *testing.T) (*crashFS, *opTracker, persistedOpState) {
+			t.Helper()
+			fs := newCrashFS()
+			tr := newOpTracker()
+			tr.fs = fs
+			if err := tr.loadFromDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			op1 := ids.New(ids.Operation) + ".1"
+			op2 := ids.New(ids.Operation) + ".1"
+			if err := tr.begin("ins_c1", "ensure", op1, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := tr.record("ins_c1", "ensure", op1, 1, &tunnelv1.OperationResult{OperationId: op1, Ok: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tr.begin("ins_c2", "stop", op2, 2); err != nil {
+				t.Fatal(err)
+			}
+			sFinal := clonePersistedState(trackerSnapshot(tr))
+			fs.trace = nil
+			fs.step = 0
+			return fs, tr, sFinal
+		}
+
+		baseFS, baseTr, sFinal := seedCloseState(t)
+		if err := baseTr.Close(); err != nil {
+			t.Fatalf("baseline Close failed: %v", err)
+		}
+		baseLoaded, err := loadAs014bfbed6FromFS(baseFS.powerCut(), dir)
+		if err != nil {
+			t.Fatalf("baseline Close 014bfbed6 PowerCut load failed: %v", err)
+		}
+		if !statesEqual(baseLoaded, sFinal) {
+			t.Fatal("baseline Close 014bfbed6 PowerCut state mismatch")
+		}
+		trace := append([]crashSyscall(nil), baseFS.trace...)
+		if len(trace) == 0 {
+			t.Fatal("Close produced empty syscall trace")
+		}
+
+		for cutAfter := 0; cutAfter <= len(trace); cutAfter++ {
+			fs, tr, want := seedCloseState(t)
+			var captured *crashFS
+			if cutAfter == 0 {
+				captured = fs.clone()
+			}
+			fs.inject = func(step int, _, _ string) error {
+				if step == cutAfter+1 && captured == nil {
+					captured = fs.clone()
+					return errInjectedEIO
+				}
+				if captured != nil {
+					return errInjectedEIO
+				}
+				return nil
+			}
+			_ = tr.Close()
+			if captured == nil {
+				captured = fs.clone()
+			}
+
+			for _, rk := range []struct {
+				label string
+				next  *crashFS
+			}{
+				{"PowerCut", captured.powerCut()},
+				{"ProcessRestart", captured.processRestart()},
+			} {
+				newRec := newOpTracker()
+				newRec.fs = rk.next.clone()
+				if err := newRec.loadFromDir(dir); err != nil || newRec.isCorrupted() {
+					t.Fatalf("cut=%d/%d (%s): new binary recovery failed: err=%v corrupted=%v", cutAfter, len(trace), rk.label, err, newRec.isCorrupted())
+				}
+				if !statesEqual(trackerSnapshot(newRec), want) {
+					t.Fatalf("cut=%d/%d (%s): new binary recovered wrong state", cutAfter, len(trace), rk.label)
+				}
+
+				oldSt, oldErr := loadAs014bfbed6FromFS(rk.next.clone(), dir)
+				if oldErr == nil && !statesEqual(oldSt, want) {
+					t.Fatalf("cut=%d/%d (%s): 014bfbed6 silently loaded stale/empty state instead of failing closed or matching S_final! got=%+v want=%+v",
+						cutAfter, len(trace), rk.label, oldSt, want)
+				}
+			}
+		}
+	})
+
+	t.Run("close_on_corrupted_tracker_is_noop_and_preserves_corrupt_files", func(t *testing.T) {
+		dir := t.TempDir()
+		corruptBytes := []byte("{corrupt-checkpoint")
+		p := filepath.Join(dir, opStateFileName)
+		if err := os.WriteFile(p, corruptBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tr := newOpTracker()
+		if err := tr.loadFromDir(dir); err == nil || !tr.isCorrupted() {
+			t.Fatalf("expected corrupted tracker, got err=%v", err)
+		}
+		if err := tr.Close(); err != nil {
+			t.Fatalf("Close on corrupted tracker returned error: %v", err)
+		}
+		got, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(got, corruptBytes) {
+			t.Fatal("Close on corrupted tracker modified corrupt file on disk")
+		}
+	})
+}
