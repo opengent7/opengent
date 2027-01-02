@@ -1,8 +1,32 @@
 package main
 
 import (
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
+
+func checkSourceLegacyReference(path string, src []byte) ([]Violation, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	pkgLine := fset.Position(file.Package).Line
+	if isGeneratedGroups(fset, file.Comments, pkgLine) {
+		return nil, nil
+	}
+	exampleRanges := collectExampleRanges(fset, path, file)
+	var violations []Violation
+	for _, group := range file.Comments {
+		violations = append(violations, checkCommentGroup(fset, path, group, pkgLine, exampleRanges)...)
+	}
+	return violations, nil
+}
 
 func TestCheckSource(t *testing.T) {
 	tests := []struct {
@@ -10,6 +34,7 @@ func TestCheckSource(t *testing.T) {
 		path           string
 		src            string
 		wantViolations int
+		wantErr        bool
 	}{
 		{
 			name: "allows license header, directives, and external comment",
@@ -68,6 +93,12 @@ func ExampleHello() {
 	// hi
 }
 `,
+			wantViolations: 0,
+		},
+		{
+			name:           "allows Example Output with irregular whitespace before func name",
+			path:           "pkg/example_ws_test.go",
+			src:            "package foo_test\n\nimport \"fmt\"\n\nfunc  \tExampleWhitespace() {\n\tfmt.Println(\"hi\")\n\t// Output:\n\t// hi\n}\n",
 			wantViolations: 0,
 		},
 		{
@@ -132,17 +163,147 @@ const raw = ` + "`// not a comment`" + `
 `,
 			wantViolations: 0,
 		},
+		{
+			name: "commentless valid source passes",
+			path: "pkg/plain.go",
+			src: `package foo
+
+func Add(a, b int) int {
+	return a + b
+}
+`,
+			wantViolations: 0,
+		},
+		{
+			name: "trailing external comment after statement does not leak to next line",
+			path: "pkg/split.go",
+			src: `package foo
+
+func Split() int {
+	x := 1 // external: reason on trailing line
+	// disallowed separate line comment
+	return x
+}
+`,
+			wantViolations: 1,
+		},
+		{
+			name: "trailing external comment after brace does not leak to next line",
+			path: "pkg/brace.go",
+			src: `package foo
+
+func Brace() { // external: reason on brace
+	// forbidden
+}
+`,
+			wantViolations: 1,
+		},
+		{
+			name: "trailing external comment after binary operator does not leak to next line",
+			path: "pkg/binop.go",
+			src: `package foo
+
+func Binop() int {
+	return 1 + // external: reason after operator
+		// forbidden
+		2
+}
+`,
+			wantViolations: 1,
+		},
+		{
+			name:    "rejects invalid Go syntax without comments",
+			path:    "pkg/bad_plain.go",
+			src:     "package p\nfunc f(\n",
+			wantErr: true,
+		},
+		{
+			name:    "rejects invalid Go syntax with directive comment",
+			path:    "pkg/bad_directive.go",
+			src:     "package p\n//go:noinline\nfunc f(\n",
+			wantErr: true,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			vs, err := checkSource(tc.path, []byte(tc.src))
+			refVs, refErr := checkSourceLegacyReference(tc.path, []byte(tc.src))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected parse error, got nil (violations=%+v)", vs)
+				}
+				if refErr == nil {
+					t.Fatalf("reference parser unexpectedly succeeded")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("checkSource error: %v", err)
+			}
+			if refErr != nil {
+				t.Fatalf("reference parser error: %v", refErr)
 			}
 			if len(vs) != tc.wantViolations {
 				t.Fatalf("got %d violations (%+v), want %d", len(vs), vs, tc.wantViolations)
 			}
+			if !reflect.DeepEqual(vs, refVs) {
+				t.Fatalf("legacy parity mismatch:\ngot=%+v\nref=%+v", vs, refVs)
+			}
 		})
+	}
+}
+
+func TestCheckRootParallelDeterministicOrderAndFirstError(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"a.go": "package p\n\nfunc A() {}\n",
+		"b.go": "package p\n\n// bad b\nfunc B() {}\n",
+		"c.go": "package p\n\n// bad c\nfunc C() {}\n",
+		"d.go": "package p\n\nconst u = \"https://example.com//ok\"\n",
+		"e.go": "package p\n\n// bad e\nfunc E() {}\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantFiles := []string{
+		filepath.Join(dir, "b.go"),
+		filepath.Join(dir, "c.go"),
+		filepath.Join(dir, "e.go"),
+	}
+	for range 5 {
+		vs, err := checkRoot(dir)
+		if err != nil {
+			t.Fatalf("checkRoot error: %v", err)
+		}
+		gotFiles := make([]string, 0, len(vs))
+		for _, v := range vs {
+			gotFiles = append(gotFiles, v.File)
+		}
+		if !reflect.DeepEqual(gotFiles, wantFiles) {
+			t.Fatalf("violation order mismatch: got %v, want %v", gotFiles, wantFiles)
+		}
+	}
+
+	errDir := t.TempDir()
+	for name, content := range map[string]string{
+		"01_ok.go":   "package p\n\nfunc OK() {}\n",
+		"02_bad1.go": "package p\nfunc broken1(\n",
+		"03_bad2.go": "package p\nfunc broken2(\n",
+	} {
+		if err := os.WriteFile(filepath.Join(errDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		_, err := checkRoot(errDir)
+		if err == nil {
+			t.Fatal("expected parse error from checkRoot")
+		}
+		if !strings.Contains(err.Error(), "02_bad1.go") {
+			t.Fatalf("expected deterministic first error for 02_bad1.go, got: %v", err)
+		}
 	}
 }

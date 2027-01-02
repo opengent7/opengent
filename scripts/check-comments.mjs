@@ -91,42 +91,128 @@ function scriptKindFor(filePath) {
   }
 }
 
+let cachedSkipKinds;
+function getSkipCommentScanKinds() {
+  if (!cachedSkipKinds) {
+    const ts = getTs();
+    cachedSkipKinds = new Set([
+      ts.SyntaxKind.StringLiteral,
+      ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+      ts.SyntaxKind.TemplateHead,
+      ts.SyntaxKind.TemplateMiddle,
+      ts.SyntaxKind.TemplateTail,
+      ts.SyntaxKind.RegularExpressionLiteral,
+      ts.SyntaxKind.JsxText,
+    ]);
+  }
+  return cachedSkipKinds;
+}
+
 function collectTsComments(filePath, content) {
   const ts = getTs();
-  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKindFor(filePath));
-  const seen = new Map();
-
-  const record = (ranges) => {
-    if (!ranges) return;
-    for (const r of ranges) {
-      if (!seen.has(r.pos)) {
-        const startPos = sf.getLineAndCharacterOfPosition(r.pos);
-        const endPos = sf.getLineAndCharacterOfPosition(r.end);
-        seen.set(r.pos, {
-          pos: r.pos,
-          end: r.end,
-          kind: r.kind,
-          line: startPos.line + 1,
-          endLine: endPos.line + 1,
-          text: content.slice(r.pos, r.end),
-        });
-      }
-    }
-  };
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false, scriptKindFor(filePath));
+  const skipKinds = getSkipCommentScanKinds();
+  const skipSpans = [];
+  let needsSort = false;
+  let lastStart = -1;
 
   const visit = (node) => {
-    record(ts.getLeadingCommentRanges(content, node.pos));
-    record(ts.getTrailingCommentRanges(content, node.end));
-    for (const child of node.getChildren(sf)) {
-      visit(child);
+    if (skipKinds.has(node.kind)) {
+      const start = node.kind === ts.SyntaxKind.JsxText ? node.pos : node.getStart(sf);
+      if (start < lastStart) needsSort = true;
+      lastStart = start;
+      skipSpans.push({ start, end: node.end });
+      return;
     }
+    ts.forEachChild(node, visit);
   };
   visit(sf);
 
+  if (needsSort) {
+    skipSpans.sort((a, b) => a.start - b.start || a.end - b.end);
+  }
+
+  const comments = [];
+  const len = content.length;
+  let spanIdx = 0;
+  let i = 0;
+  if (content.startsWith("#!")) {
+    i = 2;
+    while (i < len) {
+      const c = content.charCodeAt(i);
+      if (c === 10 || c === 0x2028 || c === 0x2029) {
+        i++;
+        break;
+      }
+      if (c === 13) {
+        i++;
+        if (i < len && content.charCodeAt(i) === 10) i++;
+        break;
+      }
+      i++;
+    }
+  }
+
+  let nextSlash = content.indexOf("/", i);
+  while (i < len && nextSlash !== -1) {
+    while (spanIdx < skipSpans.length && skipSpans[spanIdx].end <= i) {
+      spanIdx++;
+    }
+    if (spanIdx < skipSpans.length && i >= skipSpans[spanIdx].start) {
+      i = skipSpans[spanIdx].end;
+      spanIdx++;
+      continue;
+    }
+    const nextLimit = spanIdx < skipSpans.length ? skipSpans[spanIdx].start : len;
+    if (nextSlash < i) {
+      nextSlash = content.indexOf("/", i);
+      if (nextSlash === -1) break;
+    }
+    if (nextSlash >= nextLimit) {
+      i = nextLimit;
+      continue;
+    }
+    const slash = nextSlash;
+    const nextCh = content.charCodeAt(slash + 1);
+    if (nextCh === 47) {
+      let end = slash + 2;
+      while (end < len) {
+        const c = content.charCodeAt(end);
+        if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) break;
+        end++;
+      }
+      const startPos = sf.getLineAndCharacterOfPosition(slash);
+      const endPos = sf.getLineAndCharacterOfPosition(end);
+      comments.push({
+        pos: slash,
+        end,
+        kind: ts.SyntaxKind.SingleLineCommentTrivia,
+        line: startPos.line + 1,
+        endLine: endPos.line + 1,
+        text: content.slice(slash, end),
+      });
+      i = end;
+    } else if (nextCh === 42) {
+      const closeIdx = content.indexOf("*/", slash + 2);
+      const end = closeIdx === -1 ? len : closeIdx + 2;
+      const startPos = sf.getLineAndCharacterOfPosition(slash);
+      const endPos = sf.getLineAndCharacterOfPosition(end);
+      comments.push({
+        pos: slash,
+        end,
+        kind: ts.SyntaxKind.MultiLineCommentTrivia,
+        line: startPos.line + 1,
+        endLine: endPos.line + 1,
+        text: content.slice(slash, end),
+      });
+      i = end;
+    } else {
+      i = slash + 1;
+    }
+  }
+
   const firstCodePos = sf.statements.length > 0 ? sf.statements[0].getStart(sf) : content.length;
   const firstCodeLine = sf.getLineAndCharacterOfPosition(firstCodePos).line + 1;
-
-  const comments = [...seen.values()].sort((a, b) => a.pos - b.pos);
   return { comments, firstCodeLine };
 }
 
@@ -171,7 +257,13 @@ function isLicenseGroup(group) {
 }
 
 export function checkTypeScriptSource(filePath, content) {
-  if (isGeneratedPath(filePath) || isGeneratedContent(content)) {
+  if (isGeneratedPath(filePath)) {
+    return [];
+  }
+  if (!content.includes("//") && !content.includes("/*")) {
+    return [];
+  }
+  if (isGeneratedContent(content)) {
     return [];
   }
   const { comments, firstCodeLine } = collectTsComments(filePath, content);

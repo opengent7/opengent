@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 var (
@@ -100,7 +102,7 @@ func checkRoot(root string) ([]Violation, error) {
 		return checkFile(root)
 	}
 
-	var violations []Violation
+	var paths []string
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -114,14 +116,62 @@ func checkRoot(root string) ([]Violation, error) {
 		if !strings.HasSuffix(d.Name(), ".go") || isGeneratedFilename(d.Name()) {
 			return nil
 		}
-		vs, err := checkFile(path)
-		if err != nil {
-			return err
-		}
-		violations = append(violations, vs...)
+		paths = append(paths, path)
 		return nil
 	})
-	return violations, err
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+
+	workers := min(max(runtime.GOMAXPROCS(0), 1), len(paths))
+	if workers == 1 {
+		var violations []Violation
+		for _, p := range paths {
+			vs, cerr := checkFile(p)
+			if cerr != nil {
+				return nil, cerr
+			}
+			violations = append(violations, vs...)
+		}
+		return violations, nil
+	}
+
+	type fileResult struct {
+		violations []Violation
+		err        error
+	}
+
+	idxCh := make(chan int, len(paths))
+	for i := range paths {
+		idxCh <- i
+	}
+	close(idxCh)
+
+	results := make([]fileResult, len(paths))
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range idxCh {
+				vs, cerr := checkFile(paths[idx])
+				results[idx] = fileResult{violations: vs, err: cerr}
+			}
+		}()
+	}
+	wg.Wait()
+
+	var violations []Violation
+	for _, res := range results {
+		if res.err != nil {
+			return nil, res.err
+		}
+		violations = append(violations, res.violations...)
+	}
+	return violations, nil
 }
 
 func shouldSkipDir(path, name string) bool {
@@ -163,15 +213,18 @@ func checkFile(path string) ([]Violation, error) {
 
 func checkSource(path string, src []byte) ([]Violation, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if isGeneratedFile(fset, file) {
+	if len(file.Comments) == 0 {
+		return nil, nil
+	}
+	pkgLine := fset.Position(file.Package).Line
+	if isGeneratedGroups(fset, file.Comments, pkgLine) {
 		return nil, nil
 	}
 
-	pkgLine := fset.Position(file.Package).Line
 	exampleRanges := collectExampleRanges(fset, path, file)
 
 	var violations []Violation
@@ -181,10 +234,9 @@ func checkSource(path string, src []byte) ([]Violation, error) {
 	return violations, nil
 }
 
-func isGeneratedFile(fset *token.FileSet, file *ast.File) bool {
-	pkgLine := fset.Position(file.Package).Line
-	for _, group := range file.Comments {
-		if fset.Position(group.Pos()).Line >= pkgLine {
+func isGeneratedGroups(fset *token.FileSet, groups []*ast.CommentGroup, pkgLine int) bool {
+	for _, group := range groups {
+		if pkgLine > 0 && fset.Position(group.Pos()).Line >= pkgLine {
 			break
 		}
 		for _, c := range group.List {

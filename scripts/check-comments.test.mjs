@@ -68,3 +68,110 @@ x = "https://example.com/#not-a-comment"
   const violations = checkPythonSource("sdk/python/opengent/foo.py", src);
   assert.equal(violations.length, 2);
 });
+
+test("TypeScript checker boundary matrix: shebang terminators, literals, templates, JSX, regex, division, EOF, and CRLF", () => {
+  const matrix = [
+    {
+      name: "commentless fast-path",
+      file: "admin-web/src/plain.ts",
+      src: "export const x = 1 + 2;\n",
+      want: [],
+    },
+    {
+      name: "shebang with LF",
+      file: "admin-web/src/sb-lf.ts",
+      src: "#!/usr/bin/env node\n// forbidden-lf\nconst n = 1;\n",
+      want: ["// forbidden-lf"],
+    },
+    {
+      name: "shebang with CRLF",
+      file: "admin-web/src/sb-crlf.ts",
+      src: "#!/usr/bin/env node\r\n// forbidden-crlf\r\nconst n = 1;\r\n",
+      want: ["// forbidden-crlf"],
+    },
+    {
+      name: "shebang with CR",
+      file: "admin-web/src/sb-cr.ts",
+      src: "#!/usr/bin/env node\r// forbidden-cr\nconst n = 1;\n",
+      want: ["// forbidden-cr"],
+    },
+    {
+      name: "shebang with U+2028",
+      file: "admin-web/src/sb-ls.ts",
+      src: "#!/usr/bin/env node\u2028// forbidden-ls\nconst n = 1;\n",
+      want: ["// forbidden-ls"],
+    },
+    {
+      name: "shebang with U+2029",
+      file: "admin-web/src/sb-ps.ts",
+      src: "#!/usr/bin/env node\u2029// forbidden-ps\nconst n = 1;\n",
+      want: ["// forbidden-ps"],
+    },
+    {
+      name: "shebang only file",
+      file: "admin-web/src/sb-only.ts",
+      src: "#!/usr/bin/env node",
+      want: [],
+    },
+    {
+      name: "nested tagged templates, JSX text/attrs, regex char class, division, empty blocks, EOF",
+      file: "admin-web/src/complex.tsx",
+      src: `#!/usr/bin/env node
+export const s = tag\`https://example.com /* not */ \${tag\`// inner \${/* nested-template */ 1}\`} // not\`;
+export const r = /[/*]//g;
+export const d = 10 / 2 /* between-div */ / 5;
+export function empty(/* param */) { /* body */ }
+export const arr = [/* elem */];
+export const C = () => <div title="http://a/*b*/">http://c /* text */ {/* jsx-comment */}</div>;
+// trailing-eof`,
+      want: [
+        "/* nested-template */",
+        "/* between-div */",
+        "/* param */",
+        "/* body */",
+        "/* elem */",
+        "/* jsx-comment */",
+        "// trailing-eof",
+      ],
+    },
+    {
+      name: "unterminated block comment reports violation",
+      file: "admin-web/src/unterminated.ts",
+      src: "export const a = 1; /* unterminated",
+      want: ["/* unterminated"],
+    },
+  ];
+
+  for (const tc of matrix) {
+    const violations = checkTypeScriptSource(tc.file, tc.src);
+    assert.deepEqual(
+      violations.map((v) => v.text),
+      tc.want,
+      `matrix case failed: ${tc.name}`,
+    );
+  }
+});
+
+test("TypeScript checker scales linearly on literal-heavy slash-free sources", () => {
+  const src = `// leading-bad\nexport const items = [${Array.from({ length: 40_000 }, (_, i) => `"item_${i}"`).join(",")}];\n`;
+  const start = performance.now();
+  const violations = checkTypeScriptSource("admin-web/src/many-literals.ts", src);
+  const elapsedMs = performance.now() - start;
+  assert.deepEqual(
+    violations.map((v) => v.text),
+    ["// leading-bad"],
+  );
+  assert.ok(elapsedMs < 2000, `expected linear-time scan (<2000ms), took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test("Python checker preserves tokenization error contract on commentless malformed sources", () => {
+  assert.deepEqual(checkPythonSource("sdk/python/opengent/plain.py", "x = 1 + 2\n"), []);
+  assert.throws(
+    () => checkPythonSource("sdk/python/opengent/unclosed_paren.py", "x = (\n"),
+    /TokenError/,
+  );
+  assert.throws(
+    () => checkPythonSource("sdk/python/opengent/unclosed_str.py", 'x = """abc'),
+    /TokenError/,
+  );
+});
