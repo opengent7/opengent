@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,7 @@ import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { type AffectedRouteGroup } from "~/features/model-gateway/affectedRouteGroups";
 import {
+  catalogRouteFilters,
   type GatewayProvider,
   modelGatewayKeys,
   type ProviderDeletion,
@@ -66,6 +67,7 @@ function DeleteProviderDialogContent({
   onDeleted?: () => unknown;
 }) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const [openSeq] = useState(nextDeleteProviderPreviewSeq);
   const [error, setError] = useState<unknown>(null);
   const [deleteKeys, setDeleteKeys] = useState(false);
@@ -83,14 +85,8 @@ function DeleteProviderDialogContent({
         headers: { "X-OpenGent-Tenant": tenant },
         query: vars.keys ? { delete_managed_keys: true } : undefined,
       }) as Promise<ProviderDeletion | undefined>,
-    invalidate: [
-      modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.policies(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.providers(tenant), modelGatewayKeys.policies(tenant)],
+    invalidateFilters: (vars) => catalogRouteFilters(queryClient, tenant, vars.p.id),
     success: (res, vars) => {
       const k = res?.managed_keys;
       if (!k) {

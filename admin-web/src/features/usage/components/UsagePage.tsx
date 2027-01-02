@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChartNoAxesCombinedIcon, DownloadIcon } from "~/components/icons";
-import { type ComponentProps, type ReactNode, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -138,11 +138,13 @@ function ResourceUsagePage({
   tabs,
 }: UsagePageProps & { tabs: ReactNode }) {
   const { t } = useTranslation("usage");
+  const queryClient = useQueryClient();
   const { timeZone } = useTimeZoneFormats();
   const tz = search.tz ?? timeZone;
   const defaults = defaultUsageRange(tz);
+  const groupBy = search.group_by;
   const filters: UsageFilters = {
-    group_by: search.group_by,
+    group_by: groupBy,
     project_id: search.project_id,
     from: search.from ?? defaults.from,
     to: search.to ?? defaults.to,
@@ -158,10 +160,37 @@ function ResourceUsagePage({
   const set = (patch: Partial<UsageSearch>) =>
     onSearch({ ...search, ...filters, cursor: undefined, ...patch });
   const valid = validUsageRange(from, to);
-  const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
-  const visibleProjects = (projects.data ?? []).filter(
+  const [openedProjectsTenant, setOpenedProjectsTenant] = useState<string | null>(null);
+  const lastRetriedProjectsErrorRef = useRef(0);
+  const projectFilterOpened = openedProjectsTenant === access.tenant.slug;
+  const projectsEnabled = projectFilterOpened || Boolean(filters.project_id);
+  const projects = useQuery({
+    ...tenantProjectsQuery(access.tenant.slug),
+    enabled: projectsEnabled,
+  });
+  const activateProjects = () => {
+    if (!projectsEnabled) {
+      lastRetriedProjectsErrorRef.current = 0;
+      setOpenedProjectsTenant(access.tenant.slug);
+      return;
+    }
+    const state = queryClient.getQueryState(tenantProjectsQuery(access.tenant.slug).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedProjectsErrorRef.current
+    ) {
+      lastRetriedProjectsErrorRef.current = state.errorUpdateCount;
+      void projects.refetch();
+    }
+  };
+  const loadedProjects = (projects.data ?? []).filter(
     (p) => isTenantAdmin(access) || access.managedProjectIds.includes(p.id),
   );
+  const visibleProjects =
+    filters.project_id && !loadedProjects.some((p) => p.id === filters.project_id)
+      ? [{ id: filters.project_id, name: filters.project_id }, ...loadedProjects]
+      : loadedProjects;
   const report = useQuery({
     ...usageReportQuery(access.tenant.id, filters, search.cursor),
     enabled: valid,
@@ -180,11 +209,11 @@ function ResourceUsagePage({
   const columns: ColumnDef<UsageRow>[] = [
     {
       id: "label",
-      header: t(`groups.${filters.group_by}`),
+      header: t(`groups.${groupBy}`),
       cell: ({ row: { original: row } }) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-medium">
-            {filters.group_by === "target_scope"
+            {groupBy === "target_scope"
               ? t(`scopes.${row.key === "platform" ? "platform" : "tenant"}`)
               : row.label || row.key || t("unassigned")}
           </span>
@@ -194,7 +223,7 @@ function ResourceUsagePage({
         </div>
       ),
     },
-    ...(filters.group_by === "custom_image" ? IMAGE_METRICS : METRICS).map(
+    ...(groupBy === "custom_image" ? IMAGE_METRICS : METRICS).map(
       (metric): ColumnDef<UsageRow> => ({
         id: metric,
         header: t(`metrics.${metric}`),
@@ -253,30 +282,44 @@ function ResourceUsagePage({
         </Field>
         <Field>
           <FieldTitle>{t("filters.project")}</FieldTitle>
-          <OptionSelect
-            label={t("filters.project")}
-            value={filters.project_id || ALL}
-            disabled={projects.isPending || projects.isError}
-            options={[
-              {
-                value: ALL,
-                label: isTenantAdmin(access) ? t("allProjects") : t("managedProjects"),
-              },
-              ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
-            ]}
-            onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
-          />
+          <div
+            onPointerDownCapture={activateProjects}
+            onClickCapture={activateProjects}
+            onFocusCapture={activateProjects}
+            onKeyDownCapture={(e) => {
+              if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                activateProjects();
+              }
+            }}
+          >
+            <OptionSelect
+              label={t("filters.project")}
+              value={filters.project_id || ALL}
+              searchable
+              loading={projectsEnabled && projects.isFetching}
+              onOpenChange={(open) => {
+                if (open) activateProjects();
+              }}
+              options={[
+                {
+                  value: ALL,
+                  label: isTenantAdmin(access) ? t("allProjects") : t("managedProjects"),
+                },
+                ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+              onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
+            />
+          </div>
         </Field>
       </FieldGroup>
       <p className="text-xs text-muted-foreground">
-        {t("timezone", { tz })}{" "}
-        {filters.group_by === "custom_image" ? t("customImageNote") : t("imageNote")}
-        {filters.group_by === "custom_image" && filters.project_id
+        {t("timezone", { tz })} {groupBy === "custom_image" ? t("customImageNote") : t("imageNote")}
+        {groupBy === "custom_image" && filters.project_id
           ? ` ${t("customImageProjectFilterNote")}`
           : ""}
       </p>
       {!valid ? <FieldError id="usage-range-error">{t("invalidRange")}</FieldError> : null}
-      {projects.error ? <ErrorAlert error={projects.error} /> : null}
+      {projectsEnabled && projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}
       {valid ? (
         <>

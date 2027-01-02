@@ -9,6 +9,7 @@ import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -33,7 +34,6 @@ import {
 } from "~/features/model-gateway/api";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { RevisionsTable } from "~/features/model-gateway/components/RevisionsTable";
-import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
 import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
 import { RouteGroupProjectsCard } from "~/features/model-gateway/components/RouteGroupProjectsCard";
 import { RouteMemberTable } from "~/features/model-gateway/components/RouteMemberTable";
@@ -42,6 +42,11 @@ import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ROUTE_GROUP_TABS, type RouteGroupTab } from "~/features/model-gateway/search";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+const loadRouteGroupEditorSheet = () =>
+  import("~/features/model-gateway/components/RouteGroupEditorSheet").then((m) => ({
+    default: m.RouteGroupEditorSheet,
+  }));
 
 type RouteGroupDetailPageProps = {
   tenant: string;
@@ -139,7 +144,11 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange, back }: RouteGroup
         </TabsContent>
       </Tabs>
       {editing ? (
-        <RouteGroupEditorSheet tenant={tenant} initial={g} onClose={() => setEditing(false)} />
+        <LazyDeferredDialog
+          load={loadRouteGroupEditorSheet}
+          componentProps={{ tenant, initial: g, onClose: () => setEditing(false) }}
+          onClose={() => setEditing(false)}
+        />
       ) : null}
     </>
   );

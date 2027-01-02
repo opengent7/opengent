@@ -17,6 +17,12 @@ import {
   type RouteStrategy,
 } from "~/features/model-gateway/api";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
+
+const MEMBER_TABLE_VIRTUAL_THRESHOLD = 50;
+const MEMBER_TABLE_ROW_HEIGHT = 52;
+const MEMBER_TABLE_VIEWPORT_HEIGHT = 384;
+const MEMBER_TABLE_OVERSCAN = 6;
 
 type RouteMemberTableProps = {
   tenant: string;
@@ -29,11 +35,31 @@ export function RouteMemberTable({ tenant, members, strategy }: RouteMemberTable
   const providers = useQuery(allGatewayProvidersQuery(tenant));
   const providersById = new Map(providers.data?.map((p) => [p.id, p]));
   const weighted = strategy === "weighted";
+  const colSpan = weighted ? 5 : 4;
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: members.length,
+      estimatedRowHeight: MEMBER_TABLE_ROW_HEIGHT,
+      defaultViewportHeight: MEMBER_TABLE_VIEWPORT_HEIGHT,
+      threshold: MEMBER_TABLE_VIRTUAL_THRESHOLD,
+      overscan: MEMBER_TABLE_OVERSCAN,
+      resetKey: members,
+    });
+  const startOffset = virtualWindow?.startIndex ?? 0;
+  const renderedMembers = virtualWindow
+    ? members.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : members;
   return (
     <div className="overflow-hidden rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>
+      <Table
+        containerRef={scrollerRef}
+        containerClassName={isVirtualized ? "max-h-96 overflow-y-auto" : undefined}
+        aria-rowcount={isVirtualized ? members.length + 1 : undefined}
+      >
+        <TableHeader
+          className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+        >
+          <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
             <TableHead className="w-16">{t("members.fields.priority")}</TableHead>
             <TableHead>{t("members.fields.provider")}</TableHead>
             <TableHead>{t("members.fields.backendModel")}</TableHead>
@@ -42,14 +68,26 @@ export function RouteMemberTable({ tenant, members, strategy }: RouteMemberTable
           </TableRow>
         </TableHeader>
         <TableBody>
-          {members.map((m, i) => {
+          {virtualWindow && virtualWindow.topSpacer > 0 ? (
+            <tr aria-hidden="true" data-slot="table-spacer">
+              <td
+                colSpan={colSpan}
+                style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+              />
+            </tr>
+          ) : null}
+          {renderedMembers.map((m, i) => {
+            const idx = startOffset + i;
             const p = providersById.get(m.provider_id);
             return (
               <TableRow
                 // oxlint-disable-next-line react/no-array-index-key -- 成员没有 ID；同一成员可以出现在不同位置，位置就是身份。
-                key={`${i}-${m.provider_id}-${m.backend_model}-${m.protocol}`}
+                key={`${idx}-${m.provider_id}-${m.backend_model}-${m.protocol}`}
+                ref={isVirtualized ? measureRow : undefined}
+                data-virtual-index={isVirtualized ? idx : undefined}
+                aria-rowindex={isVirtualized ? idx + 2 : undefined}
               >
-                <TableCell className="tabular-nums">{i + 1}</TableCell>
+                <TableCell className="tabular-nums">{idx + 1}</TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{p?.name ?? m.provider_id}</span>
@@ -83,6 +121,14 @@ export function RouteMemberTable({ tenant, members, strategy }: RouteMemberTable
               </TableRow>
             );
           })}
+          {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+            <tr aria-hidden="true" data-slot="table-spacer">
+              <td
+                colSpan={colSpan}
+                style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+              />
+            </tr>
+          ) : null}
         </TableBody>
       </Table>
     </div>

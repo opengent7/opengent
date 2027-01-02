@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BotMessageSquareIcon, DownloadIcon } from "~/components/icons";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -100,7 +100,33 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       bc_cursor: undefined,
       ...patch,
     });
-  const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
+  const queryClient = useQueryClient();
+  const [openedProjectsTenant, setOpenedProjectsTenant] = useState<string | null>(null);
+  const lastRetriedProjectsErrorRef = useRef(0);
+  const projectFilterOpened = openedProjectsTenant === access.tenant.slug;
+  const projectsEnabled =
+    llmView !== "backend_costs" && (projectFilterOpened || Boolean(filters.project_id));
+  const projects = useQuery({
+    ...tenantProjectsQuery(access.tenant.slug),
+    enabled: projectsEnabled,
+  });
+  const activateProjects = () => {
+    if (llmView === "backend_costs") return;
+    if (!projectsEnabled) {
+      lastRetriedProjectsErrorRef.current = 0;
+      setOpenedProjectsTenant(access.tenant.slug);
+      return;
+    }
+    const state = queryClient.getQueryState(tenantProjectsQuery(access.tenant.slug).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedProjectsErrorRef.current
+    ) {
+      lastRetriedProjectsErrorRef.current = state.errorUpdateCount;
+      void projects.refetch();
+    }
+  };
   const isAuditorOnly = access.tenantRole === "auditor" && !isTenantAdmin(access);
   const allProjects = isTenantAdmin(access) || access.tenantRole === "auditor";
   const auditorProjectsReport = useQuery({
@@ -345,16 +371,31 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           {llmView === "backend_costs" ? null : (
             <Field>
               <FieldTitle>{t("filters.project")}</FieldTitle>
-              <OptionSelect
-                label={t("filters.project")}
-                value={filters.project_id ?? ALL}
-                disabled={projects.isPending || projects.isError}
-                options={[
-                  { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
-                  ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-                onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
-              />
+              <div
+                onPointerDownCapture={activateProjects}
+                onClickCapture={activateProjects}
+                onFocusCapture={activateProjects}
+                onKeyDownCapture={(e) => {
+                  if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                    activateProjects();
+                  }
+                }}
+              >
+                <OptionSelect
+                  label={t("filters.project")}
+                  value={filters.project_id ?? ALL}
+                  searchable
+                  loading={projectsEnabled && projects.isFetching}
+                  onOpenChange={(open) => {
+                    if (open) activateProjects();
+                  }}
+                  options={[
+                    { value: ALL, label: allProjects ? t("allProjects") : t("managedProjects") },
+                    ...visibleProjects.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
+                  onChange={(value) => set({ project_id: value === ALL ? undefined : value })}
+                />
+              </div>
             </Field>
           )}
         </div>
@@ -363,7 +404,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         </p>
       </div>
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
-      {projects.error ? <ErrorAlert error={projects.error} /> : null}
+      {projectsEnabled && projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}
       {valid && llmView === "requests" ? (
         <LlmRequestsTable access={access} filters={filters} search={search} onSearch={onSearch} />

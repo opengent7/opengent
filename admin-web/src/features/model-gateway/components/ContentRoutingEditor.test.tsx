@@ -320,4 +320,43 @@ describe("ContentRoutingEditor", () => {
       protocol: "chat",
     });
   });
+
+  it("paginates 100 content routing rules at 20 initially, expands with Show more, and preserves all 100 rules on edit", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [NATIVE_PROVIDER] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const onEmit = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const manyRules = Array.from({ length: 100 }, (_, idx) => ({
+      name: `rule-${String(idx).padStart(3, "0")}`,
+      target_member_index: 0,
+      target_member_ref: "mrm_1",
+      has_tools: true,
+    }));
+
+    render(
+      <QueryClientProvider client={client}>
+        <Harness initial={{ rules: manyRules }} onEmit={onEmit} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByDisplayValue("rule-000")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("rule-019")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("rule-020")).toBeNull();
+    const moreBar = screen.getByTestId("content-routing-rules-more");
+    expect(moreBar).toHaveTextContent("20");
+    expect(moreBar).toHaveTextContent("100");
+
+    await user.click(screen.getByRole("button", { name: "显示更多" }));
+    expect(screen.getByDisplayValue("rule-039")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("rule-040")).toBeNull();
+
+    fireEvent.change(screen.getByDisplayValue("rule-000"), {
+      target: { value: "rule-000-edited" },
+    });
+    expect(onEmit.mock.lastCall?.[0]?.rules).toHaveLength(100);
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.name).toBe("rule-000-edited");
+  });
 });

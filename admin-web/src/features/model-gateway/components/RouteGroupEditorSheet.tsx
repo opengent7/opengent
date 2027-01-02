@@ -8,7 +8,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -31,6 +31,7 @@ import {
   AFFINITY_MODES,
   allGatewayProvidersQuery,
   CORE_ROUTE_STRATEGIES,
+  type GatewayProvider,
   MAX_FIRST_TOKEN_SEC,
   MAX_PATIENCE_SEC,
   MAX_ROUTE_WEIGHT,
@@ -40,6 +41,7 @@ import {
   REASONING_EFFORTS,
   type RouteAffinityMode,
   type RouteContentRouting,
+  type RouteContentRule,
   type RouteGroup,
   type RouteMemberInput,
   type RouteSinkMode,
@@ -64,8 +66,40 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { cn } from "~/lib/utils";
 
 const MAX_MEMBERS = 20;
+const MEMBERS_PAGE_SIZE = 30;
+const EMPTY_PROVIDER_NAMES = new Map<string, string>();
+const providerNamesMapCache = new WeakMap<readonly GatewayProvider[], Map<string, string>>();
+const memberEffortOptionsCache = new Map<string, { value: string; label: string }[]>();
 
-type RouteGroupDraft = {
+function getProviderNamesMap(
+  providers: readonly GatewayProvider[] | undefined,
+): Map<string, string> {
+  if (!providers || providers.length === 0) return EMPTY_PROVIDER_NAMES;
+  const cached = providerNamesMapCache.get(providers);
+  if (cached) return cached;
+  const map = new Map(providers.map((p) => [p.id, p.name]));
+  providerNamesMapCache.set(providers, map);
+  return map;
+}
+
+function getMemberEffortOptions(
+  lang: string,
+  t: (key: never) => string,
+): { value: string; label: string }[] {
+  const cached = memberEffortOptionsCache.get(lang);
+  if (cached) return cached;
+  const options = [
+    { value: "__default__", label: t("modelGateway:effort.default" as never) },
+    ...REASONING_EFFORTS.map((e) => ({
+      value: e,
+      label: t(`modelGateway:effort.${e}` as never),
+    })),
+  ];
+  memberEffortOptionsCache.set(lang, options);
+  return options;
+}
+
+export type RouteGroupDraft = {
   name: string;
   modelSlug: string;
   description: string;
@@ -81,33 +115,308 @@ type RouteGroupDraft = {
   piiMaskingOverride: string;
 };
 
-function routeGroupDraftSignature(d: RouteGroupDraft): string {
-  return JSON.stringify({
-    name: d.name.trim(),
-    modelSlug: d.modelSlug.trim(),
-    description: d.description.trim(),
-    strategy: d.strategy,
-    affinityMode: d.affinityMode,
-    sinkMode: d.sinkMode,
-    firstTokenSec: d.firstTokenSec,
-    patienceSec: d.patienceSec,
-    manualMemberRef: d.strategy === "manual" ? d.manualMemberRef : "",
-    members: d.members.map((m) => [
-      m.id ?? "",
-      m.provider_id,
-      m.backend_model,
-      m.backend_route_ref || "",
-      m.protocol,
-      m.weight ?? 1,
-      m.enabled !== false,
-      m.reasoning_effort ?? "",
-    ]),
-    contentRouting:
-      d.contentRouting?.rules?.length || d.contentRouting?.decision_model ? d.contentRouting : null,
-    allowedProjectIds: [...d.allowedProjectIds].sort(),
-    piiMaskingOverride: d.piiMaskingOverride,
-  });
+function areStringListsEqualOrdered(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  if (la === 0 || a === b) return true;
+  for (let i = 0; i < la; i++) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
 }
+
+function areStringListsEqualUnordered(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  if (a.length === 0) return true;
+  let sameOrder = true;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      sameOrder = false;
+      break;
+    }
+  }
+  if (sameOrder) return true;
+  const counts = new Map<string, number>();
+  for (const item of a) counts.set(item, (counts.get(item) ?? 0) + 1);
+  for (const item of b) {
+    const left = counts.get(item);
+    if (!left) return false;
+    if (left === 1) counts.delete(item);
+    else counts.set(item, left - 1);
+  }
+  return counts.size === 0;
+}
+
+function areDraftMembersEqual(
+  a: readonly RouteMemberInput[],
+  b: readonly RouteMemberInput[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const ma = a[i]!;
+    const mb = b[i]!;
+    if (ma === mb) continue;
+    if (
+      (ma.id ?? "") !== (mb.id ?? "") ||
+      ma.provider_id !== mb.provider_id ||
+      ma.backend_model !== mb.backend_model ||
+      (ma.backend_route_ref || "") !== (mb.backend_route_ref || "") ||
+      ma.protocol !== mb.protocol ||
+      (ma.weight ?? 1) !== (mb.weight ?? 1) ||
+      (ma.enabled !== false) !== (mb.enabled !== false) ||
+      (ma.reasoning_effort ?? "") !== (mb.reasoning_effort ?? "")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areContentRulesEqual(
+  a: readonly RouteContentRule[] | undefined,
+  b: readonly RouteContentRule[] | undefined,
+): boolean {
+  if (a === b) return true;
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i++) {
+    const ra = a![i]!;
+    const rb = b![i]!;
+    if (ra === rb) continue;
+    if (
+      ra.name !== rb.name ||
+      ra.target_member_index !== rb.target_member_index ||
+      ra.target_member_ref !== rb.target_member_ref ||
+      ra.has_tools !== rb.has_tools ||
+      ra.has_images !== rb.has_images ||
+      ra.min_message_chars !== rb.min_message_chars ||
+      ra.max_message_chars !== rb.max_message_chars ||
+      ra.reasoning_effort !== rb.reasoning_effort ||
+      !areStringListsEqualOrdered(ra.keywords, rb.keywords)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasActiveContentRouting(cr: RouteContentRouting | undefined): cr is RouteContentRouting {
+  return Boolean(cr && ((cr.rules?.length ?? 0) > 0 || cr.decision_model));
+}
+
+function isContentRoutingEqual(
+  a: RouteContentRouting | undefined,
+  b: RouteContentRouting | undefined,
+): boolean {
+  if (a === b) return true;
+  const activeA = hasActiveContentRouting(a);
+  const activeB = hasActiveContentRouting(b);
+  if (!activeA && !activeB) return true;
+  if (!activeA || !activeB) return false;
+  const da = a.decision_model;
+  const db = b.decision_model;
+  if (da !== db) {
+    if (
+      !da ||
+      !db ||
+      da.provider_id !== db.provider_id ||
+      da.backend_model !== db.backend_model ||
+      da.protocol !== db.protocol ||
+      da.timeout_ms !== db.timeout_ms
+    ) {
+      return false;
+    }
+  }
+  return areContentRulesEqual(a.rules, b.rules);
+}
+
+export function isRouteGroupDraftEqual(a: RouteGroupDraft, b: RouteGroupDraft): boolean {
+  if (a === b) return true;
+  if (
+    a.name.trim() !== b.name.trim() ||
+    a.modelSlug.trim() !== b.modelSlug.trim() ||
+    a.description.trim() !== b.description.trim() ||
+    a.strategy !== b.strategy ||
+    a.affinityMode !== b.affinityMode ||
+    a.sinkMode !== b.sinkMode ||
+    a.firstTokenSec !== b.firstTokenSec ||
+    a.patienceSec !== b.patienceSec ||
+    (a.strategy === "manual" ? a.manualMemberRef : "") !==
+      (b.strategy === "manual" ? b.manualMemberRef : "") ||
+    a.piiMaskingOverride !== b.piiMaskingOverride
+  ) {
+    return false;
+  }
+  return (
+    areDraftMembersEqual(a.members, b.members) &&
+    isContentRoutingEqual(a.contentRouting, b.contentRouting) &&
+    areStringListsEqualUnordered(a.allowedProjectIds, b.allowedProjectIds)
+  );
+}
+
+type MemberRowActions = {
+  toggleEnabled: (idx: number, checked: boolean) => void;
+  pickManual: (memberId: string) => void;
+  changeWeightDraft: (idx: number, key: string, raw: string) => void;
+  changeEffort: (idx: number, value: string) => void;
+  moveMember: (from: number, to: number) => void;
+  removeMemberAt: (idx: number) => void;
+};
+
+type MemberEditorRowProps = {
+  idx: number;
+  isFirst: boolean;
+  isLast: boolean;
+  member: RouteMemberInput;
+  memberRowKey: string;
+  providerName: string;
+  strategy: RouteStrategy;
+  weightDraft: string | undefined;
+  weightInvalid: boolean;
+  weightPct: number | null;
+  isManualSelected: boolean;
+  effortOptions: readonly { value: string; label: string }[];
+  actionsRef: RefObject<MemberRowActions>;
+};
+
+const MemberEditorRow = memo(function MemberEditorRow({
+  idx,
+  isFirst,
+  isLast,
+  member: m,
+  memberRowKey,
+  providerName,
+  strategy,
+  weightDraft,
+  weightInvalid,
+  weightPct,
+  isManualSelected,
+  effortOptions,
+  actionsRef,
+}: MemberEditorRowProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const isEnabled = m.enabled !== false;
+  const weight = m.weight ?? 1;
+
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 px-3 py-2.5",
+        !isEnabled && "opacity-55",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Switch
+          aria-label={`${m.backend_model} ${t("modelGateway:models.fields.enabled")}`}
+          checked={isEnabled}
+          onCheckedChange={(checked) => actionsRef.current.toggleEnabled(idx, checked)}
+        />
+        <div className="flex min-w-0 flex-col">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-mono text-xs font-medium">{m.backend_model}</span>
+            <Badge variant="secondary" className="h-4 px-1.5 text-xs">
+              {m.protocol}
+            </Badge>
+            {!isEnabled ? (
+              <Badge variant="outline" className="h-4 px-1.5 text-xs">
+                {t("modelGateway:routeEditor.memberDisabledTag")}
+              </Badge>
+            ) : null}
+          </div>
+          <span className="truncate text-xs text-muted-foreground">
+            {providerName}
+            {m.backend_route_ref ? ` / ${m.backend_route_ref}` : ""}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {strategy === "manual" && isEnabled ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={isManualSelected ? "default" : "outline"}
+            className="h-7 px-2 text-xs"
+            disabled={!m.id}
+            onClick={() => m.id && actionsRef.current.pickManual(m.id)}
+          >
+            {isManualSelected ? <CheckIcon data-icon="inline-start" /> : null}
+            {isManualSelected
+              ? t("modelGateway:routeEditor.manualActive")
+              : t("modelGateway:routeEditor.manualPick")}
+          </Button>
+        ) : null}
+
+        {strategy === "weighted" ? (
+          <div className="flex items-center gap-1">
+            <Input
+              type="number"
+              min={1}
+              max={MAX_ROUTE_WEIGHT}
+              aria-label={t("modelGateway:members.weightLabel", { n: idx + 1 })}
+              aria-invalid={isEnabled && weightInvalid}
+              className="h-7 w-16 text-xs tabular-nums"
+              value={weightDraft ?? String(weight)}
+              onChange={(e) =>
+                actionsRef.current.changeWeightDraft(idx, memberRowKey, e.target.value)
+              }
+            />
+            {weightPct !== null ? (
+              <span className="w-11 text-right text-xs text-muted-foreground tabular-nums">
+                {t("modelGateway:routeEditor.weightShare", { pct: weightPct })}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <OptionSelect
+          label={t("modelGateway:effort.label")}
+          value={m.reasoning_effort ?? "__default__"}
+          className="h-7 w-28 text-xs"
+          options={effortOptions as { value: string; label: string }[]}
+          onChange={(v) => actionsRef.current.changeEffort(idx, v)}
+        />
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("modelGateway:members.moveUp", { n: idx + 1 })}
+          disabled={isFirst}
+          onClick={() => actionsRef.current.moveMember(idx, idx - 1)}
+        >
+          <ChevronUpIcon className="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("modelGateway:members.moveDown", { n: idx + 1 })}
+          disabled={isLast}
+          onClick={() => actionsRef.current.moveMember(idx, idx + 1)}
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("modelGateway:members.remove", { n: idx + 1 })}
+          onClick={() => actionsRef.current.removeMemberAt(idx)}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+});
 
 function TimeoutPresetField({
   id,
@@ -204,7 +513,7 @@ export function RouteGroupEditorSheet({
   onClose,
   onSaved,
 }: RouteGroupEditorSheetProps) {
-  const { t } = useTranslation(["modelGateway", "common"]);
+  const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const editing = initial !== null;
   const [expectedVersion] = useState(initial?.draft_version ?? 0);
 
@@ -256,6 +565,7 @@ export function RouteGroupEditorSheet({
     ),
   );
   const [error, setError] = useState<unknown>(null);
+  const [visibleMemberLimit, setVisibleMemberLimit] = useState(MEMBERS_PAGE_SIZE);
 
   const draft: RouteGroupDraft = {
     name,
@@ -272,14 +582,18 @@ export function RouteGroupEditorSheet({
     allowedProjectIds,
     piiMaskingOverride,
   };
-  const [baselineSignature] = useState(() => routeGroupDraftSignature(draft));
-  const isDirty = routeGroupDraftSignature(draft) !== baselineSignature;
+  const [baselineDraft] = useState<RouteGroupDraft>(() => draft);
+  const isDirty = !isRouteGroupDraftEqual(draft, baselineDraft);
 
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
   const tenantDetail = useQuery(tenantQuery(tenant));
   const contentRoutingOff =
     tenantDetail.isSuccess && !tenantDetail.data?.security_policy.model_gateway_content_routing;
-  const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
+  const providerNames = getProviderNamesMap(providersQuery.data);
+  const effortOptions = getMemberEffortOptions(
+    i18n.language,
+    t as unknown as (key: never) => string,
+  );
   const hasContentRouting = Boolean(
     contentRouting?.rules?.length || contentRouting?.decision_model?.provider_id,
   );
@@ -388,6 +702,66 @@ export function RouteGroupEditorSheet({
       }
     }
   };
+
+  const toggleMemberEnabled = (idx: number, checked: boolean) => {
+    const target = members[idx];
+    const nextMembers = members.map((x, j) => (j === idx ? { ...x, enabled: checked } : x));
+    setMembers(nextMembers);
+    if (!checked && strategy === "manual" && target?.id && manualMemberRef === target.id) {
+      const fallback = nextMembers.find((x) => x.enabled !== false);
+      setManualMemberRef(fallback?.id ?? "");
+    }
+  };
+
+  const changeWeightDraft = (idx: number, key: string, raw: string) => {
+    setWeightDrafts((prev) => ({ ...prev, [key]: raw }));
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const nextW = Number.parseInt(trimmed, 10);
+      if (validWeight(nextW)) {
+        setMembers((prev) => prev.map((x, j) => (j === idx ? { ...x, weight: nextW } : x)));
+      }
+    }
+  };
+
+  const changeMemberEffort = (idx: number, value: string) => {
+    setMembers((prev) =>
+      prev.map((x, j) =>
+        j === idx
+          ? {
+              ...x,
+              reasoning_effort:
+                value === "__default__"
+                  ? undefined
+                  : (value as RouteMemberInput["reasoning_effort"]),
+            }
+          : x,
+      ),
+    );
+  };
+
+  const memberActionsRef = useRef<MemberRowActions>({
+    toggleEnabled: toggleMemberEnabled,
+    pickManual: setManualMemberRef,
+    changeWeightDraft,
+    changeEffort: changeMemberEffort,
+    moveMember,
+    removeMemberAt,
+  });
+
+  useLayoutEffect(() => {
+    memberActionsRef.current = {
+      toggleEnabled: toggleMemberEnabled,
+      pickManual: setManualMemberRef,
+      changeWeightDraft,
+      changeEffort: changeMemberEffort,
+      moveMember,
+      removeMemberAt,
+    };
+  });
+
+  const visibleMembers =
+    members.length > visibleMemberLimit ? members.slice(0, visibleMemberLimit) : members;
 
   const saveMutation = useApiMutation({
     mutationFn: async (publishNow: boolean) => {
@@ -631,7 +1005,13 @@ export function RouteGroupEditorSheet({
                   disabled={members.length >= MAX_MEMBERS}
                   onAdd={(m) => {
                     const withId: RouteMemberInput = m.id ? m : { ...m, id: nextDraftMemberId() };
-                    setMembers((prev) => [...prev, withId]);
+                    setMembers((prev) => {
+                      const next = [...prev, withId];
+                      if (next.length > visibleMemberLimit) {
+                        setVisibleMemberLimit(next.length);
+                      }
+                      return next;
+                    });
                     if (strategy === "manual" && !manualMemberRef && withId.id) {
                       setManualMemberRef(withId.id);
                     }
@@ -644,181 +1024,62 @@ export function RouteGroupEditorSheet({
                   {t("modelGateway:members.emptyDescription")}
                 </p>
               ) : (
-                <div className="divide-y rounded-lg bg-muted/25">
-                  {members.map((m, idx) => {
-                    const isEnabled = m.enabled !== false;
-                    const weight = m.weight ?? 1;
-                    const pct =
-                      strategy === "weighted" && isEnabled && totalWeight > 0
-                        ? Math.round((weight / totalWeight) * 100)
-                        : null;
-                    const isManualSelected =
-                      strategy === "manual" &&
-                      isEnabled &&
-                      ((manualMemberRef && m.id === manualMemberRef) ||
-                        (!manualMemberRef && enabledMembers[0] === m));
-                    return (
-                      <div
-                        key={`${m.id ?? idx}-${m.provider_id}-${m.backend_model}-${m.protocol}`}
-                        className={cn(
-                          "flex flex-wrap items-center justify-between gap-2 px-3 py-2.5",
-                          !isEnabled && "opacity-55",
-                        )}
+                <div className="flex flex-col gap-2">
+                  <div className="divide-y rounded-lg bg-muted/25">
+                    {visibleMembers.map((m, idx) => {
+                      const isEnabled = m.enabled !== false;
+                      const weight = m.weight ?? 1;
+                      const pct =
+                        strategy === "weighted" && isEnabled && totalWeight > 0
+                          ? Math.round((weight / totalWeight) * 100)
+                          : null;
+                      const isManualSelected =
+                        strategy === "manual" &&
+                        isEnabled &&
+                        ((manualMemberRef && m.id === manualMemberRef) ||
+                          (!manualMemberRef && enabledMembers[0] === m));
+                      const rowKey = memberKey(m, idx);
+                      return (
+                        <MemberEditorRow
+                          key={`${m.id ?? idx}-${m.provider_id}-${m.backend_model}-${m.protocol}`}
+                          idx={idx}
+                          isFirst={idx === 0}
+                          isLast={idx === members.length - 1}
+                          member={m}
+                          memberRowKey={rowKey}
+                          providerName={providerNames.get(m.provider_id) ?? m.provider_id}
+                          strategy={strategy}
+                          weightDraft={weightDrafts[rowKey]}
+                          weightInvalid={!memberWeightValid(m, idx)}
+                          weightPct={pct}
+                          isManualSelected={Boolean(isManualSelected)}
+                          effortOptions={effortOptions}
+                          actionsRef={memberActionsRef}
+                        />
+                      );
+                    })}
+                  </div>
+                  {members.length > visibleMembers.length ? (
+                    <div
+                      data-testid="route-editor-members-more"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+                    >
+                      <span className="tabular-nums">
+                        {t("common:table.showingOf", {
+                          shown: visibleMembers.length,
+                          total: members.length,
+                        })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setVisibleMemberLimit((n) => n + MEMBERS_PAGE_SIZE)}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Switch
-                            aria-label={`${m.backend_model} ${t("modelGateway:models.fields.enabled")}`}
-                            checked={isEnabled}
-                            onCheckedChange={(checked) => {
-                              const nextMembers = members.map((x, j) =>
-                                j === idx ? { ...x, enabled: checked } : x,
-                              );
-                              setMembers(nextMembers);
-                              if (
-                                !checked &&
-                                strategy === "manual" &&
-                                m.id &&
-                                manualMemberRef === m.id
-                              ) {
-                                const fallback = nextMembers.find((x) => x.enabled !== false);
-                                setManualMemberRef(fallback?.id ?? "");
-                              }
-                            }}
-                          />
-                          <div className="flex min-w-0 flex-col">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate font-mono text-xs font-medium">
-                                {m.backend_model}
-                              </span>
-                              <Badge variant="secondary" className="h-4 px-1.5 text-xs">
-                                {m.protocol}
-                              </Badge>
-                              {!isEnabled ? (
-                                <Badge variant="outline" className="h-4 px-1.5 text-xs">
-                                  {t("modelGateway:routeEditor.memberDisabledTag")}
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {providerNames.get(m.provider_id) ?? m.provider_id}
-                              {m.backend_route_ref ? ` / ${m.backend_route_ref}` : ""}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {strategy === "manual" && isEnabled ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant={isManualSelected ? "default" : "outline"}
-                              className="h-7 px-2 text-xs"
-                              disabled={!m.id}
-                              onClick={() => m.id && setManualMemberRef(m.id)}
-                            >
-                              {isManualSelected ? <CheckIcon data-icon="inline-start" /> : null}
-                              {isManualSelected
-                                ? t("modelGateway:routeEditor.manualActive")
-                                : t("modelGateway:routeEditor.manualPick")}
-                            </Button>
-                          ) : null}
-
-                          {strategy === "weighted" ? (
-                            <div className="flex items-center gap-1">
-                              <Input
-                                type="number"
-                                min={1}
-                                max={MAX_ROUTE_WEIGHT}
-                                aria-label={t("modelGateway:members.weightLabel", { n: idx + 1 })}
-                                aria-invalid={isEnabled && !memberWeightValid(m, idx)}
-                                className="h-7 w-16 text-xs tabular-nums"
-                                value={weightDrafts[memberKey(m, idx)] ?? String(weight)}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  const k = memberKey(m, idx);
-                                  setWeightDrafts((prev) => ({ ...prev, [k]: raw }));
-                                  const trimmed = raw.trim();
-                                  if (/^\d+$/.test(trimmed)) {
-                                    const nextW = Number.parseInt(trimmed, 10);
-                                    if (validWeight(nextW)) {
-                                      setMembers((prev) =>
-                                        prev.map((x, j) =>
-                                          j === idx ? { ...x, weight: nextW } : x,
-                                        ),
-                                      );
-                                    }
-                                  }
-                                }}
-                              />
-                              {pct !== null ? (
-                                <span className="w-11 text-right text-xs text-muted-foreground tabular-nums">
-                                  {t("modelGateway:routeEditor.weightShare", { pct })}
-                                </span>
-                              ) : null}
-                            </div>
-                          ) : null}
-
-                          <OptionSelect
-                            label={t("modelGateway:effort.label")}
-                            value={m.reasoning_effort ?? "__default__"}
-                            className="h-7 w-28 text-xs"
-                            options={[
-                              { value: "__default__", label: t("modelGateway:effort.default") },
-                              ...REASONING_EFFORTS.map((e) => ({
-                                value: e,
-                                label: t(`modelGateway:effort.${e}`),
-                              })),
-                            ]}
-                            onChange={(v) =>
-                              setMembers((prev) =>
-                                prev.map((x, j) =>
-                                  j === idx
-                                    ? {
-                                        ...x,
-                                        reasoning_effort:
-                                          v === "__default__"
-                                            ? undefined
-                                            : (v as RouteMemberInput["reasoning_effort"]),
-                                      }
-                                    : x,
-                                ),
-                              )
-                            }
-                          />
-
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("modelGateway:members.moveUp", { n: idx + 1 })}
-                            disabled={idx === 0}
-                            onClick={() => moveMember(idx, idx - 1)}
-                          >
-                            <ChevronUpIcon className="size-3.5" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("modelGateway:members.moveDown", { n: idx + 1 })}
-                            disabled={idx === members.length - 1}
-                            onClick={() => moveMember(idx, idx + 1)}
-                          >
-                            <ChevronDownIcon className="size-3.5" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("modelGateway:members.remove", { n: idx + 1 })}
-                            onClick={() => removeMemberAt(idx)}
-                          >
-                            <XIcon className="size-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        {t("common:actions.showMore")}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

@@ -5,7 +5,11 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
-import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
+import {
+  type GatewayAccount,
+  type GatewayProvider,
+  modelGatewayKeys,
+} from "~/features/model-gateway/api";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
@@ -216,4 +220,56 @@ it("renders subscription quota windows, refresh usage, and re-login action for c
       expect.objectContaining({ path: { account: "mga_sub" } }),
     ),
   );
+});
+
+it("scopes deleteAccount route-group invalidations via catalogRouteFilters and preserves immutable revision details", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [ACCOUNT] });
+  vi.spyOn(api.modelGateway, "deleteAccount").mockResolvedValue(undefined as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  client.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_hit"), {
+    id: "mrg_hit",
+    managed_mode: "manual",
+    members: [{ provider_id: NATIVE.id }],
+  });
+  client.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_other"), {
+    id: "mrg_other",
+    managed_mode: "manual",
+    members: [{ provider_id: "mgw_other" }],
+  });
+  client.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""], {
+    items: [],
+  });
+  client.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"], {
+    id: "rev_1",
+  });
+
+  render(
+    <QueryClientProvider client={client}>
+      <AccountsTable tenant="acme" provider={NATIVE} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "删除" }));
+  const confirm = within(await screen.findByRole("alertdialog"));
+  await user.click(confirm.getByRole("button", { name: "删除" }));
+
+  await waitFor(() =>
+    expect(
+      client.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_hit"))?.isInvalidated,
+    ).toBe(true),
+  );
+  expect(
+    client.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_other"))?.isInvalidated,
+  ).toBe(false);
+  expect(
+    client.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""])
+      ?.isInvalidated,
+  ).toBe(true);
+  expect(
+    client.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"])
+      ?.isInvalidated,
+  ).toBe(false);
 });

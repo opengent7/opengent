@@ -7,7 +7,11 @@ import { fillInput } from "~/test/render";
 import { api } from "~/api/client";
 import type { RouteGroup } from "~/features/model-gateway/api";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
-import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
+import {
+  isRouteGroupDraftEqual,
+  type RouteGroupDraft,
+  RouteGroupEditorSheet,
+} from "~/features/model-gateway/components/RouteGroupEditorSheet";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -297,5 +301,143 @@ describe("RouteGroupEditorSheet", () => {
     const notice = await screen.findByTestId("content-routing-disabled-notice");
     expect(notice).toBeVisible();
     expect(screen.getByRole("button", { name: "打开模型网关设置" })).toBeVisible();
+  });
+
+  it("paginates 120 members at 30 initially, expands with Show more, and preserves all 120 members on save", async () => {
+    const user = userEvent.setup();
+    const manyMembers = Array.from({ length: 120 }, (_, i) => ({
+      id: `mrm_${i}`,
+      provider_id: "mgw_tr",
+      backend_model: `model-${String(i).padStart(3, "0")}`,
+      backend_route_ref: "",
+      protocol: "chat" as const,
+      priority: i,
+      weight: 1,
+      enabled: true,
+    }));
+    const { update } = setup({ ...GROUP, members: manyMembers });
+
+    expect(screen.getByText("model-000")).toBeInTheDocument();
+    expect(screen.getByText("model-029")).toBeInTheDocument();
+    expect(screen.queryByText("model-030")).toBeNull();
+    const moreBar = screen.getByTestId("route-editor-members-more");
+    expect(moreBar).toHaveTextContent("30");
+    expect(moreBar).toHaveTextContent("120");
+
+    await user.click(screen.getByRole("button", { name: "显示更多" }));
+    expect(screen.getByText("model-059")).toBeInTheDocument();
+    expect(screen.queryByText("model-060")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.members).toHaveLength(120);
+  });
+});
+
+describe("isRouteGroupDraftEqual boundary matrix", () => {
+  const baseDraft: RouteGroupDraft = {
+    name: "Primary",
+    modelSlug: "claude-sonnet",
+    description: "Main route",
+    strategy: "order",
+    affinityMode: "session",
+    sinkMode: "sink",
+    firstTokenSec: 0,
+    patienceSec: 0,
+    manualMemberRef: "",
+    members: [
+      {
+        id: "mrm_1",
+        provider_id: "mgw_a",
+        backend_model: "claude-sonnet-4-5",
+        backend_route_ref: "",
+        protocol: "anthropic",
+        weight: 1,
+        enabled: true,
+      },
+    ],
+    contentRouting: {
+      rules: [
+        {
+          name: "r1",
+          target_member_index: 0,
+          target_member_ref: "mrm_1",
+          has_tools: true,
+          keywords: ["alpha", "beta"],
+        },
+      ],
+      decision_model: {
+        provider_id: "mgw_a",
+        backend_model: "claude-haiku",
+        protocol: "anthropic",
+        timeout_ms: 3000,
+      },
+    },
+    allowedProjectIds: ["prj_1", "prj_2"],
+    piiMaskingOverride: "inherit",
+  };
+
+  it.each<[string, RouteGroupDraft, boolean]>([
+    ["identical reference", baseDraft, true],
+    ["deeply cloned equal draft", structuredClone(baseDraft), true],
+    [
+      "trimmed whitespace equivalence on name/slug/description",
+      {
+        ...baseDraft,
+        name: "  Primary  ",
+        modelSlug: " claude-sonnet ",
+        description: " Main route ",
+      },
+      true,
+    ],
+    [
+      "allowedProjectIds in different order",
+      { ...baseDraft, allowedProjectIds: ["prj_2", "prj_1"] },
+      true,
+    ],
+    ["allowedProjectIds missing an id", { ...baseDraft, allowedProjectIds: ["prj_1"] }, false],
+    ["scalar name changed", { ...baseDraft, name: "Secondary" }, false],
+    ["strategy changed", { ...baseDraft, strategy: "weighted" }, false],
+    ["piiMaskingOverride changed", { ...baseDraft, piiMaskingOverride: "force_on" }, false],
+    [
+      "member weight changed",
+      { ...baseDraft, members: [{ ...baseDraft.members[0]!, weight: 5 }] },
+      false,
+    ],
+    [
+      "member enabled toggled",
+      { ...baseDraft, members: [{ ...baseDraft.members[0]!, enabled: false }] },
+      false,
+    ],
+    [
+      "rule keywords changed",
+      {
+        ...baseDraft,
+        contentRouting: {
+          ...baseDraft.contentRouting,
+          rules: [{ ...baseDraft.contentRouting!.rules![0]!, keywords: ["alpha", "gamma"] }],
+        },
+      },
+      false,
+    ],
+    [
+      "decision_model timeout changed",
+      {
+        ...baseDraft,
+        contentRouting: {
+          ...baseDraft.contentRouting,
+          decision_model: { ...baseDraft.contentRouting!.decision_model!, timeout_ms: 5000 },
+        },
+      },
+      false,
+    ],
+    [
+      "decision_model removed",
+      { ...baseDraft, contentRouting: { rules: baseDraft.contentRouting!.rules } },
+      false,
+    ],
+    ["contentRouting cleared", { ...baseDraft, contentRouting: undefined }, false],
+  ])("%s -> %s", (_label, candidate, expected) => {
+    expect(isRouteGroupDraftEqual(baseDraft, candidate)).toBe(expected);
   });
 });

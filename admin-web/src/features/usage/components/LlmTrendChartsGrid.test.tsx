@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   bucketTrendSeries,
+  buildLlmTrendSeries,
   formatTrendBucketLabel,
   formatTrendBucketShort,
   LlmTrendChartsGrid,
@@ -369,5 +370,89 @@ describe("LlmTrendChartsGrid rendering and animation behavior", () => {
     } finally {
       vi.stubGlobal("ResizeObserver", origResizeObserver);
     }
+  });
+
+  it("buckets 3,650 daily and 8,760 hourly points before formatting labels (at most 180 Intl calls) with exact parity", () => {
+    const daily = makeDailyApiSeries(3650);
+    const naiveDaily = bucketTrendSeries(
+      daily.map((d, idx) => {
+        const label = formatLib.formatMonthDay(`${d.date}T00:00:00Z`, "en-US", "UTC");
+        const tokens =
+          d.metrics.input_tokens +
+          d.metrics.output_tokens +
+          d.metrics.cache_read_tokens +
+          d.metrics.cache_write_tokens;
+        return {
+          idx,
+          date: label,
+          tooltipLabel: label,
+          bucketCount: 1,
+          requests: d.metrics.request_count,
+          tokens,
+          input_tokens: d.metrics.input_tokens,
+          output_tokens: d.metrics.output_tokens,
+          cache_read_tokens: d.metrics.cache_read_tokens,
+          cache_write_tokens: d.metrics.cache_write_tokens,
+          cost: Number(d.cost.estimated[0]!.amount),
+        };
+      }),
+      MAX_CHART_BUCKETS,
+    );
+
+    const monthDaySpy = vi.spyOn(formatLib, "formatMonthDay");
+    const fastDaily = buildLlmTrendSeries(daily, undefined, false, "en-US", "UTC");
+    expect(monthDaySpy).toHaveBeenCalledTimes(180);
+    expect(fastDaily).toEqual(naiveDaily);
+
+    const hourly = makeHourlyApiSeries(8760);
+    const OrigDTF = Intl.DateTimeFormat;
+    const hourFmt = new OrigDTF("en-GB", {
+      timeZone: "Asia/Tokyo",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      hour12: false,
+    });
+    const naiveHourly = bucketTrendSeries(
+      hourly.map((h, idx) => {
+        const label = hourFmt.format(new Date(h.hour));
+        const tokens =
+          h.metrics.input_tokens +
+          h.metrics.output_tokens +
+          h.metrics.cache_read_tokens +
+          h.metrics.cache_write_tokens;
+        return {
+          idx,
+          date: label,
+          tooltipLabel: label,
+          bucketCount: 1,
+          requests: h.metrics.request_count,
+          tokens,
+          input_tokens: h.metrics.input_tokens,
+          output_tokens: h.metrics.output_tokens,
+          cache_read_tokens: h.metrics.cache_read_tokens,
+          cache_write_tokens: h.metrics.cache_write_tokens,
+          cost: Number(h.cost.estimated[0]!.amount),
+        };
+      }),
+      MAX_CHART_BUCKETS,
+    );
+
+    let intlFormatCalls = 0;
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+      this: unknown,
+      ...args: ConstructorParameters<typeof Intl.DateTimeFormat>
+    ) {
+      const real = new OrigDTF(...args);
+      return {
+        format: (date?: Date | number) => {
+          intlFormatCalls += 1;
+          return real.format(date);
+        },
+      } as unknown as Intl.DateTimeFormat;
+    } as unknown as typeof Intl.DateTimeFormat);
+    const fastHourly = buildLlmTrendSeries(undefined, hourly, true, "en-GB", "Asia/Tokyo");
+    expect(intlFormatCalls).toBe(180);
+    expect(fastHourly).toEqual(naiveHourly);
   });
 });

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -73,34 +73,97 @@ describe("ModelSyncCard virtualization and bounded batch add", () => {
     expect(screen.getByRole("button", { name: /添加已选（1500）/ })).toBeInTheDocument();
   });
 
-  it("uses measured heights for wrapped list items and preserves bottom scroll position", async () => {
+  it("uses measured heights for wrapped list items via ResizeObserver without getBoundingClientRect", async () => {
     const total = 100;
-    mockSyncResponse(makeModels(total));
+    const origRO = globalThis.ResizeObserver;
+    let roCallback: ResizeObserverCallback | null = null;
+    class ControllableRO {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControllableRO);
+    try {
+      mockSyncResponse(makeModels(total));
+      renderWithQueryClient(<ModelSyncCard tenant="acme" provider={PROVIDER} onAdd={vi.fn()} />);
+
+      const list = await screen.findByRole("list", { name: "上游有、目录中没有的模型" });
+      const viewportHeight = 256;
+      const getBcrSpy = vi.spyOn(Element.prototype, "getBoundingClientRect");
+
+      const initialItems = Array.from(list.querySelectorAll<HTMLElement>("[data-virtual-index]"));
+      const initialCount = initialItems.length;
+
+      act(() => {
+        roCallback?.(
+          [
+            {
+              target: list,
+              contentBoxSize: [{ blockSize: viewportHeight, inlineSize: 600 }],
+              borderBoxSize: [{ blockSize: viewportHeight, inlineSize: 600 }],
+              contentRect: { height: viewportHeight },
+            } as unknown as ResizeObserverEntry,
+            ...initialItems.map(
+              (item) =>
+                ({
+                  target: item,
+                  borderBoxSize: [{ blockSize: 96, inlineSize: 600 }],
+                  contentRect: { height: 96 },
+                }) as unknown as ResizeObserverEntry,
+            ),
+          ],
+          {} as ResizeObserver,
+        );
+      });
+
+      await waitFor(() =>
+        expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
+      );
+
+      const totalHeight = initialCount * 96 + (total - initialCount) * 48;
+      const physicalBottom = totalHeight - viewportHeight;
+      list.scrollTop = physicalBottom;
+      fireEvent.scroll(list);
+
+      await waitFor(() => expect(within(list).getByText("model-0099")).toBeInTheDocument());
+      expect(list.scrollTop).toBe(physicalBottom);
+      expect(list.querySelector('li[data-slot="list-spacer"]:last-child')).toBeNull();
+      expect(getBcrSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("caps 1,000 reappeared_entries at 30 initially and expands progressively with Show more", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "getProviderModelSync").mockResolvedValue({
+      last_synced_at: NOW,
+      result: "ok",
+      models_checked_at: NOW,
+      addable: [],
+      truncated: false,
+      reappeared_entries: Array.from({ length: 1000 }, (_, i) => ({
+        id: `mce_${i}`,
+        backend_model: `reappeared-${String(i).padStart(4, "0")}`,
+        model_slug: `reappeared-${String(i).padStart(4, "0")}`,
+      })),
+    } as never);
+
     renderWithQueryClient(<ModelSyncCard tenant="acme" provider={PROVIDER} onAdd={vi.fn()} />);
 
-    const list = await screen.findByRole("list", { name: "上游有、目录中没有的模型" });
-    const viewportHeight = 256;
-    Object.defineProperty(list, "clientHeight", { value: viewportHeight, configurable: true });
+    const alert = await screen.findByTestId("model-sync-reappeared");
+    expect(within(alert).getByRole("button", { name: /reappeared-0000/ })).toBeInTheDocument();
+    expect(within(alert).getByRole("button", { name: /reappeared-0029/ })).toBeInTheDocument();
+    expect(within(alert).queryByRole("button", { name: /reappeared-0030/ })).toBeNull();
+    expect(within(alert).getByText("当前显示 30 / 1000 项")).toBeVisible();
 
-    const initialItems = list.querySelectorAll<HTMLElement>("[data-virtual-index]");
-    const initialCount = initialItems.length;
-    for (const item of initialItems) {
-      vi.spyOn(item, "getBoundingClientRect").mockReturnValue({ height: 96 } as DOMRect);
-    }
-    fireEvent.scroll(list);
-
-    await waitFor(() =>
-      expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
-    );
-
-    const totalHeight = initialCount * 96 + (total - initialCount) * 48;
-    const physicalBottom = totalHeight - viewportHeight;
-    list.scrollTop = physicalBottom;
-    fireEvent.scroll(list);
-
-    await waitFor(() => expect(within(list).getByText("model-0099")).toBeInTheDocument());
-    expect(list.scrollTop).toBe(physicalBottom);
-    expect(list.querySelector('li[data-slot="list-spacer"]:last-child')).toBeNull();
+    await user.click(within(alert).getByRole("button", { name: "显示更多" }));
+    expect(within(alert).getByRole("button", { name: /reappeared-0059/ })).toBeInTheDocument();
+    expect(within(alert).queryByRole("button", { name: /reappeared-0060/ })).toBeNull();
+    expect(within(alert).getByText("当前显示 60 / 1000 项")).toBeVisible();
   });
 
   it("caps batch add concurrency at 6 and processes every model", async () => {

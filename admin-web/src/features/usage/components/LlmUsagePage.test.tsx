@@ -301,3 +301,90 @@ it("filters project options to managedProjectIds via Set for project admins", as
   expect(await screen.findByRole("option", { name: "Alpha" })).toBeVisible();
   expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
 });
+
+it("defers tenantProjectsQuery on llm report, backend_costs, and resource usage until the project picker opens", async () => {
+  const user = userEvent.setup();
+  const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: [
+      { id: "prj_1", name: "Alpha" },
+      { id: "prj_2", name: "Beta" },
+    ],
+  } as never);
+  vi.spyOn(api.llmUsage, "getOverview").mockResolvedValue(overview(true) as never);
+  vi.spyOn(api.llmUsage, "getReport").mockResolvedValue(report(true) as never);
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "tnt_1",
+    slug: "acme",
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      record_backend_cost: true,
+    },
+  } as never);
+  vi.spyOn(api.llmUsage, "listBackendCosts").mockResolvedValue({
+    from: "2026-10-01",
+    to: "2026-10-02",
+    totals: [],
+    items: [],
+  } as never);
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.usage, "getReport").mockResolvedValue({
+    items: [],
+    totals: {
+      instance_seconds: 0,
+      cpu_core_seconds: 0,
+      memory_gib_seconds: 0,
+      storage_gib_seconds: 0,
+      image_build_count: 0,
+      image_build_seconds: 0,
+    },
+  } as never);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender, unmount } = render(
+    <QueryClientProvider client={client}>
+      <UsagePage
+        access={ROLES.tenantAdmin!}
+        search={{ ...SEARCH, llm_view: "backend_costs" }}
+        onSearch={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(api.tenants.get).toHaveBeenCalled());
+  expect(listProjects).not.toHaveBeenCalled();
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <UsagePage access={ROLES.tenantAdmin!} search={SEARCH} onSearch={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Alice")).toBeVisible();
+  expect(listProjects).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("combobox", { name: "项目筛选" }));
+  await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole("option", { name: "Alpha" })).toBeVisible();
+
+  unmount();
+  listProjects.mockClear();
+  const resClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={resClient}>
+      <UsagePage
+        access={ROLES.tenantAdmin!}
+        search={usageSearch.parse({
+          view: "resources",
+          from: "2026-10-01",
+          to: "2026-10-02",
+          tz: "Asia/Shanghai",
+        })}
+        onSearch={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(api.usage.getReport).toHaveBeenCalled());
+  expect(listProjects).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("combobox", { name: "项目筛选" }));
+  await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+});

@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type SyntheticEvent, useId, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -49,10 +49,15 @@ export function EditModelKeyDialogBody({
   onClose,
 }: EditModelKeyDialogProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
+  const queryClient = useQueryClient();
   const id = useId();
   const me = useQuery(meQuery());
   const userId = me.data?.user.id ?? "";
   const [error, setError] = useState<unknown>(null);
+  const [instancesOpened, setInstancesOpened] = useState(false);
+  const [routeGroupsOpened, setRouteGroupsOpened] = useState(false);
+  const lastRetriedInstancesErrorRef = useRef(0);
+  const lastRetriedRouteGroupsErrorRef = useRef(0);
 
   const schema = z.object(modelKeySharedSchemaFields(t));
   const form = useForm<ModelKeySharedFormValues>({
@@ -80,19 +85,81 @@ export function EditModelKeyDialogBody({
   const isTenantAdminScope = scope === "tenant";
   const myModelsQuery = useQuery({
     ...myModelKeyModelsQuery(tenant, modelKey.project_id, userId),
-    enabled: !isTenantAdminScope,
+    enabled: !isTenantAdminScope && Boolean(userId),
     retry: false,
   });
   const tenantRouteGroupsQuery = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: isTenantAdminScope,
+    enabled: isTenantAdminScope && routeGroupsOpened,
     retry: false,
   });
+  const instancesEnabled =
+    allowInstancePicker && !isTenantAdminScope && Boolean(userId) && instancesOpened;
   const instancesQuery = useQuery({
     ...myProjectInstancesQuery(tenant, modelKey.project_id, userId),
-    enabled: allowInstancePicker && !isTenantAdminScope,
+    enabled: instancesEnabled,
     retry: false,
   });
+
+  const activateRouteGroups = () => {
+    if (!isTenantAdminScope) return;
+    if (!routeGroupsOpened) {
+      lastRetriedRouteGroupsErrorRef.current = 0;
+      setRouteGroupsOpened(true);
+      return;
+    }
+    const state = queryClient.getQueryState(allRouteGroupsQuery(tenant).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedRouteGroupsErrorRef.current
+    ) {
+      lastRetriedRouteGroupsErrorRef.current = state.errorUpdateCount;
+      void tenantRouteGroupsQuery.refetch();
+    }
+  };
+
+  const activateInstances = () => {
+    if (!allowInstancePicker || isTenantAdminScope) return;
+    if (!instancesOpened) {
+      lastRetriedInstancesErrorRef.current = 0;
+      setInstancesOpened(true);
+      return;
+    }
+    if (!userId) return;
+    const state = queryClient.getQueryState(
+      myProjectInstancesQuery(tenant, modelKey.project_id, userId).queryKey,
+    );
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedInstancesErrorRef.current
+    ) {
+      lastRetriedInstancesErrorRef.current = state.errorUpdateCount;
+      void instancesQuery.refetch();
+    }
+  };
+
+  const instanceFieldLabel = t("modelKeys:fields.instance");
+  const handlePickerInteraction = (event: SyntheticEvent) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (isTenantAdminScope) {
+      if (
+        target.id === `${id}-patterns` ||
+        target.id === `${id}-route-groups-search` ||
+        Boolean(target.closest("[role='checkbox']"))
+      ) {
+        activateRouteGroups();
+      }
+    }
+    if (allowInstancePicker && !isTenantAdminScope) {
+      const combobox = target.closest("[role='combobox']");
+      if (combobox?.getAttribute("aria-label") === instanceFieldLabel) {
+        activateInstances();
+      }
+    }
+  };
 
   const optionItems = isTenantAdminScope
     ? (tenantRouteGroupsQuery.data ?? [])
@@ -161,50 +228,72 @@ export function EditModelKeyDialogBody({
               <FieldLabel>{t("modelKeys:fields.project")}</FieldLabel>
               <Input value={modelKey.project_name} disabled readOnly />
             </Field>
-            <ModelKeyFormFields
-              id={id}
-              disabled={isSubmitting}
-              errors={errors}
-              register={(name) => form.register(name)}
-              modelsLoading={
-                isTenantAdminScope ? tenantRouteGroupsQuery.isPending : myModelsQuery.isPending
-              }
-              availableModels={availableModels}
-              availableRouteGroups={availableRouteGroups}
-              selectedPatterns={parsedCurrentPatterns}
-              selectedRouteGroupIds={selectedRouteGroupIds}
-              onToggleModelSlug={(slug) =>
-                form.setValue(
-                  "model_patterns",
-                  toggleStringItem(
-                    parseModelPatterns(form.getValues("model_patterns")) ?? [],
-                    slug,
-                  ).join(", "),
-                  { shouldValidate: true, shouldDirty: true },
-                )
-              }
-              onToggleRouteGroup={(groupId) =>
-                form.setValue(
-                  "route_group_ids",
-                  toggleStringItem(form.getValues("route_group_ids"), groupId),
-                  { shouldValidate: true, shouldDirty: true },
-                )
-              }
-              instancePicker={
-                allowInstancePicker
-                  ? {
-                      value: selectedInstanceId,
-                      loading: instancesQuery.isPending,
-                      instances: bindableInstances,
-                      onChange: (v) =>
-                        form.setValue("instance_id", v, {
-                          shouldValidate: true,
-                          shouldDirty: true,
-                        }),
-                    }
-                  : undefined
-              }
-            />
+            <div
+              className="contents"
+              onPointerDownCapture={handlePickerInteraction}
+              onClickCapture={handlePickerInteraction}
+              onFocusCapture={handlePickerInteraction}
+            >
+              <ModelKeyFormFields
+                id={id}
+                disabled={isSubmitting}
+                errors={errors}
+                register={(name) => form.register(name)}
+                modelsLoading={
+                  isTenantAdminScope
+                    ? routeGroupsOpened && tenantRouteGroupsQuery.isPending
+                    : Boolean(userId) && myModelsQuery.isPending
+                }
+                availableModels={availableModels}
+                availableRouteGroups={availableRouteGroups}
+                selectedPatterns={parsedCurrentPatterns}
+                selectedRouteGroupIds={selectedRouteGroupIds}
+                onToggleModelSlug={(slug) =>
+                  form.setValue(
+                    "model_patterns",
+                    toggleStringItem(
+                      parseModelPatterns(form.getValues("model_patterns")) ?? [],
+                      slug,
+                    ).join(", "),
+                    { shouldValidate: true, shouldDirty: true },
+                  )
+                }
+                onToggleRouteGroup={(groupId) =>
+                  form.setValue(
+                    "route_group_ids",
+                    toggleStringItem(form.getValues("route_group_ids"), groupId),
+                    { shouldValidate: true, shouldDirty: true },
+                  )
+                }
+                instancePicker={
+                  allowInstancePicker
+                    ? {
+                        value: selectedInstanceId,
+                        loading: false,
+                        instances: bindableInstances,
+                        onChange: (v) =>
+                          form.setValue("instance_id", v, {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                          }),
+                      }
+                    : undefined
+                }
+              />
+            </div>
+            {isTenantAdminScope && !routeGroupsOpened ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isSubmitting}
+                  onClick={activateRouteGroups}
+                >
+                  {t("modelKeys:fields.routeGroups")}
+                </Button>
+              </div>
+            ) : null}
             <DialogFooter>
               <Button
                 type="button"

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ClockIcon, KeyRoundIcon, LogInIcon, PlusIcon, RefreshCwIcon } from "~/components/icons";
@@ -15,6 +15,7 @@ import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import {
+  catalogRouteFilters,
   type GatewayAccount,
   gatewayAccountsQuery,
   type GatewayProvider,
@@ -50,6 +51,7 @@ async function runRefreshAccountUsage(
 export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const queryClient = useQueryClient();
   const native = provider.provider_kind === "native";
   const isSubscription = isSubscriptionUpstreamProvider(provider.upstream_provider);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -96,13 +98,8 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
         path: { provider: provider.id, account: account.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [
-      modelGatewayKeys.accounts(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, provider.id),
     success: t("modelGateway:accounts.updated"),
   });
   const remove = useApiMutation({
@@ -111,13 +108,8 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id, account: a.id },
       }),
-    invalidate: [
-      modelGatewayKeys.accounts(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, provider.id),
     success: t("modelGateway:accounts.deleted"),
   });
   const refreshUsage = useApiMutation({

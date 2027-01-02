@@ -1,11 +1,15 @@
 import { OpenGentApiError } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { GatewayProvider, ProviderCapabilities } from "~/features/model-gateway/api";
+import {
+  type GatewayProvider,
+  modelGatewayKeys,
+  type ProviderCapabilities,
+} from "~/features/model-gateway/api";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { renderWithQueryClient } from "~/test/render";
@@ -257,4 +261,78 @@ it("does not refetch delete-preview after provider deletion invalidates the prov
 
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(previewSpy).toHaveBeenCalledTimes(1);
+});
+
+it("virtualizes 1,000 affected route groups in AffectedRouteGroupsAlert and scopes delete invalidations", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
+  vi.spyOn(api.modelGateway, "previewDeleteProvider").mockResolvedValue({
+    provider_id: PROVIDER.id,
+    affected_route_groups: Array.from({ length: 1000 }, (_, i) => ({
+      id: `mrg_${i}`,
+      name: `Route Group ${String(i).padStart(4, "0")}`,
+      model_slug: `model-${i}`,
+      status: "published",
+      published: true,
+      will_disable: false,
+      remaining_member_count: 1,
+      decision_model_cleared: false,
+    })),
+    affected_policies: [],
+  } as never);
+  vi.spyOn(api.modelGateway, "deleteProvider").mockResolvedValue(undefined as never);
+
+  const { queryClient } = renderWithQueryClient(
+    <DeleteProviderDialog
+      tenant="acme"
+      provider={PROVIDER}
+      onClose={() => undefined}
+      onDeleted={vi.fn()}
+    />,
+  );
+
+  queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_hit"), {
+    id: "mrg_hit",
+    managed_mode: "manual",
+    members: [{ provider_id: PROVIDER.id }],
+  });
+  queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_other"), {
+    id: "mrg_other",
+    managed_mode: "manual",
+    members: [{ provider_id: "mgw_unrelated" }],
+  });
+  queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""], {
+    items: [],
+  });
+  queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"], {
+    id: "rev_1",
+  });
+
+  const alert = await screen.findByTestId("affected-route-groups");
+  const list = within(alert).getByRole("list");
+  expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(35);
+  expect(within(list).getByText("Route Group 0000")).toBeInTheDocument();
+  expect(within(list).queryByText("Route Group 0999")).toBeNull();
+
+  list.scrollTop = 500 * 24;
+  fireEvent.scroll(list);
+  await waitFor(() => expect(within(list).getByText("Route Group 0500")).toBeInTheDocument());
+
+  await confirm(user);
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_hit"))?.isInvalidated,
+    ).toBe(true),
+  );
+  expect(
+    queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_other"))?.isInvalidated,
+  ).toBe(false);
+  expect(
+    queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""])
+      ?.isInvalidated,
+  ).toBe(true);
+  expect(
+    queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"])
+      ?.isInvalidated,
+  ).toBe(false);
 });

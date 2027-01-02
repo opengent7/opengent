@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { modelGatewayKeys } from "~/features/model-gateway/api";
 import {
   AccountDialog,
   isValidServiceTokenJson,
@@ -166,5 +167,79 @@ describe("AccountDialog service_token JSON validation", () => {
         JSON.stringify(["tenant", "acme", "model-gateway", "accounts", "mgp_1"]),
     );
     expect(accountsInv).toHaveLength(1);
+  });
+
+  it("scopes AccountDialog invalidations via catalogRouteFilters without wiping immutable revision details", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "createAccount").mockResolvedValue({
+      id: "mga_1",
+      provider_id: "mgp_1",
+      account_label: "Key 1",
+      auth_kind: "api_key",
+      status: "active",
+      credential_last4: "1234",
+      external_account_ref: "",
+      limits: {},
+      created_at: "2026-10-20T08:00:00Z",
+      updated_at: "2026-10-20T08:00:00Z",
+    } as never);
+    const onClose = vi.fn();
+    const { queryClient } = renderWithQueryClient(
+      <AccountDialog
+        tenant="acme"
+        providerId="mgp_1"
+        mode="create"
+        account={null}
+        onClose={onClose}
+      />,
+    );
+    queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_hit"), {
+      id: "mrg_hit",
+      managed_mode: "manual",
+      members: [{ provider_id: "mgp_1" }],
+    });
+    queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_other"), {
+      id: "mrg_other",
+      managed_mode: "manual",
+      members: [{ provider_id: "mgp_other" }],
+    });
+    queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""], {
+      items: [],
+    });
+    queryClient.setQueryData(
+      [...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"],
+      { id: "rev_1" },
+    );
+
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("modelGateway:accounts.fields.label")),
+      "Key 1",
+    );
+    await fillInput(
+      user,
+      screen.getByLabelText(i18n.t("modelGateway:accounts.fields.apiKey")),
+      "sk-test-1234",
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_hit"))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_other"))?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState([
+        ...modelGatewayKeys.revisions("acme", "mrg_hit"),
+        "detail",
+        "rev_1",
+      ])?.isInvalidated,
+    ).toBe(false);
   });
 });

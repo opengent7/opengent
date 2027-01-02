@@ -7,7 +7,7 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "~/components/icons";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -37,92 +37,16 @@ import {
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
-import type { VirtualWindow } from "~/lib/virtualWindow";
 
 const BATCH_ADD_CONCURRENCY = 6;
 const ADDABLE_VIRTUAL_THRESHOLD = 50;
 const ADDABLE_ROW_HEIGHT = 48;
 const ADDABLE_VIEWPORT_HEIGHT = 256;
 const ADDABLE_OVERSCAN = 6;
-const EMPTY_HEIGHTS: ReadonlyMap<number, number> = new Map();
-
-function computeMeasuredListWindow(
-  scrollTop: number,
-  viewportHeight: number,
-  totalCount: number,
-  estimatedRowHeight: number,
-  overscan: number,
-  measuredHeights: ReadonlyMap<number, number>,
-): VirtualWindow {
-  if (totalCount <= 0) {
-    return { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 };
-  }
-  const safeViewport = viewportHeight > 0 ? viewportHeight : ADDABLE_VIEWPORT_HEIGHT;
-
-  if (measuredHeights.size === 0) {
-    const totalHeight = totalCount * estimatedRowHeight;
-    const maxScroll = Math.max(0, totalHeight - safeViewport);
-    const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-    const rawStart = Math.floor(clampedTop / estimatedRowHeight);
-    const visibleCount = Math.ceil(safeViewport / estimatedRowHeight);
-    const startIndex = Math.max(0, rawStart - overscan);
-    const endIndex = Math.min(totalCount, rawStart + visibleCount + overscan);
-    return {
-      startIndex,
-      endIndex,
-      topSpacer: startIndex * estimatedRowHeight,
-      bottomSpacer: Math.max(0, (totalCount - endIndex) * estimatedRowHeight),
-    };
-  }
-
-  let totalHeight = totalCount * estimatedRowHeight;
-  for (const [idx, h] of measuredHeights) {
-    if (idx >= 0 && idx < totalCount) {
-      totalHeight += h - estimatedRowHeight;
-    }
-  }
-  const maxScroll = Math.max(0, totalHeight - safeViewport);
-  const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-  const visibleBottom = clampedTop + safeViewport;
-
-  let rawStart = totalCount;
-  let rawEnd = totalCount;
-  let offset = 0;
-  for (let i = 0; i < totalCount; i++) {
-    const h = measuredHeights.get(i) ?? estimatedRowHeight;
-    const nextOffset = offset + h;
-    if (rawStart === totalCount && nextOffset > clampedTop) {
-      rawStart = i;
-    }
-    if (rawStart !== totalCount && offset >= visibleBottom) {
-      rawEnd = i;
-      break;
-    }
-    offset = nextOffset;
-  }
-  if (rawStart === totalCount) {
-    rawStart = Math.max(0, totalCount - 1);
-  }
-  const startIndex = Math.max(0, rawStart - overscan);
-  const endIndex = Math.min(totalCount, Math.max(rawStart + 1, rawEnd) + overscan);
-
-  let topSpacer = startIndex * estimatedRowHeight;
-  let bottomSpacer = Math.max(0, (totalCount - endIndex) * estimatedRowHeight);
-  for (const [idx, h] of measuredHeights) {
-    if (idx < 0 || idx >= totalCount) continue;
-    const delta = h - estimatedRowHeight;
-    if (idx < startIndex) topSpacer += delta;
-    else if (idx >= endIndex) bottomSpacer += delta;
-  }
-  return {
-    startIndex,
-    endIndex,
-    topSpacer: Math.max(0, topSpacer),
-    bottomSpacer: Math.max(0, bottomSpacer),
-  };
-}
+const REAPPEARED_PAGE_SIZE = 30;
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -233,6 +157,14 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [batchAdding, setBatchAdding] = useState(false);
   const [batchFailures, setBatchFailures] = useState<BatchAddFailure[]>([]);
+  const [reappearedLimitState, setReappearedLimitState] = useState<{
+    providerId: string;
+    limit: number;
+  }>({ providerId: provider.id, limit: REAPPEARED_PAGE_SIZE });
+  const reappearedLimit =
+    reappearedLimitState.providerId === provider.id
+      ? reappearedLimitState.limit
+      : REAPPEARED_PAGE_SIZE;
 
   const defaultProtocols = (): Protocol[] => {
     const out: Protocol[] = [];
@@ -411,23 +343,57 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                 </AlertTitle>
                 <AlertDescription className="flex flex-col gap-2">
                   <span>{t("modelGateway:modelSync.reappearedHelp")}</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {s.reappeared_entries.map((entry) => (
-                      <Button
-                        key={entry.id}
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        disabled={reenable.isPending}
-                        onClick={() => reenable.mutate(entry)}
-                      >
-                        <RotateCcwIcon data-icon="inline-start" />
-                        {t("modelGateway:modelSync.reenableModel", {
-                          model: entry.model_slug,
-                        })}
-                      </Button>
-                    ))}
-                  </div>
+                  {(() => {
+                    const totalReappeared = s.reappeared_entries.length;
+                    const visibleReappeared =
+                      totalReappeared > reappearedLimit
+                        ? s.reappeared_entries.slice(0, reappearedLimit)
+                        : s.reappeared_entries;
+                    return (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {visibleReappeared.map((entry) => (
+                            <Button
+                              key={entry.id}
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              disabled={reenable.isPending}
+                              onClick={() => reenable.mutate(entry)}
+                            >
+                              <RotateCcwIcon data-icon="inline-start" />
+                              {t("modelGateway:modelSync.reenableModel", {
+                                model: entry.model_slug,
+                              })}
+                            </Button>
+                          ))}
+                        </div>
+                        {totalReappeared > visibleReappeared.length ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span className="tabular-nums">
+                              {t("common:table.showingOf", {
+                                shown: visibleReappeared.length,
+                                total: totalReappeared,
+                              })}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() =>
+                                setReappearedLimitState({
+                                  providerId: provider.id,
+                                  limit: reappearedLimit + REAPPEARED_PAGE_SIZE,
+                                })
+                              }
+                            >
+                              {t("common:actions.showMore")}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </AlertDescription>
               </Alert>
             ) : null}
@@ -572,104 +538,19 @@ function AddableModelsList({
   onAdd,
 }: AddableModelsListProps) {
   const { t } = useTranslation("modelGateway");
-  const scrollerRef = useRef<HTMLUListElement>(null);
-  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
-  const lastItemsRef = useRef<readonly UpstreamModel[] | null>(null);
-  const lastWindowRef = useRef<VirtualWindow | null>(null);
-  const scheduleSyncRef = useRef<(() => void) | null>(null);
-  const [windowState, setWindowState] = useState<{
-    items: readonly UpstreamModel[];
-    window: VirtualWindow;
-  } | null>(null);
   const totalCount = items.length;
-  const isVirtualized = totalCount > ADDABLE_VIRTUAL_THRESHOLD;
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLUListElement>({
+      totalCount,
+      estimatedRowHeight: ADDABLE_ROW_HEIGHT,
+      defaultViewportHeight: ADDABLE_VIEWPORT_HEIGHT,
+      threshold: ADDABLE_VIRTUAL_THRESHOLD,
+      overscan: ADDABLE_OVERSCAN,
+      resetKey: items,
+      hasHeader: false,
+    });
   const showCheckboxes = totalCount > 1;
-
-  const virtualWindow = isVirtualized
-    ? windowState?.items === items
-      ? windowState.window
-      : computeMeasuredListWindow(
-          0,
-          ADDABLE_VIEWPORT_HEIGHT,
-          totalCount,
-          ADDABLE_ROW_HEIGHT,
-          ADDABLE_OVERSCAN,
-          EMPTY_HEIGHTS,
-        )
-    : null;
-
-  useEffect(() => {
-    if (!isVirtualized) {
-      scheduleSyncRef.current = null;
-      return;
-    }
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    if (lastItemsRef.current !== items) {
-      lastItemsRef.current = items;
-      measuredHeightsRef.current.clear();
-      lastWindowRef.current = null;
-    }
-    let rafId: number | null = null;
-    const sync = () => {
-      const viewportHeight = scroller.clientHeight || ADDABLE_VIEWPORT_HEIGHT;
-      const rowEls = scroller.querySelectorAll<HTMLElement>("[data-virtual-index]");
-      for (const el of rowEls) {
-        const idx = Number(el.dataset.virtualIndex);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
-        const measured = Math.round(el.getBoundingClientRect().height || el.offsetHeight);
-        if (measured > 0 && measuredHeightsRef.current.get(idx) !== measured) {
-          measuredHeightsRef.current.set(idx, measured);
-        }
-      }
-      const next = computeMeasuredListWindow(
-        scroller.scrollTop,
-        viewportHeight,
-        totalCount,
-        ADDABLE_ROW_HEIGHT,
-        ADDABLE_OVERSCAN,
-        measuredHeightsRef.current,
-      );
-      const prev = lastWindowRef.current;
-      if (
-        !prev ||
-        next.startIndex !== prev.startIndex ||
-        next.endIndex !== prev.endIndex ||
-        next.topSpacer !== prev.topSpacer ||
-        next.bottomSpacer !== prev.bottomSpacer
-      ) {
-        lastWindowRef.current = next;
-        setWindowState({ items, window: next });
-      }
-    };
-    const scheduleSync = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        sync();
-      });
-    };
-    scheduleSyncRef.current = scheduleSync;
-    scheduleSync();
-    scroller.addEventListener("scroll", scheduleSync, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
-    observer?.observe(scroller);
-    return () => {
-      scheduleSyncRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      scroller.removeEventListener("scroll", scheduleSync);
-      observer?.disconnect();
-    };
-  }, [isVirtualized, totalCount, items]);
-
   const startOffset = virtualWindow?.startIndex ?? 0;
-  const endOffset = virtualWindow?.endIndex ?? totalCount;
-
-  useEffect(() => {
-    if (!isVirtualized || startOffset >= endOffset) return;
-    scheduleSyncRef.current?.();
-  }, [isVirtualized, startOffset, endOffset]);
-
   const visibleItems = virtualWindow
     ? items.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : items;
@@ -692,6 +573,7 @@ function AddableModelsList({
         return (
           <li
             key={m.id}
+            ref={isVirtualized ? measureRow : undefined}
             data-virtual-index={isVirtualized ? startOffset + i : undefined}
             className="flex min-h-12 items-center justify-between gap-3 border-b px-3 py-1.5 last:border-b-0"
           >

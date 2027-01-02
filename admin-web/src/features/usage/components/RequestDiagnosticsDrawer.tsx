@@ -35,6 +35,8 @@ const PII_ROW_HEIGHT = 32;
 const PII_VIEWPORT_HEIGHT = 320;
 const ATTEMPTS_BATCH_SIZE = 30;
 
+const sharedTextEncoder = new TextEncoder();
+
 function utf8CodePointBytes(cp: number): number {
   if (cp <= 0x7f) return 1;
   if (cp <= 0x7ff) return 2;
@@ -43,13 +45,8 @@ function utf8CodePointBytes(cp: number): number {
 }
 
 export function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length;) {
-    const cp = text.codePointAt(i)!;
-    bytes += utf8CodePointBytes(cp);
-    i += cp > 0xffff ? 2 : 1;
-  }
-  return bytes;
+  if (text.length === 0) return 0;
+  return sharedTextEncoder.encode(text).byteLength;
 }
 
 export function sliceUtf8Bytes(
@@ -385,9 +382,16 @@ type PayloadBodyPreviewProps = {
   body: string;
   truncated: boolean;
   testId: string;
+  variant?: "default" | "destructive";
 };
 
-function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPreviewProps) {
+function PayloadBodyPreview({
+  heading,
+  body,
+  truncated,
+  testId,
+  variant = "default",
+}: PayloadBodyPreviewProps) {
   const { t, i18n } = useTranslation(["llmUsage", "common"]);
   const locale = i18n.language;
   const [maxBytes, setMaxBytes] = useState(PREVIEW_INITIAL_BYTES);
@@ -396,11 +400,21 @@ function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPre
     totalBytes > maxBytes
       ? sliceUtf8Bytes(body, maxBytes)
       : { text: body, bytes: totalBytes, truncated: false };
+  const isDestructive = variant === "destructive";
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3" data-testid={testId}>
+    <div
+      className={
+        isDestructive
+          ? "flex flex-col gap-1.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3"
+          : "flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3"
+      }
+      data-testid={testId}
+    >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{heading}</span>
+        <span className={isDestructive ? "font-medium text-destructive" : "font-medium"}>
+          {heading}
+        </span>
         <div className="flex items-center gap-1.5">
           {truncated ? (
             <Badge variant="outline" className="text-xs">
@@ -410,7 +424,13 @@ function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPre
           <CopyButton value={body} label={heading} className="size-6" />
         </div>
       </div>
-      <pre className="max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
+      <pre
+        className={
+          isDestructive
+            ? "max-h-36 overflow-auto font-mono text-xs whitespace-pre-wrap break-all"
+            : "max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap break-all"
+        }
+      >
         {sliced.text}
       </pre>
       {sliced.truncated ? (
@@ -612,14 +632,14 @@ export function RequestDiagnosticsDrawer({
                 ) : payloadQuery.data ? (
                   <div className="flex flex-col gap-3 text-xs">
                     {payloadQuery.data.upstream_error_detail ? (
-                      <div className="flex flex-col gap-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
-                        <span className="font-medium text-destructive">
-                          {t("llmUsage:requests.diagnostics.upstreamErrorDetail")}
-                        </span>
-                        <pre className="max-h-36 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
-                          {payloadQuery.data.upstream_error_detail}
-                        </pre>
-                      </div>
+                      <PayloadBodyPreview
+                        key={`${request.request_id}-upstream-error`}
+                        heading={t("llmUsage:requests.diagnostics.upstreamErrorDetail")}
+                        body={payloadQuery.data.upstream_error_detail}
+                        truncated={false}
+                        variant="destructive"
+                        testId="upstream-error-detail-preview"
+                      />
                     ) : null}
                     {payloadQuery.data.pii_records.length > 0 ? (
                       <PiiRecordsTable records={payloadQuery.data.pii_records} />

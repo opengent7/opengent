@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -177,4 +177,54 @@ it("keeps the friendly provider name in the filter trigger when bc_provider is s
   const filterBtn = await screen.findByRole("combobox", { name: "连接" });
   await waitFor(() => expect(filterBtn).toHaveTextContent("sub2api"));
   expect(filterBtn).not.toHaveTextContent("mgw_1");
+});
+
+it("virtualizes 2,000 backend cost totals rows and updates the visible slice on scroll", async () => {
+  const hugeTotals = Array.from({ length: 2000 }, (_, i) => ({
+    provider_id: `mgw_${String(i).padStart(4, "0")}`,
+    provider_name: `Provider ${String(i).padStart(4, "0")}`,
+    unit: "usd" as const,
+    record_count: i + 1,
+    actual_cost: "1.25",
+    standard_cost: "1.00",
+    actual_usd: "1.25",
+    reversed_estimate_usd: "1.00",
+  }));
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "tnt_1",
+    slug: "acme",
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      record_backend_cost: true,
+    },
+  } as never);
+  vi.spyOn(api.llmUsage, "listBackendCosts").mockResolvedValue({
+    ...LIST,
+    totals: hugeTotals,
+    items: [],
+  } as never);
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] } as never);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <UsagePage access={access("tenant_admin")} search={SEARCH} onSearch={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  const tables = await screen.findAllByRole("table");
+  const totalsTable = tables[0]!;
+  expect(totalsTable).toHaveAttribute("aria-rowcount", "2001");
+  expect(within(totalsTable).getAllByRole("row").length).toBeLessThan(35);
+  expect(within(totalsTable).getByText("Provider 0000")).toBeInTheDocument();
+  expect(within(totalsTable).queryByText("Provider 1999")).toBeNull();
+
+  const scroller = totalsTable.closest('[data-slot="table-container"]') as HTMLElement;
+  scroller.scrollTop = 1500 * 44;
+  fireEvent.scroll(scroller);
+
+  await waitFor(() => expect(within(totalsTable).getByText("Provider 1500")).toBeInTheDocument());
+  expect(within(totalsTable).queryByText("Provider 0000")).toBeNull();
 });

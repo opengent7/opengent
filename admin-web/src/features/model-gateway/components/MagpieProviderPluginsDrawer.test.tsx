@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import * as access from "~/features/access/useCan";
-import type { ProviderPlugin } from "~/features/model-gateway/api";
+import { modelGatewayKeys, type ProviderPlugin } from "~/features/model-gateway/api";
 import { MagpieProviderPluginsDrawerButton } from "~/features/model-gateway/components/MagpieProviderPluginsDrawer";
 import { i18n } from "~/i18n";
 import { fillInput, renderWithQueryClient } from "~/test/render";
@@ -293,5 +293,90 @@ describe("MagpieProviderPluginsDrawerButton", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("Alpha Plugin")).toBeVisible();
     expect(screen.queryByText("Beta Plugin")).toBeNull();
+  });
+
+  it("scopes plugin uninstall invalidations and never wipes immutable revision details", async () => {
+    const user = userEvent.setup();
+    const pluginA = {
+      id: "mpp_a",
+      spec: "@example/a@1.0.0",
+      display_name: "Alpha Plugin",
+      provider_id: "alpha",
+      status: "ready",
+      resolved_version: "1.0.0",
+      package_digest: "sha256:a",
+      discovered_models: [],
+      auth_methods: [],
+      plugin_options_schema: [],
+      plugin_options: {},
+    } as unknown as ProviderPlugin;
+    vi.spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPlugins").mockResolvedValue({
+      items: [pluginA],
+      d129_platform_enabled: true,
+      d129_tenant_enabled: true,
+      d129_effective: true,
+    } as never);
+    vi.spyOn(api.modelGatewayPlugins, "deleteModelGatewayProviderPlugin").mockResolvedValue(
+      undefined as never,
+    );
+
+    const { queryClient } = renderWithQueryClient(
+      <MagpieProviderPluginsDrawerButton tenant="acme" open />,
+    );
+    queryClient.setQueryData(
+      [...modelGatewayKeys.providers("acme"), "all"],
+      [
+        { id: "mgw_plugin_a", upstream_config: { plugin_id: "mpp_a" } },
+        { id: "mgw_other", upstream_config: {} },
+      ],
+    );
+    queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_hit"), {
+      id: "mrg_hit",
+      managed_mode: "manual",
+      members: [{ provider_id: "mgw_plugin_a" }],
+    });
+    queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_other"), {
+      id: "mrg_other",
+      managed_mode: "manual",
+      members: [{ provider_id: "mgw_other" }],
+    });
+    queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""], {
+      items: [],
+    });
+    queryClient.setQueryData(
+      [...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"],
+      { id: "rev_1" },
+    );
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_hit"))?.isInvalidated,
+      ).toBe(true),
+    );
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_other"))?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""])
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState([
+        ...modelGatewayKeys.revisions("acme", "mrg_hit"),
+        "detail",
+        "rev_1",
+      ])?.isInvalidated,
+    ).toBe(false);
   });
 });
