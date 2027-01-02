@@ -303,10 +303,7 @@ func TestFlowSweeperAdvancesExpiryAndPreservesExactRevocation(t *testing.T) {
 	fTemp1 := addFlow("temp1.example")
 	fTemp2 := addFlow("temp2.example")
 
-	p.sweeper.mu.Lock()
-	p.sweeper.policies = map[*flowPolicy]int{fp: 3}
-	p.sweeper.total = 3
-	p.sweeper.mu.Unlock()
+	p.sweeper.adjustTrackedNoLoop(fp, 3)
 
 	setNow(t1.Add(-time.Nanosecond))
 	p.sweeper.sweep(p)
@@ -514,10 +511,7 @@ func TestFlowSweeperMultiProxyLaggingClockAndRawPolicy(t *testing.T) {
 
 	now1.Store(t1.Add(5 * time.Second).UnixNano())
 	now2.Store(base.Add(5 * time.Second).UnixNano())
-	p1.sweeper.mu.Lock()
-	p1.sweeper.policies = map[*flowPolicy]int{fp: 1}
-	p1.sweeper.total = 1
-	p1.sweeper.mu.Unlock()
+	p1.sweeper.adjustTrackedNoLoop(fp, 1)
 
 	p1.sweeper.sweep(p1)
 	fp.mu.Lock()

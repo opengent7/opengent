@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -24,10 +25,26 @@ const (
 
 const (
 	blockFlushInterval        = 10 * time.Second
-	maxMatcherCacheEntries    = 1024
+	maxMatcherCacheEntries    = 4096
+	maxMatcherCacheScore      = 3
 	rulesDigestChunkSize      = 32 << 10
 	rulesDigestFlushThreshold = 28 << 10
 )
+
+type cachedTunnelMatcher struct {
+	digest  [32]byte
+	matcher *Matcher
+	used    uint32
+}
+
+func bumpMatcherUsed(e *cachedTunnelMatcher) {
+	for {
+		s := atomic.LoadUint32(&e.used)
+		if s >= maxMatcherCacheScore || atomic.CompareAndSwapUint32(&e.used, s, s+1) {
+			return
+		}
+	}
+}
 
 type TunnelEgressConfig struct {
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -44,10 +61,13 @@ type TunnelEgress struct {
 	batcher *BlockBatcher
 	now     func() time.Time
 
-	compileRulesFn func(*tunnelv1.EgressRules) (*Matcher, error)
-	matcherSF      singleflight.Group
-	matcherMu      sync.RWMutex
-	matcherCache   map[[32]byte]*Matcher
+	compileRulesFn  func(*tunnelv1.EgressRules) (*Matcher, error)
+	matcherSF       singleflight.Group
+	matcherMu       sync.RWMutex
+	matcherCache    map[[32]byte]*cachedTunnelMatcher
+	matcherSlots    []*cachedTunnelMatcher
+	matcherHand     int
+	matcherCacheCap int
 
 	mu       sync.RWMutex
 	policies map[string]*flowPolicy
@@ -74,7 +94,7 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 	}
 	t := &TunnelEgress{
 		now:          cfg.Now,
-		matcherCache: make(map[[32]byte]*Matcher),
+		matcherCache: make(map[[32]byte]*cachedTunnelMatcher),
 		policies:     map[string]*flowPolicy{},
 	}
 	t.batcher = &BlockBatcher{Send: cfg.SendBlocks, Logger: cfg.Logger}
@@ -333,19 +353,77 @@ func compileProtoRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
 	return pol.Compile(), nil
 }
 
+func (t *TunnelEgress) matcherCacheCapacity() int {
+	if t.matcherCacheCap > 0 {
+		return t.matcherCacheCap
+	}
+	return maxMatcherCacheEntries
+}
+
+func (t *TunnelEgress) insertMatcherLocked(digest [32]byte, compiled *Matcher) *Matcher {
+	if t.matcherCache == nil {
+		t.matcherCache = make(map[[32]byte]*cachedTunnelMatcher)
+	}
+	if existing := t.matcherCache[digest]; existing != nil {
+		bumpMatcherUsed(existing)
+		return existing.matcher
+	}
+	entry := &cachedTunnelMatcher{
+		digest:  digest,
+		matcher: compiled,
+	}
+	capLimit := t.matcherCacheCapacity()
+	if len(t.matcherSlots) < capLimit {
+		t.matcherSlots = append(t.matcherSlots, entry)
+		t.matcherCache[digest] = entry
+		return compiled
+	}
+	n := len(t.matcherSlots)
+	h := t.matcherHand
+	if h < 0 || h >= n {
+		h = n - 1
+	}
+	var victim int
+	for {
+		slot := t.matcherSlots[h]
+		sc := atomic.LoadUint32(&slot.used)
+		if sc == 0 {
+			victim = h
+			break
+		}
+		atomic.StoreUint32(&slot.used, sc-1)
+		h--
+		if h < 0 {
+			h = n - 1
+		}
+	}
+	old := t.matcherSlots[victim]
+	delete(t.matcherCache, old.digest)
+	t.matcherSlots[victim] = entry
+	t.matcherCache[digest] = entry
+	h = victim - 1
+	if h < 0 {
+		h = n - 1
+	}
+	t.matcherHand = h
+	return compiled
+}
+
 func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
 	digest := digestEgressRules(rules)
 	t.matcherMu.RLock()
-	m := t.matcherCache[digest]
+	entry := t.matcherCache[digest]
 	t.matcherMu.RUnlock()
-	if m != nil {
-		return m, nil
+	if entry != nil {
+		bumpMatcherUsed(entry)
+		return entry.matcher, nil
 	}
 	v, err, _ := t.matcherSF.Do(string(digest[:]), func() (any, error) {
 		t.matcherMu.RLock()
 		if existing := t.matcherCache[digest]; existing != nil {
 			t.matcherMu.RUnlock()
-			return existing, nil
+			bumpMatcherUsed(existing)
+			return existing.matcher, nil
 		}
 		t.matcherMu.RUnlock()
 
@@ -359,19 +437,9 @@ func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher
 		}
 
 		t.matcherMu.Lock()
-		if t.matcherCache == nil {
-			t.matcherCache = make(map[[32]byte]*Matcher)
-		}
-		if existing := t.matcherCache[digest]; existing != nil {
-			t.matcherMu.Unlock()
-			return existing, nil
-		}
-		if len(t.matcherCache) >= maxMatcherCacheEntries {
-			clear(t.matcherCache)
-		}
-		t.matcherCache[digest] = compiled
+		stored := t.insertMatcherLocked(digest, compiled)
 		t.matcherMu.Unlock()
-		return compiled, nil
+		return stored, nil
 	})
 	if err != nil {
 		return nil, err

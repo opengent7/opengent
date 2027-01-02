@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -368,5 +370,236 @@ func TestNewEgressProxyPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T)
 	}
 	if dialed != "140.82.121.4:443" {
 		t.Fatalf("expected IPv4 dial target 140.82.121.4:443, got %q", dialed)
+	}
+}
+
+func TestInterfacePrefixCacheLookupAndCooldown(t *testing.T) {
+	prefixes := buildBench200Prefixes()
+	prefixes = append(prefixes,
+		netip.MustParsePrefix("10.0.0.1/24"),
+		netip.MustParsePrefix("10.0.0.17/28"),
+		netip.MustParsePrefix("10.0.0.19/32"),
+		netip.MustParsePrefix("127.0.0.1/8"),
+		netip.MustParsePrefix("fd00::1/64"),
+	)
+
+	var (
+		mu         sync.Mutex
+		curList    = append([]netip.Prefix(nil), prefixes...)
+		loads      atomic.Int64
+		curNowNano atomic.Int64
+	)
+	base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	curNowNano.Store(base.UnixNano())
+
+	cache := newInterfacePrefixCache(3 * time.Second)
+	cache.negTTL = 500 * time.Millisecond
+	cache.now = func() time.Time { return time.Unix(0, curNowNano.Load()).UTC() }
+	cache.load = func() []netip.Prefix {
+		loads.Add(1)
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]netip.Prefix(nil), curList...)
+	}
+
+	for i := range 200 {
+		b2 := byte(16 + (i / 16))
+		b3 := byte((i % 16) * 16)
+		client := netip.AddrFrom4([4]byte{172, b2, b3, 7})
+		want := netip.AddrFrom4([4]byte{172, b2, b3, 1})
+		if got := cache.lookup(client); got != want {
+			t.Fatalf("bridge %d: lookup(%v) = %v, want %v", i, client, got, want)
+		}
+		if got := cache.lookup(netip.AddrFrom16(client.As16())); got != want {
+			t.Fatalf("bridge %d mapped v6: lookup = %v, want %v", i, got, want)
+		}
+	}
+	if got := loads.Load(); got != 1 {
+		t.Fatalf("200 hits triggered %d loads, want 1", got)
+	}
+
+	if got := cache.lookup(netip.MustParseAddr("10.0.0.19")); got != netip.MustParseAddr("10.0.0.19") {
+		t.Fatalf("exact /32 should beat /28 and /24: got %v, want 10.0.0.19", got)
+	}
+	if got := cache.lookup(netip.MustParseAddr("10.0.0.20")); got != netip.MustParseAddr("10.0.0.17") {
+		t.Fatalf("longest prefix /28 should beat /24: got %v, want 10.0.0.17", got)
+	}
+	if got := cache.lookup(netip.MustParseAddr("10.0.0.200")); got != netip.MustParseAddr("10.0.0.1") {
+		t.Fatalf("fallback /24 lookup: got %v, want 10.0.0.1", got)
+	}
+
+	if got := cache.lookup(netip.MustParseAddr("fd00::99")); got.IsValid() {
+		t.Fatalf("IPv6 client should return invalid addr, got %v", got)
+	}
+	if got := cache.lookup(netip.Addr{}); got.IsValid() {
+		t.Fatalf("invalid client should return invalid addr, got %v", got)
+	}
+	if got := loads.Load(); got != 1 {
+		t.Fatalf("IPv6/invalid clients triggered refresh: loads=%d, want 1", got)
+	}
+
+	unknown := netip.MustParseAddr("198.51.100.9")
+	for range 1000 {
+		if got := cache.lookup(unknown); got.IsValid() {
+			t.Fatalf("unknown client unexpectedly matched %v", got)
+		}
+	}
+	if got := loads.Load(); got != 2 {
+		t.Fatalf("1000 misses for same unknown client triggered %d loads, want 2 (initial + 1 miss refresh)", got)
+	}
+
+	curNowNano.Store(base.Add(100 * time.Millisecond).UnixNano())
+	newBridge := netip.MustParsePrefix("172.31.240.1/28")
+	mu.Lock()
+	curList = append(curList, newBridge)
+	mu.Unlock()
+
+	curNowNano.Store(base.Add(150 * time.Millisecond).UnixNano())
+	newClient := netip.MustParseAddr("172.31.240.5")
+	if got := cache.lookup(newClient); got != netip.MustParseAddr("172.31.240.1") {
+		t.Fatalf("brand-new client inside another client's negative cache TTL got %v, want 172.31.240.1", got)
+	}
+	if got := loads.Load(); got != 3 {
+		t.Fatalf("new bridge discovery loads = %d, want 3", got)
+	}
+
+	tbl, err := egress.NewTable(egress.PolicyFile{
+		Instances: []egress.Client{{IP: newClient, InstanceID: "ins_new", Policy: "p"}},
+		Policies: map[string]egress.Policy{
+			"p": {Rules: []egress.Rule{{Domain: "github.com", Action: egress.ActionAllow}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := &egress.Tables{}
+	tables.Set(tbl)
+	dnsSrv := &egress.DNSServer{
+		Tables:     tables,
+		ProxyIPFor: cache.lookup,
+		TTL:        30,
+		Report:     egress.LogReporter{Logger: slog.New(slog.DiscardHandler)},
+		Now:        func() time.Time { return time.Unix(0, curNowNano.Load()).UTC() },
+		Logger:     slog.New(slog.DiscardHandler),
+	}
+	rawResp, err := dnsSrv.Answer(newClient, buildBenchDNSQuery(t, "github.com.", dnsmessage.TypeA))
+	if err != nil {
+		t.Fatalf("DNS Answer failed: %v", err)
+	}
+	var dnsMsg dnsmessage.Message
+	if err := dnsMsg.Unpack(rawResp); err != nil {
+		t.Fatalf("Unpack failed: %v", err)
+	}
+	if dnsMsg.RCode != dnsmessage.RCodeSuccess || len(dnsMsg.Answers) != 1 {
+		t.Fatalf("brand-new client DNS response: rcode=%v answers=%d, want NOERROR/1", dnsMsg.RCode, len(dnsMsg.Answers))
+	}
+	aRec, ok := dnsMsg.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok || netip.AddrFrom4(aRec.A) != netip.MustParseAddr("172.31.240.1") {
+		t.Fatalf("brand-new client DNS A record = %#v, want 172.31.240.1", dnsMsg.Answers[0].Body)
+	}
+
+	curNowNano.Store(base.Add(600 * time.Millisecond).UnixNano())
+	mu.Lock()
+	curList = append(curList, netip.MustParsePrefix("198.51.100.1/28"))
+	mu.Unlock()
+	if got := cache.lookup(unknown); got != netip.MustParseAddr("198.51.100.1") {
+		t.Fatalf("miss after negative cache TTL did not rediscover subnet: got %v", got)
+	}
+	if got := loads.Load(); got != 4 {
+		t.Fatalf("post-negative-TTL loads = %d, want 4", got)
+	}
+
+	curNowNano.Store(base.Add(4 * time.Second).UnixNano())
+	if got := cache.lookup(newClient); got != netip.MustParseAddr("172.31.240.1") {
+		t.Fatalf("post-TTL lookup = %v, want 172.31.240.1", got)
+	}
+	if got := loads.Load(); got != 5 {
+		t.Fatalf("post-TTL loads = %d, want 5", got)
+	}
+
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				if (id+i)%2 == 0 {
+					_ = cache.lookup(netip.MustParseAddr("172.28.112.7"))
+				} else {
+					_ = cache.lookup(netip.MustParseAddr("203.0.113.9"))
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestInterfacePrefixCacheCoalescesConcurrentRefreshesAndBoundsNegativeCache(t *testing.T) {
+	var (
+		loads      atomic.Int64
+		curNowNano atomic.Int64
+		loadGate   = make(chan struct{})
+		loadActive = make(chan struct{}, 1)
+	)
+	base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	curNowNano.Store(base.UnixNano())
+
+	cache := newInterfacePrefixCache(3 * time.Second)
+	cache.negTTL = 500 * time.Millisecond
+	cache.negCap = 32
+	cache.now = func() time.Time { return time.Unix(0, curNowNano.Load()).UTC() }
+	cache.load = func() []netip.Prefix {
+		n := loads.Add(1)
+		if n == 1 {
+			return []netip.Prefix{netip.MustParsePrefix("172.16.0.1/28")}
+		}
+		select {
+		case loadActive <- struct{}{}:
+		default:
+		}
+		<-loadGate
+		return []netip.Prefix{
+			netip.MustParsePrefix("172.16.0.1/28"),
+			netip.MustParsePrefix("172.31.250.1/28"),
+		}
+	}
+
+	if got := cache.lookup(netip.MustParseAddr("172.16.0.5")); got != netip.MustParseAddr("172.16.0.1") {
+		t.Fatalf("warm hit = %v, want 172.16.0.1", got)
+	}
+
+	const concurrent = 16
+	results := make([]netip.Addr, concurrent)
+	var wg sync.WaitGroup
+	for i := range concurrent {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = cache.lookup(netip.MustParseAddr("172.31.250.7"))
+		}(i)
+	}
+	<-loadActive
+	time.Sleep(10 * time.Millisecond)
+	close(loadGate)
+	wg.Wait()
+
+	for i, got := range results {
+		if got != netip.MustParseAddr("172.31.250.1") {
+			t.Fatalf("worker %d got %v, want 172.31.250.1", i, got)
+		}
+	}
+	if got := loads.Load(); got != 2 {
+		t.Fatalf("concurrent misses invoked load %d times, want 2 (1 initial + 1 coalesced refresh)", got)
+	}
+
+	cache.load = func() []netip.Prefix { return nil }
+	for i := range 100 {
+		_ = cache.lookup(netip.AddrFrom4([4]byte{198, 51, 100, byte(i + 1)}))
+	}
+	cache.negMu.RLock()
+	negLen := len(cache.neg)
+	cache.negMu.RUnlock()
+	if negLen > cache.negCap {
+		t.Fatalf("negative cache size %d exceeded cap %d", negLen, cache.negCap)
 	}
 }

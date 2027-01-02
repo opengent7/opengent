@@ -143,10 +143,7 @@ func Benchmark10WH_FlowSweeper_10000Flows_OneExpiredRule(b *testing.B) {
 			viaDomain: true,
 		}] = struct{}{}
 	}
-	p.sweeper.mu.Lock()
-	p.sweeper.policies = map[*flowPolicy]int{fp: nFlows}
-	p.sweeper.total = nFlows
-	p.sweeper.mu.Unlock()
+	p.sweeper.adjustTrackedNoLoop(fp, nFlows)
 
 	b.Run("before_expiry_normal", func(b *testing.B) {
 		curNow.Store(base.Add(5 * time.Second).UnixNano())

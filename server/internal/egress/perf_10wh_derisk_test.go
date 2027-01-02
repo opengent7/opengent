@@ -913,33 +913,21 @@ func TestFlowExpiryHeapDifferentialOracle(t *testing.T) {
 						t.Fatalf("step %d: inst %s fp.active len=%d, want %d", step, inst.id, gotActive, expectedPerFP[inst.fp])
 					}
 				}
-				p.sweeper.mu.Lock()
-				if p.sweeper.total != len(liveFlows) {
-					p.sweeper.mu.Unlock()
-					t.Fatalf("step %d: sweeper.total=%d, want %d", step, p.sweeper.total, len(liveFlows))
+				if gotTotal := p.sweeper.trackedCount(); gotTotal != len(liveFlows) {
+					t.Fatalf("step %d: sweeper.total=%d, want %d", step, gotTotal, len(liveFlows))
 				}
 				for fp, wantN := range expectedPerFP {
-					if gotN := p.sweeper.policies[fp]; gotN != wantN {
-						p.sweeper.mu.Unlock()
+					if gotN := p.sweeper.policyTrackedCount(fp); gotN != wantN {
 						t.Fatalf("step %d: sweeper.policies count=%d, want %d", step, gotN, wantN)
 					}
 				}
-				if len(p.sweeper.policies) != len(expectedPerFP) {
-					p.sweeper.mu.Unlock()
-					t.Fatalf("step %d: sweeper.policies map len=%d, want %d", step, len(p.sweeper.policies), len(expectedPerFP))
+				if gotPolicies := p.sweeper.trackedPolicyCount(); gotPolicies != len(expectedPerFP) {
+					t.Fatalf("step %d: sweeper.policies map len=%d, want %d", step, gotPolicies, len(expectedPerFP))
 				}
-				p.sweeper.mu.Unlock()
 			}
 
 			untrackFlow := func(fp *flowPolicy) {
-				p.sweeper.mu.Lock()
-				if n := p.sweeper.policies[fp]; n <= 1 {
-					delete(p.sweeper.policies, fp)
-				} else {
-					p.sweeper.policies[fp] = n - 1
-				}
-				p.sweeper.total--
-				p.sweeper.mu.Unlock()
+				p.sweeper.adjustTrackedNoLoop(fp, -1)
 			}
 
 			nextCandidateExpiry := func(at time.Time) (time.Time, bool) {
@@ -992,13 +980,7 @@ func TestFlowExpiryHeapDifferentialOracle(t *testing.T) {
 					}
 					if gotOK {
 						p.sweeper.unregisterDial(f)
-						p.sweeper.mu.Lock()
-						if p.sweeper.policies == nil {
-							p.sweeper.policies = make(map[*flowPolicy]int)
-						}
-						p.sweeper.policies[inst.fp]++
-						p.sweeper.total++
-						p.sweeper.mu.Unlock()
+						p.sweeper.adjustTrackedNoLoop(inst.fp, 1)
 						liveFlows = append(liveFlows, &oracleFlow{inst: inst, flow: f})
 					}
 
@@ -1168,9 +1150,7 @@ func TestFlowExpiryHeapDifferentialOracle(t *testing.T) {
 					liveFlows = kept
 
 					for _, inst := range insts {
-						p.sweeper.mu.Lock()
-						tracked := p.sweeper.policies[inst.fp]
-						p.sweeper.mu.Unlock()
+						tracked := p.sweeper.policyTrackedCount(inst.fp)
 						if tracked == 0 || !inst.alive {
 							continue
 						}
@@ -1242,10 +1222,8 @@ func TestFlowExpiryHeapDifferentialOracle(t *testing.T) {
 
 			_ = sPerm.Close()
 			synctest.Wait()
-			te.proxy.sweeper.mu.Lock()
-			rem := te.proxy.sweeper.total
-			running := te.proxy.sweeper.running
-			te.proxy.sweeper.mu.Unlock()
+			rem := te.proxy.sweeper.trackedCount()
+			running, _ := te.proxy.sweeper.loopState()
 			if rem != 0 || running {
 				t.Fatalf("sweeper leaked after closing all streams: total=%d running=%v", rem, running)
 			}
