@@ -55,12 +55,6 @@ func scanDirDiskBytes(dir string, subdirs []string) (int64, []string) {
 			if typ&fs.ModeSymlink != 0 {
 				continue
 			}
-			if typ.IsRegular() {
-				if unix.Fstatat(fd, d.Name(), &st, unix.AT_SYMLINK_NOFOLLOW) == nil && uint32(st.Mode)&unix.S_IFMT == unix.S_IFREG {
-					localTotal += st.Size
-				}
-				continue
-			}
 			if typ.IsDir() {
 				subdirs = append(subdirs, joinDirChild(dir, d.Name()))
 				continue
@@ -292,16 +286,39 @@ func canTrustMissingDB(dbPath string, uid, gid uint32, hasACL func(string) bool)
 	return true
 }
 
+func (a *AgentExec) readT3MigrationsViaHelper(ctx context.Context) ([]T3MigrationEntry, error) {
+	out, err := a.runFor(ctx, 10*time.Second, nil, a.Self, "read-t3-migrations", a.T3Home)
+	if err != nil {
+		return nil, err
+	}
+	var res t3MigrationsOutput
+	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
+		return nil, fmt.Errorf("read-t3-migrations output: %w", err)
+	}
+	return res.Migrations, nil
+}
+
 func (a *AgentExec) ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error) {
 	db := a.T3MigrationDBPath()
 	if db == "" {
 		return nil, nil
 	}
-	if _, err := os.Lstat(db); errors.Is(err, os.ErrNotExist) {
-		uid, gid := a.T3MigrationCredentials()
-		if canTrustMissingDB(db, uid, gid, pathHasAccessACL) {
-			return nil, nil
+	hasACL := a.migPathHasACL
+	if hasACL == nil {
+		hasACL = pathHasAccessACL
+	}
+	info, lerr := os.Lstat(db)
+	if lerr != nil {
+		if errors.Is(lerr, os.ErrNotExist) {
+			uid, gid := a.T3MigrationCredentials()
+			if canTrustMissingDB(db, uid, gid, hasACL) {
+				return nil, nil
+			}
 		}
+		return a.readT3MigrationsViaHelper(ctx)
+	}
+	if !info.Mode().IsRegular() {
+		return a.readT3MigrationsViaHelper(ctx)
 	}
 	sqliteBin := SQLiteBin
 	if a.sqliteBin != "" {

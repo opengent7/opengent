@@ -149,9 +149,10 @@ func (i Instruction) agents() []string { return i.Agents }
 func (a Subagent) agents() []string    { return a.Agents }
 
 type Report struct {
-	Removed  []string `json:"removed,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
-	Failures []string `json:"failures,omitempty"`
+	Removed                []string `json:"removed,omitempty"`
+	Warnings               []string `json:"warnings,omitempty"`
+	Failures               []string `json:"failures,omitempty"`
+	PreVerifiedSkillMisses []string `json:"pre_verified_skill_misses,omitempty"`
 }
 
 func (r *Report) Warn(format string, args ...any) {
@@ -315,10 +316,11 @@ func linkSkills(e Env, root string, skills []Skill, verified map[string]bool) er
 }
 
 type skillSyncResult struct {
-	name     string
-	verified bool
-	failMsg  string
-	err      error
+	name              string
+	verified          bool
+	preVerifiedMissed bool
+	failMsg           string
+	err               error
 }
 
 func SyncSkillDirs(e Env, root string, skills []Skill) (map[string]bool, error) {
@@ -375,6 +377,12 @@ func SyncSkillDirs(e Env, root string, skills []Skill) (map[string]bool, error) 
 				results[idx] = skillSyncResult{name: name, verified: true}
 				return
 			}
+			results[idx] = skillSyncResult{
+				name:              name,
+				preVerifiedMissed: true,
+				failMsg:           fmt.Sprintf("skill %s: pre-verified skill cache mismatch", name),
+			}
+			return
 		}
 		zipSum := sha256.Sum256(s.Zip)
 		zipHex := hex.EncodeToString(zipSum[:])
@@ -429,6 +437,9 @@ func SyncSkillDirs(e Env, root string, skills []Skill) (map[string]bool, error) 
 	verified := make(map[string]bool, len(skillNames))
 	var firstErr error
 	for _, r := range results {
+		if r.preVerifiedMissed {
+			e.Report.PreVerifiedSkillMisses = append(e.Report.PreVerifiedSkillMisses, r.name)
+		}
 		if r.failMsg != "" {
 			e.Report.Fail("%s", r.failMsg)
 		}
@@ -557,13 +568,6 @@ func verifyDirMatchesSources(dir string, expected map[string]expectedFileSource,
 				rel = relDir + "/" + name
 			}
 			relOS := filepath.FromSlash(rel)
-			if typ == 0 {
-				fi, lerr := root.Lstat(relOS)
-				if lerr != nil || fi.Mode()&os.ModeSymlink != 0 {
-					return false, nil
-				}
-				typ = fi.Mode().Type()
-			}
 			if typ.IsDir() {
 				if _, ok := expectedDirs[rel]; !ok {
 					return false, nil
@@ -646,31 +650,45 @@ func rootFileMatchesSource(root *os.Root, rel string, want expectedFileSource, z
 	if err != nil {
 		return false, archive.Invalid("cannot read %q", want.zipFile.Name)
 	}
-	defer func() { _ = rc.Close() }()
+	var readErr error
+	matched := true
 	for {
 		zn, zerr := rc.Read(zipBuf)
 		if zn > 0 {
 			if trackZipLimit {
 				*totalUncompressed += int64(zn)
 				if *totalUncompressed > archive.MaxUncompressedBytes {
-					return false, archive.Invalid("package is larger than %d bytes uncompressed", archive.MaxUncompressedBytes)
+					readErr = archive.Invalid("package is larger than %d bytes uncompressed", archive.MaxUncompressedBytes)
+					matched = false
+					break
 				}
 			}
 			if _, derr := io.ReadFull(f, diskBuf[:zn]); derr != nil {
-				return false, nil
+				matched = false
+				break
 			}
 			if !bytes.Equal(zipBuf[:zn], diskBuf[:zn]) {
-				return false, nil
+				matched = false
+				break
 			}
 		}
 		if zerr == io.EOF {
 			break
 		}
 		if zerr != nil {
-			return false, archive.Invalid("cannot read %q", want.zipFile.Name)
+			readErr = archive.Invalid("cannot read %q", want.zipFile.Name)
+			matched = false
+			break
 		}
 	}
-	if err := rc.Close(); err != nil {
+	closeErr := rc.Close()
+	if readErr != nil {
+		return false, readErr
+	}
+	if !matched {
+		return false, nil
+	}
+	if closeErr != nil {
 		return false, archive.Invalid("cannot read %q", want.zipFile.Name)
 	}
 	var extra [1]byte

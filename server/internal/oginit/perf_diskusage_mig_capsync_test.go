@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -782,5 +786,321 @@ func BenchmarkAgentExecSyncCapabilities30SkillsSteadyState(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
+	})
+}
+
+func TestObserveT3MigrationsPostReadyEmptyAndTTLRefresh(t *testing.T) {
+	sqliteBin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 not installed")
+	}
+	t3Home := realTempDir(t)
+	dbDir := filepath.Join(t3Home, "userdata")
+	require.NoError(t, os.MkdirAll(dbDir, 0o700))
+	dbPath := filepath.Join(dbDir, "statev2.sqlite")
+	require.NoError(t, exec.Command(sqliteBin, dbPath,
+		"PRAGMA journal_mode=WAL;"+
+			"CREATE TABLE effect_sql_migrations (migration_id INT PRIMARY KEY, name TEXT);",
+	).Run())
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		curTime = curTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	var failRead atomic.Bool
+	ag := &countingSQLiteMigrationAgent{fakeAgent: &fakeAgent{}, sqliteBin: sqliteBin, t3Home: t3Home}
+	wrapped := &fallibleMigrationAgent{countingSQLiteMigrationAgent: ag, fail: &failRead}
+	srv := &Server{
+		Runtime:         newFakeReservationRuntime(),
+		Agent:           wrapped,
+		Logger:          quiet,
+		RuntimeReady:    func(context.Context) bool { return true },
+		migNow:          getNow,
+		migPostReadyTTL: 60 * time.Second,
+	}
+	ctx := context.Background()
+	require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "run_ttl", ConfigSeq: 1}).OK)
+
+	stEmpty := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stEmpty.OK)
+	require.Equal(t, domain.T3MigrationStatePostReady, stEmpty.Status.VerifiedMigrationState)
+	require.Empty(t, stEmpty.Status.RecordedMigrations)
+	require.Equal(t, int64(1), ag.calls.Load())
+
+	require.NoError(t, exec.Command(sqliteBin, dbPath,
+		"INSERT INTO effect_sql_migrations VALUES (1, 'init');",
+	).Run())
+	stPopulated := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stPopulated.OK)
+	require.Equal(t, domain.T3MigrationStatePostReady, stPopulated.Status.VerifiedMigrationState)
+	require.Equal(t, []T3MigrationEntry{{ID: 1, Name: "init"}}, stPopulated.Status.RecordedMigrations)
+	require.Equal(t, int64(2), ag.calls.Load(), "empty PostReady result must not suppress immediate refresh when migrations appear")
+
+	require.NoError(t, exec.Command(sqliteBin, dbPath,
+		"INSERT INTO effect_sql_migrations VALUES (2, 'late_in_place');",
+	).Run())
+	advance(30 * time.Second)
+	stCached := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stCached.OK)
+	require.Equal(t, domain.T3MigrationStatePostReady, stCached.Status.VerifiedMigrationState)
+	require.Equal(t, int64(2), ag.calls.Load(), "non-empty PostReady entry must stay cached within TTL")
+
+	advance(31 * time.Second)
+	stRefreshed := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stRefreshed.OK)
+	require.Equal(t, domain.T3MigrationStatePostReady, stRefreshed.Status.VerifiedMigrationState)
+	require.Equal(t, []T3MigrationEntry{{ID: 1, Name: "init"}, {ID: 2, Name: "late_in_place"}}, stRefreshed.Status.RecordedMigrations)
+	require.Equal(t, int64(3), ag.calls.Load(), "PostReady cache must refresh authoritatively after TTL expiry on same inode")
+
+	advance(-5 * time.Second)
+	stBackward := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stBackward.OK)
+	require.Equal(t, int64(4), ag.calls.Load(), "backward clock jump must fail closed and revalidate")
+
+	failRead.Store(true)
+	advance(61 * time.Second)
+	stFailed := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, stFailed.OK)
+	require.Equal(t, domain.T3MigrationStatePending, stFailed.Status.VerifiedMigrationState, "failed authoritative refresh must yield Pending")
+	require.Equal(t, int64(5), ag.calls.Load())
+}
+
+type fallibleMigrationAgent struct {
+	*countingSQLiteMigrationAgent
+	fail *atomic.Bool
+}
+
+func (a *fallibleMigrationAgent) ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error) {
+	a.calls.Add(1)
+	if a.fail.Load() {
+		return nil, errors.New("sqlite busy")
+	}
+	return ReadT3MigrationsFromDB(ctx, a.sqliteBin, a.t3Home)
+}
+
+func TestAgentExecReadT3MigrationsAmbiguousMissingDBFallsBackToHelper(t *testing.T) {
+	t3Home := realTempDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(t3Home, "userdata"), 0o700))
+
+	helperCallsFile := filepath.Join(t.TempDir(), "helper-calls")
+	helperScript := filepath.Join(t.TempDir(), "og-init-helper.sh")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+test "$1" = "read-t3-migrations"
+n=0
+if [ -f %q ]; then
+	n=$(cat %q)
+fi
+n=$((n + 1))
+printf '%%d' "$n" > %q
+printf '{"migrations":null}\n'
+`, helperCallsFile, helperCallsFile, helperCallsFile)
+	require.NoError(t, os.WriteFile(helperScript, []byte(script), 0o700)) //nolint:gosec // test helper script
+
+	readCalls := func() int {
+		b, err := os.ReadFile(helperCallsFile) //nolint:gosec // test temp dir
+		if errors.Is(err, os.ErrNotExist) {
+			return 0
+		}
+		require.NoError(t, err)
+		n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		require.NoError(t, err)
+		return n
+	}
+
+	a := &AgentExec{
+		Home:            t3Home,
+		T3Home:          t3Home,
+		Self:            helperScript,
+		skipCredentials: true,
+		sqliteBin:       "/nonexistent/sqlite3-must-not-be-invoked-for-ambiguous-missing-db",
+		migPathHasACL:   func(string) bool { return true },
+	}
+
+	entries, err := a.ReadT3Migrations(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.Equal(t, 1, readCalls(), "ambiguous missing DB (ACL) must fall back to read-t3-migrations helper and return empty list")
+
+	a.migPathHasACL = func(string) bool { return false }
+	dangling := filepath.Join(t3Home, "userdata", "statev2.sqlite")
+	require.NoError(t, os.Symlink(filepath.Join(t3Home, "userdata", "nonexistent.sqlite"), dangling))
+	entries, err = a.ReadT3Migrations(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.Equal(t, 2, readCalls(), "non-regular/symlink DB path must fall back to read-t3-migrations helper")
+}
+
+func TestAgentExecSyncCapabilitiesRetryPolicyAndReceiptMerge(t *testing.T) {
+	setupFixture := func(t *testing.T, scriptBody string) (*AgentExec, json.RawMessage, func() int) {
+		t.Helper()
+		home := realTempDir(t)
+		skillZip := zipBytesForOGInitTest(t, map[string]struct {
+			data string
+			exec bool
+		}{
+			"SKILL.md": {data: "# cached skill\n", exec: false},
+		})
+		sum := sha256.Sum256(skillZip)
+		zipHex := hex.EncodeToString(sum[:])
+
+		skillDir := filepath.Join(home, capsync.SkillStore, "review")
+		require.NoError(t, os.MkdirAll(skillDir, 0o755))                                                                                                                       //nolint:gosec // test fixture
+		require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# cached skill\n"), 0o444))                                                               //nolint:gosec // test fixture
+		require.NoError(t, os.WriteFile(filepath.Join(skillDir, capsync.MarkerFile), []byte(`{"source":"opengent","id":"skl_1","tag":"1","zip_sha256":"`+zipHex+`"}`), 0o444)) //nolint:gosec // test fixture
+
+		planStruct := capsync.Plan{
+			Skills: []capsync.Skill{{
+				ID:   "skl_1",
+				Name: "review",
+				Tag:  "1",
+				Zip:  skillZip,
+			}},
+		}
+		planBytes, err := json.Marshal(planStruct)
+		require.NoError(t, err)
+
+		var rawMap map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(planBytes, &rawMap))
+		var skills []skillPlanEntry
+		require.NoError(t, json.Unmarshal(rawMap["skills"], &skills))
+		rawZipDigest := sha256.Sum256(bytes.TrimSpace(skills[0].Zip))
+
+		snap, ok := captureSkillDirSnapshot(home, "review")
+		require.True(t, ok)
+
+		callsFile := filepath.Join(t.TempDir(), "calls")
+		scriptPath := filepath.Join(t.TempDir(), "mock-write-capabilities.sh")
+		fullScript := fmt.Sprintf("#!/bin/sh\nset -eu\nCALLS_FILE=%q\nn=0\nif [ -f \"$CALLS_FILE\" ]; then n=$(cat \"$CALLS_FILE\"); fi\nn=$((n + 1))\nprintf '%%d' \"$n\" > \"$CALLS_FILE\"\n%s\n", callsFile, scriptBody)
+		require.NoError(t, os.WriteFile(scriptPath, []byte(fullScript), 0o700)) //nolint:gosec // test helper script
+
+		future := time.Now().Add(time.Hour)
+		a := &AgentExec{
+			Home:            home,
+			Self:            scriptPath,
+			skipCredentials: true,
+			skillNow:        func() time.Time { return future },
+			skillCache: map[string]cachedSkillFingerprint{
+				"review": {
+					id:           "skl_1",
+					tag:          "1",
+					rawZipDigest: rawZipDigest,
+					zipHex:       zipHex,
+					snap:         snap,
+				},
+			},
+		}
+		readCalls := func() int {
+			b, rerr := os.ReadFile(callsFile) //nolint:gosec // test temp dir
+			if errors.Is(rerr, os.ErrNotExist) {
+				return 0
+			}
+			require.NoError(t, rerr)
+			n, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+			require.NoError(t, perr)
+			return n
+		}
+		return a, planBytes, readCalls
+	}
+
+	t.Run("recoverable_preverified_miss_retries_once_and_merges_removed_and_warnings", func(t *testing.T) {
+		stdinLog := filepath.Join(t.TempDir(), "attempt2-stdin.json")
+		script := fmt.Sprintf(`
+body=$(cat)
+if [ "$n" -eq 1 ]; then
+	printf '{"removed":["codex mcp personal-a","claude mcp shared"],"warnings":["warn-a","shared-warn"],"failures":["skill review: pre-verified skill cache mismatch"],"pre_verified_skill_misses":["review"]}\n'
+	exit 0
+fi
+printf '%%s' "$body" > %q
+printf '{"removed":["claude mcp shared","opencode mcp personal-b"],"warnings":["shared-warn","warn-b"]}\n'
+`, stdinLog)
+		a, planBytes, readCalls := setupFixture(t, script)
+
+		rep, err := a.SyncCapabilities(context.Background(), planBytes)
+		require.NoError(t, err)
+		require.Equal(t, 2, readCalls(), "explicit pre_verified_skill_misses must retry once with full plan")
+		require.Equal(t, []string{"claude mcp shared", "codex mcp personal-a", "opencode mcp personal-b"}, rep.Removed)
+		require.Equal(t, []string{"warn-a", "shared-warn", "warn-b"}, rep.Warnings)
+
+		attempt2Raw, err := os.ReadFile(stdinLog) //nolint:gosec // test temp dir
+		require.NoError(t, err)
+		require.NotContains(t, string(attempt2Raw), "pre_verified_skills")
+		require.GreaterOrEqual(t, len(attempt2Raw), len(planBytes))
+
+		a.skillCacheMu.Lock()
+		_, stillCached := a.skillCache["review"]
+		a.skillCacheMu.Unlock()
+		require.False(t, stillCached, "missed skill must be invalidated from cache before retry")
+	})
+
+	t.Run("unrelated_adapter_failure_does_not_retry", func(t *testing.T) {
+		script := `
+cat >/dev/null
+printf '{"removed":["codex mcp personal-a"],"warnings":["warn-a"],"failures":["codex: plugin install failed"]}\n'
+`
+		a, planBytes, readCalls := setupFixture(t, script)
+
+		rep, err := a.SyncCapabilities(context.Background(), planBytes)
+		var applyErr *CapabilityApplyError
+		require.ErrorAs(t, err, &applyErr)
+		require.Equal(t, []string{"codex: plugin install failed"}, applyErr.Failures)
+		require.Equal(t, []string{"codex mcp personal-a"}, rep.Removed)
+		require.Equal(t, []string{"warn-a"}, rep.Warnings)
+		require.Equal(t, 1, readCalls(), "unrelated adapter failure must not trigger full-plan retry")
+	})
+
+	t.Run("decode_error_does_not_retry", func(t *testing.T) {
+		script := `
+cat >/dev/null
+printf 'not-valid-json\n'
+`
+		a, planBytes, readCalls := setupFixture(t, script)
+
+		_, err := a.SyncCapabilities(context.Background(), planBytes)
+		require.Error(t, err)
+		require.Equal(t, 1, readCalls(), "decode failure must not trigger full-plan retry")
+	})
+
+	t.Run("canceled_context_does_not_retry", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		started := filepath.Join(t.TempDir(), "started")
+		release := filepath.Join(t.TempDir(), "release")
+		script := fmt.Sprintf(`
+cat >/dev/null
+touch %q
+while [ ! -f %q ]; do sleep 0.01; done
+printf '{"removed":["codex mcp personal-a"],"failures":["skill review: pre-verified skill cache mismatch"],"pre_verified_skill_misses":["review"]}\n'
+`, started, release)
+		a, planBytes, readCalls := setupFixture(t, script)
+
+		done := make(chan struct{})
+		var (
+			rep CapabilityReport
+			err error
+		)
+		go func() {
+			defer close(done)
+			rep, err = a.SyncCapabilities(ctx, planBytes)
+		}()
+		require.Eventually(t, func() bool {
+			_, serr := os.Stat(started)
+			return serr == nil
+		}, 2*time.Second, 5*time.Millisecond)
+		cancel()
+		_ = os.WriteFile(release, []byte("go"), 0o600)
+		<-done
+
+		require.Error(t, err)
+		_ = rep
+		require.Equal(t, 1, readCalls(), "canceled context must never trigger a retry")
 	})
 }

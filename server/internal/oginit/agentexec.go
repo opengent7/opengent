@@ -44,6 +44,7 @@ type AgentExec struct {
 	LoopbackBaseURL string
 	skipCredentials bool
 	sqliteBin       string
+	migPathHasACL   func(string) bool
 
 	authMu         sync.Mutex
 	auth           *t3AuthBoot
@@ -436,11 +437,47 @@ func captureSkillDirSnapshot(home, skillName string) (skillDirSnapshot, bool) {
 }
 
 func (a *AgentExec) runCapabilitiesPlan(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
+	rep, _, err := a.runCapabilitiesPlanWithMisses(ctx, plan)
+	return rep, err
+}
+
+func (a *AgentExec) runCapabilitiesPlanWithMisses(ctx context.Context, plan json.RawMessage) (CapabilityReport, []string, error) {
 	out, err := a.runFor(ctx, 8*time.Minute, plan, a.Self, "write-capabilities")
 	if err != nil {
-		return CapabilityReport{}, err
+		return CapabilityReport{}, nil, err
 	}
-	return decodeCapabilityReport(out)
+	return decodeCapabilityReportWithMisses(out)
+}
+
+func mergeWarningsUnique(first, second []string) []string {
+	if len(first) == 0 {
+		return slices.Clone(second)
+	}
+	if len(second) == 0 {
+		return slices.Clone(first)
+	}
+	out := make([]string, 0, len(first)+len(second))
+	seen := make(map[string]struct{}, len(first)+len(second))
+	for _, w := range first {
+		if _, ok := seen[w]; !ok {
+			seen[w] = struct{}{}
+			out = append(out, w)
+		}
+	}
+	for _, w := range second {
+		if _, ok := seen[w]; !ok {
+			seen[w] = struct{}{}
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func mergeCapabilityReports(first, second CapabilityReport) CapabilityReport {
+	return CapabilityReport{
+		Removed:  mergeSortedUnique(first.Removed, second.Removed),
+		Warnings: mergeWarningsUnique(first.Warnings, second.Warnings),
+	}
 }
 
 func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
@@ -592,15 +629,17 @@ func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) 
 		}
 	}
 
-	rep, err := a.runCapabilitiesPlan(ctx, childPlan)
+	rep, misses, err := a.runCapabilitiesPlanWithMisses(ctx, childPlan)
 	if err != nil {
-		if len(preVerified) > 0 {
+		var applyErr *CapabilityApplyError
+		if len(preVerified) > 0 && len(misses) > 0 && errors.As(err, &applyErr) && ctx.Err() == nil {
 			a.skillCacheMu.Lock()
-			for name := range preVerified {
+			for _, name := range misses {
 				delete(a.skillCache, name)
 			}
 			a.skillCacheMu.Unlock()
-			return a.runCapabilitiesPlan(ctx, sanitizedPlan)
+			retryRep, retryErr := a.runCapabilitiesPlan(ctx, sanitizedPlan)
+			return mergeCapabilityReports(rep, retryRep), retryErr
 		}
 		return rep, err
 	}
@@ -690,17 +729,23 @@ func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) 
 }
 
 func decodeCapabilityReport(out []byte) (CapabilityReport, error) {
+	rep, _, err := decodeCapabilityReportWithMisses(out)
+	return rep, err
+}
+
+func decodeCapabilityReportWithMisses(out []byte) (CapabilityReport, []string, error) {
 	var rep struct {
 		CapabilityReport
-		Failures []string `json:"failures"`
+		Failures               []string `json:"failures"`
+		PreVerifiedSkillMisses []string `json:"pre_verified_skill_misses"`
 	}
 	if err := json.Unmarshal(lastJSON(out), &rep); err != nil {
-		return CapabilityReport{}, fmt.Errorf("decode capability report: %w", err)
+		return CapabilityReport{}, nil, fmt.Errorf("decode capability report: %w", err)
 	}
 	if len(rep.Failures) > 0 {
-		return rep.CapabilityReport, &CapabilityApplyError{Failures: rep.Failures}
+		return rep.CapabilityReport, rep.PreVerifiedSkillMisses, &CapabilityApplyError{Failures: rep.Failures}
 	}
-	return rep.CapabilityReport, nil
+	return rep.CapabilityReport, rep.PreVerifiedSkillMisses, nil
 }
 
 func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error {

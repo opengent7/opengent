@@ -125,6 +125,7 @@ type t3MigrationCacheKey struct {
 type t3MigrationCache struct {
 	valid     bool
 	postReady bool
+	cachedAt  time.Time
 	key       t3MigrationCacheKey
 	entries   []T3MigrationEntry
 }
@@ -137,6 +138,7 @@ const (
 	maxDiskUsageErrBackoff      = 5 * time.Minute
 	diskUsageDutyCycleFactor    = 20
 	diskUsageRefreshTimeout     = 10 * time.Second
+	postReadyMigrationCacheTTL  = 60 * time.Second
 )
 
 type Server struct {
@@ -211,6 +213,8 @@ type Server struct {
 	migMu                   sync.Mutex
 	migCache                t3MigrationCache
 	migPathHasACL           func(string) bool
+	migNow                  func() time.Time
+	migPostReadyTTL         time.Duration
 }
 
 func (s *Server) bootEpoch() string {
@@ -1850,6 +1854,20 @@ func migrationPostReadyCacheKey(bootID int64, dbPath string, uid, gid uint32, ha
 	}, true
 }
 
+func (s *Server) currentMigTime() time.Time {
+	if s.migNow != nil {
+		return s.migNow()
+	}
+	return time.Now()
+}
+
+func (s *Server) postReadyMigrationTTL() time.Duration {
+	if s.migPostReadyTTL > 0 {
+		return s.migPostReadyTTL
+	}
+	return postReadyMigrationCacheTTL
+}
+
 func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationReader, bootID int64, postReadyMode bool, confirmPostReady func() bool) ([]T3MigrationEntry, error) {
 	var dbPath string
 	if p, ok := reader.(t3MigrationDBPathProvider); ok {
@@ -1865,39 +1883,45 @@ func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationR
 		hasACL = pathHasAccessACL
 	}
 	var (
-		keyBefore       t3MigrationCacheKey
-		cacheable       bool
-		usePostReadyKey bool
+		prBefore      t3MigrationCacheKey
+		prBeforeOK    bool
+		fullBefore    t3MigrationCacheKey
+		fullCacheable bool
 	)
 	if postReadyMode {
-		if prKey, prOK := migrationPostReadyCacheKey(bootID, dbPath, uid, gid, hasACL); prOK {
-			keyBefore = prKey
-			cacheable = true
-			usePostReadyKey = true
+		prBefore, prBeforeOK = migrationPostReadyCacheKey(bootID, dbPath, uid, gid, hasACL)
+		if prBeforeOK {
+			now := s.currentMigTime()
+			ttl := s.postReadyMigrationTTL()
 			s.migMu.Lock()
-			if s.migCache.valid && s.migCache.postReady && postReadyMigrationKeyMatch(s.migCache.key, prKey) {
+			if s.migCache.valid &&
+				s.migCache.postReady &&
+				len(s.migCache.entries) > 0 &&
+				!s.migCache.cachedAt.IsZero() &&
+				now.Sub(s.migCache.cachedAt) >= 0 &&
+				now.Sub(s.migCache.cachedAt) < ttl &&
+				postReadyMigrationKeyMatch(s.migCache.key, prBefore) {
 				entries := slices.Clone(s.migCache.entries)
 				s.migMu.Unlock()
 				return entries, nil
 			}
 			s.migMu.Unlock()
-		} else {
-			keyBefore, cacheable = migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
-			if cacheable {
-				s.migMu.Lock()
-				if s.migCache.valid && !s.migCache.postReady && s.migCache.key == keyBefore {
-					entries := slices.Clone(s.migCache.entries)
-					s.migMu.Unlock()
-					return entries, nil
-				}
+		}
+		fullBefore, fullCacheable = migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
+		if fullCacheable {
+			s.migMu.Lock()
+			if s.migCache.valid && !s.migCache.postReady && s.migCache.key == fullBefore {
+				entries := slices.Clone(s.migCache.entries)
 				s.migMu.Unlock()
+				return entries, nil
 			}
+			s.migMu.Unlock()
 		}
 	} else {
-		keyBefore, cacheable = migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
-		if cacheable {
+		fullBefore, fullCacheable = migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
+		if fullCacheable {
 			s.migMu.Lock()
-			if s.migCache.valid && !s.migCache.postReady && s.migCache.key == keyBefore {
+			if s.migCache.valid && !s.migCache.postReady && s.migCache.key == fullBefore {
 				entries := slices.Clone(s.migCache.entries)
 				s.migMu.Unlock()
 				return entries, nil
@@ -1905,7 +1929,7 @@ func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationR
 			s.migMu.Unlock()
 		}
 	}
-	if !cacheable {
+	if !prBeforeOK && !fullCacheable {
 		s.migMu.Lock()
 		s.migCache = t3MigrationCache{}
 		s.migMu.Unlock()
@@ -1917,37 +1941,39 @@ func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationR
 		s.migMu.Unlock()
 		return nil, err
 	}
-	if cacheable {
-		if usePostReadyKey {
-			keyAfter, okAfter := migrationPostReadyCacheKey(bootID, dbPath, uid, gid, hasACL)
-			confirmed := confirmPostReady == nil || confirmPostReady()
-			s.migMu.Lock()
-			if okAfter && confirmed && postReadyMigrationKeyMatch(keyBefore, keyAfter) {
-				s.migCache = t3MigrationCache{
-					valid:     true,
-					postReady: true,
-					key:       keyAfter,
-					entries:   slices.Clone(entries),
-				}
-			} else {
-				s.migCache = t3MigrationCache{}
+	if postReadyMode && prBeforeOK && len(entries) > 0 {
+		prAfter, prAfterOK := migrationPostReadyCacheKey(bootID, dbPath, uid, gid, hasACL)
+		confirmed := confirmPostReady == nil || confirmPostReady()
+		now := s.currentMigTime()
+		s.migMu.Lock()
+		if prAfterOK && confirmed && postReadyMigrationKeyMatch(prBefore, prAfter) {
+			s.migCache = t3MigrationCache{
+				valid:     true,
+				postReady: true,
+				cachedAt:  now,
+				key:       prAfter,
+				entries:   slices.Clone(entries),
 			}
-			s.migMu.Unlock()
 		} else {
-			keyAfter, okAfter := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
-			s.migMu.Lock()
-			if okAfter && keyAfter == keyBefore {
-				s.migCache = t3MigrationCache{
-					valid:     true,
-					postReady: false,
-					key:       keyAfter,
-					entries:   slices.Clone(entries),
-				}
-			} else {
-				s.migCache = t3MigrationCache{}
-			}
-			s.migMu.Unlock()
+			s.migCache = t3MigrationCache{}
 		}
+		s.migMu.Unlock()
+		return entries, nil
+	}
+	if fullCacheable {
+		fullAfter, fullAfterOK := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
+		s.migMu.Lock()
+		if fullAfterOK && fullAfter == fullBefore {
+			s.migCache = t3MigrationCache{
+				valid:     true,
+				postReady: false,
+				key:       fullAfter,
+				entries:   slices.Clone(entries),
+			}
+		} else {
+			s.migCache = t3MigrationCache{}
+		}
+		s.migMu.Unlock()
 	}
 	return entries, nil
 }

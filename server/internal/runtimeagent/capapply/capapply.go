@@ -69,5 +69,7 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 	}
 	slices.Sort(rep.Removed)
 	rep.Removed = slices.Compact(rep.Removed)
+	slices.Sort(rep.PreVerifiedSkillMisses)
+	rep.PreVerifiedSkillMisses = slices.Compact(rep.PreVerifiedSkillMisses)
 	return rep
 }

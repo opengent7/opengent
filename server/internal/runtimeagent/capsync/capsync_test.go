@@ -588,8 +588,8 @@ func TestSyncSkillDirsPreVerifiedAndFallback(t *testing.T) {
 	rep3 := &Report{}
 	e3 := Env{Home: home, Runner: noRunner{}, Report: rep3, PreVerifiedSkills: map[string]string{"review": "wrong-hex"}}
 	verified3, err := SyncSkillDirs(e3, SkillStore, []Skill{stripped})
-	if err != nil || verified3["review"] || len(rep3.Failures) == 0 {
-		t.Fatalf("mismatched pre-verified hex with empty zip must fail: verified=%v err=%v failures=%v", verified3, err, rep3.Failures)
+	if err != nil || verified3["review"] || len(rep3.Failures) == 0 || len(rep3.PreVerifiedSkillMisses) != 1 || rep3.PreVerifiedSkillMisses[0] != "review" {
+		t.Fatalf("mismatched pre-verified hex with empty zip must report explicit cache miss: verified=%v err=%v failures=%v misses=%v", verified3, err, rep3.Failures, rep3.PreVerifiedSkillMisses)
 	}
 }
 
