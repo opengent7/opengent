@@ -439,8 +439,9 @@ func (q *Queue) EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, ten
 }
 
 const (
-	operationQueueFetchCooldown     = 25 * time.Millisecond
-	operationQueueFetchPollInterval = 200 * time.Millisecond
+	operationQueueFetchCooldown      = 25 * time.Millisecond
+	operationQueueFetchPollInterval  = 200 * time.Millisecond
+	backgroundQueueFetchPollInterval = 2 * time.Second
 )
 
 type Queue struct {
@@ -656,7 +657,43 @@ func evalQueueStatus(q *rivertype.Queue, err error, activeLocalWorker bool, now 
 	return "ok"
 }
 
-func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) (*Queue, *Runner, error) {
+func lifecycleQueueConfigs(workers int, opts Options) map[string]river.QueueConfig {
+	if workers <= 0 {
+		return nil
+	}
+	fetchCooldown := operationQueueFetchCooldown
+	opFetchPoll := operationQueueFetchPollInterval
+	bgFetchPoll := backgroundQueueFetchPollInterval
+	defaultQueueCfg := river.QueueConfig{}
+	if opts.FetchPollInterval > 0 {
+		opFetchPoll = opts.FetchPollInterval
+		bgFetchPoll = opts.FetchPollInterval
+		fetchCooldown = min(operationQueueFetchCooldown, opts.FetchPollInterval)
+		defaultQueueCfg.FetchCooldown = fetchCooldown
+		defaultQueueCfg.FetchPollInterval = opts.FetchPollInterval
+	}
+	if opts.DrainV2Only {
+		v2Workers, capWorkers := splitDrainV2Workers(workers)
+		return map[string]river.QueueConfig{
+			QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: opFetchPoll},
+			QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: opFetchPoll},
+		}
+	}
+	defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
+	defaultQueueCfg.MaxWorkers = defaultWorkers
+	return map[string]river.QueueConfig{
+		river.QueueDefault:         defaultQueueCfg,
+		QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: bgFetchPoll},
+		QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: bgFetchPoll},
+		QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: bgFetchPoll},
+		QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: bgFetchPoll},
+		QueueTargetMigrationV1:     {MaxWorkers: targetMigrationWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: bgFetchPoll},
+		QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: opFetchPoll},
+		QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: opFetchPoll},
+	}
+}
+
+func newRiverConfig(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) *river.Config {
 	ws := river.NewWorkers()
 	river.AddWorker(ws, &operationWorker{c: c})
 	river.AddWorker(ws, &capabilityAutoRestartOpWorker{c: c})
@@ -702,34 +739,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		Workers: ws,
 	}
 	if workers > 0 {
-		fetchCooldown := operationQueueFetchCooldown
-		fetchPoll := operationQueueFetchPollInterval
-		defaultQueueCfg := river.QueueConfig{}
-		if c.o.FetchPollInterval > 0 {
-			fetchPoll = c.o.FetchPollInterval
-			fetchCooldown = min(operationQueueFetchCooldown, fetchPoll)
-			defaultQueueCfg.FetchCooldown = fetchCooldown
-			defaultQueueCfg.FetchPollInterval = fetchPoll
-		}
-		if c.o.DrainV2Only {
-			v2Workers, capWorkers := splitDrainV2Workers(workers)
-			cfg.Queues = map[string]river.QueueConfig{
-				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-			}
-		} else {
-			defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
-			defaultQueueCfg.MaxWorkers = defaultWorkers
-			cfg.Queues = map[string]river.QueueConfig{
-				river.QueueDefault:         defaultQueueCfg,
-				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueTargetMigrationV1:     {MaxWorkers: targetMigrationWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
-			}
+		cfg.Queues = lifecycleQueueConfigs(workers, c.o)
+		if !c.o.DrainV2Only {
 			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 				river.PeriodicInterval(c.o.IdleCheckInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
@@ -845,6 +856,11 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			)}
 		}
 	}
+	return cfg
+}
+
+func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logger) (*Queue, *Runner, error) {
+	cfg := newRiverConfig(pool, c, workers, logger)
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create river client: %w", err)
