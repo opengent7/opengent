@@ -20,9 +20,9 @@ function loadSourcesAndLocales(rootDir = SRC_ROOT): {
 } {
   const allEntries: [string, string][] = [];
   const localeEntries: [string, Record<string, unknown>][] = [];
-  const visitedDirs = new Set<string>();
+  const activeAncestors = new Set<string>();
   try {
-    visitedDirs.add(fs.realpathSync(rootDir));
+    activeAncestors.add(fs.realpathSync(rootDir));
   } catch {
     return { allSources: {}, appSources: {}, localeSources: {} };
   }
@@ -51,11 +51,15 @@ function loadSourcesAndLocales(rootDir = SRC_ROOT): {
         } catch {
           continue;
         }
-        if (visitedDirs.has(realDir)) {
+        if (activeAncestors.has(realDir)) {
           continue;
         }
-        visitedDirs.add(realDir);
-        walk(full);
+        activeAncestors.add(realDir);
+        try {
+          walk(full);
+        } finally {
+          activeAncestors.delete(realDir);
+        }
         continue;
       }
       if (!isFile) {
@@ -1654,12 +1658,14 @@ describe("admin-web conventions", () => {
       fs.writeFileSync(path.join(extDir, "LinkedPage.tsx"), "export const L = () => <span />;\n");
 
       fs.symlinkSync(extDir, path.join(srcDir, "linked"));
+      fs.symlinkSync(extDir, path.join(srcDir, "components/ui/linked-alias"));
       fs.symlinkSync(srcDir, path.join(srcDir, "cycle-to-root"));
       fs.symlinkSync(path.join(tmp, "does-not-exist.ts"), path.join(srcDir, "dangling.ts"));
 
       const loaded = loadSourcesAndLocales(srcDir);
       expect(Object.keys(loaded.allSources).sort()).toEqual([
         "./components/ui/button.tsx",
+        "./components/ui/linked-alias/LinkedPage.tsx",
         "./linked/LinkedPage.tsx",
         "./main.tsx",
       ]);
