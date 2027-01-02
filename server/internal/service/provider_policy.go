@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -123,12 +124,16 @@ func (s *ProviderPolicyService) GetPlatformProviderPolicy(ctx context.Context) (
 	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
 		return domain.PlatformProviderPolicy{}, err
 	}
-	var out domain.PlatformProviderPolicy
-	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		var err error
-		out, err = loadPlatformProviderPolicy(ctx, q)
-		return err
+	var raw []byte
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var qerr error
+		raw, qerr = q.GetPlatformProviderPolicy(ctx)
+		return qerr
 	})
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, fmt.Errorf("get platform provider policy: %w", err)
+	}
+	out, err := domain.ParsePlatformProviderPolicy(raw)
 	if err != nil {
 		return domain.PlatformProviderPolicy{}, fmt.Errorf("get platform provider policy: %w", err)
 	}
@@ -254,24 +259,93 @@ func (s *ProviderPolicyService) ListTenantProvidersView(ctx context.Context) (Te
 	if err != nil {
 		return TenantProviderListView{}, err
 	}
-	var out TenantProviderListView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		views, plat, err := buildTenantProviderViews(ctx, q, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		out = TenantProviderListView{
-			Items:                               views,
-			PlatformPersonalLoginEnabled:        plat.AllowPersonalProviderLogin,
-			PlatformAllowedPersonalLoginDrivers: slices.Clone(plat.AllowedPersonalLoginDrivers),
-		}
-		if out.PlatformAllowedPersonalLoginDrivers == nil {
-			out.PlatformAllowedPersonalLoginDrivers = []string{}
-		}
-		return nil
-	})
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true, RepeatableRead: true}
+	var (
+		tpRows        []sqlc.TenantProvider
+		agents        []sqlc.AgentDefinition
+		state         tenantProviderState
+		secPolicy     domain.SecurityPolicy
+		parsedGroups  []parsedInstanceRouteGroup
+		providerIDs   []string
+		providerTypes []string
+		rawPlat       []byte
+	)
+	err = withScopeReadBatch(ctx, s.store, readScope,
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tpRows, qerr = q.ListTenantProviders(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			agents, qerr = q.ListAgentDefinitions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			taRows, qerr := q.ListTenantAgents(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			state, _, qerr = buildTenantProviderStateFromRows(tpRows, agents, taRows)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			raw, qerr := q.GetTenantSecurityPolicy(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			secPolicy, qerr = domain.ParseSecurityPolicy(raw)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			groups, qerr := q.ListInstanceModelRoutes(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			if !secPolicy.InstanceModelGateway {
+				return nil
+			}
+			parsedGroups, providerIDs, qerr = parseTenantRouteGroups(groups)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			providerTypes, qerr = q.ListTenantModelProviderTypes(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rawPlat, qerr = q.GetPlatformProviderPolicy(ctx)
+			return qerr
+		},
+	)
 	if err != nil {
 		return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
+	}
+	platPolicy, err := domain.ParsePlatformProviderPolicy(rawPlat)
+	if err != nil {
+		return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
+	}
+
+	var availableProtocols []string
+	if !secPolicy.InstanceModelGateway {
+		availableProtocols = protocolsFromProviderTypes(providerTypes)
+	} else if len(providerIDs) > 0 {
+		routeProviders, routeEntries, routeAccounts, err := loadModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, providerIDs)
+		if err != nil {
+			return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
+		}
+		availableProtocols = tenantGatewayProtocolsFromRows(parsedGroups, routeProviders, routeEntries, routeAccounts)
+	}
+
+	effPersonal := domain.EffectivePersonalLoginDrivers(platPolicy, secPolicy.ProviderPolicySwitches)
+	out := TenantProviderListView{
+		Items:                               assembleTenantProviderViews(state, availableProtocols, effPersonal),
+		PlatformPersonalLoginEnabled:        platPolicy.AllowPersonalProviderLogin,
+		PlatformAllowedPersonalLoginDrivers: slices.Clone(platPolicy.AllowedPersonalLoginDrivers),
+	}
+	if out.PlatformAllowedPersonalLoginDrivers == nil {
+		out.PlatformAllowedPersonalLoginDrivers = []string{}
 	}
 	return out, nil
 }
@@ -452,118 +526,200 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 			Responses: config.ModelGatewayEndpoint(s.publicURL, "/m/responses/v1"),
 		}
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		role, err := projectRole(ctx, q, sc.TenantID, projectID, p.UserID)
-		if err != nil {
-			return err
-		}
-		if role == "" {
-			return errs.NotFound("project")
-		}
-		routes, err := listProjectGatewayRoutes(ctx, q, sc.TenantID, projectID)
-		if err != nil {
-			return err
-		}
-		availableProtocols := make([]string, 0, len(instanceGatewayProtocols))
-		for _, proto := range instanceGatewayProtocols {
-			if len(routes.Models[proto]) > 0 {
-				availableProtocols = append(availableProtocols, proto)
-			}
-		}
-		state, err := loadTenantProviderState(ctx, q, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		platPolicy, secPolicy, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		out.AllowMemberProviderRequests = secPolicy.AllowMemberProviderRequests
-		if platPolicy.AllowPersonalProviderLogin {
-			out.PlatformPersonalLoginDrivers = slices.Clone(platPolicy.AllowedPersonalLoginDrivers)
-		}
-		if out.PlatformPersonalLoginDrivers == nil {
-			out.PlatformPersonalLoginDrivers = []string{}
-		}
-		anyEnabled := false
-		anyACPEnabled := false
-		for _, def := range domain.ProviderCatalog() {
-			if def.Driver == domain.ProviderDriverACPRegistry {
-				continue
-			}
-			row, hasRow := state.byKey[providerKey(def.Driver, "")]
-			enabled := def.DefaultEnabled
-			protoOverride := ""
-			defaultModel := ""
-			if hasRow {
-				enabled = row.Enabled
-				protoOverride = row.RouteProtocolOverride
-				defaultModel = row.DefaultModel
-			}
-			if !enabled {
-				out.DisabledDrivers = append(out.DisabledDrivers, def.Driver)
-				continue
-			}
-			anyEnabled = true
-			if slices.Contains(effPersonal, def.Driver) {
-				out.PersonalLoginAllowedDrivers = append(out.PersonalLoginAllowedDrivers, def.Driver)
-			}
-			if len(def.SupportedProtocols) == 0 {
-				continue
-			}
-			proto := domain.ResolveProviderProtocol(def, protoOverride, availableProtocols)
-			models := adapterModelsToRewrite(routes.Models[proto])
-			if len(models) == 0 {
-				continue
-			}
-			if spec, ok := domain.BuildProviderRewriteSpec(domain.ProviderRewriteInput{
-				Driver:       def.Driver,
-				DisplayName:  def.DisplayName,
-				Protocol:     proto,
-				DefaultModel: defaultModel,
-				Models:       models,
-			}); ok {
-				spec.PersonalLoginAllowed = slices.Contains(effPersonal, def.Driver)
-				out.Items = append(out.Items, spec)
-			}
-		}
-		for _, a := range state.acpAgents {
-			if !a.enabled {
-				continue
-			}
-			anyEnabled = true
-			anyACPEnabled = true
-			proto := a.spec.DefaultProtocol()
-			if a.protocolOverride != "" {
-				proto = a.protocolOverride
-			}
-			models := adapterModelsToRewrite(routes.Models[proto])
-			if len(models) == 0 {
-				continue
-			}
-			if spec, ok := domain.BuildProviderRewriteSpec(domain.ProviderRewriteInput{
-				Driver:       domain.ProviderDriverACPRegistry,
-				ACPKey:       a.agent.Key,
-				DisplayName:  a.agent.DisplayName,
-				Protocol:     proto,
-				DefaultModel: a.defaultModel,
-				Models:       models,
-				CommandPath:  a.spec.Wrapper,
-				CommandArgs:  a.spec.Args,
-				AuthMethodID: a.spec.AuthMethodID,
-			}); ok {
-				out.Items = append(out.Items, spec)
-			}
-		}
-		if !anyACPEnabled {
-			out.DisabledDrivers = append(out.DisabledDrivers, domain.ProviderDriverACPRegistry)
-		}
-		out.AllProvidersDisabled = !anyEnabled
-		return nil
+	var role string
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var qerr error
+		role, qerr = projectRole(ctx, q, sc.TenantID, projectID, p.UserID)
+		return qerr
 	})
 	if err != nil {
 		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
 	}
+	if role == "" {
+		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", errs.NotFound("project"))
+	}
+
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	var (
+		allowedGroups []parsedProjectRouteGroup
+		providerIDs   []string
+		projDef       domain.ModelGatewayDefaultModels
+		tpRows        []sqlc.TenantProvider
+		agents        []sqlc.AgentDefinition
+		state         tenantProviderState
+		platPolicy    domain.PlatformProviderPolicy
+		rawSec        []byte
+	)
+	err = withScopeReadBatch(ctx, s.store, readScope,
+		func(q *sqlc.Queries) error {
+			groups, qerr := q.ListInstanceModelRoutes(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			allowedGroups, providerIDs, qerr = parseProjectRouteGroups(groups, projectID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			rawProj, qerr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
+				TenantID: sc.TenantID, ID: projectID,
+			})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				return qerr
+			}
+			if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProj); derr == nil {
+				projDef = parsed
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tpRows, qerr = q.ListTenantProviders(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			agents, qerr = q.ListAgentDefinitions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			taRows, qerr := q.ListTenantAgents(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			state, _, qerr = buildTenantProviderStateFromRows(tpRows, agents, taRows)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			rawPlat, qerr := q.GetPlatformProviderPolicy(ctx)
+			if qerr != nil {
+				return qerr
+			}
+			platPolicy, qerr = domain.ParsePlatformProviderPolicy(rawPlat)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rawSec, qerr = q.GetTenantSecurityPolicy(ctx, sc.TenantID)
+			return qerr
+		},
+	)
+	if err != nil {
+		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
+	}
+	secPolicy, err := domain.ParseSecurityPolicy(rawSec)
+	if err != nil {
+		return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
+	}
+
+	routes := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
+	if len(providerIDs) > 0 {
+		routeProviders, routeEntries, routeAccounts, err := loadModelRouteDetailsBatch(ctx, s.store, readScope, sc.TenantID, providerIDs)
+		if err != nil {
+			return MyProviderConfigsView{}, fmt.Errorf("my provider configs: %w", err)
+		}
+		routes = assembleProjectGatewayRoutes(
+			allowedGroups,
+			projectID,
+			instanceGatewayProtocols,
+			routeProviders,
+			routeEntries,
+			routeAccounts,
+			secPolicy.ModelGatewayDefaultModels,
+			projDef,
+		)
+	}
+
+	availableProtocols := make([]string, 0, len(instanceGatewayProtocols))
+	for _, proto := range instanceGatewayProtocols {
+		if len(routes.Models[proto]) > 0 {
+			availableProtocols = append(availableProtocols, proto)
+		}
+	}
+	effPersonal := domain.EffectivePersonalLoginDrivers(platPolicy, secPolicy.ProviderPolicySwitches)
+	out.AllowMemberProviderRequests = secPolicy.AllowMemberProviderRequests
+	if platPolicy.AllowPersonalProviderLogin {
+		out.PlatformPersonalLoginDrivers = slices.Clone(platPolicy.AllowedPersonalLoginDrivers)
+	}
+	if out.PlatformPersonalLoginDrivers == nil {
+		out.PlatformPersonalLoginDrivers = []string{}
+	}
+	anyEnabled := false
+	anyACPEnabled := false
+	for _, def := range domain.ProviderCatalog() {
+		if def.Driver == domain.ProviderDriverACPRegistry {
+			continue
+		}
+		row, hasRow := state.byKey[providerKey(def.Driver, "")]
+		enabled := def.DefaultEnabled
+		protoOverride := ""
+		defaultModel := ""
+		if hasRow {
+			enabled = row.Enabled
+			protoOverride = row.RouteProtocolOverride
+			defaultModel = row.DefaultModel
+		}
+		if !enabled {
+			out.DisabledDrivers = append(out.DisabledDrivers, def.Driver)
+			continue
+		}
+		anyEnabled = true
+		if slices.Contains(effPersonal, def.Driver) {
+			out.PersonalLoginAllowedDrivers = append(out.PersonalLoginAllowedDrivers, def.Driver)
+		}
+		if len(def.SupportedProtocols) == 0 {
+			continue
+		}
+		proto := domain.ResolveProviderProtocol(def, protoOverride, availableProtocols)
+		models := adapterModelsToRewrite(routes.Models[proto])
+		if len(models) == 0 {
+			continue
+		}
+		if spec, ok := domain.BuildProviderRewriteSpec(domain.ProviderRewriteInput{
+			Driver:       def.Driver,
+			DisplayName:  def.DisplayName,
+			Protocol:     proto,
+			DefaultModel: defaultModel,
+			Models:       models,
+		}); ok {
+			spec.PersonalLoginAllowed = slices.Contains(effPersonal, def.Driver)
+			out.Items = append(out.Items, spec)
+		}
+	}
+	for _, a := range state.acpAgents {
+		if !a.enabled {
+			continue
+		}
+		anyEnabled = true
+		anyACPEnabled = true
+		proto := a.spec.DefaultProtocol()
+		if a.protocolOverride != "" {
+			proto = a.protocolOverride
+		}
+		models := adapterModelsToRewrite(routes.Models[proto])
+		if len(models) == 0 {
+			continue
+		}
+		if spec, ok := domain.BuildProviderRewriteSpec(domain.ProviderRewriteInput{
+			Driver:       domain.ProviderDriverACPRegistry,
+			ACPKey:       a.agent.Key,
+			DisplayName:  a.agent.DisplayName,
+			Protocol:     proto,
+			DefaultModel: a.defaultModel,
+			Models:       models,
+			CommandPath:  a.spec.Wrapper,
+			CommandArgs:  a.spec.Args,
+			AuthMethodID: a.spec.AuthMethodID,
+		}); ok {
+			out.Items = append(out.Items, spec)
+		}
+	}
+	if !anyACPEnabled {
+		out.DisabledDrivers = append(out.DisabledDrivers, domain.ProviderDriverACPRegistry)
+	}
+	out.AllProvidersDisabled = !anyEnabled
 	return out, nil
 }
 
@@ -613,10 +769,6 @@ func loadTenantProviderStateWithRows(ctx context.Context, q *sqlc.Queries, tenan
 	if err != nil {
 		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 	}
-	byKey := make(map[string]sqlc.TenantProvider, len(rows))
-	for _, r := range rows {
-		byKey[providerKey(r.Driver, r.AcpKey)] = r
-	}
 	agents, err := q.ListAgentDefinitions(ctx)
 	if err != nil {
 		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
@@ -625,40 +777,182 @@ func loadTenantProviderStateWithRows(ctx context.Context, q *sqlc.Queries, tenan
 	if err != nil {
 		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 	}
-	taByAgent := make(map[string]sqlc.TenantAgent, len(taRows))
-	for _, ta := range taRows {
-		taByAgent[ta.AgentID] = ta
+	return buildTenantProviderStateFromRows(rows, agents, taRows)
+}
+
+func loadModelRouteDetailsBatch(
+	ctx context.Context,
+	st Store,
+	readScope store.Scope,
+	tenantID string,
+	providerIDs []string,
+) (
+	[]sqlc.ListModelRouteProvidersRow,
+	[]sqlc.ListModelRouteCatalogEntriesRow,
+	[]sqlc.ListModelRouteAccountsRow,
+	error,
+) {
+	var (
+		providers []sqlc.ListModelRouteProvidersRow
+		entries   []sqlc.ListModelRouteCatalogEntriesRow
+		accounts  []sqlc.ListModelRouteAccountsRow
+	)
+	err := withScopeReadBatch(ctx, st, readScope,
+		func(q *sqlc.Queries) error {
+			var qerr error
+			providers, qerr = q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			entries, qerr = q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			accounts, qerr = q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{
+				TenantID: tenantID, ProviderIds: providerIDs,
+			})
+			return qerr
+		},
+	)
+	return providers, entries, accounts, err
+}
+
+func parseTenantRouteGroups(groups []sqlc.ListInstanceModelRoutesRow) ([]parsedInstanceRouteGroup, []string, error) {
+	var parsed []parsedInstanceRouteGroup
+	var providerIDs []string
+	seenProviders := map[string]struct{}{}
+	for _, g := range groups {
+		var members []domain.RouteMember
+		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
+			return nil, nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
+		}
+		for _, m := range members {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
+				providerIDs = append(providerIDs, m.ProviderID)
+			}
+		}
+		parsed = append(parsed, parsedInstanceRouteGroup{row: g, members: members})
 	}
-	var acpList []tenantACPState
-	for _, a := range agents {
-		if a.Kind != domain.AgentKindACP {
+	return parsed, providerIDs, nil
+}
+
+func tenantGatewayProtocolsFromRows(
+	parsed []parsedInstanceRouteGroup,
+	providers []sqlc.ListModelRouteProvidersRow,
+	entries []sqlc.ListModelRouteCatalogEntriesRow,
+	accounts []sqlc.ListModelRouteAccountsRow,
+) []string {
+	if len(parsed) == 0 {
+		return nil
+	}
+	catalog := newCatalogIndex(entries)
+	withAccount := map[string]bool{}
+	for _, a := range accounts {
+		withAccount[a.ProviderID] = true
+	}
+	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
+	for _, p := range providers {
+		if p.Status == domain.GatewayStatusActive && (p.ProviderKind == domain.GatewayKindExternal || withAccount[p.ID]) {
+			providerByID[p.ID] = p
+		}
+	}
+	idx := tenantGatewayRouteIndex{parsed: parsed, providerByID: providerByID, catalog: catalog}
+	var out []string
+	for _, proto := range instanceGatewayProtocols {
+		client := wire.Protocol(proto)
+		for _, g := range idx.parsed {
+			if idx.servesProtocol(g, client) {
+				out = append(out, proto)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func assembleTenantProviderViews(state tenantProviderState, availableProtocols, effPersonal []string) []TenantProviderView {
+	out := make([]TenantProviderView, 0, len(domain.ProviderCatalog())+len(state.acpAgents))
+	for _, def := range domain.ProviderCatalog() {
+		if def.Driver == domain.ProviderDriverACPRegistry {
+			for _, a := range state.acpAgents {
+				proto := a.spec.DefaultProtocol()
+				supported := a.spec.SupportedProtocols()
+				eff := proto
+				if a.protocolOverride != "" {
+					eff = a.protocolOverride
+				}
+				avail := filterProtocols(availableProtocols, supported)
+				out = append(out, TenantProviderView{
+					Driver:                def.Driver,
+					ACPKey:                a.agent.Key,
+					AgentKey:              a.agent.Key,
+					DisplayName:           a.agent.DisplayName,
+					Category:              def.Category,
+					PreinstalledByDefault: def.PreinstalledByDefault,
+					DefaultEnabled:        def.DefaultEnabled,
+					Enabled:               a.enabled,
+					Configured:            a.configured,
+					SupportedProtocols:    supported,
+					DefaultProtocol:       proto,
+					RouteProtocolOverride: a.protocolOverride,
+					EffectiveProtocol:     eff,
+					DefaultModel:          a.defaultModel,
+					AvailableProtocols:    avail,
+					ProviderAvailable:     slices.Contains(avail, eff),
+					SupportsPersonalLogin: def.SupportsPersonalLogin,
+					PersonalLoginAllowed:  false,
+					LockFields:            slices.Clone(def.LockFields),
+					UpdatedAt:             a.updatedAt,
+				})
+			}
 			continue
 		}
-		spec, err := ACPSpecOf(a)
-		if err != nil {
-			return tenantProviderState{}, preloadedAgentCatalogRows{}, err
+		row, configured := state.byKey[providerKey(def.Driver, "")]
+		enabled := def.DefaultEnabled
+		protoOverride := ""
+		defaultModel := ""
+		var updatedAt *time.Time
+		if configured {
+			enabled = row.Enabled
+			protoOverride = row.RouteProtocolOverride
+			defaultModel = row.DefaultModel
+			updatedAt = utcTimePtr(row.UpdatedAt)
 		}
-		if spec == nil {
-			continue
-		}
-		st := tenantACPState{agent: a, spec: *spec}
-		tp, hasTP := byKey[providerKey(domain.ProviderDriverACPRegistry, a.Key)]
-		ta, hasTA := taByAgent[a.ID]
-		st.enabled, st.configured, st.updatedAt = resolveTenantACPEnablement(tp, hasTP, ta, hasTA)
-		if hasTP {
-			st.protocolOverride = tp.RouteProtocolOverride
-			st.defaultModel = tp.DefaultModel
-		}
-		acpList = append(acpList, st)
+		avail := filterProtocols(availableProtocols, def.SupportedProtocols)
+		eff := domain.ResolveProviderProtocol(def, protoOverride, avail)
+		providerAvail := eff != "" && slices.Contains(avail, eff)
+		personalAllowed := slices.Contains(effPersonal, def.Driver)
+		out = append(out, TenantProviderView{
+			Driver:                     def.Driver,
+			AgentKey:                   def.AgentKey,
+			DisplayName:                def.DisplayName,
+			Category:                   def.Category,
+			PreinstalledByDefault:      def.PreinstalledByDefault,
+			DefaultEnabled:             def.DefaultEnabled,
+			Enabled:                    enabled,
+			Configured:                 configured,
+			SupportedProtocols:         slices.Clone(def.SupportedProtocols),
+			DefaultProtocol:            def.DefaultProtocol,
+			RouteProtocolOverride:      protoOverride,
+			EffectiveProtocol:          eff,
+			DefaultModel:               defaultModel,
+			AvailableProtocols:         avail,
+			ProviderAvailable:          providerAvail,
+			SupportsPersonalLogin:      def.SupportsPersonalLogin,
+			PersonalLoginAllowed:       personalAllowed,
+			PersonalLoginEgressDomains: domain.ProviderPersonalLoginEgressDomains(def.Driver),
+			LockFields:                 slices.Clone(def.LockFields),
+			UpdatedAt:                  updatedAt,
+		})
 	}
-	return tenantProviderState{
-		hasRows:   len(rows) > 0,
-		byKey:     byKey,
-		acpAgents: acpList,
-	}, preloadedAgentCatalogRows{
-		agents:       agents,
-		tenantAgents: taRows,
-	}, nil
+	return out
 }
 
 func buildTenantProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string) ([]TenantProviderView, domain.PlatformProviderPolicy, error) {
