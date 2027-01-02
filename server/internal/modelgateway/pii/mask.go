@@ -1185,6 +1185,10 @@ type piiByteEdit struct {
 }
 
 func decodeMaskEncode(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
+	return decodeMaskEncodeForce(raw, fn, sess, false)
+}
+
+func decodeMaskEncodeForce(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session, force bool) ([]byte, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -1192,7 +1196,7 @@ func decodeMaskEncode(raw []byte, fn func(v any, sess *Session) (any, bool), ses
 		return nil, false
 	}
 	nv, changed := fn(v, sess)
-	if !changed {
+	if !changed && !force {
 		return nil, false
 	}
 	var buf bytes.Buffer
@@ -1552,6 +1556,12 @@ func (c *rawMaskCtx) fallbackDecodeMaskEncode(start, end int, fn func(v any, ses
 	}
 }
 
+func (c *rawMaskCtx) fallbackDecodeMaskEncodeCanonical(start, end int, fn func(v any, sess *Session) (any, bool)) {
+	if repl, changed := decodeMaskEncodeForce(c.body[start:end], fn, c.sess, true); changed {
+		c.edits = append(c.edits, piiByteEdit{start: start, end: end, repl: repl})
+	}
+}
+
 func (c *rawMaskCtx) maskRawString(start, end int) {
 	raw := c.body[start:end]
 	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
@@ -1669,7 +1679,7 @@ func (c *rawMaskCtx) walkGenericContent(start, end int) {
 			}
 			skip, dupType := isExclusivelyFoldedTypeRaw(elemRaw, fields, "thinking", "reasoning")
 			if dupType || hasDuplicateExactFoldedKey(elemRaw, fields, "text") {
-				c.fallbackDecodeMaskEncode(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
+				c.fallbackDecodeMaskEncodeCanonical(elemStart, elemEnd, func(v any, sess *Session) (any, bool) {
 					nv, chg := maskGenericContent([]any{v}, sess)
 					if !chg {
 						return v, false
@@ -1703,7 +1713,7 @@ func (c *rawMaskCtx) walkAnthropicDocumentSource(start, end, depth int) {
 	var backing [16]wire.TopLevelField
 	fields, ok := scanObjectFieldsInto(raw, backing[:])
 	if !ok || hasDuplicateExactFoldedKey(raw, fields, "data") || hasDuplicateExactFoldedKey(raw, fields, "content") {
-		c.fallbackDecodeMaskEncode(start, end, func(v any, sess *Session) (any, bool) {
+		c.fallbackDecodeMaskEncodeCanonical(start, end, func(v any, sess *Session) (any, bool) {
 			src, ok := v.(map[string]any)
 			if !ok {
 				return v, false
@@ -1748,7 +1758,7 @@ func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
 	}
 	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "thinking", "redacted_thinking")
 	if dupType {
-		c.fallbackDecodeMaskEncode(start, end, maskAnthropicBlock)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
 		return
 	}
 	if skip {
@@ -1779,7 +1789,7 @@ func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
 		seenTarget |= bit
 	}
 	if hasDupTarget {
-		c.fallbackDecodeMaskEncode(start, end, maskAnthropicBlock)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicBlock)
 		return
 	}
 	hasDocType := hasFoldedTypeRaw(raw, fields, "document")
@@ -1821,7 +1831,7 @@ func (c *rawMaskCtx) walkAnthropicBlock(start, end, depth int) {
 			}
 			skipSrc, dupSrcType := isExclusivelyFoldedTypeRaw(srcRaw, srcFields, "base64", "url")
 			if dupSrcType {
-				c.fallbackDecodeMaskEncode(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
+				c.fallbackDecodeMaskEncodeCanonical(srcStart, srcEnd, func(v any, sess *Session) (any, bool) {
 					src, ok := v.(map[string]any)
 					if !ok {
 						return v, false
@@ -2074,7 +2084,7 @@ func (c *rawMaskCtx) walkAnthropicMessage(start, end int) {
 	var backing [16]wire.TopLevelField
 	fields, ok := scanObjectFieldsInto(raw, backing[:])
 	if !ok || hasDuplicateExactFoldedKey(raw, fields, "content") {
-		c.fallbackDecodeMaskEncode(start, end, maskAnthropicMessage)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskAnthropicMessage)
 		return
 	}
 	for i := range fields {
@@ -2096,7 +2106,7 @@ func (c *rawMaskCtx) walkChatMessage(start, end int) {
 	var backing [16]wire.TopLevelField
 	fields, ok := scanObjectFieldsInto(raw, backing[:])
 	if !ok || hasDuplicateExactFoldedKey(raw, fields, "content") || hasDuplicateExactFoldedKey(raw, fields, "tool_calls") {
-		c.fallbackDecodeMaskEncode(start, end, maskChatMessage)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskChatMessage)
 		return
 	}
 	for i := range fields {
@@ -2124,7 +2134,7 @@ func (c *rawMaskCtx) walkChatMessage(start, end int) {
 				var tcBacking [12]wire.TopLevelField
 				tcFields, tcOK := scanObjectFieldsInto(tcRaw, tcBacking[:])
 				if !tcOK || hasDuplicateExactFoldedKey(tcRaw, tcFields, "function") {
-					c.fallbackDecodeMaskEncode(tcStart, tcEnd, func(v any, sess *Session) (any, bool) {
+					c.fallbackDecodeMaskEncodeCanonical(tcStart, tcEnd, func(v any, sess *Session) (any, bool) {
 						nv, chg := maskChatMessage(map[string]any{"tool_calls": []any{v}}, sess)
 						if !chg {
 							return v, false
@@ -2147,7 +2157,7 @@ func (c *rawMaskCtx) walkChatMessage(start, end int) {
 					var fnBacking [8]wire.TopLevelField
 					fnFields, fnOK := scanObjectFieldsInto(fnRaw, fnBacking[:])
 					if !fnOK || hasDuplicateExactFoldedKey(fnRaw, fnFields, "arguments") {
-						c.fallbackDecodeMaskEncode(fnStart, fnEnd, func(v any, sess *Session) (any, bool) {
+						c.fallbackDecodeMaskEncodeCanonical(fnStart, fnEnd, func(v any, sess *Session) (any, bool) {
 							fn, ok := v.(map[string]any)
 							if !ok {
 								return v, false
@@ -2196,7 +2206,7 @@ func (c *rawMaskCtx) walkResponsesInputItem(start, end int) {
 	}
 	skip, dupType := isExclusivelyFoldedTypeRaw(raw, fields, "reasoning")
 	if dupType {
-		c.fallbackDecodeMaskEncode(start, end, maskResponsesInputElem)
+		c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
 		return
 	}
 	if skip {
@@ -2220,7 +2230,7 @@ func (c *rawMaskCtx) walkResponsesInputItem(start, end int) {
 			continue
 		}
 		if seenTarget&bit != 0 && hasDuplicateExactFoldedKey(raw, fields, name) {
-			c.fallbackDecodeMaskEncode(start, end, maskResponsesInputElem)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskResponsesInputElem)
 			return
 		}
 		seenTarget |= bit
@@ -2287,7 +2297,7 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 			}
 		}
 		if thoughtCount > 1 && hasDuplicateExactFoldedKey(raw, fields, "thought") {
-			c.fallbackDecodeMaskEncode(start, end, maskGeminiContent)
+			c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
 			return
 		}
 		if isThought {
@@ -2315,7 +2325,7 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 				continue
 			}
 			if seenTarget&bit != 0 && hasDuplicateExactFoldedKey(raw, fields, name) {
-				c.fallbackDecodeMaskEncode(start, end, maskGeminiContent)
+				c.fallbackDecodeMaskEncodeCanonical(start, end, maskGeminiContent)
 				return
 			}
 			seenTarget |= bit
@@ -2342,7 +2352,7 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 				var fcBacking [8]wire.TopLevelField
 				fcFields, fcOK := scanObjectFieldsInto(fcRaw, fcBacking[:])
 				if !fcOK || hasDuplicateExactFoldedKey(fcRaw, fcFields, "args") {
-					c.fallbackDecodeMaskEncode(fcStart, fcEnd, func(v any, sess *Session) (any, bool) {
+					c.fallbackDecodeMaskEncodeCanonical(fcStart, fcEnd, func(v any, sess *Session) (any, bool) {
 						fc, ok := v.(map[string]any)
 						if !ok {
 							return v, false
@@ -2373,7 +2383,7 @@ func (c *rawMaskCtx) walkGeminiContent(start, end, depth int) {
 				var frBacking [8]wire.TopLevelField
 				frFields, frOK := scanObjectFieldsInto(frRaw, frBacking[:])
 				if !frOK || hasDuplicateExactFoldedKey(frRaw, frFields, "response") || hasDuplicateExactFoldedKey(frRaw, frFields, "parts") {
-					c.fallbackDecodeMaskEncode(frStart, frEnd, func(v any, sess *Session) (any, bool) {
+					c.fallbackDecodeMaskEncodeCanonical(frStart, frEnd, func(v any, sess *Session) (any, bool) {
 						fr, ok := v.(map[string]any)
 						if !ok {
 							return v, false

@@ -81,6 +81,49 @@ func BenchmarkCodexRewriteResponsesBody_Large100Tools(b *testing.B) {
 	})
 }
 
+func buildBenchWideSchemaCodexBody(propCount int, salt int) []byte {
+	var b bytes.Buffer
+	b.Grow(propCount * 64)
+	b.WriteString(`{"model":"gpt-6.2-sol","service_tier":"fast","prompt_cache_key":"01234567-89ab-cdef-0123-456789abcdef","stream":false,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"wide schema test"}]}],"tools":[{"type":"function","name":"wide_tool_`)
+	fmt.Fprintf(&b, "%d", salt)
+	b.WriteString(`","strict":true,"parameters":{"type":"object","additionalProperties":false,"properties":{`)
+	for i := range propCount {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i%100 == 0 {
+			fmt.Fprintf(&b, `"prop_%04d":{"oneOf":[{"type":"string"},{"type":"integer"}]}`, i)
+		} else {
+			fmt.Fprintf(&b, `"prop_%04d":{"type":"string"}`, i)
+		}
+	}
+	b.WriteString(`},"required":[`)
+	for i := range propCount {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"prop_%04d"`, i)
+	}
+	b.WriteString(`]}}]}`)
+	return b.Bytes()
+}
+
+func BenchmarkCodexRewriteResponsesBody_WideSchema2000PropsCold(b *testing.B) {
+	sample := buildBenchWideSchemaCodexBody(2000, 0)
+	b.SetBytes(int64(len(sample)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		b.StopTimer()
+		cold := buildBenchWideSchemaCodexBody(2000, i+1)
+		b.StartTimer()
+		out, _, ok := RewriteResponsesBodyWithMeta(cold, "")
+		if !ok || len(out) == 0 {
+			b.Fatal("expected wide schema rewrite ok")
+		}
+	}
+}
+
 func BenchmarkCodexApplyRequestHeaders(b *testing.B) {
 	body512 := buildBenchCodexBody(512 << 10)
 	b.Run("ApplyRequestHeaders_512KB", func(b *testing.B) {

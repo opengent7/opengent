@@ -1,7 +1,9 @@
 package chatgpt
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -337,4 +339,202 @@ func TestCodexRewriteFastVsSlowDifferentialParity(t *testing.T) {
 		}
 		wg.Wait()
 	})
+}
+
+func TestCodexGlobalCachesRetainZeroTenantPayloadBytes(t *testing.T) {
+	entryType := reflect.TypeOf(codexToolCacheEntry{})
+	var assertNoStringOrBytes func(typ reflect.Type, path string)
+	assertNoStringOrBytes = func(typ reflect.Type, path string) {
+		switch typ.Kind() {
+		case reflect.String:
+			t.Fatalf("codexToolCacheEntry retains string field at %s", path)
+		case reflect.Slice:
+			if typ.Elem().Kind() == reflect.Uint8 {
+				t.Fatalf("codexToolCacheEntry retains []byte field at %s", path)
+			}
+			assertNoStringOrBytes(typ.Elem(), path+"[]")
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				f := typ.Field(i)
+				assertNoStringOrBytes(f.Type, path+"."+f.Name)
+			}
+		case reflect.Pointer:
+			assertNoStringOrBytes(typ.Elem(), "*"+path)
+		case reflect.Map:
+			assertNoStringOrBytes(typ.Key(), path+".key")
+			assertNoStringOrBytes(typ.Elem(), path+".val")
+		}
+	}
+	assertNoStringOrBytes(entryType, "codexToolCacheEntry")
+
+	const sentinel = "TENANT_SECRET_DESC_XYZ_987654"
+	raw := []byte(`{
+		"model": "gpt-6.2-sol",
+		"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}],
+		"tools": [
+			{"type": "function", "name": "cache_oneof", "description": "` + sentinel + `_oneof", "strict": true, "parameters": {"type": "object", "additionalProperties": false, "required": ["x"], "properties": {"x": {"oneOf": [{"type": "string"}, {"type": "integer"}]}}}},
+			{"type": "function", "name": "cache_missing_strict", "description": "` + sentinel + `_missing", "parameters": {"type": "object"}},
+			{"type": "function", "name": "cache_bad_strict", "description": "` + sentinel + `_bad", "strict": true, "parameters": {"type": "object", "allOf": [{"type": "string"}]}},
+			{"type": "function", "name": "cache_unchanged", "description": "` + sentinel + `_unchanged", "strict": false, "parameters": {"type": "object"}},
+			{"type": "function", "name": "bad:tool ` + sentinel + `", "description": "` + sentinel + `_badname", "strict": true, "parameters": {"type": "object", "additionalProperties": false, "required": ["a"], "properties": {"a": {"type": "string"}}}},
+			{"type": "namespace", "name": "ns_sentinel", "tools": [{"type": "function", "name": "ns_fn", "description": "` + sentinel + `_ns", "strict": true, "parameters": {"type": "object", "additionalProperties": false, "required": ["a"], "properties": {"a": {"oneOf": [{"type": "string"}]}}}}]}
+		]
+	}`)
+
+	for pass := range 2 {
+		got, gotMeta, gotOK := RewriteResponsesBodyWithMeta(raw, "")
+		want, wantMeta, wantOK := rewriteResponsesBodySlow(raw, "")
+		if gotOK != wantOK || gotMeta != wantMeta {
+			t.Fatalf("pass %d: meta mismatch got=(%+v,%v) want=(%+v,%v)", pass, gotMeta, gotOK, wantMeta, wantOK)
+		}
+		var gv, wv any
+		if err := json.Unmarshal(got, &gv); err != nil {
+			t.Fatalf("pass %d: invalid got JSON: %v", pass, err)
+		}
+		if err := json.Unmarshal(want, &wv); err != nil {
+			t.Fatalf("pass %d: invalid want JSON: %v", pass, err)
+		}
+		if !reflect.DeepEqual(gv, wv) {
+			t.Fatalf("pass %d: semantic mismatch:\n got=%s\nwant=%s", pass, got, want)
+		}
+	}
+
+	checkCache := func(name string, c *codexToolCache) {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		for _, e := range c.entries {
+			dumped := fmt.Sprintf("%#v", e)
+			if strings.Contains(dumped, sentinel) {
+				t.Fatalf("%s retained sentinel string in entry: %s", name, dumped)
+			}
+		}
+	}
+	checkCache("globalCodexToolCache", globalCodexToolCache)
+	checkCache("globalCodexToolsArrayCache", globalCodexToolsArrayCache)
+}
+
+func TestCodexUnicodeFoldedHeaderConflictsParity(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "literal_kelvin_prompt_cache_key",
+			raw:  `{"model":"gpt-5.4","prompt_cache_key":"k1","prompt_cache_` + "\u212a" + `ey":"k2","input":"hi"}`,
+		},
+		{
+			name: "escaped_kelvin_prompt_cache_key",
+			raw:  `{"model":"gpt-5.4","prompt_cache_key":"k1","prompt_cache_\u212aey":"k2","input":"hi"}`,
+		},
+		{
+			name: "literal_long_s_service_tier",
+			raw:  `{"model":"gpt-5.4","service_tier":"priority","` + "\u017f" + `ervice_tier":"priority","input":"hi"}`,
+		},
+		{
+			name: "escaped_long_s_service_tier",
+			raw:  `{"model":"gpt-5.4","service_tier":"priority","\u017fervice_tier":"priority","input":"hi"}`,
+		},
+		{
+			name: "literal_kelvin_without_canonical_key",
+			raw:  `{"model":"gpt-5.4","prompt_cache_` + "\u212a" + `ey":"k2","input":"hi"}`,
+		},
+		{
+			name: "literal_long_s_without_canonical_tier",
+			raw:  `{"model":"gpt-5.4","` + "\u017f" + `ervice_tier":"priority","input":"hi"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotOut, gotMeta, gotOK := RewriteResponsesBodyWithMeta([]byte(tc.raw), "")
+			wantOut, wantMeta, wantOK := rewriteResponsesBodySlow([]byte(tc.raw), "")
+			if gotOK != wantOK || gotMeta != wantMeta {
+				t.Fatalf("meta mismatch: got=(%+v, %v) want=(%+v, %v)", gotMeta, gotOK, wantMeta, wantOK)
+			}
+			if gotOK {
+				t.Fatalf("expected metaOK=false on unicode-folded header conflict, got true")
+			}
+			var gv, wv any
+			if err := json.Unmarshal(gotOut, &gv); err != nil {
+				t.Fatalf("invalid got JSON: %v", err)
+			}
+			if err := json.Unmarshal(wantOut, &wv); err != nil {
+				t.Fatalf("invalid want JSON: %v", err)
+			}
+			if !reflect.DeepEqual(gv, wv) {
+				t.Fatalf("semantic mismatch:\n got=%s\nwant=%s", gotOut, wantOut)
+			}
+			hGot := http.Header{}
+			ApplyRequestHeaders(hGot, "tok", "acct", gotOut, nil, true)
+			hWant := http.Header{}
+			ApplyRequestHeaders(hWant, "tok", "acct", wantOut, nil, true)
+			for _, hdr := range []string{"session-id", "thread-id", RoutingHintHeader} {
+				if hGot.Get(hdr) != hWant.Get(hdr) {
+					t.Fatalf("header %q mismatch: got=%q want=%q", hdr, hGot.Get(hdr), hWant.Get(hdr))
+				}
+			}
+		})
+	}
+}
+
+func TestCodexWideSchemaParity(t *testing.T) {
+	buildWide := func(propCount int, dropLastReq bool, addDupProp bool) []byte {
+		var b bytes.Buffer
+		b.WriteString(`{"model":"gpt-6.2-sol","prompt_cache_key":"01234567-89ab-cdef-0123-456789abcdef","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"tools":[{"type":"function","name":"wide_tool","strict":true,"parameters":{"type":"object","additionalProperties":false,"properties":{`)
+		for i := range propCount {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			if i == propCount-1 {
+				fmt.Fprintf(&b, `"p_%04d":{"oneOf":[{"type":"string"},{"type":"integer"}]}`, i)
+			} else {
+				fmt.Fprintf(&b, `"p_%04d":{"type":"string"}`, i)
+			}
+		}
+		if addDupProp {
+			b.WriteString(`,"p_0000":{"type":"integer"}`)
+		}
+		b.WriteString(`},"required":[`)
+		reqLimit := propCount
+		if dropLastReq {
+			reqLimit--
+		}
+		for i := range reqLimit {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `"p_%04d"`, i)
+		}
+		b.WriteString(`]}}],"stream":false}`)
+		return b.Bytes()
+	}
+
+	for _, tc := range []struct {
+		name        string
+		dropLastReq bool
+		addDupProp  bool
+	}{
+		{"valid_2000_props_with_oneOf", false, false},
+		{"missing_required_2000_props", true, false},
+		{"duplicate_prop_key_2000_props", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildWide(2000, tc.dropLastReq, tc.addDupProp)
+			got, gotMeta, gotOK := RewriteResponsesBodyWithMeta(raw, "")
+			want, wantMeta, wantOK := rewriteResponsesBodySlow(raw, "")
+			if gotOK != wantOK || gotMeta != wantMeta {
+				t.Fatalf("meta mismatch: got=(%+v,%v) want=(%+v,%v)", gotMeta, gotOK, wantMeta, wantOK)
+			}
+			var gv, wv any
+			if err := json.Unmarshal(got, &gv); err != nil {
+				t.Fatalf("invalid got JSON: %v", err)
+			}
+			if err := json.Unmarshal(want, &wv); err != nil {
+				t.Fatalf("invalid want JSON: %v", err)
+			}
+			if !reflect.DeepEqual(gv, wv) {
+				t.Fatalf("wide schema parity mismatch")
+			}
+		})
+	}
 }

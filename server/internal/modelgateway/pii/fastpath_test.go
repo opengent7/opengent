@@ -1036,8 +1036,8 @@ func TestMaskRequestBodyRawFastPathBoundaryMatrix(t *testing.T) {
 			name:     "anthropic_duplicate_exact_type_thinking_wins",
 			proto:    wire.Anthropic,
 			body:     `{"model":"claude-5","messages":[{"role":"assistant","content":[{"type":"text","type":"thinking","text":"keep alice@corp.example"}]}]}`,
-			wantChg:  false,
-			mustKeep: []string{"alice@corp.example"},
+			wantChg:  true,
+			mustKeep: []string{"alice@corp.example", `"type":"thinking"`},
 		},
 		{
 			name:     "anthropic_duplicate_exact_type_text_wins",
@@ -1349,5 +1349,254 @@ func TestSSERestoreFastVsSlowBoundaryMatrix(t *testing.T) {
 				t.Fatalf("SSE fast vs slow semantic mismatch:\n got: %s\nwant: %s", gotBytes, wantBytes)
 			}
 		})
+	}
+}
+
+func TestMaskRequestBodyShadowedDuplicateKeyZeroLeak(t *testing.T) {
+	reg := NewRegistry(16)
+	const shadowed = "alice@example.com"
+	const sibling = "bob@example.com"
+
+	cases := []struct {
+		name      string
+		proto     wire.Protocol
+		body      string
+		hasSecond bool
+	}{
+		{
+			name:      "anthropic_block_escaped_dup_text_with_dirty_sibling",
+			proto:     wire.Anthropic,
+			body:      `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","text":"` + shadowed + `","te\u0078t":"clean"},{"type":"text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "anthropic_block_escaped_dup_text_solo",
+			proto: wire.Anthropic,
+			body:  `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"text","text":"` + shadowed + `","te\u0078t":"clean"}]}]}`,
+		},
+		{
+			name:  "anthropic_message_escaped_dup_content_solo",
+			proto: wire.Anthropic,
+			body:  `{"model":"claude-5","messages":[{"role":"user","content":"` + shadowed + `","con\u0074ent":"clean"}]}`,
+		},
+		{
+			name:  "anthropic_document_source_escaped_dup_data_solo",
+			proto: wire.Anthropic,
+			body:  `{"model":"claude-5","messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"` + shadowed + `","dat\u0061":"clean"}}]}]}`,
+		},
+		{
+			name:      "chat_message_escaped_dup_content_with_dirty_sibling",
+			proto:     wire.Chat,
+			body:      `{"model":"gpt-4o","messages":[{"role":"user","content":"` + shadowed + `","con\u0074ent":"clean"},{"role":"user","content":"` + sibling + `"}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "chat_tool_call_escaped_dup_arguments_solo",
+			proto: wire.Chat,
+			body:  `{"model":"gpt-4o","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"run","arguments":"` + shadowed + `","argumen\u0074s":"clean"}}]}]}`,
+		},
+		{
+			name:      "responses_item_escaped_dup_content_with_dirty_sibling",
+			proto:     wire.Responses,
+			body:      `{"model":"gpt-5","input":[{"type":"message","role":"user","content":"` + shadowed + `","con\u0074ent":"clean"},{"type":"message","role":"user","content":[{"type":"input_text","text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "responses_content_block_escaped_dup_text_solo",
+			proto: wire.Responses,
+			body:  `{"model":"gpt-5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"` + shadowed + `","te\u0078t":"clean"}]}]}`,
+		},
+		{
+			name:      "gemini_part_escaped_dup_text_with_dirty_sibling",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"text":"` + shadowed + `","te\u0078t":"clean"},{"text":"` + sibling + `"}]}]}`,
+			hasSecond: true,
+		},
+		{
+			name:  "gemini_function_call_escaped_dup_args_solo",
+			proto: wire.Gemini,
+			body:  `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":{"e":"` + shadowed + `"},"arg\u0073":{"e":"clean"}}}]}]}`,
+		},
+		{
+			name:  "gemini_function_response_escaped_dup_response_solo",
+			proto: wire.Gemini,
+			body:  `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f","response":{"e":"` + shadowed + `"},"respons\u0065":{"e":"clean"}}}]}]}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := reg.NewSession("tnt_dup_zero_leak")
+			defer sess.Clear()
+			got, chg := MaskRequestBodyWithConfig(tc.proto, []byte(tc.body), sess, DefaultConfig())
+			if !chg {
+				t.Fatalf("expected canonical rewrite for shadowed duplicate key, got changed=false: %s", got)
+			}
+			if !json.Valid(got) {
+				t.Fatalf("invalid JSON output: %s", got)
+			}
+			if bytes.Contains(got, []byte(shadowed)) {
+				t.Fatalf("shadowed plaintext PII %q leaked in serialized output: %s", shadowed, got)
+			}
+			if tc.hasSecond && bytes.Contains(got, []byte(sibling)) {
+				t.Fatalf("sibling plaintext PII %q leaked in serialized output: %s", sibling, got)
+			}
+		})
+	}
+}
+
+func TestSSERestoreFlushDoesNotCorruptTerminalRewrite(t *testing.T) {
+	reg := NewRegistry(16)
+	sess := reg.NewSession("tnt_sse_flush_alias")
+	defer sess.Clear()
+	tok, _ := MaskText("alice@corp.example", sess)
+
+	t.Run("gemini_cand0_held_underscore_cand1_terminal_placeholder", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Gemini, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+
+		stream := "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"cand0_\"}]},\"index\":0}]}\n\n" +
+			"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"cand1 " + tok + "\"}]},\"finishReason\":\"STOP\",\"index\":1}]}\n\n"
+		if _, err := rw.Write([]byte(stream)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := rw.Finish(); err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+
+		var texts []string
+		var indices []int
+		if err := wire.ReadSSE(bytes.NewReader(rec.Body.Bytes()), func(_, data string) error {
+			var m struct {
+				Candidates []struct {
+					Index   int `json:"index"`
+					Content struct {
+						Parts []struct {
+							Text string `json:"text"`
+						} `json:"parts"`
+					} `json:"content"`
+					FinishReason string `json:"finishReason"`
+				} `json:"candidates"`
+			}
+			if err := json.Unmarshal([]byte(data), &m); err != nil {
+				t.Fatalf("corrupted JSON in SSE: %v (%s)", err, data)
+			}
+			if len(m.Candidates) != 1 || len(m.Candidates[0].Content.Parts) != 1 {
+				t.Fatalf("unexpected candidate shape: %s", data)
+			}
+			indices = append(indices, m.Candidates[0].Index)
+			texts = append(texts, m.Candidates[0].Content.Parts[0].Text)
+			return nil
+		}); err != nil {
+			t.Fatalf("ReadSSE: %v", err)
+		}
+		wantIndices := []int{0, 0, 1}
+		wantTexts := []string{"cand0", "_", "cand1 alice@corp.example"}
+		if !reflect.DeepEqual(indices, wantIndices) || !reflect.DeepEqual(texts, wantTexts) {
+			t.Fatalf("got indices=%v texts=%q, want indices=%v texts=%q\nraw=%s", indices, texts, wantIndices, wantTexts, rec.Body.String())
+		}
+	})
+
+	t.Run("chat_choice0_held_tool_args_and_terminal_content_placeholder", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Chat, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+
+		stream := "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"arg_\"}}]},\"finish_reason\":null}]}\n\n" +
+			"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done " + tok + "\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: [DONE]\n\n"
+		if _, err := rw.Write([]byte(stream)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if err := rw.Finish(); err != nil {
+			t.Fatalf("Finish: %v", err)
+		}
+
+		var gotArgs strings.Builder
+		var gotContent strings.Builder
+		var gotOrder []string
+		if err := wire.ReadSSE(bytes.NewReader(rec.Body.Bytes()), func(_, data string) error {
+			if data == "[DONE]" {
+				gotOrder = append(gotOrder, "done")
+				return nil
+			}
+			var m struct {
+				Choices []struct {
+					FinishReason *string `json:"finish_reason"`
+					Delta        struct {
+						Content   string `json:"content"`
+						ToolCalls []struct {
+							Function struct {
+								Arguments string `json:"arguments"`
+							} `json:"function"`
+						} `json:"tool_calls"`
+					} `json:"delta"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal([]byte(data), &m); err != nil {
+				t.Fatalf("corrupted JSON in chat SSE: %v (%s)", err, data)
+			}
+			c := m.Choices[0]
+			if len(c.Delta.ToolCalls) > 0 {
+				gotArgs.WriteString(c.Delta.ToolCalls[0].Function.Arguments)
+				gotOrder = append(gotOrder, "args:"+c.Delta.ToolCalls[0].Function.Arguments)
+			}
+			if c.Delta.Content != "" {
+				gotContent.WriteString(c.Delta.Content)
+				gotOrder = append(gotOrder, "content:"+c.Delta.Content)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("ReadSSE: %v", err)
+		}
+		if gotArgs.String() != "arg_" || gotContent.String() != "done alice@corp.example" {
+			t.Fatalf("args=%q content=%q order=%v\nraw=%s", gotArgs.String(), gotContent.String(), gotOrder, rec.Body.String())
+		}
+		wantOrder := []string{"args:arg", "args:_", "content:done alice@corp.example", "done"}
+		if !reflect.DeepEqual(gotOrder, wantOrder) {
+			t.Fatalf("event order = %v, want %v", gotOrder, wantOrder)
+		}
+	})
+}
+
+func TestSSERestoreUnchangedLargeEscapedDeltaReleasesBuffers(t *testing.T) {
+	reg := NewRegistry(16)
+	sess := reg.NewSession("tnt_sse_buf_cap")
+	defer sess.Clear()
+	_, _ = MaskText("alice@corp.example", sess)
+
+	rec := httptest.NewRecorder()
+	rw := NewResponseWriter(rec, wire.Anthropic, sess)
+	rw.Header().Set("Content-Type", "text/event-stream")
+	rw.WriteHeader(http.StatusOK)
+
+	holdChunk := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"init_\"}}\n\n"
+	largeUnchanged := strings.Repeat(`line\n`, (maxRetainedSSEBuf/4)+1024)
+	largeChunk := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + largeUnchanged + "\"}}\n\n"
+	smallChunk := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+
+	for _, ch := range []string{holdChunk, largeChunk, smallChunk} {
+		if _, err := rw.Write([]byte(ch)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		for name, buf := range map[string][]byte{
+			"sseDeltaBuf":    rw.sseDeltaBuf,
+			"sseWorkBuf":     rw.sseWorkBuf,
+			"ssePushOutBuf":  rw.ssePushOutBuf,
+			"sseRewriteBuf":  rw.sseRewriteBuf,
+			"sseFlushBuf":    rw.sseFlushBuf,
+			"sseFlushOutBuf": rw.sseFlushOutBuf,
+			"sseOutBuf":      rw.sseOutBuf,
+		} {
+			if cap(buf) > maxRetainedSSEBuf {
+				t.Fatalf("%s retained cap=%d > maxRetainedSSEBuf=%d", name, cap(buf), maxRetainedSSEBuf)
+			}
+		}
+	}
+	if err := rw.Finish(); err != nil {
+		t.Fatalf("Finish: %v", err)
 	}
 }

@@ -329,19 +329,21 @@ func applyRoutingHintValues(h http.Header, model, serviceTier string, ok bool) {
 }
 
 var (
-	codexRawFalse            = []byte("false")
-	codexRawTrue             = []byte("true")
-	codexRawAuto             = []byte(`"auto"`)
-	codexRawNone             = []byte(`"none"`)
-	codexRawPriority         = []byte(`"priority"`)
-	codexRawMax              = []byte(`"max"`)
-	codexRawDeveloper        = []byte(`"developer"`)
-	codexRawDefaultText      = []byte(`{"verbosity":"medium"}`)
-	codexRawDefaultInclude   = []byte(`["reasoning.encrypted_content"]`)
-	codexRawCachedSearch     = []byte(`{"type":"web_search","external_web_access":false}`)
-	codexRawLiteCachedSearch = []byte(`{"type":"additional_tools","role":"developer","tools":[{"type":"web_search","external_web_access":false}]}`)
-	codexRawDefaultDevInstr  = buildRawDeveloperMessage(DefaultInstructions)
-	codexRawDefaultInstrJSON = wire.AppendJSONString(nil, DefaultInstructions)
+	codexRawFalse             = []byte("false")
+	codexRawTrue              = []byte("true")
+	codexRawAuto              = []byte(`"auto"`)
+	codexRawNone              = []byte(`"none"`)
+	codexRawPriority          = []byte(`"priority"`)
+	codexRawMax               = []byte(`"max"`)
+	codexRawDeveloper         = []byte(`"developer"`)
+	codexRawAnyOf             = []byte("anyOf")
+	codexRawAppendStrictFalse = []byte(`,"strict":false`)
+	codexRawDefaultText       = []byte(`{"verbosity":"medium"}`)
+	codexRawDefaultInclude    = []byte(`["reasoning.encrypted_content"]`)
+	codexRawCachedSearch      = []byte(`{"type":"web_search","external_web_access":false}`)
+	codexRawLiteCachedSearch  = []byte(`{"type":"additional_tools","role":"developer","tools":[{"type":"web_search","external_web_access":false}]}`)
+	codexRawDefaultDevInstr   = buildRawDeveloperMessage(DefaultInstructions)
+	codexRawDefaultInstrJSON  = wire.AppendJSONString(nil, DefaultInstructions)
 )
 
 func buildRawDeveloperMessage(text string) []byte {
@@ -371,16 +373,59 @@ func encodeCodexJSON(v any) ([]byte, bool) {
 }
 
 func hasNoEscapeOrDupKeys(src []byte, fields []wire.TopLevelField) bool {
+	if len(fields) <= 24 {
+		for i := range fields {
+			if fields[i].HasEscape {
+				return false
+			}
+			ki := src[fields[i].KeyStart+1 : fields[i].KeyEnd-1]
+			for j := range i {
+				if bytes.Equal(ki, src[fields[j].KeyStart+1:fields[j].KeyEnd-1]) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	seen := make(map[string]struct{}, len(fields))
 	for i := range fields {
 		if fields[i].HasEscape {
 			return false
 		}
-		ki := src[fields[i].KeyStart+1 : fields[i].KeyEnd-1]
-		for j := range i {
-			if bytes.Equal(ki, src[fields[j].KeyStart+1:fields[j].KeyEnd-1]) {
+		k := string(src[fields[i].KeyStart+1 : fields[i].KeyEnd-1])
+		if _, dup := seen[k]; dup {
+			return false
+		}
+		seen[k] = struct{}{}
+	}
+	return true
+}
+
+func hasNoEscapeNonASCIIOrDupKeys(src []byte, fields []wire.TopLevelField) bool {
+	if len(fields) <= 24 {
+		for i := range fields {
+			if fields[i].HasEscape || fields[i].HasNonASCII {
 				return false
 			}
+			ki := src[fields[i].KeyStart+1 : fields[i].KeyEnd-1]
+			for j := range i {
+				if bytes.Equal(ki, src[fields[j].KeyStart+1:fields[j].KeyEnd-1]) {
+					return false
+				}
+			}
 		}
+		return true
+	}
+	seen := make(map[string]struct{}, len(fields))
+	for i := range fields {
+		if fields[i].HasEscape || fields[i].HasNonASCII {
+			return false
+		}
+		k := string(src[fields[i].KeyStart+1 : fields[i].KeyEnd-1])
+		if _, dup := seen[k]; dup {
+			return false
+		}
+		seen[k] = struct{}{}
 	}
 	return true
 }
@@ -626,6 +671,9 @@ func spliceCodexTopLevel(
 	allItemsUntouched bool,
 	pre [3][]byte,
 	outItems [][]byte,
+	toolsIdx int,
+	toolsRaw []byte,
+	toolsEdits []codexRawEdit,
 ) []byte {
 	var fieldOp [64]int
 	var fieldOpSlice []int
@@ -645,11 +693,16 @@ func spliceCodexTopLevel(
 		opEmittedSlice = make([]bool, len(ops))
 	}
 
+	useToolsEdits := toolsIdx >= 0 && len(toolsEdits) > 0
 	outCap := 2
 	for idx := range obj.Fields {
 		f := &obj.Fields[idx]
 		if idx == inputIdx && needInputRewrite {
 			outCap += len(`"input":`) + estimateBuiltInputLen(inputRaw, inputWasArray, allItemsUntouched, pre, outItems) + 1
+			continue
+		}
+		if idx == toolsIdx && useToolsEdits {
+			outCap += len(`"tools":`) + estimateCodexEditsLen(len(toolsRaw), toolsEdits) + 1
 			continue
 		}
 		matched := -1
@@ -705,6 +758,15 @@ func spliceCodexTopLevel(
 			}
 			out = append(out, `"input":`...)
 			out = appendBuiltInputJSON(out, inputRaw, inputWasArray, allItemsUntouched, pre, outItems)
+			wrote = true
+			continue
+		}
+		if idx == toolsIdx && useToolsEdits {
+			if wrote {
+				out = append(out, ',')
+			}
+			out = append(out, `"tools":`...)
+			out = appendAppliedCodexRawEdits(out, toolsRaw, toolsEdits)
 			wrote = true
 			continue
 		}
@@ -765,7 +827,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 	if !ok {
 		return body, RequestHeaderMeta{}, false, true
 	}
-	if !hasNoEscapeOrDupKeys(body, obj.Fields) {
+	if !hasNoEscapeNonASCIIOrDupKeys(body, obj.Fields) {
 		return nil, RequestHeaderMeta{}, false, false
 	}
 
@@ -1215,7 +1277,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 			}
 		}
 		if (pf.typ == "additional_tools" || pf.typ == "tool_search_output") && pf.toolsFieldAt >= 0 && len(pf.toolsRaw) > 0 && pf.toolsRaw[0] == '[' {
-			rewrittenTools, toolsChg, toolsCnt, hasSearch, tOK := rewriteCodexToolsArrayRaw(pf.toolsRaw)
+			rewrittenTools, toolsEdits, toolsChg, toolsCnt, hasSearch, tOK := rewriteCodexToolsArrayRaw(pf.toolsRaw)
 			if !tOK {
 				return nil, RequestHeaderMeta{}, false, false
 			}
@@ -1228,6 +1290,9 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 				}
 			}
 			if toolsChg {
+				if len(toolsEdits) > 0 {
+					rewrittenTools = appendAppliedCodexRawEdits(make([]byte, 0, estimateCodexEditsLen(len(pf.toolsRaw), toolsEdits)), pf.toolsRaw, toolsEdits)
+				}
 				pOpList = append(pOpList, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "tools", RawValue: rewrittenTools})
 				if pf.typ == "additional_tools" && pf.outIdx == firstAdditionalOutIdx {
 					firstAdditionalToolsRaw = rewrittenTools
@@ -1282,6 +1347,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 
 	var topToolsRaw []byte
 	var topToolsRewritten []byte
+	var topToolsEdits []codexRawEdit
 	topToolsChanged := false
 	topToolsCount := 0
 	topToolsDeclaresSearch := false
@@ -1294,7 +1360,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 		} else if len(topToolsRaw) > 0 && topToolsRaw[0] == '[' {
 			topToolsIsArray = true
 			var tOK bool
-			topToolsRewritten, topToolsChanged, topToolsCount, topToolsDeclaresSearch, tOK = rewriteCodexToolsArrayRaw(topToolsRaw)
+			topToolsRewritten, topToolsEdits, topToolsChanged, topToolsCount, topToolsDeclaresSearch, tOK = rewriteCodexToolsArrayRaw(topToolsRaw)
 			if !tOK {
 				return nil, RequestHeaderMeta{}, false, false
 			}
@@ -1332,7 +1398,12 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 		default:
 			baseTools := topToolsRaw
 			if topToolsChanged {
-				baseTools = topToolsRewritten
+				if len(topToolsEdits) > 0 {
+					baseTools = appendAppliedCodexRawEdits(make([]byte, 0, estimateCodexEditsLen(len(topToolsRaw), topToolsEdits)), topToolsRaw, topToolsEdits)
+					topToolsEdits = nil
+				} else {
+					baseTools = topToolsRewritten
+				}
 			}
 			topToolsRewritten = appendRawJSONArrayElem(baseTools, codexRawCachedSearch)
 			topToolsChanged = true
@@ -1358,7 +1429,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 		}
 	}
 
-	if topToolsChanged {
+	if topToolsChanged && len(topToolsEdits) == 0 {
 		if toolsIdx >= 0 {
 			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: toolsIdx, Key: "tools", RawValue: topToolsRewritten})
 		} else {
@@ -1432,7 +1503,7 @@ func rewriteResponsesBodyFast(body []byte, modelOverride string) ([]byte, Reques
 		}
 	}
 
-	out := spliceCodexTopLevel(obj, ops, inputIdx, needInputRewrite, inputRaw, inputWasArray, allItemsUntouched, inputPre, outItems)
+	out := spliceCodexTopLevel(obj, ops, inputIdx, needInputRewrite, inputRaw, inputWasArray, allItemsUntouched, inputPre, outItems, toolsIdx, topToolsRaw, topToolsEdits)
 	if hasCaseConflictMeta || nonStringMeta || hasNonStringCacheKey {
 		return out, RequestHeaderMeta{}, false, true
 	}
@@ -1658,9 +1729,68 @@ func isValidCodexNameBytes(b []byte) bool {
 	return true
 }
 
+type codexRawEditKind uint8
+
+const (
+	codexEditOneOfToAnyOf codexRawEditKind = iota
+	codexEditStrictToFalse
+	codexEditAppendStrictFalse
+)
+
+type codexRawEdit struct {
+	start int
+	end   int
+	kind  codexRawEditKind
+}
+
+func codexRawEditRepl(kind codexRawEditKind) []byte {
+	switch kind {
+	case codexEditOneOfToAnyOf:
+		return codexRawAnyOf
+	case codexEditStrictToFalse:
+		return codexRawFalse
+	case codexEditAppendStrictFalse:
+		return codexRawAppendStrictFalse
+	default:
+		return nil
+	}
+}
+
+func estimateCodexEditsLen(srcLen int, edits []codexRawEdit) int {
+	total := srcLen
+	for _, e := range edits {
+		total += len(codexRawEditRepl(e.kind)) - (e.end - e.start)
+	}
+	if total < 0 {
+		return 0
+	}
+	return total
+}
+
+func appendAppliedCodexRawEdits(dst, src []byte, edits []codexRawEdit) []byte {
+	if len(edits) == 0 {
+		return append(dst, src...)
+	}
+	pos := 0
+	for _, e := range edits {
+		if e.start < pos || e.end < e.start || e.end > len(src) {
+			return append(dst, src[pos:]...)
+		}
+		dst = append(dst, src[pos:e.start]...)
+		dst = append(dst, codexRawEditRepl(e.kind)...)
+		pos = e.end
+	}
+	return append(dst, src[pos:]...)
+}
+
+type codexCacheKey struct {
+	sum    [32]byte
+	length int
+}
+
 type codexToolCacheEntry struct {
-	key            [32]byte
-	outBytes       []byte
+	key            codexCacheKey
+	edits          []codexRawEdit
 	declaresSearch bool
 	count          int
 	bytes          int
@@ -1671,7 +1801,7 @@ type codexToolCache struct {
 	maxEntries int
 	maxBytes   int
 	maxEntry   int
-	entries    map[[32]byte]*codexToolCacheEntry
+	entries    map[codexCacheKey]*codexToolCacheEntry
 	ring       []*codexToolCacheEntry
 	head       int
 	size       int
@@ -1683,7 +1813,7 @@ func newCodexToolCache(maxEntries, maxBytes, maxEntry int) *codexToolCache {
 		maxEntries: maxEntries,
 		maxBytes:   maxBytes,
 		maxEntry:   maxEntry,
-		entries:    make(map[[32]byte]*codexToolCacheEntry, min(maxEntries, 256)),
+		entries:    make(map[codexCacheKey]*codexToolCacheEntry, min(maxEntries, 256)),
 		ring:       make([]*codexToolCacheEntry, maxEntries),
 	}
 }
@@ -1693,7 +1823,7 @@ var (
 	globalCodexToolsArrayCache = newCodexToolCache(maxCodexToolsArrayCacheCount, maxCodexToolsArrayCacheBytes, maxCodexToolsArrayEntryBytes)
 )
 
-func (c *codexToolCache) get(key [32]byte) (*codexToolCacheEntry, bool) {
+func (c *codexToolCache) get(key codexCacheKey) (*codexToolCacheEntry, bool) {
 	c.mu.RLock()
 	e, ok := c.entries[key]
 	c.mu.RUnlock()
@@ -1851,6 +1981,10 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 			*oneOfOffsets = append(*oneOfOffsets, oneOfOffset)
 		}
 
+		var parsedPropsBacking [16]wire.TopLevelField
+		var parsedPropsFields []wire.TopLevelField
+		parsedPropsValid := false
+
 		if isTypeObj {
 			if !hasAPFalse {
 				return true, true
@@ -1858,25 +1992,24 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 			if propsIdx >= 0 {
 				pRaw := raw[fields[propsIdx].ValStart:fields[propsIdx].ValEnd]
 				if len(pRaw) > 0 && pRaw[0] == '{' {
-					var pBacking [16]wire.TopLevelField
-					pn, pov, pOK := wire.ScanTopLevelFields(pRaw, pBacking[:])
+					pn, pov, pOK := wire.ScanTopLevelFields(pRaw, parsedPropsBacking[:])
 					if !pOK {
 						return false, false
 					}
-					var pFields []wire.TopLevelField
 					if !pov {
-						pFields = pBacking[:pn]
+						parsedPropsFields = parsedPropsBacking[:pn]
 					} else {
 						pObj, ppOK := wire.ParseTopLevelObject(pRaw)
 						if !ppOK {
 							return false, false
 						}
-						pFields = pObj.Fields
+						parsedPropsFields = pObj.Fields
 					}
-					if !hasNoEscapeOrDupKeys(pRaw, pFields) {
+					if !hasNoEscapeOrDupKeys(pRaw, parsedPropsFields) {
 						return false, false
 					}
-					if len(pFields) > 0 {
+					parsedPropsValid = true
+					if len(parsedPropsFields) > 0 {
 						if reqIdx < 0 {
 							return true, true
 						}
@@ -1889,12 +2022,12 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 						if !rOK {
 							return false, false
 						}
-						if len(rSpans) < len(pFields) {
+						if len(rSpans) < len(parsedPropsFields) {
 							return true, true
 						}
-						if len(pFields) <= 8 {
-							for pi := range pFields {
-								pk := pRaw[pFields[pi].KeyStart+1 : pFields[pi].KeyEnd-1]
+						if len(parsedPropsFields) <= 8 {
+							for pi := range parsedPropsFields {
+								pk := pRaw[parsedPropsFields[pi].KeyStart+1 : parsedPropsFields[pi].KeyEnd-1]
 								found := false
 								for _, rsp := range rSpans {
 									rv := rRaw[rsp.Start:rsp.End]
@@ -1924,8 +2057,8 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 									}
 								}
 							}
-							for pi := range pFields {
-								if _, found := reqSet[string(pRaw[pFields[pi].KeyStart+1:pFields[pi].KeyEnd-1])]; !found {
+							for pi := range parsedPropsFields {
+								if _, found := reqSet[string(pRaw[parsedPropsFields[pi].KeyStart+1:parsedPropsFields[pi].KeyEnd-1])]; !found {
 									return true, true
 								}
 							}
@@ -1944,23 +2077,27 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 			}
 			if isSchemaMapKeyBytes(k) && v[0] == '{' {
 				mBase := start + f.ValStart
-				var mBacking [16]wire.TopLevelField
-				mn, mov, mOK := wire.ScanTopLevelFields(v, mBacking[:])
-				if !mOK {
-					return false, false
-				}
 				var mFields []wire.TopLevelField
-				if !mov {
-					mFields = mBacking[:mn]
+				if i == propsIdx && parsedPropsValid {
+					mFields = parsedPropsFields
 				} else {
-					mObj, mpOK := wire.ParseTopLevelObject(v)
-					if !mpOK {
+					var mBacking [16]wire.TopLevelField
+					mn, mov, mOK := wire.ScanTopLevelFields(v, mBacking[:])
+					if !mOK {
 						return false, false
 					}
-					mFields = mObj.Fields
-				}
-				if !hasNoEscapeOrDupKeys(v, mFields) {
-					return false, false
+					if !mov {
+						mFields = mBacking[:mn]
+					} else {
+						mObj, mpOK := wire.ParseTopLevelObject(v)
+						if !mpOK {
+							return false, false
+						}
+						mFields = mObj.Fields
+					}
+					if !hasNoEscapeOrDupKeys(v, mFields) {
+						return false, false
+					}
 				}
 				for mi := range mFields {
 					mf := &mFields[mi]
@@ -1990,11 +2127,11 @@ func inspectRawStrictSchema(src []byte, start, end, depth int, oneOfOffsets *[]i
 	}
 }
 
-func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSearch bool, handled bool) {
+func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, edits []codexRawEdit, changed bool, hasSearch bool, cacheable bool, handled bool) {
 	var fBacking [10]wire.TopLevelField
 	obj, ok := wire.ParseTopLevelObjectBuf(raw, fBacking[:0])
 	if !ok || !hasNoEscapeOrDupKeys(raw, obj.Fields) {
-		return nil, false, false, false
+		return nil, nil, false, false, false, false
 	}
 	typIdx := -1
 	nameIdx := -1
@@ -2014,36 +2151,36 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSea
 		}
 	}
 	if typIdx < 0 {
-		return raw, false, false, true
+		return raw, nil, false, false, true, true
 	}
 	typRaw := obj.Fields[typIdx].ValRaw(raw)
 	if len(typRaw) < 2 || typRaw[0] != '"' || bytes.IndexByte(typRaw, '\\') >= 0 {
-		return nil, false, false, false
+		return nil, nil, false, false, false, false
 	}
 	typ := string(typRaw[1 : len(typRaw)-1])
 	if strings.HasPrefix(typ, "web_search") {
-		return raw, false, true, true
+		return raw, nil, false, true, true, true
 	}
 	switch typ {
 	case "namespace":
-		return nil, false, false, false
+		return nil, nil, false, false, false, false
 	case "custom":
 		if nameIdx >= 0 {
 			nRaw := obj.Fields[nameIdx].ValRaw(raw)
 			if len(nRaw) >= 2 && nRaw[0] == '"' {
 				if bytes.IndexByte(nRaw, '\\') < 0 && isValidCodexNameBytes(nRaw[1:len(nRaw)-1]) {
-					return raw, false, false, true
+					return raw, nil, false, false, true, true
 				}
 				name, dok := decodeCodexJSONString(nRaw)
 				if !dok {
-					return nil, false, false, false
+					return nil, nil, false, false, false, false
 				}
 				if clean := CodexToolName(name); clean != name {
-					return obj.Splice(wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: wire.AppendJSONString(nil, clean)}), true, false, true
+					return obj.Splice(wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: wire.AppendJSONString(nil, clean)}), nil, true, false, false, true
 				}
 			}
 		}
-		return raw, false, false, true
+		return raw, nil, false, false, true, true
 	case "function":
 		var nameClean []byte
 		if nameIdx >= 0 {
@@ -2060,13 +2197,13 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSea
 								nameClean = wire.AppendJSONString(nil, clean)
 							}
 						} else {
-							return nil, false, false, false
+							return nil, nil, false, false, false, false
 						}
 					}
 				} else {
 					name, dok := decodeCodexJSONString(nRaw)
 					if !dok {
-						return nil, false, false, false
+						return nil, nil, false, false, false, false
 					}
 					if name == "web.run" {
 						hasSearch = true
@@ -2098,7 +2235,7 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSea
 					} else {
 						bad, sOK := inspectRawStrictSchema(raw, pf.ValStart, pf.ValEnd, 0, &oneOfOffsets)
 						if !sOK {
-							return nil, false, false, false
+							return nil, nil, false, false, false, false
 						}
 						if bad {
 							setStrictFalse = true
@@ -2111,24 +2248,27 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSea
 			}
 		}
 
-		if nameClean == nil && !setStrictFalse && len(oneOfOffsets) == 0 {
-			return raw, false, hasSearch, true
-		}
-		if nameClean == nil && !setStrictFalse && len(oneOfOffsets) > 0 {
-			cp := make([]byte, len(raw))
-			copy(cp, raw)
-			for _, off := range oneOfOffsets {
-				cp[off] = 'a'
-				cp[off+1] = 'n'
-				cp[off+2] = 'y'
+		if nameClean == nil {
+			if !setStrictFalse && len(oneOfOffsets) == 0 {
+				return raw, nil, false, hasSearch, true, true
 			}
-			return cp, true, hasSearch, true
+			if setStrictFalse {
+				if strictIdx >= 0 {
+					sf := &obj.Fields[strictIdx]
+					return nil, []codexRawEdit{{start: sf.ValStart, end: sf.ValEnd, kind: codexEditStrictToFalse}}, true, hasSearch, true, true
+				}
+				return nil, []codexRawEdit{{start: obj.Close, end: obj.Close, kind: codexEditAppendStrictFalse}}, true, hasSearch, true, true
+			}
+			plan := make([]codexRawEdit, len(oneOfOffsets))
+			for i, off := range oneOfOffsets {
+				plan[i] = codexRawEdit{start: off, end: off + 5, kind: codexEditOneOfToAnyOf}
+			}
+			return nil, plan, true, hasSearch, true, true
 		}
+
 		var opsBacking [3]wire.SpliceOp
 		ops := opsBacking[:0]
-		if nameClean != nil {
-			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: nameClean})
-		}
+		ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: nameIdx, Key: "name", RawValue: nameClean})
 		if setStrictFalse {
 			if strictIdx >= 0 {
 				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: strictIdx, Key: "strict", RawValue: codexRawFalse})
@@ -2147,43 +2287,41 @@ func rewriteSingleCodexToolRawFast(raw []byte) (out []byte, changed bool, hasSea
 			}
 			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: paramsIdx, Key: "parameters", RawValue: pCopy})
 		}
-		return obj.Splice(ops...), true, hasSearch, true
+		return obj.Splice(ops...), nil, true, hasSearch, false, true
 	default:
-		return raw, false, false, true
+		return raw, nil, false, false, true, true
 	}
 }
 
-func rewriteSingleCodexToolRaw(raw []byte) (out []byte, changed bool, hasSearch bool, ok bool) {
+func rewriteSingleCodexToolRaw(raw []byte) (out []byte, edits []codexRawEdit, changed bool, hasSearch bool, cacheable bool, ok bool) {
 	if len(raw) == 0 || raw[0] != '{' {
-		return raw, false, false, true
+		return raw, nil, false, false, true, true
 	}
-	key := sha256.Sum256(raw)
+	key := codexCacheKey{sum: sha256.Sum256(raw), length: len(raw)}
 	if e, hit := globalCodexToolCache.get(key); hit {
-		if e.outBytes == nil {
-			return raw, false, e.declaresSearch, true
+		if len(e.edits) == 0 {
+			return raw, nil, false, e.declaresSearch, true, true
 		}
-		return e.outBytes, true, e.declaresSearch, true
+		return nil, e.edits, true, e.declaresSearch, true, true
 	}
 
-	if fastOut, fastChg, fastSearch, handled := rewriteSingleCodexToolRawFast(raw); handled {
-		var cached []byte
-		if fastChg {
-			cached = fastOut
+	if fastOut, fastEdits, fastChg, fastSearch, fastCacheable, handled := rewriteSingleCodexToolRawFast(raw); handled {
+		if fastCacheable {
+			globalCodexToolCache.put(&codexToolCacheEntry{
+				key:            key,
+				edits:          fastEdits,
+				declaresSearch: fastSearch,
+				bytes:          len(fastEdits)*24 + 96,
+			})
 		}
-		globalCodexToolCache.put(&codexToolCacheEntry{
-			key:            key,
-			outBytes:       cached,
-			declaresSearch: fastSearch,
-			bytes:          len(cached) + 96,
-		})
-		return fastOut, fastChg, fastSearch, true
+		return fastOut, fastEdits, fastChg, fastSearch, fastCacheable, true
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var tm map[string]any
 	if dec.Decode(&tm) != nil || tm == nil {
-		return nil, false, false, false
+		return nil, nil, false, false, false, false
 	}
 
 	hasSearch = declaresSearch([]any{tm})
@@ -2219,76 +2357,115 @@ func rewriteSingleCodexToolRaw(raw []byte) (out []byte, changed bool, hasSearch 
 	}
 	fixToolObj(tm)
 
-	var outBytes []byte
-	if modified {
-		var eOK bool
-		outBytes, eOK = encodeCodexJSON(tm)
-		if !eOK {
-			return nil, false, false, false
-		}
-	}
-	globalCodexToolCache.put(&codexToolCacheEntry{
-		key:            key,
-		outBytes:       outBytes,
-		declaresSearch: hasSearch,
-		bytes:          len(outBytes) + 96,
-	})
 	if !modified {
-		return raw, false, hasSearch, true
+		globalCodexToolCache.put(&codexToolCacheEntry{
+			key:            key,
+			edits:          nil,
+			declaresSearch: hasSearch,
+			bytes:          96,
+		})
+		return raw, nil, false, hasSearch, true, true
 	}
-	return outBytes, true, hasSearch, true
+	outBytes, eOK := encodeCodexJSON(tm)
+	if !eOK {
+		return nil, nil, false, false, false, false
+	}
+	return outBytes, nil, true, hasSearch, false, true
 }
 
-func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, changed bool, count int, hasSearch bool, ok bool) {
-	arrKey := sha256.Sum256(toolsRaw)
+func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, edits []codexRawEdit, changed bool, count int, hasSearch bool, ok bool) {
+	arrKey := codexCacheKey{sum: sha256.Sum256(toolsRaw), length: len(toolsRaw)}
 	if e, hit := globalCodexToolsArrayCache.get(arrKey); hit {
-		if e.outBytes == nil {
-			return toolsRaw, false, e.count, e.declaresSearch, true
+		if len(e.edits) == 0 {
+			return toolsRaw, nil, false, e.count, e.declaresSearch, true
 		}
-		return e.outBytes, true, e.count, e.declaresSearch, true
+		return nil, e.edits, true, e.count, e.declaresSearch, true
 	}
 
 	var spanBacking [64]wire.Span
 	spans, sOK := wire.ScanArraySpansBuf(toolsRaw, spanBacking[:0])
 	if !sOK {
-		return nil, false, 0, false, false
+		return nil, nil, false, 0, false, false
 	}
 	count = len(spans)
 	if count == 0 {
-		return toolsRaw, false, 0, false, true
+		return toolsRaw, nil, false, 0, false, true
 	}
+
+	allCacheable := true
+	var arrayEdits []codexRawEdit
 	var rewritten [][]byte
+
+	materializePrior := func(upTo int) {
+		rewritten = make([][]byte, count)
+		edIdx := 0
+		for j := range upTo {
+			sp := spans[j]
+			startIdx := edIdx
+			for edIdx < len(arrayEdits) && arrayEdits[edIdx].end <= sp.End {
+				edIdx++
+			}
+			elRaw := toolsRaw[sp.Start:sp.End]
+			if edIdx == startIdx {
+				rewritten[j] = elRaw
+				continue
+			}
+			relEdits := make([]codexRawEdit, edIdx-startIdx)
+			for k := range relEdits {
+				ed := arrayEdits[startIdx+k]
+				relEdits[k] = codexRawEdit{start: ed.start - sp.Start, end: ed.end - sp.Start, kind: ed.kind}
+			}
+			rewritten[j] = appendAppliedCodexRawEdits(make([]byte, 0, estimateCodexEditsLen(len(elRaw), relEdits)), elRaw, relEdits)
+		}
+		arrayEdits = nil
+	}
+
 	for i, sp := range spans {
 		elRaw := toolsRaw[sp.Start:sp.End]
-		elOut, elChg, elSearch, elOK := rewriteSingleCodexToolRaw(elRaw)
+		elOut, elEdits, elChg, elSearch, elCacheable, elOK := rewriteSingleCodexToolRaw(elRaw)
 		if !elOK {
-			return nil, false, 0, false, false
+			return nil, nil, false, 0, false, false
 		}
 		if elSearch {
 			hasSearch = true
 		}
-		if elChg {
-			if rewritten == nil {
-				rewritten = make([][]byte, count)
-				for j := range i {
-					rewritten[j] = toolsRaw[spans[j].Start:spans[j].End]
-				}
+		if allCacheable && elCacheable {
+			for _, ed := range elEdits {
+				arrayEdits = append(arrayEdits, codexRawEdit{
+					start: sp.Start + ed.start,
+					end:   sp.Start + ed.end,
+					kind:  ed.kind,
+				})
 			}
-			rewritten[i] = elOut
-		} else if rewritten != nil {
+			continue
+		}
+		if allCacheable {
+			allCacheable = false
+			materializePrior(i)
+		}
+		if !elChg {
 			rewritten[i] = elRaw
+		} else if len(elEdits) > 0 {
+			rewritten[i] = appendAppliedCodexRawEdits(make([]byte, 0, estimateCodexEditsLen(len(elRaw), elEdits)), elRaw, elEdits)
+		} else {
+			rewritten[i] = elOut
 		}
 	}
-	if rewritten == nil {
+
+	if allCacheable {
 		globalCodexToolsArrayCache.put(&codexToolCacheEntry{
 			key:            arrKey,
-			outBytes:       nil,
+			edits:          arrayEdits,
 			declaresSearch: hasSearch,
 			count:          count,
-			bytes:          96,
+			bytes:          len(arrayEdits)*24 + 96,
 		})
-		return toolsRaw, false, count, hasSearch, true
+		if len(arrayEdits) == 0 {
+			return toolsRaw, nil, false, count, hasSearch, true
+		}
+		return nil, arrayEdits, true, count, hasSearch, true
 	}
+
 	totalLen := 2 + count
 	for _, b := range rewritten {
 		totalLen += len(b)
@@ -2302,14 +2479,7 @@ func rewriteCodexToolsArrayRaw(toolsRaw []byte) (out []byte, changed bool, count
 		buf = append(buf, b...)
 	}
 	buf = append(buf, ']')
-	globalCodexToolsArrayCache.put(&codexToolCacheEntry{
-		key:            arrKey,
-		outBytes:       buf,
-		declaresSearch: hasSearch,
-		count:          count,
-		bytes:          len(buf) + 96,
-	})
-	return buf, true, count, hasSearch, true
+	return buf, nil, true, count, hasSearch, true
 }
 
 func rewriteResponsesBodySlow(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool) {

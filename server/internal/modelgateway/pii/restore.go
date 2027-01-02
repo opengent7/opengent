@@ -410,34 +410,56 @@ const (
 )
 
 type ResponseWriter struct {
-	w             http.ResponseWriter
-	proto         wire.Protocol
-	sess          *Session
-	wroteHdr      bool
-	wroteDownHdr  bool
-	status        int
-	sse           bool
-	jsonBuf       bytes.Buffer
-	jsonOver      bool
-	ssePending    []byte
-	sseLineOver   bool
-	pendingEvent  []byte
-	suppressBlank bool
-	streams       map[streamKey]*heldStream
-	streamOrder   []streamKey
-	spareStream   *heldStream
-	sseDeltaBuf   []byte
-	sseWorkBuf    []byte
-	ssePushOutBuf []byte
-	sseRewriteBuf []byte
-	sseOutBuf     []byte
+	w              http.ResponseWriter
+	proto          wire.Protocol
+	sess           *Session
+	wroteHdr       bool
+	wroteDownHdr   bool
+	status         int
+	sse            bool
+	jsonBuf        bytes.Buffer
+	jsonOver       bool
+	ssePending     []byte
+	sseLineOver    bool
+	pendingEvent   []byte
+	suppressBlank  bool
+	streams        map[streamKey]*heldStream
+	streamOrder    []streamKey
+	spareStream    *heldStream
+	sseDeltaBuf    []byte
+	sseWorkBuf     []byte
+	ssePushOutBuf  []byte
+	sseRewriteBuf  []byte
+	sseFlushBuf    []byte
+	sseFlushOutBuf []byte
+	sseOutBuf      []byte
 }
 
-func trimSSEBuf(b []byte) []byte {
+func releaseSSEBuf(b []byte) []byte {
+	if len(b) > 0 {
+		clear(b)
+	}
 	if cap(b) > maxRetainedSSEBuf {
+		if cap(b) > len(b) {
+			clear(b[len(b):cap(b)])
+		}
 		return nil
 	}
 	return b[:0]
+}
+
+func (rw *ResponseWriter) releaseRewriteBufs() {
+	rw.sseOutBuf = releaseSSEBuf(rw.sseOutBuf)
+	rw.sseRewriteBuf = releaseSSEBuf(rw.sseRewriteBuf)
+	rw.sseDeltaBuf = releaseSSEBuf(rw.sseDeltaBuf)
+	rw.sseWorkBuf = releaseSSEBuf(rw.sseWorkBuf)
+	rw.ssePushOutBuf = releaseSSEBuf(rw.ssePushOutBuf)
+}
+
+func (rw *ResponseWriter) releaseFlushBufs() {
+	rw.sseOutBuf = releaseSSEBuf(rw.sseOutBuf)
+	rw.sseFlushBuf = releaseSSEBuf(rw.sseFlushBuf)
+	rw.sseFlushOutBuf = releaseSSEBuf(rw.sseFlushOutBuf)
 }
 
 func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session) *ResponseWriter {
@@ -744,10 +766,26 @@ func (rw *ResponseWriter) getStream(key streamKey) (*heldStream, error) {
 }
 
 func (rw *ResponseWriter) recycleStream(hs *heldStream) {
-	if hs == nil || rw.spareStream != nil {
+	if hs == nil {
 		return
 	}
-	if cap(hs.template) > maxRetainedSSEBuf || cap(hs.rawPrefix) > maxRetainedSSEBuf || cap(hs.rawSuffix) > maxRetainedSSEBuf || cap(hs.eventHdr) > maxRetainedSSEBuf {
+	if cap(hs.rep.hold) > 0 {
+		clear(hs.rep.hold[:cap(hs.rep.hold)])
+	}
+	if rw.spareStream != nil ||
+		cap(hs.template) > maxRetainedSSEBuf ||
+		cap(hs.rawPrefix) > maxRetainedSSEBuf ||
+		cap(hs.rawSuffix) > maxRetainedSSEBuf ||
+		cap(hs.eventHdr) > maxRetainedSSEBuf {
+		if cap(hs.template) > 0 {
+			clear(hs.template[:cap(hs.template)])
+		}
+		if cap(hs.rawPrefix) > 0 {
+			clear(hs.rawPrefix[:cap(hs.rawPrefix)])
+		}
+		if cap(hs.rawSuffix) > 0 {
+			clear(hs.rawSuffix[:cap(hs.rawSuffix)])
+		}
 		return
 	}
 	hs.rep.hold = hs.rep.hold[:0]
@@ -833,14 +871,17 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	}
 	rewritten, handled, scope, err := rw.rewriteSSEData(payload)
 	if err != nil {
+		rw.releaseRewriteBufs()
 		return err
 	}
 	if scope.active() && len(rw.streams) > 0 {
 		if err := rw.flushHeldDeltas(scope); err != nil {
+			rw.releaseRewriteBufs()
 			return err
 		}
 	}
 	if !handled {
+		rw.releaseRewriteBufs()
 		if err := rw.writePendingEvent(); err != nil {
 			return err
 		}
@@ -851,12 +892,11 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	if rewritten == nil {
 		rw.pendingEvent = rw.pendingEvent[:0]
 		rw.suppressBlank = true
-		rw.sseDeltaBuf = trimSSEBuf(rw.sseDeltaBuf)
-		rw.sseWorkBuf = trimSSEBuf(rw.sseWorkBuf)
-		rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
+		rw.releaseRewriteBufs()
 		return nil
 	}
 	if err := rw.writePendingEvent(); err != nil {
+		rw.releaseRewriteBufs()
 		return err
 	}
 	rw.suppressBlank = false
@@ -864,11 +904,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	rw.sseOutBuf = append(rw.sseOutBuf, rewritten...)
 	rw.sseOutBuf = append(rw.sseOutBuf, '\n')
 	_, err = rw.writeDownstream(rw.sseOutBuf)
-	rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
-	rw.sseRewriteBuf = trimSSEBuf(rw.sseRewriteBuf)
-	rw.sseDeltaBuf = trimSSEBuf(rw.sseDeltaBuf)
-	rw.sseWorkBuf = trimSSEBuf(rw.sseWorkBuf)
-	rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
+	rw.releaseRewriteBufs()
 	return err
 }
 
@@ -885,26 +921,25 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 			continue
 		}
 		if hs.useRaw {
-			flushed := hs.rep.flushBytes(rw.ssePushOutBuf[:0])
-			rw.ssePushOutBuf = flushed
+			flushed := hs.rep.flushBytes(rw.sseFlushOutBuf[:0])
+			rw.sseFlushOutBuf = flushed
 			if len(flushed) == 0 {
+				rw.releaseFlushBufs()
 				rw.recycleStream(hs)
 				continue
 			}
-			rw.sseRewriteBuf = append(rw.sseRewriteBuf[:0], hs.rawPrefix...)
-			rw.sseRewriteBuf = appendJSONBytesFast(rw.sseRewriteBuf, flushed)
-			rw.sseRewriteBuf = append(rw.sseRewriteBuf, hs.rawSuffix...)
+			rw.sseFlushBuf = append(rw.sseFlushBuf[:0], hs.rawPrefix...)
+			rw.sseFlushBuf = appendJSONBytesFast(rw.sseFlushBuf, flushed)
+			rw.sseFlushBuf = append(rw.sseFlushBuf, hs.rawSuffix...)
 			rw.sseOutBuf = append(rw.sseOutBuf[:0], hs.eventHdr...)
 			if len(hs.eventHdr) > 0 && hs.eventHdr[len(hs.eventHdr)-1] != '\n' {
 				rw.sseOutBuf = append(rw.sseOutBuf, '\n')
 			}
 			rw.sseOutBuf = append(rw.sseOutBuf, sseDataOutPrefix...)
-			rw.sseOutBuf = append(rw.sseOutBuf, rw.sseRewriteBuf...)
+			rw.sseOutBuf = append(rw.sseOutBuf, rw.sseFlushBuf...)
 			rw.sseOutBuf = append(rw.sseOutBuf, '\n', '\n')
 			_, err := rw.writeDownstream(rw.sseOutBuf)
-			rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
-			rw.sseRewriteBuf = trimSSEBuf(rw.sseRewriteBuf)
-			rw.ssePushOutBuf = trimSSEBuf(rw.ssePushOutBuf)
+			rw.releaseFlushBufs()
 			rw.recycleStream(hs)
 			if err != nil {
 				kept = append(kept, rw.streamOrder[i+1:]...)
@@ -931,7 +966,7 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		rw.sseOutBuf = append(rw.sseOutBuf, b...)
 		rw.sseOutBuf = append(rw.sseOutBuf, '\n', '\n')
 		_, err := rw.writeDownstream(rw.sseOutBuf)
-		rw.sseOutBuf = trimSSEBuf(rw.sseOutBuf)
+		rw.releaseFlushBufs()
 		rw.recycleStream(hs)
 		if err != nil {
 			kept = append(kept, rw.streamOrder[i+1:]...)
