@@ -1,12 +1,10 @@
 import type { components } from "@opengent/sdk";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlertIcon, TriangleAlertIcon } from "~/components/icons";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { errorRequestId } from "~/api/errors";
-import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -18,21 +16,28 @@ import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import {
+  DriverNotOfferedAlert,
+  SandboxStaleRevisionAlert,
+} from "~/features/machines/components/SandboxAlerts";
+import {
   isStaleSandboxRevision,
   type SandboxRevision,
+  STRICT_CHECK_REASONS,
+  strictCheckReason,
 } from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+export {
+  DriverNotOfferedAlert,
+  SandboxStaleRevisionAlert,
+  STRICT_CHECK_REASONS,
+  strictCheckReason,
+};
 
 type Settings = components["schemas"]["SandboxTargetSettings"];
 type ResourceShape = NonNullable<Settings["resource_shape"]>;
 
 export const RESOURCE_SHAPES = ["round_up", "reject"] as const satisfies readonly ResourceShape[];
-
-export const STRICT_CHECK_REASONS = [
-  "daytona_network_tier_unknown",
-  "daytona_registry_permission",
-  "vercel_plan_unknown",
-] as const;
 
 function supportsStrictChecks(driver: string): boolean {
   return STRICT_CHECK_REASONS.some((reason) => reason.startsWith(`${driver}_`));
@@ -44,13 +49,6 @@ function hasSnapshotSettings(settings: Settings): boolean {
     settings.snapshot_expiration_days !== undefined ||
     settings.resource_shape !== undefined
   );
-}
-
-export function strictCheckReason(
-  error: string | undefined,
-): (typeof STRICT_CHECK_REASONS)[number] | null {
-  if (!error) return null;
-  return STRICT_CHECK_REASONS.find((r) => error.startsWith(`${r}:`)) ?? null;
 }
 
 function intInRange(v: string, lo: number, hi: number): boolean {
@@ -121,36 +119,6 @@ export function evaluateSandboxSettings(input: {
     patch,
     dirty,
   };
-}
-
-export function SandboxStaleRevisionAlert({
-  error,
-  onReload,
-}: {
-  error: unknown;
-  onReload: () => void;
-}) {
-  const { t } = useTranslation(["machines", "common"]);
-  const requestId = errorRequestId(error);
-  return (
-    <Alert variant="destructive" data-api-error="">
-      <CircleAlertIcon />
-      <AlertDescription>
-        <p>{t("machines:sandbox.stale")}</p>
-        {requestId ? (
-          <div className="flex items-center gap-1">
-            <p className="font-mono text-xs">{t("common:errors.requestId", { id: requestId })}</p>
-            <CopyButton value={requestId} label={requestId} />
-          </div>
-        ) : null}
-        <div className="pt-1">
-          <Button type="button" variant="outline" size="xs" onClick={onReload}>
-            {t("machines:sandbox.reload")}
-          </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
-  );
 }
 
 type SandboxTargetSettingsFieldsProps = {
@@ -385,20 +353,5 @@ export function SandboxTargetSettingsEditor({
         </div>
       ) : null}
     </div>
-  );
-}
-
-type DriverNotOfferedAlertProps = { driver: string };
-
-export function DriverNotOfferedAlert({ driver }: DriverNotOfferedAlertProps) {
-  const { t } = useTranslation("machines");
-  return (
-    <Alert className="*:[svg]:text-warning">
-      <TriangleAlertIcon />
-      <AlertTitle>{t("targetSettings.driverNotOffered.title")}</AlertTitle>
-      <AlertDescription>
-        {t("targetSettings.driverNotOffered.description", { driver })}
-      </AlertDescription>
-    </Alert>
   );
 }

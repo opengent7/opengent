@@ -474,4 +474,34 @@ describe("InstancesTable selection isolation and lifecycle", () => {
 
     view.unmount();
   });
+
+  it("skips listing tenant projects when fixedProject is set and lifts row dropdown menus with keyboard and Escape focus restoration", async () => {
+    const listProjectsSpy = vi
+      .spyOn(api.projects, "list")
+      .mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [makeInstance(0), makeInstance(1)],
+    } as never);
+
+    const user = userEvent.setup();
+    renderTable(vi.fn(), { fixedProject: "prj_fixed" });
+
+    expect(await screen.findByText("box-0")).toBeVisible();
+    expect(listProjectsSpy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('tbody [data-slot="dropdown-menu-trigger"]')).toHaveLength(0);
+
+    const triggerLabel = i18n.t("instances:actionsFor", { name: "box-0" });
+    const trigger = screen.getByRole("button", { name: triggerLabel });
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menu")).toBeVisible();
+    expect(document.querySelectorAll('tbody [data-slot="dropdown-menu-trigger"]')).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: triggerLabel })),
+    );
+  });
 });

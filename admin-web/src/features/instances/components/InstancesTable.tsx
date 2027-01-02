@@ -49,7 +49,10 @@ import {
 } from "~/features/custom-images/components/InstanceImage";
 import { canRun } from "~/features/instances/actions";
 import { type InstanceFilters, instanceKeys, instancesQuery } from "~/features/instances/api";
-import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
+import {
+  createRowMenuStore,
+  InstanceActionsMenu,
+} from "~/features/instances/components/InstanceActionsMenu";
 import { resolveEnvironmentStatus } from "~/features/instances/components/InstanceT3SyncCard";
 import { formatResources } from "~/features/instances/format";
 import { useBulkInstanceAction } from "~/features/instances/useInstanceAction";
@@ -251,10 +254,18 @@ function SelectionToolbar({
   );
   const selected =
     selectedIds.size > 0 ? items.filter((i) => selectedIds.has(i.id)) : EMPTY_INSTANCES;
+  const bulkCounts: Record<BulkAction, number> = { hibernate: 0, stop: 0, delete: 0 };
+  for (const inst of selected) {
+    const caps = inst.target_id ? targetMap.get(inst.target_id)?.sandbox?.capabilities : undefined;
+    if (canRun(inst.state, "hibernate", true, false, caps)) bulkCounts.hibernate += 1;
+    if (canRun(inst.state, "stop", true, false, caps)) bulkCounts.stop += 1;
+    if (canRun(inst.state, "delete", true, false, caps)) bulkCounts.delete += 1;
+  }
+  const hasSelection = selected.length > 0;
   return (
     <>
       <DebouncedSearchInput
-        className={selected.length > 0 ? "hidden" : "w-56"}
+        className={hasSelection ? "hidden" : "w-56"}
         ref={searchInput}
         value={searchValue}
         onCommit={onCommitSearch}
@@ -263,21 +274,13 @@ function SelectionToolbar({
         placeholder={searchPlaceholder}
         aria-label={searchPlaceholder}
       />
-      {selected.length > 0 ? (
+      {hasSelection ? (
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">
             {t("instances:selected", { count: selected.length })}
           </span>
           {BULK.map((a) => {
-            const n = selected.filter((i) =>
-              canRun(
-                i.state,
-                a,
-                true,
-                false,
-                i.target_id ? targetMap.get(i.target_id)?.sandbox?.capabilities : undefined,
-              ),
-            ).length;
+            const n = bulkCounts[a];
             return (
               <Button
                 key={a}
@@ -295,9 +298,8 @@ function SelectionToolbar({
             {t("common:actions.cancel")}
           </Button>
         </div>
-      ) : (
-        filterControls
-      )}
+      ) : null}
+      <div className={hasSelection ? "hidden" : "contents"}>{filterControls}</div>
     </>
   );
 }
@@ -326,7 +328,7 @@ export function InstancesTable({
   const canViewTemplates = useCan("custom_images.view");
   const f = fixedProject ? { ...filters, project: fixedProject } : filters;
   const query = useQuery(instancesQuery(tenant, f));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: !fixedProject });
   const members = useMemberNames(
     tenant,
     (query.data?.items ?? []).map((i) => i.owner_id),
@@ -342,27 +344,27 @@ export function InstancesTable({
   } | null>(null);
   const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
   const [selectionStore] = useState(createSelectionStore);
+  const [menuStore] = useState(createRowMenuStore);
   const items = query.data?.items;
   useLayoutEffect(() => {
     selectionStore.syncRows((items ?? EMPTY_INSTANCES).map((i) => i.id));
   }, [items, selectionStore]);
-  const selectionScopeKey = JSON.stringify([
-    tenant,
-    f.project ?? "",
-    f.owner ?? "",
-    f.target ?? "",
-    f.q ?? "",
-    f.cursor ?? "",
-    f.state ?? [],
-  ]);
+  const selectionScopeKey = `${tenant}\0${f.project ?? ""}\0${f.owner ?? ""}\0${f.target ?? ""}\0${f.q ?? ""}\0${f.cursor ?? ""}\0${(f.state ?? []).join(",")}`;
   const prevScopeKeyRef = useRef(selectionScopeKey);
   useLayoutEffect(() => {
     if (prevScopeKeyRef.current !== selectionScopeKey) {
       prevScopeKeyRef.current = selectionScopeKey;
       selectionStore.clear();
+      menuStore.clear();
     }
-  }, [selectionScopeKey, selectionStore]);
-  useEffect(() => () => selectionStore.clear(), [selectionStore]);
+  }, [selectionScopeKey, selectionStore, menuStore]);
+  useEffect(
+    () => () => {
+      selectionStore.clear();
+      menuStore.clear();
+    },
+    [selectionStore, menuStore],
+  );
   const set = (patch: Partial<InstanceFilters>) => {
     selectionStore.clear();
     onFiltersChange({ ...patch, cursor: undefined });
@@ -617,6 +619,7 @@ export function InstancesTable({
           instance={row.original}
           capabilities={targetById(row.original.target_id)?.sandbox?.capabilities}
           onAction={ui.request}
+          menuStore={menuStore}
         />
       ),
     },

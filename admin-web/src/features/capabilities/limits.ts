@@ -8,6 +8,33 @@ export const CAPABILITY_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export const CAPABILITY_DESCRIPTION_MAX = 500;
 
+export function exceedsUtf8ByteLimit(str: string, maxBytes: number): boolean {
+  const len = str.length;
+  if (len * 3 <= maxBytes) return false;
+  if (len > maxBytes) return true;
+  let bytes = 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    if (bytes > maxBytes) return true;
+  }
+  return false;
+}
+
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
 // oxlint-disable-next-line no-control-regex -- 与后端 controlCharPattern 一致，拒绝控制字符。

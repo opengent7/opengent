@@ -19,6 +19,24 @@ const TOOL_ROW_HEIGHT = 48;
 const TOOL_OVERSCAN = 6;
 const TOOL_FILTER_THRESHOLD = 8;
 
+type McpServerTool = components["schemas"]["McpServerTool"];
+type IndexedTool = { tool: McpServerTool; haystack: string };
+
+const toolIndexCache = new WeakMap<readonly McpServerTool[], IndexedTool[]>();
+
+function getIndexedTools(tools: readonly McpServerTool[]): IndexedTool[] {
+  const cached = toolIndexCache.get(tools);
+  if (cached) return cached;
+  const indexed = tools.map((tool) => ({
+    tool,
+    haystack: tool.description
+      ? `${tool.name} ${tool.description}`.toLowerCase()
+      : tool.name.toLowerCase(),
+  }));
+  toolIndexCache.set(tools, indexed);
+  return indexed;
+}
+
 function resolveVirtualScroll(
   scrollTop: number,
   clientHeight: number,
@@ -371,14 +389,19 @@ export function McpDisabledToolsField({
 
   const disabledSet = new Set(parseDisabledTools(disabledToolsText));
   const filterTerm = deferredToolFilter.trim().toLowerCase();
-  const filteredTools =
-    discoveredTools && filterTerm
-      ? discoveredTools.filter(
-          (tool) =>
-            tool.name.toLowerCase().includes(filterTerm) ||
-            (tool.description?.toLowerCase().includes(filterTerm) ?? false),
-        )
-      : (discoveredTools ?? []);
+  let filteredTools: readonly McpServerTool[];
+  if (!discoveredTools) {
+    filteredTools = [];
+  } else if (!filterTerm) {
+    filteredTools = discoveredTools;
+  } else {
+    const indexed = getIndexedTools(discoveredTools);
+    const matched: McpServerTool[] = [];
+    for (const entry of indexed) {
+      if (entry.haystack.includes(filterTerm)) matched.push(entry.tool);
+    }
+    filteredTools = matched;
+  }
 
   const handleToggleTool = (name: string, checked: boolean) => {
     const next = new Set(disabledSet);

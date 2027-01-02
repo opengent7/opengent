@@ -7,7 +7,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -49,6 +49,202 @@ export function legacyPlaintextKey(name: string, value: string): string {
   return `${name.toLowerCase()}\0${value}`;
 }
 
+type SelectOption = { value: string; label: string };
+type OptionsCacheEntry = {
+  localSecrets: readonly { id: string; name: string }[];
+  lang: string;
+  options: SelectOption[];
+};
+
+const optionsCache = new WeakMap<readonly { id: string; name: string }[], OptionsCacheEntry>();
+
+function getValueRowOptions(
+  secrets: readonly { id: string; name: string }[],
+  localSecrets: readonly { id: string; name: string }[],
+  lang: string,
+  literalLabel: string,
+  formatSecretLabel: (name: string) => string,
+): SelectOption[] {
+  const cached = optionsCache.get(secrets);
+  if (cached && cached.localSecrets === localSecrets && cached.lang === lang) {
+    return cached.options;
+  }
+  const labelById = new Map<string, string>();
+  for (const s of secrets) {
+    labelById.set(s.id, formatSecretLabel(s.name));
+  }
+  for (const s of localSecrets) {
+    if (!labelById.has(s.id)) {
+      labelById.set(s.id, formatSecretLabel(s.name));
+    }
+  }
+  const options: SelectOption[] = [{ value: LITERAL, label: literalLabel }];
+  for (const [value, label] of labelById) {
+    options.push({ value, label });
+  }
+  optionsCache.set(secrets, { localSecrets, lang, options });
+  return options;
+}
+
+type ValueRowActions = {
+  patch: (i: number, patch: Partial<ValueRef>) => void;
+  selectSource: (i: number, value: string) => void;
+  remove: (i: number) => void;
+  toggleCreate: (i: number) => void;
+  cancelCreate: () => void;
+  secretCreated: (
+    i: number,
+    created: { id: string; name: string },
+    prefix: string,
+    withPrefix: boolean,
+  ) => void;
+};
+
+type ValueRowProps = {
+  row: ValueRef;
+  index: number;
+  label: string;
+  namePlaceholder: string;
+  withPrefix: boolean;
+  tenant?: string;
+  projectId?: string;
+  serverName?: string;
+  fieldKind?: "env" | "header";
+  legacyPlaintextKeys?: ReadonlySet<string>;
+  options: SelectOption[];
+  isCreating: boolean;
+  actions: ValueRowActions;
+};
+
+const ValueRow = memo(function ValueRow({
+  row: r,
+  index: i,
+  label,
+  namePlaceholder,
+  withPrefix,
+  tenant,
+  projectId,
+  serverName,
+  fieldKind,
+  legacyPlaintextKeys,
+  options,
+  isCreating,
+  actions,
+}: ValueRowProps) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const literalVal = r.value ?? "";
+  const rawSeverity =
+    !r.secret_id && literalVal && fieldKind
+      ? detectSensitiveCredential(r.name, literalVal, fieldKind)
+      : "none";
+  const isLegacy =
+    rawSeverity === "block" &&
+    Boolean(legacyPlaintextKeys?.has(legacyPlaintextKey(r.name, literalVal)));
+  const severity = isLegacy ? "warn" : rawSeverity;
+  const placeholder = isEnvPlaceholder(literalVal);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          aria-label={t("capabilities:mcp.rowName", { label, n: i + 1 })}
+          className="w-40 font-mono"
+          placeholder={namePlaceholder}
+          value={r.name}
+          onChange={(e) => actions.patch(i, { name: e.target.value })}
+        />
+        <OptionSelect
+          className="w-44"
+          label={t("capabilities:mcp.rowSource", { label, n: i + 1 })}
+          value={r.secret_id ?? LITERAL}
+          options={options}
+          onChange={(v) => actions.selectSource(i, v)}
+        />
+        {r.secret_id ? (
+          withPrefix ? (
+            <Input
+              aria-label={t("capabilities:mcp.rowPrefix", { label, n: i + 1 })}
+              className="w-28 font-mono"
+              placeholder="Bearer "
+              value={r.prefix ?? ""}
+              onChange={(e) => actions.patch(i, { prefix: e.target.value || undefined })}
+            />
+          ) : null
+        ) : (
+          <Input
+            aria-label={t("capabilities:mcp.rowValue", { label, n: i + 1 })}
+            className="w-48 flex-1 font-mono"
+            aria-invalid={severity === "block"}
+            value={literalVal}
+            onChange={(e) => actions.patch(i, { value: e.target.value })}
+          />
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("capabilities:mcp.removeRow", { label, n: i + 1 })}
+          onClick={() => actions.remove(i)}
+        >
+          <XIcon />
+        </Button>
+      </div>
+
+      {severity !== "none" ? (
+        <div
+          className={
+            severity === "block"
+              ? "flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
+              : "flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+          }
+        >
+          <span className="flex items-center gap-1.5">
+            {severity === "block" ? (
+              <ShieldAlertIcon className="size-3.5 shrink-0" />
+            ) : (
+              <TriangleAlertIcon className="size-3.5 shrink-0" />
+            )}
+            <span>
+              {placeholder
+                ? t("capabilities:mcp.credentialPlaceholderBlocked")
+                : severity === "block"
+                  ? fieldKind === "env"
+                    ? t("capabilities:mcp.credentialEnvBlocked")
+                    : t("capabilities:mcp.credentialHeaderBlocked")
+                  : t("capabilities:mcp.credentialWarn")}
+            </span>
+          </span>
+          {tenant ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              onClick={() => actions.toggleCreate(i)}
+            >
+              <KeyRoundIcon className="mr-1 size-3" />
+              {t("capabilities:mcp.saveAsSecret")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isCreating && tenant ? (
+        <InlineSecretCreator
+          tenant={tenant}
+          projectId={projectId}
+          serverName={serverName ?? ""}
+          fieldName={r.name}
+          initialValue={literalVal}
+          withPrefix={withPrefix}
+          onCancel={actions.cancelCreate}
+          onCreated={(created, prefix) => actions.secretCreated(i, created, prefix, withPrefix)}
+        />
+      ) : null}
+    </div>
+  );
+});
+
 export function ValueRows({
   label,
   rows,
@@ -62,162 +258,89 @@ export function ValueRows({
   fieldKind,
   legacyPlaintextKeys,
 }: ValueRowsProps) {
-  const { t } = useTranslation(["capabilities", "common"]);
+  const { t, i18n } = useTranslation(["capabilities", "common"]);
   const [creatingRow, setCreatingRow] = useState<number | null>(null);
   const [localSecrets, setLocalSecrets] = useState<{ id: string; name: string }[]>([]);
+  const latestRef = useRef({ rows, onChange });
 
-  const set = (i: number, patch: Partial<ValueRef>) =>
-    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  useLayoutEffect(() => {
+    latestRef.current = { rows, onChange };
+  });
 
-  const mergedSecrets = [...secrets];
-  const seenIds = new Set(secrets.map((s) => s.id));
-  for (const s of localSecrets) {
-    if (!seenIds.has(s.id)) mergedSecrets.push(s);
-  }
+  const [actions] = useState<ValueRowActions>(() => ({
+    patch: (i, patch) => {
+      const { rows: cur, onChange: emit } = latestRef.current;
+      emit(cur.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    },
+    selectSource: (i, v) => {
+      setCreatingRow((prev) => (prev === i ? null : prev));
+      const { rows: cur, onChange: emit } = latestRef.current;
+      const patch =
+        v === LITERAL
+          ? { secret_id: undefined, prefix: undefined }
+          : { secret_id: v, value: undefined };
+      emit(cur.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    },
+    remove: (i) => {
+      setCreatingRow((prev) => (prev === i ? null : prev !== null && prev > i ? prev - 1 : prev));
+      const { rows: cur, onChange: emit } = latestRef.current;
+      emit(cur.filter((_, j) => j !== i));
+    },
+    toggleCreate: (i) => {
+      setCreatingRow((prev) => (prev === i ? null : i));
+    },
+    cancelCreate: () => {
+      setCreatingRow(null);
+    },
+    secretCreated: (i, created, prefix, usePrefix) => {
+      setLocalSecrets((prev) => [...prev, { id: created.id, name: created.name }]);
+      const { rows: cur, onChange: emit } = latestRef.current;
+      emit(
+        cur.map((r, j) =>
+          j === i
+            ? {
+                ...r,
+                secret_id: created.id,
+                value: undefined,
+                prefix: usePrefix ? prefix || undefined : undefined,
+              }
+            : r,
+        ),
+      );
+      setCreatingRow(null);
+    },
+  }));
 
-  const options = [
-    { value: LITERAL, label: t("capabilities:mcp.literal") },
-    ...mergedSecrets.map((s) => ({
-      value: s.id,
-      label: t("capabilities:mcp.secret", { name: s.name }),
-    })),
-  ];
+  const options = getValueRowOptions(
+    secrets,
+    localSecrets,
+    i18n.resolvedLanguage ?? i18n.language,
+    t("capabilities:mcp.literal"),
+    (name) => t("capabilities:mcp.secret", { name }),
+  );
+  const usePrefix = Boolean(withPrefix);
 
   return (
     <div className="flex flex-col gap-2" role="group" aria-label={label}>
-      {rows.map((r, i) => {
-        const literalVal = r.value ?? "";
-        const rawSeverity =
-          !r.secret_id && literalVal && fieldKind
-            ? detectSensitiveCredential(r.name, literalVal, fieldKind)
-            : "none";
-        const isLegacy =
-          rawSeverity === "block" &&
-          Boolean(legacyPlaintextKeys?.has(legacyPlaintextKey(r.name, literalVal)));
-        const severity = isLegacy ? "warn" : rawSeverity;
-        const placeholder = isEnvPlaceholder(literalVal);
-
-        return (
+      {rows.map((r, i) => (
+        <ValueRow
           // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID。
-          <div key={i} className="flex flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                aria-label={t("capabilities:mcp.rowName", { label, n: i + 1 })}
-                className="w-40 font-mono"
-                placeholder={namePlaceholder}
-                value={r.name}
-                onChange={(e) => set(i, { name: e.target.value })}
-              />
-              <OptionSelect
-                className="w-44"
-                label={t("capabilities:mcp.rowSource", { label, n: i + 1 })}
-                value={r.secret_id ?? LITERAL}
-                options={options}
-                onChange={(v) => {
-                  if (creatingRow === i) setCreatingRow(null);
-                  set(
-                    i,
-                    v === LITERAL
-                      ? { secret_id: undefined, prefix: undefined }
-                      : { secret_id: v, value: undefined },
-                  );
-                }}
-              />
-              {r.secret_id ? (
-                withPrefix ? (
-                  <Input
-                    aria-label={t("capabilities:mcp.rowPrefix", { label, n: i + 1 })}
-                    className="w-28 font-mono"
-                    placeholder="Bearer "
-                    value={r.prefix ?? ""}
-                    onChange={(e) => set(i, { prefix: e.target.value || undefined })}
-                  />
-                ) : null
-              ) : (
-                <Input
-                  aria-label={t("capabilities:mcp.rowValue", { label, n: i + 1 })}
-                  className="w-48 flex-1 font-mono"
-                  aria-invalid={severity === "block"}
-                  value={literalVal}
-                  onChange={(e) => set(i, { value: e.target.value })}
-                />
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t("capabilities:mcp.removeRow", { label, n: i + 1 })}
-                onClick={() => {
-                  if (creatingRow === i) setCreatingRow(null);
-                  onChange(rows.filter((_, j) => j !== i));
-                }}
-              >
-                <XIcon />
-              </Button>
-            </div>
-
-            {severity !== "none" ? (
-              <div
-                className={
-                  severity === "block"
-                    ? "flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive"
-                    : "flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
-                }
-              >
-                <span className="flex items-center gap-1.5">
-                  {severity === "block" ? (
-                    <ShieldAlertIcon className="size-3.5 shrink-0" />
-                  ) : (
-                    <TriangleAlertIcon className="size-3.5 shrink-0" />
-                  )}
-                  <span>
-                    {placeholder
-                      ? t("capabilities:mcp.credentialPlaceholderBlocked")
-                      : severity === "block"
-                        ? fieldKind === "env"
-                          ? t("capabilities:mcp.credentialEnvBlocked")
-                          : t("capabilities:mcp.credentialHeaderBlocked")
-                        : t("capabilities:mcp.credentialWarn")}
-                  </span>
-                </span>
-                {tenant ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setCreatingRow(creatingRow === i ? null : i)}
-                  >
-                    <KeyRoundIcon className="mr-1 size-3" />
-                    {t("capabilities:mcp.saveAsSecret")}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {creatingRow === i && tenant ? (
-              <InlineSecretCreator
-                tenant={tenant}
-                projectId={projectId}
-                serverName={serverName ?? ""}
-                fieldName={r.name}
-                initialValue={literalVal}
-                withPrefix={Boolean(withPrefix)}
-                onCancel={() => setCreatingRow(null)}
-                onCreated={(created, prefix) => {
-                  setLocalSecrets((prev) => [...prev, { id: created.id, name: created.name }]);
-                  set(i, {
-                    secret_id: created.id,
-                    value: undefined,
-                    prefix: withPrefix ? prefix || undefined : undefined,
-                  });
-                  setCreatingRow(null);
-                }}
-              />
-            ) : null}
-          </div>
-        );
-      })}
+          key={i}
+          row={r}
+          index={i}
+          label={label}
+          namePlaceholder={namePlaceholder}
+          withPrefix={usePrefix}
+          tenant={tenant}
+          projectId={projectId}
+          serverName={serverName}
+          fieldKind={fieldKind}
+          legacyPlaintextKeys={legacyPlaintextKeys}
+          options={options}
+          isCreating={creatingRow === i}
+          actions={actions}
+        />
+      ))}
       <Button
         type="button"
         variant="outline"

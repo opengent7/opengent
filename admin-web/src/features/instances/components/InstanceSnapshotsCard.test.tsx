@@ -529,4 +529,32 @@ describe("InstanceSnapshotsCard pagination", () => {
 
     client.clear();
   });
+
+  it("mounts zero dropdown menus at rest and restores focus to the snapshot trigger on Escape", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.snapshots, "listInstance").mockResolvedValue({
+      items: [
+        makeSnap("snp_focus_1", "2026-10-20T00:00:00Z"),
+        makeSnap("snp_focus_2", "2026-10-19T00:00:00Z"),
+      ],
+    });
+
+    const { container } = renderWithQueryClient(
+      <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />,
+    );
+
+    const trigger = await screen.findByRole("button", { name: /snp_focus_1/ });
+    expect(container.querySelectorAll('[data-slot="dropdown-menu-trigger"]')).toHaveLength(0);
+
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menu")).toBeVisible();
+    expect(container.querySelectorAll('[data-slot="dropdown-menu-trigger"]')).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /snp_focus_1/ })),
+    );
+  });
 });

@@ -13,6 +13,12 @@ export function isTrialActive(trial: Pick<EvalTrial, "status" | "drive_state">):
   );
 }
 
+export function evalRunPollIntervalMs(trialCount: number): number {
+  if (trialCount <= 100) return 3000;
+  if (trialCount <= 500) return 8000;
+  return 15_000;
+}
+
 export function trialTotalTokens(trial: Pick<EvalTrial, "ledger_summary">): number {
   const l = trial.ledger_summary;
   return (

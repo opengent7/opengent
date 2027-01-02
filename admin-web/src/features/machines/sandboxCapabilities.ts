@@ -5,12 +5,82 @@ import { formatBytes, formatNumber } from "~/lib/format";
 
 type Limits = components["schemas"]["SandboxResourceLimits"];
 type SandboxCapabilities = components["schemas"]["SandboxCapabilities"];
+type SandboxCheck = components["schemas"]["SandboxCheck"];
+type SandboxConfigurationSchema = components["schemas"]["SandboxConfigurationSchema"];
 type SandboxDriver = components["schemas"]["SandboxDriver"];
 
 export type SandboxRevision = Pick<
   components["schemas"]["UpdateTargetRequest"],
   "expected_driver" | "if_configuration_revision"
 >;
+
+export const STRICT_CHECK_REASONS = [
+  "daytona_network_tier_unknown",
+  "daytona_registry_permission",
+  "vercel_plan_unknown",
+] as const;
+
+export function strictCheckReason(
+  error: string | undefined,
+): (typeof STRICT_CHECK_REASONS)[number] | null {
+  if (!error) return null;
+  return STRICT_CHECK_REASONS.find((r) => error.startsWith(`${r}:`)) ?? null;
+}
+
+export function extractSandboxCheckError(err: unknown): SandboxCheck | null {
+  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
+  const details = err.details as { field?: string; check?: SandboxCheck } | undefined;
+  if (!details?.check) return null;
+  return details.field === "sandbox_credential" || details.field === "api_key"
+    ? details.check
+    : null;
+}
+
+export function sameConfigurationSchema(
+  a: SandboxConfigurationSchema | undefined,
+  b: SandboxConfigurationSchema | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.uses_traffic_url !== b.uses_traffic_url ||
+    a.allows_cluster_egress !== b.allows_cluster_egress ||
+    a.private_http_allowed !== b.private_http_allowed ||
+    a.saas_requires_https !== b.saas_requires_https ||
+    a.supports_templates !== b.supports_templates ||
+    a.supports_session_cap !== b.supports_session_cap ||
+    a.supports_snapshot_settings !== b.supports_snapshot_settings ||
+    a.supports_resource_shape !== b.supports_resource_shape ||
+    a.requires_public_entry !== b.requires_public_entry
+  ) {
+    return false;
+  }
+  const aSpecs = a.option_specs;
+  const bSpecs = b.option_specs;
+  if (aSpecs === bSpecs) return true;
+  if (!Array.isArray(aSpecs) || !Array.isArray(bSpecs) || aSpecs.length !== bSpecs.length) {
+    return false;
+  }
+  for (let i = 0; i < aSpecs.length; i += 1) {
+    const x = aSpecs[i];
+    const y = bSpecs[i];
+    if (x === y) continue;
+    if (
+      !x ||
+      !y ||
+      x.key !== y.key ||
+      x.label !== y.label ||
+      x.storage !== y.storage ||
+      x.required !== y.required ||
+      x.addressing !== y.addressing ||
+      x.max_length !== y.max_length ||
+      x.format !== y.format
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function isStaleSandboxRevision(error: unknown) {
   return (

@@ -121,30 +121,69 @@ export function DeliveryFields({
   );
 }
 
+const candidateByPathCache = new WeakMap<
+  readonly ProbeSkillCandidate[],
+  Map<string, ProbeSkillCandidate>
+>();
+
+function getCandidateByPath(
+  candidates: readonly ProbeSkillCandidate[],
+): Map<string, ProbeSkillCandidate> {
+  const cached = candidateByPathCache.get(candidates);
+  if (cached) return cached;
+  const byPath = new Map<string, ProbeSkillCandidate>();
+  for (const c of candidates) {
+    byPath.set(c.path, c);
+  }
+  candidateByPathCache.set(candidates, byPath);
+  return byPath;
+}
+
+type IndexedCandidate = { candidate: ProbeSkillCandidate; haystack: string };
+const candidateIndexCache = new WeakMap<readonly ProbeSkillCandidate[], IndexedCandidate[]>();
+
+function getIndexedCandidates(candidates: readonly ProbeSkillCandidate[]): IndexedCandidate[] {
+  const cached = candidateIndexCache.get(candidates);
+  if (cached) return cached;
+  const indexed = candidates.map((candidate) => ({
+    candidate,
+    haystack:
+      `${candidate.name} ${candidate.suggested_name} ${candidate.description} ${candidate.path}`.toLowerCase(),
+  }));
+  candidateIndexCache.set(candidates, indexed);
+  return indexed;
+}
+
 export function validateSelection(
   candidates: readonly ProbeSkillCandidate[],
   selectedPaths: ReadonlySet<string>,
   customNames: Record<string, string>,
 ): { valid: boolean; duplicates: Set<string> } {
+  const duplicates = new Set<string>();
+  if (selectedPaths.size === 0 || candidates.length === 0) {
+    return { valid: false, duplicates };
+  }
+  const byPath = getCandidateByPath(candidates);
   const counts = new Map<string, number>();
-  let allValid = selectedPaths.size > 0;
-  for (const c of candidates) {
-    if (!selectedPaths.has(c.path)) continue;
-    const name = (customNames[c.path] ?? c.suggested_name).trim();
+  let allValid = true;
+  let matchedCount = 0;
+  for (const path of selectedPaths) {
+    const c = byPath.get(path);
+    if (!c) continue;
+    matchedCount += 1;
+    const name = (customNames[path] ?? c.suggested_name).trim();
     if (!CAPABILITY_NAME_RE.test(name)) {
       allValid = false;
     } else {
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      const nextCount = (counts.get(name) ?? 0) + 1;
+      counts.set(name, nextCount);
+      if (nextCount > 1) {
+        duplicates.add(name);
+        allValid = false;
+      }
     }
   }
-  const duplicates = new Set<string>();
-  for (const [k, v] of counts) {
-    if (v > 1) {
-      duplicates.add(k);
-      allValid = false;
-    }
-  }
-  return { valid: allValid, duplicates };
+  return { valid: allValid && matchedCount > 0, duplicates };
 }
 
 function SkillCandidateRows({
@@ -496,13 +535,17 @@ export function SkillCandidateList({
   const deferredFilter = useDeferredValue(filter);
 
   const filterTerm = deferredFilter.trim().toLowerCase();
-  const filtered = filterTerm
-    ? candidates.filter((c) =>
-        `${c.name} ${c.suggested_name} ${c.description} ${c.path}`
-          .toLowerCase()
-          .includes(filterTerm),
-      )
-    : candidates;
+  let filtered: readonly ProbeSkillCandidate[];
+  if (!filterTerm) {
+    filtered = candidates;
+  } else {
+    const indexed = getIndexedCandidates(candidates);
+    const matched: ProbeSkillCandidate[] = [];
+    for (const entry of indexed) {
+      if (entry.haystack.includes(filterTerm)) matched.push(entry.candidate);
+    }
+    filtered = matched;
+  }
 
   if (candidates.length === 0) {
     return (

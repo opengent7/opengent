@@ -17,6 +17,15 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Skill = components["schemas"]["Skill"];
 
+function sameAgentList(a: readonly AgentKind[], b: readonly AgentKind[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function SkillEditDialog({
   tenant,
   initial,
@@ -35,8 +44,7 @@ export function SkillEditDialog({
   const valid = description.length <= CAPABILITY_DESCRIPTION_MAX;
   const initialAgents = (initial.applicable_agents as AgentKind[] | undefined) ?? [];
   const dirty =
-    description !== (initial.description ?? "") ||
-    JSON.stringify(agents) !== JSON.stringify(initialAgents);
+    description !== (initial.description ?? "") || !sameAgentList(agents, initialAgents);
 
   const save = useApiMutation({
     mutationFn: () =>

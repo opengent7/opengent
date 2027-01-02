@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   CheckSquareIcon,
   FlagIcon,
@@ -7,7 +7,7 @@ import {
   RefreshCwIcon,
   ShieldCheckIcon,
 } from "~/components/icons";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -39,6 +39,7 @@ import {
 } from "~/components/ui/table";
 import {
   computeLiveArmComparisons,
+  type EvalArmComparison,
   type EvalTrial,
   evalKeys,
   evalRunDetailQuery,
@@ -46,15 +47,10 @@ import {
   isTrialActive,
   trialTotalTokens,
 } from "~/features/agent-eval/api";
-import { allRouteGroupsQuery } from "~/features/model-gateway/api";
+import { type RouteGroup, routeGroupQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
 import { formatNumber } from "~/lib/format";
-import {
-  computeVirtualWindow,
-  DEFAULT_ROW_HEIGHT,
-  DEFAULT_VIEWPORT_HEIGHT,
-  DEFAULT_VIRTUAL_THRESHOLD,
-} from "~/lib/virtualWindow";
 
 const loadClaimTrialDialog = () =>
   import("~/features/agent-eval/components/ClaimTrialDialog").then((m) => ({
@@ -89,8 +85,32 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
     ...evalSuiteQuery(tenant, run?.suite_id ?? ""),
     enabled: Boolean(run?.suite_id),
   });
-  const routeGroupsQuery = useQuery(allRouteGroupsQuery(tenant));
-  const routeGroupById = new Map((routeGroupsQuery.data ?? []).map((rg) => [rg.id, rg]));
+  const routeGroupIds: string[] = [];
+  if (run) {
+    const seen = new Set<string>();
+    for (const arm of run.arms) {
+      if (arm.route_group_id && !seen.has(arm.route_group_id)) {
+        seen.add(arm.route_group_id);
+        routeGroupIds.push(arm.route_group_id);
+      }
+    }
+    for (const arm of run.summary.arms) {
+      if (arm.route_group_id && !seen.has(arm.route_group_id)) {
+        seen.add(arm.route_group_id);
+        routeGroupIds.push(arm.route_group_id);
+      }
+    }
+  }
+  const routeGroupQueries = useQueries({
+    queries: routeGroupIds.map((id) => ({
+      ...routeGroupQuery(tenant, id),
+      retry: false,
+    })),
+  });
+  const routeGroupById = new Map<string, RouteGroup>();
+  for (const q of routeGroupQueries) {
+    if (q.data) routeGroupById.set(q.data.id, q.data);
+  }
 
   const [claiming, setClaiming] = useState(false);
   const [confirmFinish, setConfirmFinish] = useState(false);
@@ -195,78 +215,11 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
           ) : null}
         </CardHeader>
         <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.arm")}</TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.routeGroup")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.agentVersion")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.passRate")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.breakdown")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.tokens")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.failovers")}
-                </TableHead>
-                <TableHead className="px-2.5">
-                  {t("agentEval:runDetail.armColumns.avgLatency")}
-                </TableHead>
-                <TableHead className="px-2.5 text-right">
-                  {t("agentEval:runDetail.armColumns.cost")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {armComparisons.map((arm) => {
-                const rg = routeGroupById.get(arm.route_group_id);
-                return (
-                  <TableRow key={arm.arm_key}>
-                    <TableCell className="px-2.5 font-medium">{arm.arm_key}</TableCell>
-                    <TableCell className="max-w-[160px] px-2.5" title={arm.route_group_id}>
-                      {rg ? (
-                        <span className="block truncate text-xs font-medium">{rg.name}</span>
-                      ) : (
-                        <span className="block truncate font-mono text-xs text-muted-foreground">
-                          {arm.route_group_id}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="max-w-[120px] truncate px-2.5 font-mono text-xs">
-                      {arm.agent_version || "—"}
-                    </TableCell>
-                    <TableCell className="px-2.5 font-mono font-medium tabular-nums">
-                      {Math.round(arm.pass_rate * 100)}%
-                    </TableCell>
-                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
-                      {arm.trials_passed} / {arm.trials_failed} / {arm.trials_blocked} /{" "}
-                      {arm.trials_infra_error}
-                    </TableCell>
-                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
-                      {formatNumber(arm.total_tokens)}
-                    </TableCell>
-                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
-                      {formatNumber(arm.total_failovers)}
-                    </TableCell>
-                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
-                      {formatNumber(arm.avg_latency_ms)} ms
-                    </TableCell>
-                    <TableCell className="px-2.5 text-right font-mono text-xs tabular-nums">
-                      ${arm.total_cost_amount}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <EvalArmComparisonsTable
+            runId={run.id}
+            armComparisons={armComparisons}
+            routeGroupById={routeGroupById}
+          />
         </CardContent>
       </Card>
 
@@ -299,6 +252,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
             </Empty>
           ) : (
             <EvalTrialsTable
+              runId={run.id}
               trials={trials}
               onInspect={setInspectingTrial}
               onDrive={setDrivingTrial}
@@ -378,7 +332,121 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
   );
 }
 
+const ARM_VIRTUAL_THRESHOLD = 40;
+const ESTIMATED_ARM_ROW_HEIGHT = 44;
+const ESTIMATED_TRIAL_ROW_HEIGHT = 72;
+
+type EvalArmComparisonsTableProps = {
+  runId: string;
+  armComparisons: readonly EvalArmComparison[];
+  routeGroupById: ReadonlyMap<string, RouteGroup>;
+};
+
+const EvalArmComparisonsTable = memo(function EvalArmComparisonsTable({
+  runId,
+  armComparisons,
+  routeGroupById,
+}: EvalArmComparisonsTableProps) {
+  const { t } = useTranslation(["agentEval", "common"]);
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: armComparisons.length,
+      estimatedRowHeight: ESTIMATED_ARM_ROW_HEIGHT,
+      threshold: ARM_VIRTUAL_THRESHOLD,
+      resetKey: runId,
+    });
+  const renderedArms = virtualWindow
+    ? armComparisons.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : armComparisons;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+
+  return (
+    <Table
+      containerRef={scrollerRef}
+      containerClassName={isVirtualized ? "max-h-[50vh] overflow-y-auto" : undefined}
+      aria-rowcount={isVirtualized ? armComparisons.length + 1 : undefined}
+    >
+      <TableHeader
+        className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+      >
+        <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.arm")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.routeGroup")}</TableHead>
+          <TableHead className="px-2.5">
+            {t("agentEval:runDetail.armColumns.agentVersion")}
+          </TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.passRate")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.breakdown")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.tokens")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.failovers")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.avgLatency")}</TableHead>
+          <TableHead className="px-2.5 text-right">
+            {t("agentEval:runDetail.armColumns.cost")}
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualWindow && virtualWindow.topSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={9} style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+        {renderedArms.map((arm, i) => {
+          const rg = routeGroupById.get(arm.route_group_id);
+          return (
+            <TableRow
+              key={arm.arm_key}
+              ref={isVirtualized ? measureRow : undefined}
+              data-virtual-index={isVirtualized ? startOffset + i : undefined}
+              aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+            >
+              <TableCell className="px-2.5 font-medium">{arm.arm_key}</TableCell>
+              <TableCell className="max-w-[160px] px-2.5" title={arm.route_group_id}>
+                {rg ? (
+                  <span className="block truncate text-xs font-medium">{rg.name}</span>
+                ) : (
+                  <span className="block truncate font-mono text-xs text-muted-foreground">
+                    {arm.route_group_id}
+                  </span>
+                )}
+              </TableCell>
+              <TableCell className="max-w-[120px] truncate px-2.5 font-mono text-xs">
+                {arm.agent_version || "—"}
+              </TableCell>
+              <TableCell className="px-2.5 font-mono font-medium tabular-nums">
+                {Math.round(arm.pass_rate * 100)}%
+              </TableCell>
+              <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                {arm.trials_passed} / {arm.trials_failed} / {arm.trials_blocked} /{" "}
+                {arm.trials_infra_error}
+              </TableCell>
+              <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                {formatNumber(arm.total_tokens)}
+              </TableCell>
+              <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                {formatNumber(arm.total_failovers)}
+              </TableCell>
+              <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                {formatNumber(arm.avg_latency_ms)} ms
+              </TableCell>
+              <TableCell className="px-2.5 text-right font-mono text-xs tabular-nums">
+                ${arm.total_cost_amount}
+              </TableCell>
+            </TableRow>
+          );
+        })}
+        {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={9} style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+});
+
 type EvalTrialsTableProps = {
+  runId: string;
   trials: readonly EvalTrial[];
   onInspect: (trial: EvalTrial) => void;
   onDrive: (trial: EvalTrial) => void;
@@ -386,61 +454,20 @@ type EvalTrialsTableProps = {
 };
 
 const EvalTrialsTable = memo(function EvalTrialsTable({
+  runId,
   trials,
   onInspect,
   onDrive,
   onComplete,
 }: EvalTrialsTableProps) {
   const { t } = useTranslation(["agentEval", "common"]);
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
-  const [scrollMetrics, setScrollMetrics] = useState({
-    scrollTop: 0,
-    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
-  });
   const totalCount = trials.length;
-  const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
-
-  useEffect(() => {
-    if (!isVirtualized) return;
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    let rafId: number | null = null;
-    const sync = () => {
-      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-      const maxScrollTop = Math.max(0, totalCount * DEFAULT_ROW_HEIGHT - viewportHeight);
-      if (scroller.scrollTop > maxScrollTop) {
-        scroller.scrollTop = maxScrollTop;
-      }
-      const next = computeVirtualWindow(scroller.scrollTop, viewportHeight, totalCount);
-      const prev = lastWindowRef.current;
-      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
-        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
-        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
-      }
-    };
-    const onScroll = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        sync();
-      });
-    };
-    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
-    sync();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
-    observer?.observe(scroller);
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      scroller.removeEventListener("scroll", onScroll);
-      observer?.disconnect();
-    };
-  }, [isVirtualized, totalCount]);
-
-  const virtualWindow = isVirtualized
-    ? computeVirtualWindow(scrollMetrics.scrollTop, scrollMetrics.viewportHeight, totalCount)
-    : null;
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount,
+      estimatedRowHeight: ESTIMATED_TRIAL_ROW_HEIGHT,
+      resetKey: runId,
+    });
   const renderedTrials = virtualWindow
     ? trials.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : trials;
@@ -477,7 +504,12 @@ const EvalTrialsTable = memo(function EvalTrialsTable({
         {renderedTrials.map((tr, i) => {
           const canMutate = tr.status === "queued" || tr.status === "running";
           return (
-            <TableRow key={tr.id} aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}>
+            <TableRow
+              key={tr.id}
+              ref={isVirtualized ? measureRow : undefined}
+              data-virtual-index={isVirtualized ? startOffset + i : undefined}
+              aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+            >
               <TableCell className="max-w-[132px] px-2.5">
                 <div className="flex flex-col gap-0.5">
                   <span className="truncate font-mono text-xs" title={tr.id}>

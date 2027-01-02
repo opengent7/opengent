@@ -124,4 +124,37 @@ describe("NodesTable high-risk confirmations", () => {
       vi.useRealTimers();
     }
   });
+
+  it("mounts zero dropdown menus at rest and restores focus to the trigger after Escape", async () => {
+    const user = userEvent.setup();
+    const nodes: Node[] = [NODE, { ...NODE, id: "nod_2", hostname: "worker-2" }];
+    const { container } = wrap(
+      <NodesTable
+        tenant="acme"
+        targetId="tgt_1"
+        nodes={nodes}
+        isPending={false}
+        error={null}
+        onRetry={vi.fn()}
+        empty={{ title: "Empty" }}
+      />,
+    );
+
+    expect(await screen.findByText("worker-1")).toBeVisible();
+    expect(container.querySelectorAll('tbody [data-slot="dropdown-menu-trigger"]')).toHaveLength(0);
+
+    const trigger = screen.getByRole("button", { name: /worker-1 的操作|Actions for worker-1/ });
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menu")).toBeVisible();
+    expect(container.querySelectorAll('tbody [data-slot="dropdown-menu-trigger"]')).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /worker-1 的操作|Actions for worker-1/ }),
+      ),
+    );
+  });
 });

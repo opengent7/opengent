@@ -112,7 +112,7 @@ describe("useAllNodes", () => {
     qc.clear();
   });
 
-  it("polls at 60s when poll option is enabled and skips sandbox or nodes-disabled targets", async () => {
+  it("skips idle polling for healthy targets, polls only transitional targets, pauses when hidden, and supports explicit refetch", async () => {
     vi.useFakeTimers();
     const qc = createQueryClient();
     const targets = [
@@ -144,22 +144,97 @@ describe("useAllNodes", () => {
     listNodes.mockClear();
     rerender({ items: [targets[3]!, targets[0]!] });
     await act(async () => {
+      await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS * 2 + 2_000);
+    });
+    expect(listNodes).not.toHaveBeenCalled();
+
+    await act(async () => {
+      result.current.refetch();
       await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(listNodes).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS - 1_000);
-    });
-    expect(listNodes).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(listNodes).toHaveBeenCalledTimes(2);
 
     unmount();
     qc.clear();
+  });
+
+  it("polls only targets with transitional nodes and stops once settled or while hidden", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    const targets = [
+      { id: "tgt_healthy", name: "Healthy", type: "docker" },
+      { id: "tgt_draining", name: "Draining", type: "docker" },
+    ];
+    let drainingDone = false;
+    const listNodes = vi.spyOn(api.targets, "listNodes").mockImplementation(async (args) => {
+      if (args.path.target === "tgt_draining") {
+        return {
+          items: [{ ...makeNode("nod_drain"), draining: !drainingDone }],
+        };
+      }
+      return { items: [makeNode("nod_healthy")] };
+    });
+
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let visibility: DocumentVisibilityState = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    try {
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      );
+
+      const { result, unmount } = renderHook(() => useAllNodes("acme", targets, { poll: true }), {
+        wrapper,
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(listNodes).toHaveBeenCalledTimes(2);
+      listNodes.mockClear();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS + 2_000);
+      });
+      expect(listNodes).not.toHaveBeenCalled();
+
+      visibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS + 50);
+      });
+      expect(listNodes).toHaveBeenCalledTimes(1);
+      expect(listNodes.mock.calls[0]?.[0]?.path.target).toBe("tgt_draining");
+
+      drainingDone = true;
+      listNodes.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS + 50);
+      });
+      expect(listNodes).toHaveBeenCalledTimes(1);
+      expect(result.current.nodes.find((n) => n.id === "nod_drain")?.draining).toBe(false);
+
+      listNodes.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ALL_NODES_POLL_INTERVAL_MS * 2 + 50);
+      });
+      expect(listNodes).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      if (visibilityDescriptor) {
+        Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+      qc.clear();
+    }
   });
 
   it("handles undefined and empty target lists without calling listNodes, and cancels in-flight batches on unmount", async () => {

@@ -3,32 +3,14 @@ import { useTranslation } from "react-i18next";
 import { HelpTip } from "~/components/HelpTip";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import {
+  vercelDefaultEndpoint,
+  vercelOptions,
+  type VercelOptionsInput,
+  vercelOptionsValid,
+} from "~/features/machines/sandboxInput";
 
-export const vercelDefaultEndpoint = "https://api.vercel.com";
-
-const optionPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
-
-export type VercelOptionsInput = {
-  teamId: string;
-  projectId: string;
-  platformRegion: string;
-};
-
-export function vercelOptionsValid(v: VercelOptionsInput): boolean {
-  return (
-    optionPattern.test(v.teamId) &&
-    optionPattern.test(v.projectId) &&
-    (v.platformRegion === "" || optionPattern.test(v.platformRegion))
-  );
-}
-
-export function vercelOptions(v: VercelOptionsInput): Record<string, string> {
-  return {
-    team_id: v.teamId,
-    project_id: v.projectId,
-    ...(v.platformRegion !== "" ? { region: v.platformRegion } : {}),
-  };
-}
+export { vercelDefaultEndpoint, vercelOptions, type VercelOptionsInput, vercelOptionsValid };
 
 type VercelTargetOptionsProps = {
   value: VercelOptionsInput;

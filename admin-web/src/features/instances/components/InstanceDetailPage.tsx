@@ -10,6 +10,8 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -55,12 +57,9 @@ import {
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
-import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { InstanceT3SyncCard } from "~/features/instances/components/InstanceT3SyncCard";
-import { MigrateInstanceDialog } from "~/features/instances/components/MigrateInstanceDialog";
-import { RenameInstanceDialog } from "~/features/instances/components/RenameInstanceDialog";
 import {
   InstanceEgressWarningAlert,
   InstanceRebuildWarningAlert,
@@ -70,12 +69,27 @@ import { describeFailure } from "~/features/instances/failure";
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
-import { useMemberNames } from "~/features/projects/api";
+import { projectQuery, useMemberNames } from "~/features/projects/api";
 import { useCurrentAccess, useCurrentTenant, useMe } from "~/features/shell/context";
-import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import type { Namespace } from "~/i18n";
 import { formatRelative } from "~/lib/format";
+
+const VISIBILITY_SWITCHES_NS: readonly Namespace[] = ["visibilitySwitches"];
+
+const loadRenameInstanceDialog = () =>
+  import("~/features/instances/components/RenameInstanceDialog").then((m) => ({
+    default: m.RenameInstanceDialog,
+  }));
+const loadMigrateInstanceDialog = () =>
+  import("~/features/instances/components/MigrateInstanceDialog").then((m) => ({
+    default: m.MigrateInstanceDialog,
+  }));
+const loadInstanceLogsCard = () =>
+  import("~/features/instances/components/InstanceLogsCard").then((m) => ({
+    default: m.InstanceLogsCard,
+  }));
 
 const PRIMARY_CTA_ACTIONS = new Set<InstanceAction>([
   "start",
@@ -107,7 +121,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const currentTenant = useCurrentTenant();
   const me = useMe();
   const query = useQuery(instanceQuery(tenant, instanceId));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectDetail = useQuery({
+    ...projectQuery(tenant, query.data?.project_id ?? ""),
+    enabled: Boolean(query.data?.project_id),
+    retry: false,
+  });
   const members = useMemberNames(tenant, [query.data?.owner_id]);
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant, currentTenant?.id);
@@ -176,9 +194,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       loadedInst.state === "failed") &&
     (loadedAdmin || loadedTenantAdmin || me.user.id === loadedInst.owner_id);
   if (migrating && !canMigrate) setMigrating(false);
-  const loadedProject = query.data
-    ? projects.data?.find((p) => p.id === query.data.project_id)
-    : undefined;
+  const loadedProject = projectDetail.data;
   const back = canViewInstances ? (
     <BackLink to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }}>
       {t("nav:items.instances")}
@@ -225,7 +241,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
   const targetCapabilities = target?.sandbox?.capabilities;
   const coldStartHibernate = isHibernateColdStart(targetCapabilities, inst.sandbox);
-  const project = projects.data?.find((p) => p.id === inst.project_id);
+  const project = projectDetail.data;
   const runningId =
     inst.sandbox?.upgrade_pending?.sandbox_runtime_version_id ?? inst.runtime_version_id;
   const actualVersion = runtimes.data?.items.find((version) => version.id === runningId);
@@ -701,7 +717,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
       <InstanceActivityCard key={`activity:${inst.id}`} tenant={tenant} instance={inst} />
-      {admin ? <InstanceLogsCard key={`logs:${inst.id}`} tenant={tenant} instance={inst} /> : null}
+      {admin ? (
+        <LazyPanelBoundary
+          key={`logs:${inst.id}`}
+          load={loadInstanceLogsCard}
+          namespaces={VISIBILITY_SWITCHES_NS}
+          componentProps={{ tenant, instance: inst }}
+          fallback={<Skeleton className="h-28 w-full" />}
+        />
+      ) : null}
       {currentTenant ? (
         <InstanceBreakGlassCard
           key={`${currentTenant.id}:${inst.id}`}
@@ -713,14 +737,22 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       ) : null}
       {ui.dialog}
       {renaming && canRename ? (
-        <RenameInstanceDialog tenant={tenant} instance={inst} onClose={() => setRenaming(false)} />
+        <LazyDialogBoundary
+          load={loadRenameInstanceDialog}
+          onClose={() => setRenaming(false)}
+          componentProps={{ tenant, instance: inst, onClose: () => setRenaming(false) }}
+        />
       ) : null}
       {migrating && canMigrate ? (
-        <MigrateInstanceDialog
-          tenant={tenant}
-          instance={inst}
-          sourceTargetName={target?.name}
+        <LazyDialogBoundary
+          load={loadMigrateInstanceDialog}
           onClose={() => setMigrating(false)}
+          componentProps={{
+            tenant,
+            instance: inst,
+            sourceTargetName: target?.name,
+            onClose: () => setMigrating(false),
+          }}
         />
       ) : null}
       <ConfirmDialog

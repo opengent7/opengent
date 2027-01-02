@@ -41,7 +41,7 @@ describe("McpDialog unsaved draft guard", () => {
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
     const field = await screen.findByLabelText("名称");
     fireEvent.click(screen.getByRole("button", { name: "远程" }));
-    fireEvent.change(screen.getByLabelText("地址"), {
+    fireEvent.change(await screen.findByLabelText("地址"), {
       target: { value: "https://example.com/mcp" },
     });
     const save = screen.getByRole("button", { name: "保存" });

@@ -1,13 +1,15 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2Icon, SearchIcon, TriangleAlertIcon } from "~/components/icons";
-import { useId, useState } from "react";
+import { type ComponentProps, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ArchiveDropzone } from "~/components/ArchiveDropzone";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -20,6 +22,7 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
@@ -33,7 +36,7 @@ import {
   probeSkillSource,
 } from "~/features/capabilities/api";
 import type { AgentKind } from "~/features/capabilities/components/AgentPicker";
-import { CapabilityDiscoverSection } from "~/features/capabilities/components/CapabilityDiscoverSection";
+import type { CapabilityDiscoverSection } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import {
   DeliveryFields,
   SkillCandidateList,
@@ -43,13 +46,28 @@ import type {
   SkillCreateTab,
   SkillDialogProps,
 } from "~/features/capabilities/components/SkillDialog";
-import { SkillEditDialog } from "~/features/capabilities/components/SkillEditDialog";
-import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
+import {
+  CAPABILITY_DESCRIPTION_MAX,
+  CAPABILITY_NAME_RE,
+  exceedsUtf8ByteLimit,
+} from "~/features/capabilities/limits";
 import { filterGitTokenSecrets, gatewayMcpSecretIds } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+
+const loadCapabilityDiscoverSection: LazyChunkLoader<
+  ComponentProps<typeof CapabilityDiscoverSection>
+> = () =>
+  import("~/features/capabilities/components/CapabilityDiscoverSection").then((m) => ({
+    default: m.CapabilityDiscoverSection,
+  }));
+
+const loadSkillEditDialog = () =>
+  import("~/features/capabilities/components/SkillEditDialog").then((m) => ({
+    default: m.SkillEditDialog,
+  }));
 
 type Skill = components["schemas"]["Skill"];
 type ImportItemResult = components["schemas"]["ImportSkillItemResult"];
@@ -57,6 +75,10 @@ type ImportItemResult = components["schemas"]["ImportSkillItemResult"];
 const MAX_ZIP = 10 * 1024 * 1024;
 const MAX_CONTENT_BYTES = 512 * 1024;
 const NO_SECRET = "__none__";
+const EMPTY_VALIDATION: { valid: boolean; duplicates: Set<string> } = {
+  valid: false,
+  duplicates: new Set(),
+};
 
 function looksLikeSkillSource(raw: string): boolean {
   const s = raw.trim();
@@ -76,7 +98,13 @@ export function SkillDialogBody({
   onCreated,
 }: SkillDialogProps) {
   if (initial) {
-    return <SkillEditDialog tenant={tenant} initial={initial} onClose={onClose} />;
+    return (
+      <LazyDialogBoundary
+        load={loadSkillEditDialog}
+        componentProps={{ tenant, initial, onClose }}
+        onClose={onClose}
+      />
+    );
   }
   return (
     <SkillCreateDialog
@@ -349,19 +377,17 @@ function SkillCreateDialog({
     toastError: false,
   });
 
-  const gitSelectionValidation = validateSelection(
-    gitProbe?.candidates ?? [],
-    gitSelected,
-    gitNames,
-  );
-  const zipSelectionValidation = validateSelection(
-    zipProbe?.candidates ?? [],
-    zipSelected,
-    zipNames,
-  );
+  const gitSelectionValidation =
+    tab === "url" && gitProbe
+      ? validateSelection(gitProbe.candidates, gitSelected, gitNames)
+      : EMPTY_VALIDATION;
+  const zipSelectionValidation =
+    tab === "zip" && zipProbe
+      ? validateSelection(zipProbe.candidates, zipSelected, zipNames)
+      : EMPTY_VALIDATION;
 
   const zipTooBig = zipFile !== null && zipFile.size > MAX_ZIP;
-  const contentTooBig = new TextEncoder().encode(manualContent).byteLength > MAX_CONTENT_BYTES;
+  const contentTooBig = tab === "manual" && exceedsUtf8ByteLimit(manualContent, MAX_CONTENT_BYTES);
   const manualValid =
     CAPABILITY_NAME_RE.test(manualName.trim()) &&
     manualDesc.length <= CAPABILITY_DESCRIPTION_MAX &&
@@ -620,14 +646,20 @@ function SkillCreateDialog({
           </TabsContent>
 
           <TabsContent value="market" className="pt-4">
-            <CapabilityDiscoverSection
-              tenant={tenant}
-              projectId={projectId}
-              kind="skill"
-              initialQuery={marketQuery}
-              compact
-              onInstalled={onClose}
-            />
+            {tab === "market" ? (
+              <LazyChunkBoundary
+                load={loadCapabilityDiscoverSection}
+                fallback={<Skeleton className="h-64 w-full" />}
+                componentProps={{
+                  tenant,
+                  projectId,
+                  kind: "skill",
+                  initialQuery: marketQuery,
+                  compact: true,
+                  onInstalled: onClose,
+                }}
+              />
+            ) : null}
           </TabsContent>
 
           <TabsContent value="manual" className="pt-4">
@@ -665,7 +697,7 @@ function SkillCreateDialog({
                   <Textarea
                     id="skill-content"
                     rows={6}
-                    className="font-mono text-xs"
+                    className="field-sizing-fixed max-h-64 overflow-y-auto font-mono text-xs"
                     placeholder={t("capabilities:skill.contentPlaceholder")}
                     value={manualContent}
                     onChange={(e) => setManualContent(e.target.value)}

@@ -18,11 +18,26 @@ import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
-import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
+import {
+  CAPABILITY_DESCRIPTION_MAX,
+  CAPABILITY_NAME_RE,
+  exceedsUtf8ByteLimit,
+} from "~/features/capabilities/limits";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Instruction = components["schemas"]["Instruction"];
+
+const MAX_INSTRUCTION_BYTES = 65536;
+
+function sameAgentList(a: readonly AgentKind[], b: readonly AgentKind[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 type InstructionDialogProps = {
   tenant: string;
@@ -45,15 +60,23 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
   );
   const [error, setError] = useState<unknown>(null);
 
-  const sig = JSON.stringify([name, description, content, agents]);
-  const [baseline] = useState(sig);
-  const isDirty = sig !== baseline;
+  const [baseline] = useState(() => ({
+    name,
+    description,
+    content,
+    agents,
+  }));
+  const isDirty =
+    name !== baseline.name ||
+    description !== baseline.description ||
+    content !== baseline.content ||
+    !sameAgentList(agents, baseline.agents);
 
   const valid =
     CAPABILITY_NAME_RE.test(name.trim()) &&
     description.length <= CAPABILITY_DESCRIPTION_MAX &&
     content.trim().length > 0 &&
-    new TextEncoder().encode(content).length <= 65536;
+    !exceedsUtf8ByteLimit(content, MAX_INSTRUCTION_BYTES);
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -139,7 +162,7 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
               <Textarea
                 id="instruction-content"
                 rows={10}
-                className="font-mono text-xs"
+                className="field-sizing-fixed max-h-64 overflow-y-auto font-mono text-xs"
                 placeholder={t("capabilities:instruction.contentPlaceholder")}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}

@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { fillInput } from "~/test/render";
 
 import { api } from "~/api/client";
+import { instanceKeys } from "~/features/instances/api";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
 import { i18n } from "~/i18n";
 
@@ -207,4 +208,37 @@ it("paginates via Show more, filters 500 capabilities by search, and toggles fil
   await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.clear") }).at(-1)!);
   expect(await screen.findByText("skill-0000")).toBeVisible();
   expect(container.querySelectorAll("li")).toHaveLength(50);
+});
+
+it("invalidates instance detail with exact:true on capability toggle without fanning out to sibling sub-queries", async () => {
+  vi.spyOn(api.capabilities, "listInstance").mockResolvedValue({
+    managed_only: false,
+    items: makeCapabilities(1),
+  });
+  vi.spyOn(api.capabilities, "setInstance").mockResolvedValue({
+    managed_only: false,
+    items: [{ ...makeCapabilities(1)[0]!, enabled: false }],
+  });
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const detailKey = instanceKeys.detail("acme", INSTANCE.id);
+  const snapshotsKey = [...detailKey, "snapshots"] as const;
+  client.setQueryData(detailKey, INSTANCE);
+  client.setQueryData(snapshotsKey, { pages: [] });
+
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceCapabilitiesCard tenant="acme" instance={INSTANCE} isOwner />
+    </QueryClientProvider>,
+  );
+
+  const toggle = await screen.findByRole("switch");
+  await user.click(toggle);
+
+  await waitFor(() => expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true));
+  expect(client.getQueryState(snapshotsKey)?.isInvalidated).toBe(false);
+  client.clear();
 });

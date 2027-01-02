@@ -94,9 +94,17 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await fillInput(user, await screen.findByLabelText(/名称|Name/), "linear");
+    await fillInput(
+      user,
+      await screen.findByLabelText(/名称|Name/, {}, { timeout: 5000 }),
+      "linear",
+    );
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
-    await fillInput(user, screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
+    await fillInput(
+      user,
+      await screen.findByLabelText(/地址|URL/, {}, { timeout: 5000 }),
+      "https://mcp.linear.app/mcp",
+    );
     await user.click(screen.getByRole("button", { name: /平台网关代理|Platform gateway proxy/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 

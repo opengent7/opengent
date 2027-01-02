@@ -19,29 +19,30 @@ import {
   sandboxDriversQuery,
   tenantHeaders,
 } from "~/features/machines/api";
+import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxAlerts";
+import { DynamicDriverOptions } from "~/features/machines/components/SandboxTargetFields";
+import { VercelTargetOptions } from "~/features/machines/components/VercelTargetOptions";
 import {
-  DynamicDriverOptions,
+  isStaleSandboxRevision,
+  sameConfigurationSchema,
+  sandboxDriverDisplayName,
+  sandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
+import {
   applyDriverSwitch,
   maxConcurrencyValid,
   saasDefaults,
   sandboxEndpointPlaceholder,
+  type SandboxInput,
   sandboxInputValid,
+  sandboxOptions,
+  sandboxTransportError,
   sandboxUrlHelpKey,
   sandboxUrlPlaceholder,
-  sandboxTransportError,
-  sandboxOptions,
   sessionCapValid,
   supportsSessionCap,
   usesSandboxTrafficUrl,
-  type SandboxInput,
-} from "~/features/machines/components/SandboxTargetFields";
-import { SandboxStaleRevisionAlert } from "~/features/machines/components/SandboxTargetSettingsEditor";
-import { VercelTargetOptions } from "~/features/machines/components/VercelTargetOptions";
-import {
-  isStaleSandboxRevision,
-  sandboxDriverDisplayName,
-  sandboxRevision,
-} from "~/features/machines/sandboxCapabilities";
+} from "~/features/machines/sandboxInput";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
@@ -148,7 +149,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
     value.hosting === "saas" &&
     (value.dataProcessor.trim() === "" || value.dataProcessor.trim().length > 200);
   const schemaChanged =
-    JSON.stringify(value.schema) !== JSON.stringify(driver?.configuration_schema) &&
+    !sameConfigurationSchema(value.schema, driver?.configuration_schema) &&
     (value.schema !== undefined || !isBuiltinDriver(value.driver));
   const unavailable =
     Boolean(selectedUnsupported) ||

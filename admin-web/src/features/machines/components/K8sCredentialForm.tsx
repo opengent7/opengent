@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { isApiError } from "~/api/errors";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -18,56 +17,27 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import {
+  emptyK8sCredential,
+  extractK8sCheckError,
+  K8S_CREDENTIAL_KINDS,
+  k8sCredentialBody,
+  type K8sCredentialInputState,
+  k8sCredentialValid,
+} from "~/features/machines/k8sCredential";
 import { useApiMutation } from "~/hooks/useApiMutation";
+
+export {
+  emptyK8sCredential,
+  extractK8sCheckError,
+  k8sCredentialBody,
+  type K8sCredentialInputState,
+  k8sCredentialValid,
+};
 
 type Credential = components["schemas"]["K8sCredential"];
 type Check = components["schemas"]["K8sCredentialCheck"];
-const KINDS = ["kubeconfig", "token"] as const;
-
-export type K8sCredentialInputState = {
-  kind: (typeof KINDS)[number];
-  kubeconfig: string;
-  apiServer: string;
-  ca: string;
-  token: string;
-};
-
-export const emptyK8sCredential: K8sCredentialInputState = {
-  kind: "token",
-  kubeconfig: "",
-  apiServer: "",
-  ca: "",
-  token: "",
-};
-
-export function k8sCredentialValid(v: K8sCredentialInputState): boolean {
-  return v.kind === "kubeconfig"
-    ? v.kubeconfig.trim() !== ""
-    : /^https:\/\/\S+$/.test(v.apiServer) && v.ca.trim() !== "" && v.token.trim() !== "";
-}
-
-export function k8sCredentialBody(
-  v: K8sCredentialInputState,
-): components["schemas"]["K8sCredentialInput"] {
-  return v.kind === "kubeconfig"
-    ? { kind: v.kind, kubeconfig: v.kubeconfig, insecure_skip_tls_verify: false }
-    : {
-        kind: v.kind,
-        api_server: v.apiServer,
-        ca_pem: v.ca,
-        token: v.token.trim(),
-        insecure_skip_tls_verify: false,
-      };
-}
-
-export function extractK8sCheckError(err: unknown): Check | null {
-  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
-  const details = err.details as { field?: string; check?: Check } | undefined;
-  if (!details?.check) return null;
-  return details.field === "k8s_credential" || details.field === "credential"
-    ? details.check
-    : null;
-}
+const KINDS = K8S_CREDENTIAL_KINDS;
 
 type K8sCredentialFieldsProps = {
   rbac: {
@@ -148,7 +118,7 @@ export function K8sCredentialFields({ rbac, value, onChange, disabled }: K8sCred
           <Textarea
             id="k8s-kubeconfig"
             rows={5}
-            className="font-mono text-xs"
+            className="field-sizing-fixed max-h-64 overflow-y-auto font-mono text-xs"
             disabled={disabled}
             value={value.kubeconfig}
             onChange={(e) => set({ kubeconfig: e.target.value })}

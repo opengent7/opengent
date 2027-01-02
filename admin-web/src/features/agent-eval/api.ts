@@ -3,11 +3,12 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
-import { isTrialActive } from "~/features/agent-eval/helpers";
+import { evalRunPollIntervalMs, isTrialActive } from "~/features/agent-eval/helpers";
 import { tenantKeys } from "~/features/tenants/api";
 
 export {
   computeLiveArmComparisons,
+  evalRunPollIntervalMs,
   isTrialActive,
   parseCommandArgs,
   trialTotalTokens,
@@ -123,7 +124,13 @@ export const evalRunDetailQuery = (tenant: string, runId: string) =>
         signal,
       }),
     refetchInterval: (q) =>
-      backoffPollInterval(q.state.data?.trials.some(isTrialActive) ? 3000 : false, q),
+      backoffPollInterval(
+        q.state.data?.trials.some(isTrialActive)
+          ? evalRunPollIntervalMs(q.state.data.trials.length)
+          : false,
+        q,
+      ),
+    refetchIntervalInBackground: false,
   });
 
 export const evalTrialQuery = (tenant: string, trialId: string) =>
@@ -137,6 +144,7 @@ export const evalTrialQuery = (tenant: string, trialId: string) =>
       }),
     refetchInterval: (q) =>
       backoffPollInterval(q.state.data && isTrialActive(q.state.data) ? 3000 : false, q),
+    refetchIntervalInBackground: false,
   });
 
 export const evalTrialPayloadsQuery = (tenant: string, trialId: string) =>
