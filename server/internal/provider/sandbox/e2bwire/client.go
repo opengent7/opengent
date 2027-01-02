@@ -22,13 +22,14 @@ import (
 )
 
 const (
-	APIKeyHeader = "X-API-KEY"
-	EnvdPort     = 49983
-	MetaInstance = "opengent.instance"
-	MetaTemplate = "opengent.template"
-	MetaTenant   = "opengent.tenant"
-	CallTimeout  = 60 * time.Second
-	MissingPolls = 30
+	APIKeyHeader           = "X-API-KEY"
+	EnvdPort               = 49983
+	MetaInstance           = "opengent.instance"
+	MetaTemplate           = "opengent.template"
+	MetaTenant             = "opengent.tenant"
+	CallTimeout            = 60 * time.Second
+	MissingPolls           = 30
+	maxAbsencePollInterval = 500 * time.Millisecond
 )
 
 var ErrSandboxMissing = errors.New("sandbox does not exist and creating an empty replacement is not allowed")
@@ -131,6 +132,10 @@ func (c *Client) Interval() time.Duration {
 		return 2 * time.Second
 	}
 	return c.PollInterval
+}
+
+func (c *Client) absencePollInterval() time.Duration {
+	return min(c.Interval(), maxAbsencePollInterval)
 }
 
 func (c *Client) Do(ctx context.Context, t sandbox.Target, method, path string, body, out any) error {
@@ -587,7 +592,7 @@ func (c *Client) Create(ctx context.Context, t sandbox.Target, body map[string]a
 func (c *Client) findForDeletion(ctx context.Context, t sandbox.Target, inst provider.Instance) (*Listed, error) {
 	check := *c
 	if c.AbsencePolls > 0 {
-		check.PollInterval = min(c.Interval(), 500*time.Millisecond)
+		check.PollInterval = c.absencePollInterval()
 	}
 	return check.findAfterDelay(ctx, t, inst, max(c.AbsencePolls, 2))
 }
@@ -674,7 +679,9 @@ func (c *Client) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
 		s, err = c.FindByHandle(ctx, t, r.Instance, handle)
 	} else {
-		s, err = c.findAfterDelay(ctx, t, r.Instance, MissingPolls)
+		check := *c
+		check.PollInterval = c.absencePollInterval()
+		s, err = check.findAfterDelay(ctx, t, r.Instance, MissingPolls)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
@@ -740,8 +747,10 @@ func (c *Client) waitState(ctx context.Context, t sandbox.Target, inst provider.
 		if s == nil && missing <= 0 {
 			return fmt.Errorf("%s: the sandbox of %s disappeared while waiting for %s", c.prefix(), instanceID, want)
 		}
+		wait := c.Interval()
 		if s == nil {
 			missing--
+			wait = c.absencePollInterval()
 		} else if sandboxID != "" && s.SandboxID != sandboxID || want == "paused" && !stopStartedAt.IsZero() && !s.StartedAt.Equal(stopStartedAt) {
 			return fmt.Errorf("%s: %w (%s: state=%s run=%s)", c.prefix(), ErrPauseSupersededRun, instanceID, s.State, SandboxRunID(s))
 		} else if s.State == want {
@@ -750,7 +759,7 @@ func (c *Client) waitState(ctx context.Context, t sandbox.Target, inst provider.
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%s: waiting for the sandbox of %s to become %s: %w", c.prefix(), instanceID, want, ctx.Err())
-		case <-time.After(c.Interval()):
+		case <-time.After(wait):
 		}
 	}
 }
