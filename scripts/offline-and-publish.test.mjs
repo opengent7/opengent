@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -1483,6 +1483,9 @@ function createStreamSshFixture({ localAmd64Present = "0" } = {}) {
   writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
   writeFileSync(join(stateDir, "interrupt_marker"), "\n");
   writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
+  writeFileSync(join(stateDir, "exec_real_remote_probe"), "0\n");
+  writeFileSync(join(stateDir, "local_save_large"), "0\n");
+  writeFileSync(join(stateDir, "remote_load_exit_early"), "0\n");
   writeFileSync(join(stateDir, "log.txt"), "");
   writeFileSync(join(stateDir, "ssh_argv.txt"), "");
   writeFileSync(join(stateDir, "save_env.txt"), "");
@@ -1605,6 +1608,10 @@ case "$1" in
       cat "$STATE/local_save_err_msg" >&2
       exit "$save_rc"
     fi
+    if [ "$(tr -d '\\n' < "$STATE/local_save_large")" = "1" ]; then
+      yes 'mock-image-tar-stream-padding-block-0123456789abcdef' | head -c 524288
+      exit 0
+    fi
     printf 'mock-image-tar-stream'
     exit 0
     ;;
@@ -1634,6 +1641,10 @@ if [[ "$cmd" == *"docker info"* ]]; then
     kill -TERM "$target_pid"
     exit 143
   fi
+  if [ "$(tr -d '\\n' < "$STATE/exec_real_remote_probe")" = "1" ]; then
+    PATH="${remoteMockBin}:/usr/bin:/bin" eval "$cmd"
+    exit $?
+  fi
   cat "$STATE/remote_arch"
   info_rc="$(tr -d '\\n' < "$STATE/remote_info_rc")"
   if [ "$info_rc" != "0" ]; then
@@ -1660,7 +1671,7 @@ if [[ "$cmd" == *"docker load"* ]]; then
     else
       gzip -dc >/dev/null
     fi
-  else
+  elif [ "$(tr -d '\\n' < "$STATE/remote_load_exit_early")" != "1" ]; then
     cat >/dev/null
   fi
   cat "$STATE/remote_load_stdout"
@@ -2053,7 +2064,7 @@ exec "${realGzip}" "$@"
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
     const failedLocalGzip = await spawnAsync(
       "bash",
-      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "gzip", "opengent/gateway:v0.1.16"],
       { cwd: root, env: { ...env, PATH: `${badGzipBin}:${env.PATH}`, TMPDIR: isolatedGzipTmp }, encoding: "utf8" },
     );
     assert.equal(failedLocalGzip.status, 1);
@@ -2130,8 +2141,8 @@ exit 1
   }
 });
 
-test("stream-images-ssh.sh: zstd/pigz/gzip compressor negotiation, explicit overrides, and failure classification", async () => {
-  const { work, stateDir, remoteMockBin, env, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+test("stream-images-ssh.sh: zstd/pigz/gzip compressor negotiation, real probe parsing, SIGPIPE classification, and isolated PATH", async () => {
+  const { work, binDir, stateDir, remoteMockBin, env, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
   try {
     // Reject unsupported --compressor values before touching SSH/Docker.
     const badCodec = await spawnAsync(
@@ -2142,33 +2153,76 @@ test("stream-images-ssh.sh: zstd/pigz/gzip compressor negotiation, explicit over
     assert.equal(badCodec.status, 2);
     assert.match(badCodec.stderr, /unsupported --compressor value/);
 
-    // Reject malformed multi-pipe or unknown codec token in remote probe output (fail closed).
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64|lz4\n");
+    // Build truly isolated POSIX-only tool directory (excluding host zstd & pigz) so auto-negotiation tests are deterministic.
+    const posixBin = join(work, "posix-only-bin");
+    mkdirSync(posixBin, { recursive: true });
+    for (const tool of ["bash", "sh", "cat", "rm", "mktemp", "chmod", "sed", "tr", "gzip", "head", "yes", "env", "wc"]) {
+      const resolved = (await execFileAsync("bash", ["-c", `command -v ${tool}`], { env: cleanBaseEnv, encoding: "utf8" })).trim();
+      symlinkSync(resolved, join(posixBin, tool));
+    }
+    const baseIsolatedPath = `${binDir}:${posixBin}`;
+
+    // Execute the ACTUAL remote POSIX sh probe body against mocked remote docker + zstd across edge cases.
+    writeFileSync(join(stateDir, "exec_real_remote_probe"), "1\n");
+    writeFileSync(
+      join(remoteMockBin, "zstd"),
+      `#!/bin/sh
+if [ "\${1:-}" = "-dc" ]; then
+  cat
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    for (const [label, payload, expectStatus, expectZstd] of [
+      ["lf", "x86_64\n", 0, true],
+      ["crlf", "x86_64\r\n", 0, true],
+      ["trailing_blank_line", "x86_64\n\n", 1, false],
+      ["motd_prefix", "Welcome MOTD\nx86_64\n", 1, false],
+    ]) {
+      const payloadHex = Buffer.from(payload, "utf8").toString("hex");
+      writeFileSync(
+        join(remoteMockBin, "docker"),
+        `#!/bin/sh
+"${process.execPath}" -e 'process.stdout.write(Buffer.from("${payloadHex}", "hex"))'
+exit 0
+`,
+        { mode: 0o755 },
+      );
+      const probeRes = await spawnAsync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "gzip", "--dry-run", "opengent/gateway:v0.1.16"],
+        { cwd: root, env: { ...env, PATH: baseIsolatedPath }, encoding: "utf8" },
+      );
+      assert.equal(probeRes.status, expectStatus, `real remote probe (${label}) status=${probeRes.status}: ${probeRes.stderr}`);
+      if (expectStatus === 0 && expectZstd) {
+        assert.match(probeRes.stdout, /linux\/amd64/);
+      }
+    }
+
+    // Reject unknown codec sentinel token (fail closed).
+    writeFileSync(join(stateDir, "exec_real_remote_probe"), "0\n");
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:lz4\n");
     const badProbeCodec = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
-      { cwd: root, env, encoding: "utf8" },
+      { cwd: root, env: { ...env, PATH: baseIsolatedPath }, encoding: "utf8" },
     );
     assert.equal(badProbeCodec.status, 1);
     assert.match(badProbeCodec.stderr, /unsupported remote Docker architecture/);
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64|zstd|extra\n");
-    const badProbeExtra = await spawnAsync(
-      "bash",
-      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
-      { cwd: root, env, encoding: "utf8" },
-    );
-    assert.equal(badProbeExtra.status, 1);
 
-    // Prepare mock local zstd & pigz bins (recording invocations) alongside a minimal PATH without host zstd/pigz.
-    const codecBin = join(work, "codec-bin");
+    // Prepare separate mock dirs for zstd-only and pigz-only to test each capability independently.
+    const zstdOnlyBin = join(work, "zstd-only-bin");
+    const pigzOnlyBin = join(work, "pigz-only-bin");
     const compLog = join(work, "comp.log");
-    mkdirSync(codecBin, { recursive: true });
+    mkdirSync(zstdOnlyBin, { recursive: true });
+    mkdirSync(pigzOnlyBin, { recursive: true });
     writeFileSync(
-      join(codecBin, "zstd"),
+      join(zstdOnlyBin, "zstd"),
       `#!/usr/bin/env bash
 echo "local-zstd $*" >> "${compLog}"
 if [ "\${MOCK_ZSTD_FAIL:-0}" = "1" ]; then
-  cat >/dev/null
   echo "local zstd err (\${MOCK_ZSTD_SENTINEL:-})" >&2
   exit 9
 fi
@@ -2177,9 +2231,13 @@ cat
       { mode: 0o755 },
     );
     writeFileSync(
-      join(codecBin, "pigz"),
+      join(pigzOnlyBin, "pigz"),
       `#!/usr/bin/env bash
 echo "local-pigz $*" >> "${compLog}"
+if [ "\${MOCK_PIGZ_FAIL:-0}" = "1" ]; then
+  echo "local pigz err (\${MOCK_PIGZ_SENTINEL:-})" >&2
+  exit 8
+fi
 exec gzip "$@"
 `,
       { mode: 0o755 },
@@ -2193,56 +2251,141 @@ exit 0
 `,
       { mode: 0o755 },
     );
-    writeFileSync(
-      join(remoteMockBin, "zstd"),
-      `#!/bin/sh
-if [ "\${1:-}" = "-dc" ]; then
-  cat
-  exit 0
-fi
-exit 1
-`,
-      { mode: 0o755 },
-    );
 
-    // (1) Auto-negotiation picks zstd when remote probe reports x86_64|zstd and local zstd exists.
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64|zstd\n");
-    writeFileSync(join(stateDir, "exec_real_remote_load"), "1\n");
-    writeFileSync(compLog, "");
-    const autoZstdDry = await spawnAsync(
+    // (1) Auto-negotiation: no local zstd/pigz -> gzip; local pigz only -> pigz; local zstd + remote zstd -> zstd; local zstd + remote gzip -> gzip (when pigz absent).
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:zstd\n");
+    const autoGzipOnly = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
+      { cwd: root, env: { ...env, PATH: baseIsolatedPath }, encoding: "utf8" },
     );
-    assert.equal(autoZstdDry.status, 0, autoZstdDry.stderr);
-    assert.match(autoZstdDry.stdout, /compressor=zstd/);
+    assert.equal(autoGzipOnly.status, 0, autoGzipOnly.stderr);
+    assert.match(autoGzipOnly.stdout, /compressor=gzip/);
 
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "1\n");
+    writeFileSync(compLog, "");
     const autoZstd = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
     );
     assert.equal(autoZstd.status, 0, autoZstd.stderr);
     assert.match(autoZstd.stdout, /compressor=zstd/);
     assert.match(autoZstd.stdout, /verified 1 linux\/amd64 image\(s\) loaded/);
     assert.match(readFileSync(compLog, "utf8"), /local-zstd -T0 -3 -q -c/);
 
-    // (2) Local zstd failure classifies as local_zstd_failed and redacts stderr marker.
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:gzip\n");
+    const autoZstdRemoteAbsentNoPigz = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(autoZstdRemoteAbsentNoPigz.status, 0, autoZstdRemoteAbsentNoPigz.stderr);
+    assert.match(autoZstdRemoteAbsentNoPigz.stdout, /compressor=gzip/);
+
+    writeFileSync(compLog, "");
+    const autoPigz = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${pigzOnlyBin}:${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(autoPigz.status, 0, autoPigz.stderr);
+    assert.match(autoPigz.stdout, /compressor=pigz/);
+    assert.match(readFileSync(compLog, "utf8"), /local-pigz -1/);
+
+    // (2) Explicit --compressor zstd must fail BEFORE streaming/pulling when remote probe reports zstd absent (__OG_CODEC__:gzip).
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:gzip\n");
+    const explicitZstdRemoteAbsent = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(explicitZstdRemoteAbsent.status, 1);
+    assert.match(explicitZstdRemoteAbsent.stderr, /category=remote_zstd_unavailable/);
+
+    // Legacy 1-field probe (unknown remote zstd status) permits explicit --compressor zstd and relies on runtime failure classification.
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+    const legacyExplicitZstdDry = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(legacyExplicitZstdDry.status, 0, legacyExplicitZstdDry.stderr);
+    assert.match(legacyExplicitZstdDry.stdout, /compressor=zstd/);
+
+    // (3) Large (>512KB) stream upstream SIGPIPE (141) must NOT mask real downstream failure in local zstd, local pigz, SSH 255, remote zstd 127, or remote load failure.
+    writeFileSync(join(stateDir, "local_save_large"), "1\n");
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:zstd\n");
+
     const zstdSentinel = "SYNTHETIC_LOCAL_ZSTD_MARKER_801";
-    const failLocalZstd = await spawnAsync(
+    const failLocalZstdEarly = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       {
         cwd: root,
-        env: { ...env, PATH: `${codecBin}:${env.PATH}`, MOCK_ZSTD_FAIL: "1", MOCK_ZSTD_SENTINEL: zstdSentinel },
+        env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}`, MOCK_ZSTD_FAIL: "1", MOCK_ZSTD_SENTINEL: zstdSentinel },
         encoding: "utf8",
       },
     );
-    assert.equal(failLocalZstd.status, 1);
-    assert.match(failLocalZstd.stderr, /category=local_zstd_failed, exit=9/);
-    assert.equal(failLocalZstd.stderr.includes(zstdSentinel), false);
+    assert.equal(failLocalZstdEarly.status, 1);
+    assert.match(failLocalZstdEarly.stderr, /category=local_zstd_failed, exit=9/);
+    assert.equal(failLocalZstdEarly.stderr.includes(zstdSentinel), false);
 
-    // (3) Remote zstd exit-1 in real remote POSIX pipeline fails closed even if remote docker load exits 0.
+    const pigzSentinel = "SYNTHETIC_LOCAL_PIGZ_MARKER_803";
+    const failLocalPigzEarly = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "pigz", "opengent/gateway:v0.1.16"],
+      {
+        cwd: root,
+        env: { ...env, PATH: `${pigzOnlyBin}:${baseIsolatedPath}`, MOCK_PIGZ_FAIL: "1", MOCK_PIGZ_SENTINEL: pigzSentinel },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(failLocalPigzEarly.status, 1);
+    assert.match(failLocalPigzEarly.stderr, /category=local_pigz_failed, exit=8/);
+    assert.equal(failLocalPigzEarly.stderr.includes(pigzSentinel), false);
+
+    // Downstream SSH exit 255 / remote zstd 127 / remote load exit 1 with early stdin close -> upstream SIGPIPE (141) must yield downstream category.
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_exit_early"), "1\n");
+
+    writeFileSync(join(stateDir, "remote_load_rc"), "255\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "ssh transport dropped\n");
+    const ssh255Early = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(ssh255Early.status, 1);
+    assert.match(ssh255Early.stderr, /category=ssh_failed, exit=255/);
+
+    writeFileSync(join(stateDir, "remote_load_rc"), "127\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "sh: 1: zstd: not found\n");
+    const missingRemoteZstdEarly = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(missingRemoteZstdEarly.status, 1);
+    assert.match(missingRemoteZstdEarly.stderr, /category=remote_zstd_unavailable, exit=127/);
+
+    writeFileSync(join(stateDir, "remote_load_rc"), "1\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "open /var/lib/docker: no space left on device\n");
+    const remoteLoadFailEarly = await spawnAsync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
+    );
+    assert.equal(remoteLoadFailEarly.status, 1);
+    assert.match(remoteLoadFailEarly.stderr, /category=remote_load_failed, exit=1/);
+
+    writeFileSync(join(stateDir, "local_save_large"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_exit_early"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+
+    // (4) Remote zstd exit-1 in real remote POSIX pipeline fails closed even if remote docker load exits 0.
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "1\n");
     const remoteZstdSentinel = "SYNTHETIC_REMOTE_ZSTD_MARKER_802";
     writeFileSync(
       join(remoteMockBin, "zstd"),
@@ -2256,44 +2399,19 @@ exit 1
     const failRemoteZstd = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
     );
     assert.equal(failRemoteZstd.status, 1);
+    assert.match(failRemoteZstd.stderr, /category=remote_load_failed, exit=1/);
     assert.equal(failRemoteZstd.stderr.includes(remoteZstdSentinel), false);
     assert.equal(/verified .* image\(s\) loaded/.test(failRemoteZstd.stdout), false);
 
-    // (4) Remote zstd missing (exit 127) classifies as remote_zstd_unavailable.
-    writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
-    writeFileSync(join(stateDir, "remote_load_rc"), "127\n");
-    writeFileSync(join(stateDir, "remote_load_stderr"), "sh: 1: zstd: not found\n");
-    const missingRemoteZstd = await spawnAsync(
-      "bash",
-      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "zstd", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
-    );
-    assert.equal(missingRemoteZstd.status, 1);
-    assert.match(missingRemoteZstd.stderr, /category=remote_zstd_unavailable, exit=127/);
-    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
-    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
-
-    // (5) Auto-negotiation falls back to pigz when remote reports gzip and local pigz is available.
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64|gzip\n");
-    writeFileSync(compLog, "");
-    const autoPigz = await spawnAsync(
-      "bash",
-      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
-    );
-    assert.equal(autoPigz.status, 0, autoPigz.stderr);
-    assert.match(autoPigz.stdout, /compressor=pigz/);
-    assert.match(readFileSync(compLog, "utf8"), /local-pigz -1/);
-
-    // (6) Explicit --compressor gzip overrides zstd/pigz availability.
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64|zstd\n");
+    // (5) Explicit --compressor gzip overrides zstd/pigz availability.
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n__OG_CODEC__:zstd\n");
     const forcedGzip = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--compressor", "gzip", "--dry-run", "opengent/gateway:v0.1.16"],
-      { cwd: root, env: { ...env, PATH: `${codecBin}:${env.PATH}` }, encoding: "utf8" },
+      { cwd: root, env: { ...env, PATH: `${zstdOnlyBin}:${pigzOnlyBin}:${baseIsolatedPath}` }, encoding: "utf8" },
     );
     assert.equal(forcedGzip.status, 0, forcedGzip.stderr);
     assert.match(forcedGzip.stdout, /compressor=gzip/);
