@@ -4856,16 +4856,16 @@ func checkGoLintTrapsAST(req checkRequest) checkResult {
 
 var (
 	evalMigrationTsRE              = regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
-	evalPgCreateTableRE            = regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
-	evalPgDropTableDownRE          = regexp.MustCompile(`(?is)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgCreateTableRE            = regexp.MustCompile(`(?is)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)`)
+	evalPgDropTableDownRE          = regexp.MustCompile(`(?is)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)`)
 	evalPgCreateEnumRE             = regexp.MustCompile(`(?is)\bCREATE\s+TYPE\b[^;]*\bAS\s+ENUM\b`)
 	evalPgBareTimestampRE          = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\b`)
 	evalPgTimestampTZRE            = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
 	evalPgTimestamptzRE            = regexp.MustCompile(`(?i)\bTIMESTAMPTZ\b|\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
 	evalPgCompositeFKSetNullBareRE = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\([^)]*,[^)]*\)\s*REFERENCES\s+[^(]+\([^)]+\)\s*ON\s+DELETE\s+SET\s+NULL(?:\s*[^(\s]|$)`)
 	evalPgCompositeFKSetNullColRE  = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*project_id\s*\)\s*REFERENCES\s+(?:(?:"public"|public)\s*\.\s*)?projects\s*\(\s*tenant_id\s*,\s*id\s*\)\s*ON\s+DELETE\s+SET\s+NULL\s*\(\s*project_id\s*\)`)
-	evalPgPolicyStmtRE             = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER)\s+POLICY\b[^;]*`)
-	evalPgPolicyTargetTableRE      = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER)\s+POLICY\s+\S+\s+ON\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgPolicyStmtRE             = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER|DROP)\s+POLICY\b[^;]*`)
+	evalPgPolicyTargetTableRE      = regexp.MustCompile(`(?is)\b(CREATE|ALTER|DROP)\s+POLICY\s+(?:IF\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\s+ON\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)`)
 	evalPgPolicyPermissiveRE       = regexp.MustCompile(`(?is)\bOR\s+TRUE\b|\b1\s*=\s*1\b|\bUSING\s*\(\s*TRUE\s*\)|\bWITH\s+CHECK\s*\(\s*TRUE\s*\)`)
 	evalPgWrappedTenantHelperRE    = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_tenant_id\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
 	evalPgWrappedPlatformHelperRE  = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?app_platform_scope\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
@@ -4874,11 +4874,9 @@ var (
 	evalPgScopeHelperWrappedRE     = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
 	evalPgScopeHelperBareRE        = regexp.MustCompile(`(?is)(?:^|[^A-Za-z0-9_$."'])(?:(?:"public"|public)\s*\.\s*)?(app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
 	evalPgScopeHelperNestedRE      = regexp.MustCompile(`(?is)\(\s*SELECT\s+\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
-	evalPgEnableRLSRE              = regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b`)
-	evalPgForceRLSRE               = regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\b`)
 	evalPgStatusCheckRE            = regexp.MustCompile(`(?is)\bCHECK\s*\([^;]*status[^;]*\)`)
 	evalSqlcDeclRE                 = regexp.MustCompile(`(?m)^--\s*name:\s*ListTenantWebhookEndpoints\s+:(?:many|one|exec|execrows|execresult)\b`)
-	evalPgQueryFromRE              = regexp.MustCompile(`(?is)\bFROM\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)\b`)
+	evalPgQueryFromRE              = regexp.MustCompile(`(?is)\bFROM\s+(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)`)
 	evalPgQueryWhereRE             = regexp.MustCompile(`(?is)\bWHERE\b([\s\S]*)`)
 )
 
@@ -5540,21 +5538,28 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 	if !evalPgCompositeFKSetNullColRE.MatchString(upCode) {
 		failures = append(failures, "migration missing composite FOREIGN KEY (tenant_id, project_id) REFERENCES projects(tenant_id, id) ON DELETE SET NULL (project_id)")
 	}
-	rlsToggleRE := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints)(?:\s*\*)?\s+(ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\b`)
+	alterWebhookTableRE := regexp.MustCompile(`(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:(?:"public"|public)\s*\.\s*)?(?:"webhook_endpoints"|webhook_endpoints\b)(?:\s*\*)?([^;]*)`)
+	rlsActionRE := regexp.MustCompile(`(?is)^\s*(ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY\s*$`)
 	rlsRestrictiveRE := regexp.MustCompile(`(?is)\bAS\s+RESTRICTIVE\b`)
 	rlsEnabledEffective := false
 	rlsForcedEffective := false
-	for _, m := range rlsToggleRE.FindAllStringSubmatch(upCode, -1) {
-		act := strings.ToUpper(strings.Join(strings.Fields(m[1]), " "))
-		switch act {
-		case "ENABLE":
-			rlsEnabledEffective = true
-		case "DISABLE":
-			rlsEnabledEffective = false
-		case "FORCE":
-			rlsForcedEffective = true
-		case "NO FORCE":
-			rlsForcedEffective = false
+	for _, m := range alterWebhookTableRE.FindAllStringSubmatch(upCode, -1) {
+		for _, actPart := range evalSplitTopLevelSQLCommas(m[1]) {
+			am := rlsActionRE.FindStringSubmatch(actPart)
+			if len(am) < 2 {
+				continue
+			}
+			act := strings.ToUpper(strings.Join(strings.Fields(am[1]), " "))
+			switch act {
+			case "ENABLE":
+				rlsEnabledEffective = true
+			case "DISABLE":
+				rlsEnabledEffective = false
+			case "FORCE":
+				rlsForcedEffective = true
+			case "NO FORCE":
+				rlsForcedEffective = false
+			}
 		}
 	}
 	if !rlsEnabledEffective {
@@ -5564,12 +5569,26 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 		failures = append(failures, "migration missing effective ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY")
 	}
 
+	normalizeSQLIdent := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+			return strings.ReplaceAll(s[1:len(s)-1], `""`, `"`)
+		}
+		return strings.ToLower(s)
+	}
+
 	policies := evalPgPolicyStmtRE.FindAllString(upCode, -1)
 	if len(policies) == 0 {
 		failures = append(failures, "migration missing CREATE POLICY statement for webhook_endpoints")
 	} else {
-		validTargetPolicies := 0
-		invalidPermissiveTargetPolicies := 0
+		type policyState struct {
+			restrictive bool
+			hasUsing    bool
+			usingOK     bool
+			hasWC       bool
+			wcOK        bool
+		}
+		activeTargetPolicies := map[string]policyState{}
 		for _, stmt := range policies {
 			if evalHasUnwrappedScopeHelper(stmt) {
 				failures = append(failures, "RLS policy calls scope helper without single scalar InitPlan wrapper (SELECT ...())")
@@ -5577,30 +5596,49 @@ func checkPgMigrationRLSAST(req checkRequest) checkResult {
 			if evalPgPolicyPermissiveRE.MatchString(stmt) {
 				failures = append(failures, "RLS policy contains permissive bypass predicate (OR TRUE / 1=1 / USING (TRUE))")
 			}
-			if !evalPgPolicyTargetTableRE.MatchString(stmt) {
+			pm := evalPgPolicyTargetTableRE.FindStringSubmatch(stmt)
+			if len(pm) < 3 {
 				continue
 			}
-			isRestrictive := rlsRestrictiveRE.MatchString(stmt)
+			verb := strings.ToUpper(pm[1])
+			pKey := normalizeSQLIdent(pm[2])
+			if verb == "DROP" {
+				delete(activeTargetPolicies, pKey)
+				continue
+			}
 			usingLoc := evalPgPolicyUsingRE.FindStringIndex(stmt)
 			wcLoc := evalPgPolicyWithCheckRE.FindStringIndex(stmt)
-			usingOK := false
+			st := activeTargetPolicies[pKey]
+			if verb == "CREATE" {
+				st = policyState{
+					restrictive: rlsRestrictiveRE.MatchString(stmt),
+					wcOK:        true,
+				}
+			}
 			if usingLoc != nil {
+				st.hasUsing = true
 				usingBody, _, okU := evalExtractParenBody(stmt, usingLoc[1]-1)
-				usingOK = okU && evalCheckTenantPlatformPredicate(usingBody, true)
+				st.usingOK = okU && evalCheckTenantPlatformPredicate(usingBody, true)
 			}
-			wcOK := true
 			if wcLoc != nil {
+				st.hasWC = true
 				wcBody, _, okWC := evalExtractParenBody(stmt, wcLoc[1]-1)
-				wcOK = okWC && evalCheckTenantPlatformPredicate(wcBody, true)
+				st.wcOK = okWC && evalCheckTenantPlatformPredicate(wcBody, true)
 			}
-			if !isRestrictive {
-				// PostgreSQL ORs permissive policies together: EVERY permissive policy on webhook_endpoints must strictly enforce tenant/platform isolation!
-				if (usingLoc != nil && !usingOK) || (wcLoc != nil && !wcOK) || (usingLoc == nil && wcLoc == nil) {
+			activeTargetPolicies[pKey] = st
+		}
+
+		validTargetPolicies := 0
+		invalidPermissiveTargetPolicies := 0
+		for _, st := range activeTargetPolicies {
+			if !st.restrictive {
+				// PostgreSQL ORs permissive policies together: EVERY active permissive policy on webhook_endpoints must strictly enforce tenant/platform isolation!
+				if (st.hasUsing && !st.usingOK) || (st.hasWC && !st.wcOK) || (!st.hasUsing && !st.hasWC) {
 					invalidPermissiveTargetPolicies++
 					continue
 				}
 			}
-			if usingLoc != nil && usingOK && wcOK {
+			if st.hasUsing && st.usingOK && st.wcOK {
 				validTargetPolicies++
 			}
 		}
