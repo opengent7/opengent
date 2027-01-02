@@ -21,6 +21,7 @@ import (
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
@@ -29,6 +30,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/memory"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 )
@@ -300,6 +302,109 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 	return files, commit, err
 }
 
+const ogFetchedRef = plumbing.ReferenceName("refs/heads/og-fetch")
+
+func isSafeShortRef(ref string) bool {
+	if ref == "" || ref == "HEAD" || plumbing.IsHash(ref) {
+		return false
+	}
+	if strings.HasPrefix(ref, "+") ||
+		strings.HasPrefix(ref, "refs/") ||
+		strings.HasPrefix(ref, "heads/") ||
+		strings.HasPrefix(ref, "tags/") ||
+		strings.HasPrefix(ref, "remotes/") {
+		return false
+	}
+	return !strings.ContainsAny(ref, ":* \t\r\n")
+}
+
+func isFatalGitFetchErr(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	return ctx.Err() != nil ||
+		errors.Is(err, ErrFetch) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, transport.ErrAuthenticationRequired) ||
+		errors.Is(err, transport.ErrAuthorizationFailed) ||
+		errors.Is(err, transport.ErrRepositoryNotFound)
+}
+
+func findRemoteRefForCommit(refs []*plumbing.Reference, wantCommit, preferRef string) (plumbing.ReferenceName, bool) {
+	refByName := make(map[plumbing.ReferenceName]plumbing.Hash, len(refs))
+	peeledTagByCommit := make(map[string]plumbing.ReferenceName)
+	for _, r := range refs {
+		if r.Type() != plumbing.HashReference {
+			continue
+		}
+		name := r.Name()
+		nameStr := name.String()
+		if base, peeled := strings.CutSuffix(nameStr, "^{}"); peeled {
+			if _, exists := peeledTagByCommit[r.Hash().String()]; !exists {
+				peeledTagByCommit[r.Hash().String()] = plumbing.ReferenceName(base)
+			}
+			continue
+		}
+		refByName[name] = r.Hash()
+	}
+
+	if preferRef != "" {
+		for _, cand := range []plumbing.ReferenceName{
+			plumbing.NewBranchReferenceName(preferRef),
+			plumbing.NewTagReferenceName(preferRef),
+		} {
+			if h, ok := refByName[cand]; ok && h.String() == wantCommit {
+				return cand, true
+			}
+		}
+		tagPeeled := plumbing.ReferenceName(plumbing.NewTagReferenceName(preferRef).String() + "^{}")
+		for _, r := range refs {
+			if r.Name() == tagPeeled && r.Hash().String() == wantCommit {
+				return plumbing.NewTagReferenceName(preferRef), true
+			}
+		}
+	}
+
+	if h, ok := refByName[plumbing.HEAD]; ok && h.String() == wantCommit {
+		return plumbing.HEAD, true
+	}
+	for _, r := range refs {
+		if r.Type() != plumbing.HashReference {
+			continue
+		}
+		name := r.Name()
+		if (name.IsBranch() || name.IsTag()) && !strings.HasSuffix(name.String(), "^{}") && r.Hash().String() == wantCommit {
+			return name, true
+		}
+	}
+	if tagRef, ok := peeledTagByCommit[wantCommit]; ok {
+		return tagRef, true
+	}
+	return "", false
+}
+
+func resolveRemoteBranchOrTag(refs []*plumbing.Reference, ref string) (plumbing.ReferenceName, bool) {
+	branch := plumbing.NewBranchReferenceName(ref)
+	tag := plumbing.NewTagReferenceName(ref)
+	var hasTag bool
+	for _, r := range refs {
+		if r.Type() != plumbing.HashReference {
+			continue
+		}
+		switch r.Name() {
+		case branch:
+			return branch, true
+		case tag:
+			hasTag = true
+		}
+	}
+	if hasTag {
+		return tag, true
+	}
+	return "", false
+}
+
 func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, string, func(), error) {
 	tmp, err := os.MkdirTemp("", "opengent-git-*")
 	if err != nil {
@@ -316,7 +421,125 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	if src.Token != "" {
 		opts.Auth = &githttp.BasicAuth{Username: "git", Password: src.Token}
 	}
-	cloneShallow := func(ref string) (*git.Repository, error) {
+	listRemoteRefs := func() ([]*plumbing.Reference, error) {
+		rem := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{
+			Name: "origin",
+			URLs: []string{src.URL},
+		})
+		return rem.ListContext(ctx, &git.ListOptions{
+			Auth:          opts.Auth,
+			PeelingOption: git.AppendPeeled,
+		})
+	}
+	fetchShallowSpec := func(spec config.RefSpec) (*git.Repository, error) {
+		r, ierr := git.Init(newStorage(), nil)
+		if ierr != nil {
+			return nil, ierr
+		}
+		rem, rerr := r.CreateRemote(&config.RemoteConfig{
+			Name: "origin",
+			URLs: []string{src.URL},
+		})
+		if rerr != nil {
+			return nil, rerr
+		}
+		ferr := rem.FetchContext(ctx, &git.FetchOptions{
+			RemoteName: "origin",
+			RefSpecs:   []config.RefSpec{spec},
+			Depth:      1,
+			Tags:       git.NoTags,
+			Auth:       opts.Auth,
+		})
+		if ferr != nil && !errors.Is(ferr, git.NoErrAlreadyUpToDate) {
+			return nil, ferr
+		}
+		return r, nil
+	}
+	resolveCommitHash := func(r *git.Repository, h plumbing.Hash) plumbing.Hash {
+		for range 8 {
+			obj, terr := r.TagObject(h)
+			if terr != nil {
+				break
+			}
+			if c, cerr := obj.Commit(); cerr == nil {
+				return c.Hash
+			}
+			h = obj.Target
+		}
+		return h
+	}
+	headCommitHash := func(r *git.Repository) (plumbing.Hash, error) {
+		head, herr := r.Head()
+		if herr != nil {
+			return plumbing.ZeroHash, herr
+		}
+		return resolveCommitHash(r, head.Hash()), nil
+	}
+
+	var (
+		repo        *git.Repository
+		fetchedHash plumbing.Hash
+	)
+	switch {
+	case src.Commit != "":
+		wantHash := plumbing.NewHash(src.Commit)
+		if r, serr := fetchShallowSpec(config.RefSpec(src.Commit + ":" + string(ogFetchedRef))); serr == nil {
+			if _, cerr := r.CommitObject(wantHash); cerr == nil {
+				repo = r
+			}
+		} else if isFatalGitFetchErr(ctx, serr) {
+			err = serr
+		}
+		if repo == nil && err == nil {
+			refs, lerr := listRemoteRefs()
+			if lerr != nil {
+				if isFatalGitFetchErr(ctx, lerr) {
+					err = lerr
+				}
+			} else if matchedRef, ok := findRemoteRefForCommit(refs, src.Commit, src.Ref); ok {
+				if r, serr := fetchShallowSpec(config.RefSpec(string(matchedRef) + ":" + string(ogFetchedRef))); serr == nil {
+					if _, cerr := r.CommitObject(wantHash); cerr == nil {
+						repo = r
+					}
+				} else if isFatalGitFetchErr(ctx, serr) {
+					err = serr
+				}
+			}
+		}
+		if repo == nil && err == nil {
+			opts.Tags = git.AllTags
+			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
+		}
+	case src.Ref != "":
+		if isSafeShortRef(src.Ref) {
+			repo, err = fetchShallowSpec(config.RefSpec(src.Ref + ":" + string(ogFetchedRef)))
+			if err == nil {
+				refObj, rerr := repo.Reference(ogFetchedRef, true)
+				if rerr != nil {
+					err = rerr
+				} else {
+					fetchedHash = resolveCommitHash(repo, refObj.Hash())
+				}
+			}
+		} else {
+			refs, lerr := listRemoteRefs()
+			if lerr != nil {
+				err = lerr
+			} else if matchedRef, ok := resolveRemoteBranchOrTag(refs, src.Ref); !ok {
+				err = plumbing.ErrReferenceNotFound
+			} else {
+				repo, err = fetchShallowSpec(config.RefSpec(string(matchedRef) + ":" + string(ogFetchedRef)))
+				if err == nil {
+					refObj, rerr := repo.Reference(ogFetchedRef, true)
+					if rerr != nil {
+						err = rerr
+					} else {
+						fetchedHash = resolveCommitHash(repo, refObj.Hash())
+					}
+				}
+			}
+		}
+	default:
 		shallow := &git.CloneOptions{
 			URL:          src.URL,
 			NoCheckout:   true,
@@ -325,59 +548,19 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 			SingleBranch: true,
 			Auth:         opts.Auth,
 		}
-		if ref == "" {
-			return git.CloneContext(ctx, newStorage(), nil, shallow)
-		}
-		var repo *git.Repository
-		var err error
-		for _, r := range []plumbing.ReferenceName{plumbing.NewBranchReferenceName(ref), plumbing.NewTagReferenceName(ref)} {
-			shallow.ReferenceName = r
-			repo, err = git.CloneContext(ctx, newStorage(), nil, shallow)
-			if !errors.Is(err, plumbing.ErrReferenceNotFound) && !isNoMatchingRef(err) {
-				break
-			}
-		}
-		return repo, err
-	}
-	headCommitHash := func(r *git.Repository) (plumbing.Hash, error) {
-		head, err := r.Head()
-		if err != nil {
-			return plumbing.ZeroHash, err
-		}
-		h := head.Hash()
-		if obj, err := r.TagObject(h); err == nil {
-			if c, err := obj.Commit(); err == nil {
-				h = c.Hash
-			}
-		}
-		return h, nil
-	}
-
-	var repo *git.Repository
-	switch {
-	case src.Commit != "":
-		if r, serr := cloneShallow(src.Ref); serr == nil {
-			if h, herr := headCommitHash(r); herr == nil && h.String() == src.Commit {
-				repo = r
-			}
-		}
-		if repo == nil {
-			opts.Tags = git.AllTags
-			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
-		}
-	case src.Ref != "":
-		repo, err = cloneShallow(src.Ref)
-	default:
-		repo, err = cloneShallow("")
+		repo, err = git.CloneContext(ctx, newStorage(), nil, shallow)
 	}
 	if err != nil {
 		cleanup()
 		return nil, "", nil, fetchErr(err)
 	}
 	var hash plumbing.Hash
-	if src.Commit != "" {
+	switch {
+	case src.Commit != "":
 		hash = plumbing.NewHash(src.Commit)
-	} else {
+	case !fetchedHash.IsZero():
+		hash = fetchedHash
+	default:
 		hash, err = headCommitHash(repo)
 		if err != nil {
 			cleanup()

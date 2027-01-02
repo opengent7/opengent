@@ -68,6 +68,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       [
         "openapi-server",
         "http-operations",
+        "ogctl-catalog",
         "openapi-sdk-go",
         "sqlc",
         "proto",
@@ -79,6 +80,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
         "sdk-python",
       ],
     );
+    assert.deepEqual(full.tasks.find((t) => t.id === "ogctl-catalog").dependsOn, ["openapi-server"]);
     assert.deepEqual(full.tasks.find((t) => t.id === "mgdigest").dependsOn, ["sqlc", "proto"]);
     assert.equal(full.tasks.find((t) => t.id === "openapi-server").steps[1].cmd, "/opt/my tools/oapi-codegen");
     assert.equal(full.tasks.find((t) => t.id === "openapi-sdk-go").steps[0].cmd, "/opt/my tools/oapi-codegen");

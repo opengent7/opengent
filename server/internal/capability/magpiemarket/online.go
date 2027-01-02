@@ -21,6 +21,7 @@ const (
 	onlineCacheTTL            = 10 * time.Minute
 	onlineCacheMaxEntries     = 256
 	onlineSearchTimeout       = 8 * time.Second
+	maxOnlineMCPConcurrency   = 4
 )
 
 var (
@@ -225,20 +226,48 @@ func (c *OnlineClient) SearchMCP(ctx context.Context, q string) ([]Item, error) 
 			terms = derived
 		}
 	}
+
+	type termResult struct {
+		body registryServerList
+		err  error
+	}
+	results := make([]termResult, len(terms))
+	if len(terms) == 1 {
+		u := c.mcpRegistryURL + "/v0.1/servers?" + url.Values{"search": {terms[0]}, "limit": {"50"}}.Encode()
+		results[0].err = c.getJSON(searchCtx, u, &results[0].body)
+	} else {
+		workers := min(len(terms), maxOnlineMCPConcurrency)
+		jobs := make(chan int, len(terms))
+		for i := range terms {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					u := c.mcpRegistryURL + "/v0.1/servers?" + url.Values{"search": {terms[idx]}, "limit": {"50"}}.Encode()
+					results[idx].err = c.getJSON(searchCtx, u, &results[idx].body)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
 	seenIdx := map[string]int{}
 	seenLatest := map[string]bool{}
 	var out []Item
 	var lastErr error
 	succeeded := false
-	for _, term := range terms {
-		u := c.mcpRegistryURL + "/v0.1/servers?" + url.Values{"search": {term}, "limit": {"50"}}.Encode()
-		var body registryServerList
-		if err := c.getJSON(searchCtx, u, &body); err != nil {
-			lastErr = err
+	for _, res := range results {
+		if res.err != nil {
+			lastErr = res.err
 			continue
 		}
 		succeeded = true
-		for _, raw := range body.Servers {
+		for _, raw := range res.body.Servers {
 			rs, isLatest, ok := decodeRegistryServer(raw)
 			if !ok {
 				continue
