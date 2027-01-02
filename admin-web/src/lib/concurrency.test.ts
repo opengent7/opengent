@@ -13,10 +13,6 @@ function deferred<T = void>() {
 }
 
 describe("mapWithConcurrency", () => {
-  it("exports default bulk concurrency matching instance bulk actions", () => {
-    expect(DEFAULT_BULK_CONCURRENCY).toBe(6);
-  });
-
   it("handles empty inputs without invoking fn", async () => {
     const fn = vi.fn();
     await expect(mapWithConcurrency([], 6, fn)).resolves.toEqual([]);

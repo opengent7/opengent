@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +15,33 @@ import (
 )
 
 func TestHTTPOpsGenDoesNotImportHTTPOrGenOrAPI(t *testing.T) {
-	cmd := exec.Command("go", "list", "-f", `{{join .Deps "\n"}}`, ".")
+	t.Parallel()
+	const required = "github.com/opengent7/opengent/server/internal/http/opmeta"
+	cmd := exec.Command("go", "list", "-json", ".", required)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("go list deps failed: %v\n%s", err, out)
+		t.Fatalf("go list failed: %v\n%s", err, out)
 	}
-	deps := strings.Split(strings.TrimSpace(string(out)), "\n")
+	type pkgMeta struct {
+		ImportPath string
+		Deps       []string
+		Imports    []string
+	}
+	var pkgs []pkgMeta
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var p pkgMeta
+		if derr := dec.Decode(&p); derr == io.EOF {
+			break
+		} else if derr != nil {
+			t.Fatalf("decode go list json: %v\n%s", derr, out)
+		}
+		pkgs = append(pkgs, p)
+	}
+	if len(pkgs) != 2 {
+		t.Fatalf("expected 2 packages from go list, got %d", len(pkgs))
+	}
+	deps := pkgs[0].Deps
 
 	for _, forbidden := range []string{
 		"github.com/opengent7/opengent/server/internal/http",
@@ -30,23 +53,19 @@ func TestHTTPOpsGenDoesNotImportHTTPOrGenOrAPI(t *testing.T) {
 		}
 	}
 
-	const required = "github.com/opengent7/opengent/server/internal/http/opmeta"
 	if !slices.Contains(deps, required) {
 		t.Fatalf("expected httpopsgen to depend on %s; deps=%v", required, deps)
 	}
 
-	directCmd := exec.Command("go", "list", "-f", `{{join .Imports "\n"}}`, ".", required)
-	directOut, err := directCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list direct imports failed: %v\n%s", err, directOut)
-	}
-	directImports := strings.Split(strings.TrimSpace(string(directOut)), "\n")
-	if slices.Contains(directImports, "embed") {
-		t.Fatalf("httpopsgen/opmeta must not directly import embed; imports=%v", directImports)
+	for _, p := range pkgs {
+		if slices.Contains(p.Imports, "embed") {
+			t.Fatalf("httpopsgen/opmeta (%s) must not directly import embed; imports=%v", p.ImportPath, p.Imports)
+		}
 	}
 }
 
 func TestHTTPOpsGenDeterministicAndMatchesCommitted(t *testing.T) {
+	t.Parallel()
 	serverRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatalf("resolve server root: %v", err)
@@ -87,6 +106,7 @@ func TestHTTPOpsGenDeterministicAndMatchesCommitted(t *testing.T) {
 }
 
 func TestGenerateSourceBoundaryCases(t *testing.T) {
+	t.Parallel()
 	src, err := generateSource(opmeta.SpecMetadata{
 		Ops: map[string]opmeta.Operation{
 			"ZOp": {ID: "zOp", Route: "GET /api/v1/z", Public: true},
@@ -143,6 +163,7 @@ func TestGenerateSourceBoundaryCases(t *testing.T) {
 }
 
 func TestHTTPOpsGenMaxBodyBytesPrecisionBoundaries(t *testing.T) {
+	t.Parallel()
 	specFor := func(limitExpr string) string {
 		return "openapi: 3.0.3\ninfo:\n  title: test\n  version: \"1.0\"\npaths:\n  /upload:\n    post:\n      operationId: uploadItem\n      x-max-body-bytes: " + limitExpr + "\n      responses:\n        \"200\":\n          description: ok\n"
 	}

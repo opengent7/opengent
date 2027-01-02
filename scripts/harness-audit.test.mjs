@@ -1992,6 +1992,115 @@ exit 0
   }
 });
 
+async function setupT3CloseoutFixture(work) {
+  const nonGitDir = join(work, "non-git");
+  const t3BareOrigin = join(work, "t3-origin.git");
+  const outerRepo = join(work, "outer");
+  const t3Dir = join(outerRepo, "t3code");
+  mkdirSync(nonGitDir, { recursive: true });
+  mkdirSync(t3BareOrigin, { recursive: true });
+  mkdirSync(join(outerRepo, "admin-web/src/routes"), { recursive: true });
+  mkdirSync(join(outerRepo, "scripts"), { recursive: true });
+  mkdirSync(join(t3Dir, "apps/web/src"), { recursive: true });
+
+  writeFileSync(
+    join(outerRepo, "scripts/t3code-fast-check.sh"),
+    readFileSyncSafe(join(repoRoot, "scripts/t3code-fast-check.sh")),
+    { mode: 0o755 },
+  );
+
+  const auditCliPath = join(repoRoot, "scripts/harness-audit.mjs");
+  const modeHeadingPrefix = {
+    preflight: "# OpenGent Harness Preflight",
+    changed: "# OpenGent Changed-Surface Routing",
+  };
+  const runModes = async ({ root = outerRepo, cwd = outerRepo, extraArgs = [], dryRun = true, withMd = false }, assertFn) => {
+    await awaitAllSettledOrThrow(
+      ["preflight", "changed"].map(async (mode) => {
+        const modeArgs = [auditCliPath, "--root", root, "--mode", mode, ...extraArgs];
+        if (mode === "preflight" && dryRun) modeArgs.push("--dry-run");
+        if (withMd) {
+          const [jsonRun, mdRun] = await awaitAllSettledOrThrow([
+            spawnAsync(process.execPath, [...modeArgs, "--json"], { cwd, env: cleanBaseEnv, encoding: "utf8" }),
+            spawnAsync(process.execPath, modeArgs, { cwd, env: cleanBaseEnv, encoding: "utf8" }),
+          ]);
+          assertFn(mode, jsonRun, mdRun);
+        } else {
+          const jsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
+            cwd,
+            env: cleanBaseEnv,
+            encoding: "utf8",
+          });
+          assertFn(mode, jsonRun);
+        }
+      }),
+    );
+  };
+
+  const gitEnv = {
+    ...cleanBaseEnv,
+    GIT_AUTHOR_NAME: "test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  assert.equal((await spawnAsync("git", ["init", "--bare", "-q", "-b", "main"], { cwd: t3BareOrigin, env: gitEnv })).status, 0);
+  assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+  assert.equal((await spawnAsync("git", ["remote", "add", "origin", t3BareOrigin], { cwd: t3Dir, env: gitEnv })).status, 0);
+  writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 1;\n");
+  assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+  assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-base"], { cwd: t3Dir, env: gitEnv })).status, 0);
+  const t3BaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
+  assert.equal((await spawnAsync("git", ["push", "-q", "-u", "origin", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+
+  assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
+  writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => null;\n");
+  assert.equal(
+    (await spawnAsync("git", ["add", "admin-web/src/routes/index.tsx", "scripts/t3code-fast-check.sh"], {
+      cwd: outerRepo,
+      env: gitEnv,
+    })).status,
+    0,
+  );
+  assert.equal(
+    (await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
+    0,
+  );
+  assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv })).status, 0);
+  const outerBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
+
+  return { nonGitDir, t3BareOrigin, outerRepo, t3Dir, t3BaseSha, outerBaseSha, gitEnv, modeHeadingPrefix, runModes };
+}
+
+async function advanceT3MergedLeg1(fx) {
+  const { outerRepo, t3Dir, gitEnv } = fx;
+  mkdirSync(join(t3Dir, "apps/web/src/opengent"), { recursive: true });
+  mkdirSync(join(t3Dir, "packages/client-runtime/src"), { recursive: true });
+  mkdirSync(join(t3Dir, "apps/server/src"), { recursive: true });
+  mkdirSync(join(t3Dir, "apps/mobile-nitro/src/state"), { recursive: true });
+  writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 2;\n");
+  writeFileSync(join(t3Dir, "apps/web/src/opengent/trustDomain.ts"), "export const td = 'v2';\n");
+  writeFileSync(join(t3Dir, "packages/client-runtime/src/mcpServerForm.ts"), "export const form = 1;\n");
+  assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+  assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-merged-leg1"], { cwd: t3Dir, env: gitEnv })).status, 0);
+  const t3MergedSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
+  assert.equal((await spawnAsync("git", ["push", "-q", "origin", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+
+  writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => 'v2';\n");
+  assert.equal((await spawnAsync("git", ["add", "admin-web/src/routes/index.tsx"], { cwd: outerRepo, env: gitEnv })).status, 0);
+  assert.equal(
+    (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
+    0,
+  );
+  assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-bump-gitlink"], { cwd: outerRepo, env: gitEnv })).status, 0);
+  const outerAdvancedMainSha = (await spawnAsync("git", ["rev-parse", "HEAD"], {
+    cwd: outerRepo,
+    env: gitEnv,
+    encoding: "utf8",
+  })).stdout.trim();
+  return { t3MergedSha, outerAdvancedMainSha };
+}
+
 test("classifyChangedFiles routes t3code submodule and harness-audit emits baseline-pinned post-review t3code suite, phase-ordered Markdown, and normalized JSON across preflight and changed modes", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-closeout-parity\n");
@@ -2026,49 +2135,8 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
   // while parent repo bumped its t3code gitlink from t3BaseSha -> t3MergedSha alongside an Admin Web route change.
   const work = mkdtempSync(join(tmpdir(), "og-t3-closeout-parity-"));
   try {
-    const nonGitDir = join(work, "non-git");
-    const t3BareOrigin = join(work, "t3-origin.git");
-    const outerRepo = join(work, "outer");
-    const t3Dir = join(outerRepo, "t3code");
-    mkdirSync(nonGitDir, { recursive: true });
-    mkdirSync(t3BareOrigin, { recursive: true });
-    mkdirSync(join(outerRepo, "admin-web/src/routes"), { recursive: true });
-    mkdirSync(join(outerRepo, "scripts"), { recursive: true });
-    mkdirSync(join(t3Dir, "apps/web/src"), { recursive: true });
-
-    writeFileSync(
-      join(outerRepo, "scripts/t3code-fast-check.sh"),
-      readFileSyncSafe(join(repoRoot, "scripts/t3code-fast-check.sh")),
-      { mode: 0o755 },
-    );
-
-    const auditCliPath = join(repoRoot, "scripts/harness-audit.mjs");
-    const modeHeadingPrefix = {
-      preflight: "# OpenGent Harness Preflight",
-      changed: "# OpenGent Changed-Surface Routing",
-    };
-    const runModes = async ({ root = outerRepo, cwd = outerRepo, extraArgs = [], dryRun = true, withMd = false }, assertFn) => {
-      await awaitAllSettledOrThrow(
-        ["preflight", "changed"].map(async (mode) => {
-          const modeArgs = [auditCliPath, "--root", root, "--mode", mode, ...extraArgs];
-          if (mode === "preflight" && dryRun) modeArgs.push("--dry-run");
-          if (withMd) {
-            const [jsonRun, mdRun] = await awaitAllSettledOrThrow([
-              spawnAsync(process.execPath, [...modeArgs, "--json"], { cwd, env: cleanBaseEnv, encoding: "utf8" }),
-              spawnAsync(process.execPath, modeArgs, { cwd, env: cleanBaseEnv, encoding: "utf8" }),
-            ]);
-            assertFn(mode, jsonRun, mdRun);
-          } else {
-            const jsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-              cwd,
-              env: cleanBaseEnv,
-              encoding: "utf8",
-            });
-            assertFn(mode, jsonRun);
-          }
-        }),
-      );
-    };
+    const fx = await setupT3CloseoutFixture(work);
+    const { nonGitDir, outerRepo, t3Dir, t3BaseSha, outerBaseSha, gitEnv, modeHeadingPrefix, runModes } = fx;
 
     // 0) Blocked-tree JSON + Markdown parity across preflight and changed: normalized fields & clean Markdown diagnostics.
     await runModes({ root: nonGitDir, cwd: nonGitDir, dryRun: false, withMd: true }, (mode, blockedRun, blockedMdRun) => {
@@ -2089,38 +2157,6 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(blockedMdRun.stdout.includes("Review & closeout sequencing"), false);
       assert.equal(blockedMdRun.stdout.includes("Post-review closeout suites"), false);
     });
-
-    const gitEnv = {
-      ...cleanBaseEnv,
-      GIT_AUTHOR_NAME: "test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    };
-    assert.equal((await spawnAsync("git", ["init", "--bare", "-q", "-b", "main"], { cwd: t3BareOrigin, env: gitEnv })).status, 0);
-    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
-    assert.equal((await spawnAsync("git", ["remote", "add", "origin", t3BareOrigin], { cwd: t3Dir, env: gitEnv })).status, 0);
-    writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 1;\n");
-    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
-    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-base"], { cwd: t3Dir, env: gitEnv })).status, 0);
-    const t3BaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
-    assert.equal((await spawnAsync("git", ["push", "-q", "-u", "origin", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
-
-    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
-    writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => null;\n");
-    assert.equal(
-      (await spawnAsync("git", ["add", "admin-web/src/routes/index.tsx", "scripts/t3code-fast-check.sh"], {
-        cwd: outerRepo,
-        env: gitEnv,
-      })).status,
-      0,
-    );
-    assert.equal(
-      (await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
-      0,
-    );
-    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv })).status, 0);
-    const outerBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // 1) Clean-tree JSON + Markdown parity across preflight and changed: normalized fields & zero suite/review sections.
     await runModes({ dryRun: false, withMd: true }, (mode, cleanJsonRun, cleanMdRun) => {
@@ -2379,16 +2415,17 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.match(missJson.reviewSequencing.t3BoundaryDiscovery.reason, /outer index gitlink.*not present in t3code submodule/);
       assert.match(missMdRun.stdout, /Submodule boundary-matrix discovery unavailable.*outer index gitlink/);
     });
-    assert.equal(
-      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
-      0,
-    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
 
-    const outerAdvancedMainSha = (await spawnAsync("git", ["rev-parse", "HEAD"], {
-      cwd: outerRepo,
-      env: gitEnv,
-      encoding: "utf8",
-    })).stdout.trim();
+test("harness-audit t3code boundary discovery handles behind-main, explicit rollback, shallow unfetched, and deinitialized submodule states", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-closeout-behind-"));
+  try {
+    const fx = await setupT3CloseoutFixture(work);
+    const { outerRepo, t3Dir, t3BaseSha, outerBaseSha, gitEnv, runModes } = fx;
+    const { t3MergedSha, outerAdvancedMainSha } = await advanceT3MergedLeg1(fx);
 
     assert.equal(
       (await spawnAsync("git", ["checkout", "-q", "-b", "feat/behind-advanced-main", outerBaseSha], { cwd: outerRepo, env: gitEnv })).status,
@@ -2423,6 +2460,87 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(behindDivergedMdRun.stdout.includes("Review & closeout sequencing"), false);
       assert.equal(behindDivergedMdRun.stdout.includes("Post-review closeout suites"), false);
     });
+
+    assert.equal(
+      (await spawnAsync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv })).status,
+      0,
+    );
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3MergedSha], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal(
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
+      0,
+    );
+    await runModes({}, (_mode, stagedRollbackRun) => {
+      const stagedRollbackJson = JSON.parse(stagedRollbackRun.stdout);
+      assert.deepEqual(
+        stagedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
+        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
+      );
+    });
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
+    await runModes({ extraArgs: ["--base", outerAdvancedMainSha] }, (_mode, committedRollbackRun) => {
+      const committedRollbackJson = JSON.parse(committedRollbackRun.stdout);
+      assert.deepEqual(
+        committedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
+        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
+      );
+    });
+
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
+
+    rmSync(t3Dir, { recursive: true, force: true });
+    mkdirSync(join(t3Dir, "apps/server/src/workspace"), { recursive: true });
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    writeFileSync(join(t3Dir, "apps/server/src/shallow.ts"), "export const s = 1;\n");
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "unfetched-shallow-head"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    writeFileSync(join(t3Dir, "apps/server/src/workspace/WorkspaceFolders.ts"), "export const wf = 1;\n");
+
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (mode, shallowJsonRun, shallowMdRun) => {
+      assert.equal(shallowJsonRun.status, 0, `${mode} shallow JSON failed: ${shallowJsonRun.stderr}`);
+      const shallowReport = JSON.parse(shallowJsonRun.stdout);
+      assert.equal(shallowReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
+      assert.equal(shallowReport.reviewSequencing.t3BoundaryDiscovery.baselineRef, t3BaseSha);
+      assert.match(shallowReport.reviewSequencing.t3BoundaryDiscovery.reason, /not present in t3code submodule/);
+      assert.deepEqual(
+        shallowReport.reviewSequencing.boundaryMatrices.map((m) => m.id),
+        ["parser-config-grammar", "path-symlink-cleanup-containment"],
+      );
+
+      assert.equal(shallowMdRun.status, 0, `${mode} shallow Markdown failed: ${shallowMdRun.stderr}`);
+      assert.match(shallowMdRun.stdout, /Submodule boundary-matrix discovery unavailable.*not present in t3code submodule/);
+      assert.match(shallowMdRun.stdout, /`parser-config-grammar` \(t3code\/apps\/server\/src\/workspace\/WorkspaceFolders\.ts\)/);
+    });
+
+    // 3) Unavailable baseline handling when t3code submodule is deinitialized: explicit baselineStatus='unavailable' + diagnostic.
+    rmSync(t3Dir, { recursive: true, force: true });
+    mkdirSync(t3Dir, { recursive: true });
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (_mode, uninitJsonRun, uninitMdRun) => {
+      assert.equal(uninitJsonRun.status, 0, uninitJsonRun.stderr);
+      const uninitReport = JSON.parse(uninitJsonRun.stdout);
+      const uninitT3Suite = uninitReport.preCloseoutSuites.find((s) => s.id === "post-review-t3code-changed");
+      assert.ok(uninitT3Suite);
+      assert.equal(uninitT3Suite.baselineStatus, "unavailable");
+      assert.equal(uninitT3Suite.baselineRef, t3BaseSha);
+      assert.match(uninitT3Suite.baselineError, /not a valid git working tree|not initialized/);
+      assert.equal(uninitT3Suite.command, `cd t3code && ./node_modules/.bin/vp run check:changed ${t3BaseSha} --compact`);
+      assert.equal(uninitReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
+      assert.match(uninitReport.reviewSequencing.t3BoundaryDiscovery.reason, /not a valid git working tree|not initialized/);
+
+      assert.equal(uninitMdRun.status, 0, uninitMdRun.stderr);
+      assert.match(uninitMdRun.stdout, /Submodule boundary-matrix discovery unavailable/);
+    });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("harness-audit t3code boundary discovery handles diverged gitlink and shallow-clone fallback modes", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-closeout-diverged-"));
+  try {
+    const fx = await setupT3CloseoutFixture(work);
+    const { outerRepo, t3Dir, t3BaseSha, outerBaseSha, gitEnv, runModes } = fx;
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "diverge-a", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     mkdirSync(join(t3Dir, "apps/server/src/opengent"), { recursive: true });
@@ -2551,82 +2669,6 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(shallowStagedMdRun.stdout.includes("Submodule boundary-matrix discovery unavailable"), false);
       assert.match(shallowStagedMdRun.stdout, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
       assert.match(shallowStagedMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
-    });
-    assert.equal(
-      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
-      0,
-    );
-    rmSync(t3ShallowFile, { force: true });
-
-    assert.equal(
-      (await spawnAsync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv })).status,
-      0,
-    );
-    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3MergedSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    assert.equal(
-      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
-      0,
-    );
-    await runModes({}, (_mode, stagedRollbackRun) => {
-      const stagedRollbackJson = JSON.parse(stagedRollbackRun.stdout);
-      assert.deepEqual(
-        stagedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
-        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
-      );
-    });
-    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv })).status, 0);
-    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    await runModes({ extraArgs: ["--base", outerAdvancedMainSha] }, (_mode, committedRollbackRun) => {
-      const committedRollbackJson = JSON.parse(committedRollbackRun.stdout);
-      assert.deepEqual(
-        committedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
-        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
-      );
-    });
-
-    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
-
-    rmSync(t3Dir, { recursive: true, force: true });
-    mkdirSync(join(t3Dir, "apps/server/src/workspace"), { recursive: true });
-    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
-    writeFileSync(join(t3Dir, "apps/server/src/shallow.ts"), "export const s = 1;\n");
-    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
-    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "unfetched-shallow-head"], { cwd: t3Dir, env: gitEnv })).status, 0);
-    writeFileSync(join(t3Dir, "apps/server/src/workspace/WorkspaceFolders.ts"), "export const wf = 1;\n");
-
-    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (mode, shallowJsonRun, shallowMdRun) => {
-      assert.equal(shallowJsonRun.status, 0, `${mode} shallow JSON failed: ${shallowJsonRun.stderr}`);
-      const shallowReport = JSON.parse(shallowJsonRun.stdout);
-      assert.equal(shallowReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
-      assert.equal(shallowReport.reviewSequencing.t3BoundaryDiscovery.baselineRef, t3BaseSha);
-      assert.match(shallowReport.reviewSequencing.t3BoundaryDiscovery.reason, /not present in t3code submodule/);
-      assert.deepEqual(
-        shallowReport.reviewSequencing.boundaryMatrices.map((m) => m.id),
-        ["parser-config-grammar", "path-symlink-cleanup-containment"],
-      );
-
-      assert.equal(shallowMdRun.status, 0, `${mode} shallow Markdown failed: ${shallowMdRun.stderr}`);
-      assert.match(shallowMdRun.stdout, /Submodule boundary-matrix discovery unavailable.*not present in t3code submodule/);
-      assert.match(shallowMdRun.stdout, /`parser-config-grammar` \(t3code\/apps\/server\/src\/workspace\/WorkspaceFolders\.ts\)/);
-    });
-
-    // 3) Unavailable baseline handling when t3code submodule is deinitialized: explicit baselineStatus='unavailable' + diagnostic.
-    rmSync(t3Dir, { recursive: true, force: true });
-    mkdirSync(t3Dir, { recursive: true });
-    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (_mode, uninitJsonRun, uninitMdRun) => {
-      assert.equal(uninitJsonRun.status, 0, uninitJsonRun.stderr);
-      const uninitReport = JSON.parse(uninitJsonRun.stdout);
-      const uninitT3Suite = uninitReport.preCloseoutSuites.find((s) => s.id === "post-review-t3code-changed");
-      assert.ok(uninitT3Suite);
-      assert.equal(uninitT3Suite.baselineStatus, "unavailable");
-      assert.equal(uninitT3Suite.baselineRef, t3BaseSha);
-      assert.match(uninitT3Suite.baselineError, /not a valid git working tree|not initialized/);
-      assert.equal(uninitT3Suite.command, `cd t3code && ./node_modules/.bin/vp run check:changed ${t3BaseSha} --compact`);
-      assert.equal(uninitReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
-      assert.match(uninitReport.reviewSequencing.t3BoundaryDiscovery.reason, /not a valid git working tree|not initialized/);
-
-      assert.equal(uninitMdRun.status, 0, uninitMdRun.stderr);
-      assert.match(uninitMdRun.stdout, /Submodule boundary-matrix discovery unavailable/);
     });
   } finally {
     rmSync(work, { recursive: true, force: true });

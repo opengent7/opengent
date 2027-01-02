@@ -1025,8 +1025,8 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		url     string
 		timeout string
 	}{
-		{url: "http://1.1.1.1", timeout: "5"},
-		{url: "http://169.254.169.254", timeout: "5"},
+		{url: "http://1.1.1.1", timeout: "2"},
+		{url: "http://169.254.169.254", timeout: "2"},
 		{url: "https://1.1.1.1", timeout: "2"},
 	}
 	directErrs := make([]error, len(directTargets))
@@ -1084,7 +1084,7 @@ func verifyHostUnreachable(exec func(args ...string) (string, error), proxy stri
 	}); err != nil {
 		return err
 	}
-	if out, _ := exec("sh", "-c", "echo | nc -w 3 "+gateway+" "+port); strings.Contains(out, "host-probe") {
+	if out, _ := exec("sh", "-c", "echo | nc -w 2 "+gateway+" "+port); strings.Contains(out, "host-probe") {
 		return fmt.Errorf("the instance reached a host port through its gateway %s (host firewall missing)", gateway)
 	}
 	step("  ok: host ports are unreachable from the instance (gateway %s)", gateway)

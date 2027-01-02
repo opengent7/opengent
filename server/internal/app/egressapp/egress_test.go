@@ -84,8 +84,15 @@ func TestRunEgressDNSAndReload(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if addrs, err := lookup("tcp", "github.com"); err != nil || len(addrs) != 1 {
-		t.Fatalf("allowed domain over tcp: %v %v", addrs, err)
+	for {
+		addrs, err := lookup("tcp", "github.com")
+		if err == nil && len(addrs) == 1 && addrs[0] == cfg.ProxyIP {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("allowed domain over tcp: %v %v", addrs, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if _, err := lookup("udp", "npmjs.org"); err == nil {
 		t.Fatal("domain outside the allowlist must not resolve")

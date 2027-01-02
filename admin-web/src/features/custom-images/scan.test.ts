@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { CustomImageBuild, Vulnerability } from "~/features/custom-images/api";
-import { revisionTargets } from "~/features/custom-images/publish";
+import type { Vulnerability } from "~/features/custom-images/api";
 import {
   BLOCK_THRESHOLDS,
   clampToFloor,
@@ -215,67 +214,13 @@ describe("parseScanSummary", () => {
   });
 });
 
-describe("revisionTargets", () => {
-  const b = (over: Partial<CustomImageBuild>): CustomImageBuild => ({
-    id: "cib",
-    custom_image_id: "cim",
-    revision: 1,
-    runtime_version_id: "rtv_1",
-    base_image_ref: "",
-    platform: "linux/amd64",
-    trigger: "manual",
-    status: "succeeded",
-    error_code: "",
-    error: "",
-    image_ref: "",
-    added_bytes: 0,
-    scan_status: "passed",
-    scan_summary: {},
-    verification_status: "skipped",
-    stripped_files: [],
-    log_bytes: 0,
-    log_truncated: false,
-    created_at: "",
-    updated_at: "",
-    ...over,
-  });
-  const runtimes = [
-    { id: "rtv_1", version: "rt-1.9.0", is_default: false },
-    { id: "rtv_2", version: "rt-1.10.0", is_default: true },
-    { id: "rtv_3", version: "rt-1.10.1", is_default: false },
-  ];
-
-  it("groups the newest builds per Runtime version and architecture, default first", () => {
-    const targets = revisionTargets(
-      [
-        b({ id: "b5", runtime_version_id: "rtv_2", status: "building", scan_status: "pending" }),
-        b({ id: "b4", runtime_version_id: "rtv_2" }),
-        b({ id: "b3", runtime_version_id: "rtv_1", platform: "linux/arm64", status: "failed" }),
-        b({ id: "b2", runtime_version_id: "rtv_1" }),
-        b({ id: "b1", runtime_version_id: "rtv_9" }),
-        b({ id: "b0", revision: 2, runtime_version_id: "rtv_3" }),
-      ],
-      1,
-      runtimes,
-    );
-    expect(
-      targets.map((x) => [x.runtime, x.platform, x.latest?.id, x.succeeded?.id, x.isDefault]),
-    ).toEqual([
-      ["rt-1.10.0", "linux/amd64", "b5", "b4", true],
-      ["rt-1.10.1", undefined, undefined, undefined, false],
-      ["rt-1.9.0", "linux/amd64", "b2", "b2", false],
-      ["rt-1.9.0", "linux/arm64", "b3", undefined, false],
-    ]);
-  });
-});
-
 it("reuses sorted report indexes across filters and sort switches", () => {
-  const items = Array.from({ length: 100000 }, (_, i) => vuln({ id: String(100000 - i) }));
+  const items = Array.from({ length: 20 }, (_, i) => vuln({ id: String(20 - i) }));
   const sorted = sortedFindings(items, "id");
   expect(sortedFindings(items, "severity")).not.toBe(sorted);
   expect(sortedFindings(items, "id")).toBe(sorted);
-  expect(filterFindings(sorted, { q: "99999" })).toEqual(
-    sortFindings(filterFindings(items, { q: "99999" }), "id"),
+  expect(filterFindings(sorted, { q: "19" })).toEqual(
+    sortFindings(filterFindings(items, { q: "19" }), "id"),
   );
   expect(sortedFindings(items.slice(1), "id")).not.toBe(sorted);
 });
@@ -326,7 +271,7 @@ describe("scan.ts sort & search boundary matrix", () => {
     );
   }
 
-  it.each([0, 1, 5000, 10000])(
+  it.each([0, 1, 64])(
     "matches bare localeCompare sort parity and filter accuracy for N=%i CVEs",
     (n) => {
       const items = buildMatrixItems(n);

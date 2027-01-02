@@ -110,11 +110,11 @@ it("shows an empty state and registers a new desktop release", async () => {
   await fillInput(user, within(dialog).getByLabelText("版本"), "1.4.0");
   await user.clear(within(dialog).getByLabelText("架构"));
   await fillInput(user, within(dialog).getByLabelText("架构"), "aarch64");
-  await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
+  await fillInput(user, within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
   await fillInput(user, within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
   await fillInput(user, within(dialog).getByLabelText("文件大小（字节）"), "204800");
   const validSha512 = `${"A".repeat(86)}==`;
-  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), validSha512);
+  await fillInput(user, within(dialog).getByLabelText("SHA-512（Base64）"), validSha512);
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
 
   await waitFor(() =>
@@ -172,7 +172,7 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
   await user.click(await screen.findByRole("button", { name: "登记版本" }));
   const dialog = await screen.findByRole("dialog");
   await fillInput(user, within(dialog).getByLabelText("版本"), "1.5.0");
-  await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
+  await fillInput(user, within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
   await fillInput(user, within(dialog).getByLabelText("文件名"), "OpenGent-1.5.0.dmg");
   await fillInput(user, within(dialog).getByLabelText("文件大小（字节）"), "204800");
   await fillInput(user, within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
@@ -184,14 +184,14 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
   const validSha512 = `${"A".repeat(86)}==`;
   const shaInput = within(dialog).getByLabelText("SHA-512（Base64）");
   await user.clear(shaInput);
-  await user.type(shaInput, validSha512);
+  await fillInput(user, shaInput, validSha512);
   await user.click(within(dialog).getByRole("button", { name: "添加文件" }));
   const nameInputs = within(dialog).getAllByLabelText("文件名");
   const sizeInputs = within(dialog).getAllByLabelText("文件大小（字节）");
   const shaInputs = within(dialog).getAllByLabelText("SHA-512（Base64）");
   await fillInput(user, nameInputs[1]!, "OpenGent-1.5.0.dmg");
   await fillInput(user, sizeInputs[1]!, "1024");
-  await user.type(shaInputs[1]!, validSha512);
+  await fillInput(user, shaInputs[1]!, validSha512);
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
 
   expect(createSpy).not.toHaveBeenCalled();

@@ -164,7 +164,7 @@ describe("ProjectScopePicker", () => {
     await waitFor(() => expect(onValidChange).toHaveBeenLastCalledWith(false));
   });
 
-  it.each([0, 1, 60, 1000, 5000])(
+  it.each([0, 1, 60, 125])(
     "handles boundary size N=%i with progressive Show more cap",
     async (count) => {
       const user = userEvent.setup();

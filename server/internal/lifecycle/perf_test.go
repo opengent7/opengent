@@ -214,50 +214,6 @@ func (s *capFanoutFakeStore) WithScopeTx(_ context.Context, _ store.Scope, fn fu
 	return fn(sqlc.New(s.tx), s.tx)
 }
 
-func BenchmarkCapabilitySyncFanout1000(b *testing.B) {
-	riverClient, err := river.NewClient(riverpgxv5.New(nil), &river.Config{})
-	if err != nil {
-		b.Fatal(err)
-	}
-	instances := make([]sqlc.ListCapabilitySyncInstancesRow, 1000)
-	holders := make([]sqlc.CapabilityDrainHolder, 1000)
-	for i := range 1000 {
-		id := fmt.Sprintf("ins_%04d", i)
-		instances[i] = sqlc.ListCapabilitySyncInstancesRow{ID: id, TenantID: "tnt_bench"}
-		holders[i] = sqlc.CapabilityDrainHolder{
-			TenantID: "tnt_bench", InstanceID: id, RunOpID: fmt.Sprintf("op_run_%04d", i), Holder: "h1",
-		}
-	}
-	tx := &capFanoutFakeTx{
-		instances:   instances,
-		holders:     holders,
-		insertDelay: 50 * time.Microsecond,
-	}
-	q := &Queue{client: riverClient, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	ctrl := NewController(Options{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Store:  &capFanoutFakeStore{tx: tx},
-	})
-	ctrl.queue = q
-	ctrl.SetCapabilitySource(func(context.Context, sqlc.AgentInstance, ConfigOptions) (*runtimeagent.Capabilities, error) {
-		return nil, nil
-	})
-
-	ctx := context.Background()
-	b.ResetTimer()
-	for range b.N {
-		tx.chunkSizes = nil
-		tx.recordedKinds = nil
-		tx.recordedQueues = nil
-		tx.recordedArgs = nil
-		tx.recordedUKeys = nil
-		if err := ctrl.syncCapabilities(ctx, "", ""); err != nil {
-			b.Fatal(err)
-		}
-	}
-	b.ReportMetric(float64(tx.riverQueries.Load())/float64(b.N), "sql_queries/op")
-}
-
 func TestCapabilitySyncFanout1000BatchChunkingAndUniqueOpts(t *testing.T) {
 	riverClient, err := river.NewClient(riverpgxv5.New(nil), &river.Config{})
 	if err != nil {

@@ -250,6 +250,7 @@ describe("useAllNodes", () => {
     unmount();
 
     const qcAllFail = createQueryClient();
+    qcAllFail.setDefaultOptions({ queries: { retry: false } });
     const allFailWrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={qcAllFail}>{children}</QueryClientProvider>
     );

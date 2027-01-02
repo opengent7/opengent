@@ -33,10 +33,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-func loadSpecMetadataFromSpec() (specMetadata, error) {
-	return loadSpecMetadataFromSpecWithLimits(nil)
-}
-
 func loadSpecMetadataFromSpecWithLimits(exactLimits map[string]int64) (specMetadata, error) {
 	spec, err := gen.GetSpec()
 	if err != nil {

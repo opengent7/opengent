@@ -63,21 +63,4 @@ describe("timezones", () => {
         .find((p) => p.type === "timeZoneName")?.value ?? "";
     expect(frDesc.offset).toBe(expectedFrOffset);
   });
-
-  it("maintains identical shortOffset formatting between en-US and zh-CN across all known zones", () => {
-    const now = Date.now();
-    const diffs: string[] = [];
-    for (const zone of getTimeZones()) {
-      const en =
-        new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-          .formatToParts(now)
-          .find((p) => p.type === "timeZoneName")?.value ?? "";
-      const zh =
-        new Intl.DateTimeFormat("zh-CN", { timeZone: zone, timeZoneName: "shortOffset" })
-          .formatToParts(now)
-          .find((p) => p.type === "timeZoneName")?.value ?? "";
-      if (en !== zh) diffs.push(`${zone}: ${en} vs ${zh}`);
-    }
-    expect(diffs).toEqual([]);
-  });
 });

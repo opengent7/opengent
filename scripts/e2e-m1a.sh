@@ -129,6 +129,29 @@ case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
 SSH_CTL=$WORK/ssh-ctl
 if [ "${E2E_KEEP:-}" = 1 ]; then SSH_CTL="${STATE}.ssh-ctl"; fi
 COMPOSE_FILES=(-f deploy/compose/docker-compose.yml)
+# E2E 专用健康检查叠加：把 5s 轮询缩短到 1s，避免 compose up --wait 串行空等 postgres -> server -> gateway，不改生产默认值。
+cat > "$WORK/fast-healthcheck.yml" <<'YAML'
+services:
+  postgres:
+    healthcheck:
+      interval: 1s
+      start_period: 1s
+  mailpit:
+    healthcheck:
+      interval: 1s
+  registry:
+    healthcheck:
+      interval: 1s
+  server:
+    healthcheck:
+      interval: 1s
+      start_period: 1s
+  gateway:
+    healthcheck:
+      interval: 1s
+      start_period: 1s
+YAML
+COMPOSE_FILES+=(-f "$WORK/fast-healthcheck.yml")
 if [ "$REGISTRY_PULL_HOST" != 127.0.0.1 ]; then
   # 叠加文件仅追加外部监听端口，不改主 Compose 默认值。
   printf 'services:\n  registry:\n    ports:\n      - "%s:%s:5000"\n' "$REGISTRY_PULL_HOST" "${E2E_REGISTRY_PORT:-5000}" > "$WORK/registry-external.yml"
@@ -150,7 +173,7 @@ egress_diagnostics() {
   docker logs --tail 40 opengent-egress 2>&1 || true
   docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "opengent/node:$IMAGE_TAG" list table inet opengent 2>&1 || true
   docker inspect opengent-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
-  for c in $(docker ps -q --filter label=opengent.managed=true); do
+  for c in $(docker ps -q --filter label=opengent.managed=true --filter label=opengent.instance_id); do
     echo "--- instance $c: $(docker inspect "$c" --format '{{json .HostConfig.DNS}}')"
     docker exec "$c" sh -c 'p=${OPENGENT_EGRESS_PROXY#http://}; nslookup github.com "${p%:*}"' 2>&1 || true
   done

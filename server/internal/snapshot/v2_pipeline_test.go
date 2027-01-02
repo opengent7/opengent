@@ -365,7 +365,10 @@ func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
 
 		uploadErr := errors.New("put pack 503 on stalled pipe")
 		var aborted atomic.Bool
-		names := []string{"p0", "p1", "p2", "p3", "p4"}
+		names := make([]string, 16)
+		for i := range names {
+			names[i] = fmt.Sprintf("p%d", i)
+		}
 		start := time.Now()
 		_, err := BackupContext(context.Background(), pr, BackupOptions{
 			Keys:       keys,

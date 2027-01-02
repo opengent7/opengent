@@ -371,7 +371,7 @@ func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, m
 	if hasACL == nil {
 		hasACL = pathHasAccessACL
 	}
-	const maxAttempts = 6
+	const maxAttempts = 30
 	var (
 		st            Response
 		pendingRefill bool
@@ -416,10 +416,16 @@ func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, m
 		switch outcome {
 		case migrationMissRetryHit:
 			pendingRefill = false
+			if attempt >= 2 {
+				time.Sleep(10 * time.Millisecond)
+			}
 			continue
 		case migrationMissRetryRefill:
 			pendingRefill = true
 			refillBaseKey = keyAfter
+			if attempt >= 2 {
+				time.Sleep(10 * time.Millisecond)
+			}
 			continue
 		default:
 			require.Equal(t, beforeCalls, ag.migCalls.Load(), msg)

@@ -60,7 +60,7 @@ describe("RuntimeCliOverridesSection", () => {
     await fillInput(user, within(dialog).getByLabelText("integrity"), "sha512-bad");
     expect(within(dialog).getByText(/integrity 必须是 sha512/)).toBeVisible();
     await user.clear(within(dialog).getByLabelText("integrity"));
-    await user.type(within(dialog).getByLabelText("integrity"), validIntegrity);
+    await fillInput(user, within(dialog).getByLabelText("integrity"), validIntegrity);
     await user.click(within(dialog).getByRole("button", { name: "添加" }));
 
     await waitFor(() =>
@@ -156,8 +156,9 @@ describe("RuntimeCliOverridesSection", () => {
     const url =
       "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
     await fillInput(user, within(dialog).getByLabelText("版本"), "1.5.28");
-    await user.type(within(dialog).getByLabelText("linux-x64 下载地址"), url);
-    await user.type(
+    await fillInput(user, within(dialog).getByLabelText("linux-x64 下载地址"), url);
+    await fillInput(
+      user,
       within(dialog).getByLabelText("linux-x64 校验摘要（SHA-256 / SHA-512）"),
       sha512,
     );

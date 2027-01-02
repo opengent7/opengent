@@ -332,12 +332,24 @@ func TestVercelTargetSwitches(t *testing.T) {
 		return r
 	}
 
+	waitDefaultVercelTemplateSettled := func() {
+		t.Helper()
+		eventually(t, "default vercel template publication settled", func() bool {
+			var total, building int
+			err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE status = 'building') FROM sandbox_templates WHERE target_id = $1`, target).Scan(&total, &building)
+			})
+			return err == nil && total > 0 && building == 0
+		})
+	}
+
 	f.Plan = ""
 	r = c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": f.Token}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if chk := r.body["check"].(map[string]any); chk["ok"] != true || !slices.Contains(anyStrings(chk["warnings"]), vercel.WarningPlanUnknown) {
 		t.Fatalf("plan unknown: %v", r.body)
 	}
+	waitDefaultVercelTemplateSettled()
 	if r := patch(map[string]any{"strict_account_checks": true}); r.str("status") != "not_ready" ||
 		!strings.HasPrefix(r.body["sandbox"].(map[string]any)["check"].(map[string]any)["error"].(string), vercel.WarningPlanUnknown) {
 		t.Fatalf("strict plan check: %v", r.body)
@@ -347,13 +359,7 @@ func TestVercelTargetSwitches(t *testing.T) {
 	}
 	f.Plan = "pro"
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "default vercel template publication settled", func() bool {
-		var building int
-		err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_templates WHERE target_id = $1 AND status = 'building'`, target).Scan(&building)
-		})
-		return err == nil && building == 0
-	})
+	waitDefaultVercelTemplateSettled()
 
 	create := func(name string, extra map[string]any) string {
 		t.Helper()

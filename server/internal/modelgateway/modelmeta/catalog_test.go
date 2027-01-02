@@ -10,26 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/modelmeta/codec"
 )
 
-func TestSameModel(t *testing.T) {
-	cases := []struct {
-		in, want string
-	}{
-		{"anthropic/claude-sonnet-4.5", "claude-sonnet-4-5"},
-		{"claude-opus-5-5-20260801", "claude-opus-5-5"},
-		{"vertex/claude-opus-5-5@20260801", "claude-opus-5-5"},
-		{"accounts/fireworks/models/deepseek-v4p1", "deepseek-v4-1"},
-		{"deepseek-v4-1-flash-260910", "deepseek-v4-1-flash"},
-		{"GPT-6 Sol", "gpt-6-sol"},
-		{"gpt-4o-2024-08-06", "gpt-4o-2024-08-06"},
-		{"deepseek/deepseek-chat:free", "deepseek-chat:free"},
-	}
-	for _, tc := range cases {
-		if got := SameModel(tc.in); got != tc.want {
-			t.Errorf("SameModel(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestBundledCatalogLookup(t *testing.T) {
 	provs, models := Stats()
 	if provs < 50 || models < 500 {

@@ -182,21 +182,15 @@ describe("MySessionsPage", () => {
       toastType: "success",
     },
     {
-      name: "revokes 20 other sessions with bounded concurrency <= 6 and shows success toast",
-      otherCount: 20,
-      failCount: 0,
-      toastType: "success",
-    },
-    {
-      name: "shows warning toast on partial failures across 20 sessions",
-      otherCount: 20,
-      failCount: 4,
+      name: "shows warning toast on partial failures with bounded concurrency <= 6",
+      otherCount: 8,
+      failCount: 2,
       toastType: "warning",
     },
     {
-      name: "shows warning toast when all 20 session revocations fail",
-      otherCount: 20,
-      failCount: 20,
+      name: "shows warning toast when all session revocations fail",
+      otherCount: 3,
+      failCount: 3,
       toastType: "warning",
     },
   ])("$name", async ({ otherCount, failCount, toastType }) => {

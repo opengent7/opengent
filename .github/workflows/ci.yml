@@ -731,7 +731,17 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+      # 必须在 pnpm install 之后恢复 React Compiler 退化检测缓存（约 100KB），避免 compilerBailouts.test.ts 在 CI 中重复编译全部源码（约 29s -> ~1.5s）。
+      - name: restore React Compiler bailouts cache
+        id: react-compiler-bailouts-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: admin-web/node_modules/.cache/react-compiler-bailouts-v1.json
+          key: react-compiler-bailouts-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/src/compilerBailouts.test.ts') }}-${{ github.sha }}
+          restore-keys: |
+            react-compiler-bailouts-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/src/compilerBailouts.test.ts') }}-
       - name: unit tests (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.web-test-shard-count }})
+        id: unit-tests
         env:
           EVENT_NAME: ${{ github.event_name }}
           WEB_FULL: ${{ needs.changes.outputs.web-full }}
@@ -754,7 +764,16 @@ jobs:
               exit 0
             fi
             pnpm -C admin-web test --maxWorkers="$(nproc)" "${shard_files[@]}"
+            if grep -qxF "src/compilerBailouts.test.ts" "$shard_file" && [ -f admin-web/node_modules/.cache/react-compiler-bailouts-v1.json ]; then
+              echo "save_bailout_cache=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
+      - name: save React Compiler bailouts cache
+        if: github.event_name == 'push' && steps.unit-tests.outputs.save_bailout_cache == 'true' && steps.react-compiler-bailouts-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: admin-web/node_modules/.cache/react-compiler-bailouts-v1.json
+          key: ${{ steps.react-compiler-bailouts-cache.outputs.cache-primary-key }}
 
   # 公开仓免费 ubuntu-latest 8 分片：与 web-build 并行完成检出/依赖/浏览器准备，待上传步骤完成后立刻拉取产物，并按实测耗时 LPT 均衡分配规格文件。
   web-e2e:
@@ -1037,6 +1056,14 @@ jobs:
           restore-keys: |
             uv-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..." --filter "@opengent/sdk..."
+      # 只读复用 web-build 写入的 React Compiler 磁盘缓存，减少 e2e-m1b 内 Admin Web 冷编译耗时。
+      - name: restore React Compiler build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: admin-web/node_modules/.cache/react-compiler
+          key: react-compiler-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/vite.config.ts', 'admin-web/scripts/parallel-react-compiler.ts') }}-${{ github.sha }}
+          restore-keys: |
+            react-compiler-admin-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.cache-week }}-${{ hashFiles('pnpm-lock.yaml', 'admin-web/vite.config.ts', 'admin-web/scripts/parallel-react-compiler.ts') }}-
       - name: resolve playwright version
         id: playwright-version
         run: echo "version=$(node -p "require('./admin-web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
