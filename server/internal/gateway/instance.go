@@ -263,6 +263,9 @@ const (
 	instancePoolMaxGlobal         = 16384
 	instancePoolReadShards        = 1024
 	instancePoolAccessGranularity = 250 * time.Microsecond
+
+	poolDialStateEvicted    int32 = -1
+	poolDialStateEverDialed int32 = 1 << 30
 )
 
 type transportGenKey struct {
@@ -300,10 +303,51 @@ type instanceTransportPool struct {
 	cert         *tls.Certificate
 	transport    *http.Transport
 	invalidated  atomic.Bool
-	everDialed   atomic.Bool
+	dialState    atomic.Int32
 	lastUsedNano atomic.Int64
 	accessedNano atomic.Int64
 	globalElem   *list.Element
+}
+
+func (pool *instanceTransportPool) isEverDialed() bool {
+	return pool.dialState.Load() == poolDialStateEverDialed
+}
+
+func (pool *instanceTransportPool) beginDial() (tracked, ok bool) {
+	for {
+		cur := pool.dialState.Load()
+		if cur == poolDialStateEverDialed {
+			return false, true
+		}
+		if cur == poolDialStateEvicted || cur >= poolDialStateEverDialed-1 {
+			return false, false
+		}
+		if pool.dialState.CompareAndSwap(cur, cur+1) {
+			return true, true
+		}
+	}
+}
+
+func (pool *instanceTransportPool) markDialSucceeded() {
+	pool.dialState.Store(poolDialStateEverDialed)
+}
+
+func (pool *instanceTransportPool) endDialFailed() bool {
+	for {
+		cur := pool.dialState.Load()
+		if cur == poolDialStateEverDialed || cur == poolDialStateEvicted {
+			return false
+		}
+		if cur <= 1 {
+			if pool.dialState.CompareAndSwap(cur, poolDialStateEvicted) {
+				return true
+			}
+			continue
+		}
+		if pool.dialState.CompareAndSwap(cur, cur-1) {
+			return false
+		}
+	}
 }
 
 const (
@@ -1609,12 +1653,21 @@ func (p *instanceProxy) roundTrip(req *http.Request) (*http.Response, error) {
 
 var errTransportGenerationInvalidated = errors.New("instance transport generation invalidated")
 
-func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTransportPool, _, _ string) (conn net.Conn, err error) {
-	defer func() {
-		if err != nil && pool != nil && !pool.everDialed.Load() {
-			p.evictPool(pool)
+func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTransportPool, _, _ string) (net.Conn, error) {
+	tracked := false
+	succeeded := false
+	if pool != nil {
+		var ok bool
+		tracked, ok = pool.beginDial()
+		if !ok {
+			return nil, errTransportGenerationInvalidated
 		}
-	}()
+		defer func() {
+			if tracked && !succeeded && pool.endDialFailed() {
+				p.evictPool(pool)
+			}
+		}()
+	}
 	route, ok := ctx.Value(routeKey{}).(Route)
 	if !ok {
 		return nil, fmt.Errorf("missing instance route")
@@ -1657,7 +1710,8 @@ func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTranspor
 		}
 	}
 	if pool != nil {
-		pool.everDialed.Store(true)
+		pool.markDialSucceeded()
+		succeeded = true
 	}
 	return tc, nil
 }

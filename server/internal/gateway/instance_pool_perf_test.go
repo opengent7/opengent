@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -397,8 +398,8 @@ func TestInstanceProxyFailedInitialDialEvictsZombiePool(t *testing.T) {
 	assertInstancePoolInvariants(t, p)
 
 	pool := p.poolForWithGen(route, "local:1", true)
-	if !pool.everDialed.Load() {
-		t.Fatal("expected everDialed=true after successful dial")
+	if !pool.isEverDialed() {
+		t.Fatal("expected isEverDialed=true after successful dial")
 	}
 
 	streams.dialFail.Store(true)
@@ -442,6 +443,230 @@ func TestInstanceProxyFailedInitialDialEvictsZombiePool(t *testing.T) {
 			t.Fatalf("recheck-failed initial dial left %d zombie pools, want 0", rem)
 		}
 	})
+
+	t.Run("concurrent_initial_dial_failure_does_not_evict_healthy_sibling", func(t *testing.T) {
+		type dialRoleKey struct{}
+		dial2Entered := make(chan struct{})
+		releaseDial2 := make(chan struct{})
+		scripted := &scriptedDialStreams{
+			gen: "local:1",
+			openFn: func(ctx context.Context) (net.Conn, error) {
+				if ctx.Value(dialRoleKey{}).(int) == 1 {
+					<-dial2Entered
+					return nil, errors.New("dial 1 transient failure")
+				}
+				close(dial2Entered)
+				<-releaseDial2
+				return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
+			},
+		}
+		p3 := NewInstanceProxy(InstanceOptions{
+			Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			EnvDomain:  ".env.example",
+			Streams:    scripted,
+			ClientCert: clientCert,
+		}).(*instanceProxy)
+
+		r3 := Route{
+			InstanceID: ids.New(ids.Instance),
+			NodeID:     "nod_1",
+			Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
+		}
+		sharedPool := p3.poolForWithGen(r3, "local:1", true)
+		baseCtx := context.WithValue(context.Background(), routeKey{}, r3)
+		ctx1 := context.WithValue(baseCtx, dialRoleKey{}, 1)
+		ctx2 := context.WithValue(baseCtx, dialRoleKey{}, 2)
+
+		dial1Err := make(chan error, 1)
+		dial2Err := make(chan error, 1)
+		go func() {
+			c, derr := p3.dialWithPool(ctx1, sharedPool, "tcp", r3.InstanceID)
+			if c != nil {
+				_ = c.Close()
+			}
+			dial1Err <- derr
+		}()
+		go func() {
+			c, derr := p3.dialWithPool(ctx2, sharedPool, "tcp", r3.InstanceID)
+			if c != nil {
+				_ = c.Close()
+			}
+			dial2Err <- derr
+		}()
+
+		if derr := <-dial1Err; derr == nil {
+			t.Fatal("expected dial 1 failure")
+		}
+		if sharedPool.invalidated.Load() {
+			t.Fatal("dial 1 failure invalidated shared pool while dial 2 was still in flight")
+		}
+		p3.poolMu.RLock()
+		stillCached := p3.pools[sharedPool.key] == sharedPool
+		p3.poolMu.RUnlock()
+		if !stillCached {
+			t.Fatal("dial 1 failure evicted shared pool while dial 2 was still in flight")
+		}
+
+		close(releaseDial2)
+		if derr := <-dial2Err; derr != nil {
+			t.Fatalf("dial 2 failed after sibling dial 1 error: %v", derr)
+		}
+		if !sharedPool.isEverDialed() || sharedPool.invalidated.Load() {
+			t.Fatalf("expected healthy cached pool after dial 2 succeeded: everDialed=%v invalidated=%v",
+				sharedPool.isEverDialed(), sharedPool.invalidated.Load())
+		}
+		if got := p3.poolForWithGen(r3, "local:1", true); got != sharedPool {
+			t.Fatal("expected sharedPool to remain cached and reusable")
+		}
+		assertInstancePoolInvariants(t, p3)
+	})
+
+	t.Run("concurrent_initial_dials_all_fail_evicts_zombie_after_last", func(t *testing.T) {
+		type dialRoleKey struct{}
+		dial1Entered := make(chan struct{})
+		dial2Entered := make(chan struct{})
+		releaseDial1 := make(chan struct{})
+		releaseDial2 := make(chan struct{})
+		scripted := &scriptedDialStreams{
+			gen: "local:1",
+			openFn: func(ctx context.Context) (net.Conn, error) {
+				if ctx.Value(dialRoleKey{}).(int) == 1 {
+					close(dial1Entered)
+					<-releaseDial1
+					return nil, errors.New("dial 1 failed")
+				}
+				close(dial2Entered)
+				<-releaseDial2
+				return nil, errors.New("dial 2 failed")
+			},
+		}
+		p4 := NewInstanceProxy(InstanceOptions{
+			Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			EnvDomain:  ".env.example",
+			Streams:    scripted,
+			ClientCert: clientCert,
+		}).(*instanceProxy)
+
+		r4 := Route{
+			InstanceID: ids.New(ids.Instance),
+			NodeID:     "nod_1",
+			Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
+		}
+		sharedPool := p4.poolForWithGen(r4, "local:1", true)
+		baseCtx := context.WithValue(context.Background(), routeKey{}, r4)
+		ctx1 := context.WithValue(baseCtx, dialRoleKey{}, 1)
+		ctx2 := context.WithValue(baseCtx, dialRoleKey{}, 2)
+
+		dial1Err := make(chan error, 1)
+		dial2Err := make(chan error, 1)
+		go func() {
+			_, derr := p4.dialWithPool(ctx1, sharedPool, "tcp", r4.InstanceID)
+			dial1Err <- derr
+		}()
+		go func() {
+			_, derr := p4.dialWithPool(ctx2, sharedPool, "tcp", r4.InstanceID)
+			dial2Err <- derr
+		}()
+
+		<-dial1Entered
+		<-dial2Entered
+		close(releaseDial1)
+		if derr := <-dial1Err; derr == nil {
+			t.Fatal("expected dial 1 error")
+		}
+		if sharedPool.invalidated.Load() {
+			t.Fatal("pool invalidated prematurely before dial 2 finished")
+		}
+		close(releaseDial2)
+		if derr := <-dial2Err; derr == nil {
+			t.Fatal("expected dial 2 error")
+		}
+		if !sharedPool.invalidated.Load() {
+			t.Fatal("expected pool invalidated after last concurrent initial dial failed")
+		}
+		p4.poolMu.RLock()
+		remPools := len(p4.pools)
+		remByInst := len(p4.poolsByInst)
+		p4.poolMu.RUnlock()
+		if remPools != 0 || remByInst != 0 {
+			t.Fatalf("expected 0 zombie pools after all concurrent initial dials failed, got pools=%d byInst=%d", remPools, remByInst)
+		}
+		assertInstancePoolInvariants(t, p4)
+	})
+
+	t.Run("concurrent_dial_failure_racing_third_dial_stress", func(t *testing.T) {
+		for round := range 20 {
+			allFail := round%2 == 0
+			var seq atomic.Int32
+			scripted := &scriptedDialStreams{
+				gen: "local:1",
+				openFn: func(ctx context.Context) (net.Conn, error) {
+					n := seq.Add(1)
+					if allFail || n == 1 {
+						return nil, errors.New("flaky dial")
+					}
+					return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
+				},
+			}
+			pr := NewInstanceProxy(InstanceOptions{
+				Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+				EnvDomain:  ".env.example",
+				Streams:    scripted,
+				ClientCert: clientCert,
+			}).(*instanceProxy)
+
+			rr := Route{
+				InstanceID: ids.New(ids.Instance),
+				NodeID:     "nod_1",
+				Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
+			}
+			ctx := context.WithValue(context.Background(), routeKey{}, rr)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var successes atomic.Int32
+			for range 4 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					pool := pr.poolForWithGen(rr, "local:1", true)
+					c, derr := pr.dialWithPool(ctx, pool, "tcp", rr.InstanceID)
+					if c != nil {
+						_ = c.Close()
+					}
+					if derr == nil {
+						successes.Add(1)
+					}
+				}()
+			}
+			close(start)
+			wg.Wait()
+			assertInstancePoolInvariants(t, pr)
+			pr.poolMu.RLock()
+			rem := len(pr.pools)
+			pr.poolMu.RUnlock()
+			if allFail {
+				if rem != 0 {
+					t.Fatalf("round %d (allFail): left %d zombie pools, want 0", round, rem)
+				}
+			} else if successes.Load() > 0 && rem != 1 {
+				t.Fatalf("round %d (mixed): successes=%d but pools=%d, want 1", round, successes.Load(), rem)
+			}
+		}
+	})
+}
+
+type scriptedDialStreams struct {
+	gen    string
+	openFn func(context.Context) (net.Conn, error)
+}
+
+func (s *scriptedDialStreams) StreamGeneration(string) string {
+	return s.gen
+}
+
+func (s *scriptedDialStreams) OpenStream(ctx context.Context, _, _ string, _ uint32) (net.Conn, error) {
+	return s.openFn(ctx)
 }
 
 func TestInstanceProxyConcurrentSweepAndChurnRace(t *testing.T) {
