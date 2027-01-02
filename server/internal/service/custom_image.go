@@ -143,6 +143,16 @@ func (s *CustomImageService) loadImage(ctx context.Context, q *sqlc.Queries, a i
 	return img, nil
 }
 
+func buildImageView(r sqlc.CustomImage, latest, pending int32) (CustomImageView, error) {
+	v := newCustomImageView(r, latest, pending)
+	if len(r.Verification) > 0 {
+		if err := json.Unmarshal(r.Verification, &v.Verify); err != nil {
+			return CustomImageView{}, fmt.Errorf("decode verification of %s: %w", r.ID, err)
+		}
+	}
+	return v, nil
+}
+
 func buildImageViews(rows []sqlc.CustomImage, sums []sqlc.CustomImageRevisionSummariesRow) ([]CustomImageView, error) {
 	byID := make(map[string]sqlc.CustomImageRevisionSummariesRow, len(sums))
 	for _, r := range sums {
@@ -150,31 +160,24 @@ func buildImageViews(rows []sqlc.CustomImage, sums []sqlc.CustomImageRevisionSum
 	}
 	out := make([]CustomImageView, 0, len(rows))
 	for _, r := range rows {
-		v := newCustomImageView(r, byID[r.ID].LatestRevision, byID[r.ID].PendingRevisions)
-		if len(r.Verification) > 0 {
-			if err := json.Unmarshal(r.Verification, &v.Verify); err != nil {
-				return nil, fmt.Errorf("decode verification of %s: %w", r.ID, err)
-			}
+		v, err := buildImageView(r, byID[r.ID].LatestRevision, byID[r.ID].PendingRevisions)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, v)
 	}
 	return out, nil
 }
 
-func imageViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.CustomImage) ([]CustomImageView, error) {
-	sums, err := q.CustomImageRevisionSummaries(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	return buildImageViews(rows, sums)
-}
-
 func imageView(ctx context.Context, q *sqlc.Queries, img sqlc.CustomImage) (CustomImageView, error) {
-	views, err := imageViews(ctx, q, img.TenantID, []sqlc.CustomImage{img})
+	sum, err := q.GetCustomImageRevisionSummary(ctx, sqlc.GetCustomImageRevisionSummaryParams{
+		TenantID:      img.TenantID,
+		CustomImageID: img.ID,
+	})
 	if err != nil {
 		return CustomImageView{}, err
 	}
-	return views[0], nil
+	return buildImageView(img, sum.LatestRevision, sum.PendingRevisions)
 }
 
 func imageRevisionView(r sqlc.CustomImageRevision) (CustomImageRevisionView, error) {
@@ -340,7 +343,7 @@ func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageVie
 	var (
 		roleRows []sqlc.ListProjectRolesOfUserRow
 		img      sqlc.CustomImage
-		sums     []sqlc.CustomImageRevisionSummariesRow
+		sum      sqlc.GetCustomImageRevisionSummaryRow
 	)
 	steps := make([]func(q *sqlc.Queries) error, 0, 3)
 	if !tenantAdmin {
@@ -369,11 +372,14 @@ func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageVie
 			return nil
 		},
 		func(q *sqlc.Queries) error {
-			r, err := q.CustomImageRevisionSummaries(ctx, sc.TenantID)
+			r, err := q.GetCustomImageRevisionSummary(ctx, sqlc.GetCustomImageRevisionSummaryParams{
+				TenantID:      sc.TenantID,
+				CustomImageID: id,
+			})
 			if err != nil {
 				return err
 			}
-			sums = r
+			sum = r
 			return nil
 		},
 	)
@@ -381,11 +387,11 @@ func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageVie
 		return CustomImageView{}, fmt.Errorf("get custom image %s: %w", id, err)
 	}
 
-	views, err := buildImageViews([]sqlc.CustomImage{img}, sums)
+	view, err := buildImageView(img, sum.LatestRevision, sum.PendingRevisions)
 	if err != nil {
 		return CustomImageView{}, fmt.Errorf("get custom image %s: %w", id, err)
 	}
-	return views[0], nil
+	return view, nil
 }
 
 type CreateCustomImageInput struct {

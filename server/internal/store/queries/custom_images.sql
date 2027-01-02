@@ -126,6 +126,12 @@ SELECT custom_image_id,
        count(*) FILTER (WHERE approval_status = 'pending')::integer AS pending_revisions
 FROM custom_image_revisions WHERE tenant_id = $1 GROUP BY custom_image_id;
 
+-- name: GetCustomImageRevisionSummary :one
+SELECT coalesce(max(revision), 0)::integer AS latest_revision,
+       count(*) FILTER (WHERE approval_status = 'pending')::integer AS pending_revisions
+FROM custom_image_revisions
+WHERE tenant_id = sqlc.arg('tenant_id') AND custom_image_id = sqlc.arg('custom_image_id');
+
 -- name: ReviewCustomImageRevision :one
 -- 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
 UPDATE custom_image_revisions

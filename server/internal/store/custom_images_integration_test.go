@@ -173,3 +173,120 @@ func TestCustomImagesMigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGetCustomImageRevisionSummaryParityAndRLS(t *testing.T) {
+	t.Parallel()
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	tenantA, tenantB, user := seed(t, s)
+
+	imgZero := ids.New(ids.CustomImage)
+	imgMulti := ids.New(ids.CustomImage)
+	imgOther := ids.New(ids.CustomImage)
+	reviewer := pgtype.Text{String: user, Valid: true}
+
+	if err := s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
+		for _, spec := range []struct {
+			id  string
+			key string
+		}{
+			{imgZero, "zero-rev"},
+			{imgMulti, "multi-rev"},
+			{imgOther, "other-rev"},
+		} {
+			if _, err := q.CreateCustomImage(ctx, sqlc.CreateCustomImageParams{
+				ID: spec.id, TenantID: tenantB, Key: spec.key, Name: spec.key, AllowedProjectIds: []string{}, CreatedBy: reviewer,
+			}); err != nil {
+				return err
+			}
+		}
+
+		for _, r := range []struct {
+			imageID string
+			rev     int32
+			status  string
+			reject  bool
+		}{
+			{imgMulti, 1, "not_required", false},
+			{imgMulti, 2, "pending", true},
+			{imgMulti, 3, "pending", false},
+			{imgMulti, 4, "pending", false},
+			{imgOther, 1, "pending", false},
+			{imgOther, 2, "pending", false},
+		} {
+			if _, err := q.CreateCustomImageRevision(ctx, sqlc.CreateCustomImageRevisionParams{
+				TenantID: tenantB, CustomImageID: r.imageID, Revision: r.rev,
+				Spec: []byte(`{"version":1}`), SpecHash: strings.Repeat("a", 64),
+				Dockerfile: "FROM base\n", ApprovalStatus: r.status, CreatedBy: reviewer,
+			}); err != nil {
+				return err
+			}
+			if r.reject {
+				if _, err := q.ReviewCustomImageRevision(ctx, sqlc.ReviewCustomImageRevisionParams{
+					ApprovalStatus: "rejected", ReviewedBy: reviewer, RejectReason: "blocked",
+					TenantID: tenantB, CustomImageID: r.imageID, Revision: r.rev,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := q.ReviewCustomImageRevision(ctx, sqlc.ReviewCustomImageRevisionParams{
+			ApprovalStatus: "approved", ReviewedBy: reviewer, RejectReason: "",
+			TenantID: tenantB, CustomImageID: imgOther, Revision: 1,
+		}); err != nil {
+			return err
+		}
+
+		sums, err := q.CustomImageRevisionSummaries(ctx, tenantB)
+		if err != nil {
+			return err
+		}
+		byID := make(map[string]sqlc.CustomImageRevisionSummariesRow, len(sums))
+		for _, row := range sums {
+			byID[row.CustomImageID] = row
+		}
+
+		for _, tc := range []struct {
+			id      string
+			latest  int32
+			pending int32
+		}{
+			{imgZero, 0, 0},
+			{imgMulti, 4, 2},
+			{imgOther, 2, 1},
+		} {
+			got, err := q.GetCustomImageRevisionSummary(ctx, sqlc.GetCustomImageRevisionSummaryParams{
+				TenantID: tenantB, CustomImageID: tc.id,
+			})
+			if err != nil {
+				return err
+			}
+			if got.LatestRevision != tc.latest || got.PendingRevisions != tc.pending {
+				t.Errorf("GetCustomImageRevisionSummary(%s) = (%d, %d), want (%d, %d)",
+					tc.id, got.LatestRevision, got.PendingRevisions, tc.latest, tc.pending)
+			}
+			batchRow := byID[tc.id]
+			if got.LatestRevision != batchRow.LatestRevision || got.PendingRevisions != batchRow.PendingRevisions {
+				t.Errorf("GetCustomImageRevisionSummary(%s) = %+v, CustomImageRevisionSummaries = %+v", tc.id, got, batchRow)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("own tenant summary check: %v", err)
+	}
+
+	if err := s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
+		got, err := q.GetCustomImageRevisionSummary(ctx, sqlc.GetCustomImageRevisionSummaryParams{
+			TenantID: tenantB, CustomImageID: imgMulti,
+		})
+		if err != nil {
+			return err
+		}
+		if got.LatestRevision != 0 || got.PendingRevisions != 0 {
+			t.Errorf("cross-tenant summary leaked: %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("cross-tenant RLS summary check: %v", err)
+	}
+}
