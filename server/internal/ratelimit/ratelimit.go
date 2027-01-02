@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ const (
 	shardEmergencySweepThreshold = emergencySweepThreshold/memoryShardCount + 1
 	shardSweepBudget             = 128
 	shardSweepContinueMinRemoved = 16
+	emptySweepNano               = math.MinInt64
 )
 
 type Limiter interface {
@@ -36,30 +38,53 @@ type memoryShard struct {
 	windows        map[string]window
 	lastSweep      time.Time
 	emergencySweep int
-	_              [64]byte
+	nextSweepNano  atomic.Int64
+	_              [56]byte
+}
+
+type paddedInt32 struct {
+	v atomic.Int32
+	_ [124]byte
+}
+
+type paddedUint32 struct {
+	v atomic.Uint32
+	_ [124]byte
+}
+
+type paddedInt64 struct {
+	v atomic.Int64
+	_ [120]byte
 }
 
 type Memory struct {
 	limit  int
 	period time.Duration
 	clock  clock.Clock
+	_      [128]byte
 	shards [memoryShardCount]memoryShard
 
-	totalCount            atomic.Int64
-	sweepCursor           atomic.Uint32
-	coldSweepBlockedUntil atomic.Int64
-	coldSweepDryStreak    atomic.Int32
+	nonEmptyShards        paddedInt32
+	sweepCursor           paddedUint32
+	coldSweepBlockedUntil paddedInt64
+	coldSweepDryStreak    paddedInt32
+	coldSweepActive       paddedInt32
 }
 
 func NewMemory(limit int, period time.Duration, c clock.Clock) *Memory {
 	if c == nil {
 		c = clock.Real{}
 	}
-	return &Memory{
+	m := &Memory{
 		limit:  limit,
 		period: period,
 		clock:  c,
 	}
+	m.coldSweepBlockedUntil.v.Store(emptySweepNano)
+	for i := range m.shards {
+		m.shards[i].nextSweepNano.Store(emptySweepNano)
+	}
+	return m
 }
 
 func (m *Memory) shard(key string) *memoryShard {
@@ -86,40 +111,54 @@ func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 	now := m.clock.Now()
 	s := m.shard(key)
 	s.mu.Lock()
+	wasEmpty := len(s.windows) == 0
 	if s.windows == nil {
 		s.windows = make(map[string]window)
 		s.emergencySweep = shardEmergencySweepThreshold
-	} else if len(s.windows) >= shardSweepThreshold {
-		if removed := s.maybeSweepLocked(now, m.period); removed > 0 {
-			m.totalCount.Add(-int64(removed))
-		}
+	} else if len(s.windows) >= shardSweepThreshold ||
+		(len(s.windows) > 0 && m.nonEmptyShards.v.Load() <= 1 && isShardSweepDue(now.UnixNano(), s.nextSweepNano.Load(), int64(effectiveSweepInterval(m.period)))) {
+		s.maybeSweepLocked(now, m.period)
 	}
+	var (
+		allowed bool
+		retry   time.Duration
+	)
 	w, ok := s.windows[key]
 	if !ok || now.Sub(w.start) >= m.period {
 		if cost > m.limit {
-			s.mu.Unlock()
-			m.maybeSweepColdShard(now)
-			return false, m.period
+			retry = m.period
+		} else {
+			s.windows[key] = window{start: now, count: cost}
+			allowed = true
 		}
-		s.windows[key] = window{start: now, count: cost}
-		if !ok {
-			m.totalCount.Add(1)
-		}
-		s.mu.Unlock()
-		m.maybeSweepColdShard(now)
-		return true, 0
+	} else if w.count >= m.limit || cost > m.limit-w.count {
+		retry = w.start.Add(m.period).Sub(now)
+	} else {
+		w.count += cost
+		s.windows[key] = w
+		allowed = true
 	}
-	if w.count+cost > m.limit {
-		retry := w.start.Add(m.period).Sub(now)
-		s.mu.Unlock()
-		m.maybeSweepColdShard(now)
-		return false, retry
-	}
-	w.count += cost
-	s.windows[key] = w
+	m.syncShardPresenceLocked(s, wasEmpty, now)
 	s.mu.Unlock()
 	m.maybeSweepColdShard(now)
-	return true, 0
+	return allowed, retry
+}
+
+func (m *Memory) syncShardPresenceLocked(s *memoryShard, wasEmpty bool, now time.Time) {
+	nowEmpty := len(s.windows) == 0
+	if wasEmpty && !nowEmpty {
+		s.nextSweepNano.Store(nextSweepDueNano(now, m.period))
+		m.nonEmptyShards.v.Add(1)
+		return
+	}
+	if !wasEmpty && nowEmpty {
+		s.nextSweepNano.Store(emptySweepNano)
+		m.nonEmptyShards.v.Add(-1)
+		return
+	}
+	if !nowEmpty && s.nextSweepNano.Load() == emptySweepNano {
+		s.nextSweepNano.Store(nextSweepDueNano(now, m.period))
+	}
 }
 
 func (m *Memory) Blocked(key string) (bool, time.Duration) {
@@ -137,9 +176,14 @@ func (m *Memory) Blocked(key string) (bool, time.Duration) {
 func (m *Memory) Reset(key string) {
 	s := m.shard(key)
 	s.mu.Lock()
-	if _, ok := s.windows[key]; ok {
-		delete(s.windows, key)
-		m.totalCount.Add(-1)
+	if len(s.windows) > 0 {
+		if _, ok := s.windows[key]; ok {
+			delete(s.windows, key)
+			if len(s.windows) == 0 {
+				s.nextSweepNano.Store(emptySweepNano)
+				m.nonEmptyShards.v.Add(-1)
+			}
+		}
 	}
 	s.mu.Unlock()
 }
@@ -152,44 +196,121 @@ func effectiveSweepInterval(period time.Duration) time.Duration {
 	return interval
 }
 
+func encodeSweepNano(ns int64) int64 {
+	if ns == emptySweepNano {
+		return emptySweepNano + 1
+	}
+	return ns
+}
+
+func nextSweepDueNano(now time.Time, period time.Duration) int64 {
+	return encodeSweepNano(now.Add(effectiveSweepInterval(period)).UnixNano())
+}
+
+func dueNowSweepNano(now time.Time) int64 {
+	return encodeSweepNano(now.UnixNano())
+}
+
+func isWithinCooldown(nowNano, untilNano, intervalNano int64) bool {
+	if untilNano == emptySweepNano || intervalNano <= 0 || nowNano >= untilNano {
+		return false
+	}
+	if untilNano < math.MinInt64+intervalNano {
+		return true
+	}
+	return nowNano >= untilNano-intervalNano
+}
+
+func isShardSweepDue(nowNano, nextNano, intervalNano int64) bool {
+	if nextNano == emptySweepNano {
+		return false
+	}
+	if nowNano >= nextNano {
+		return true
+	}
+	return !isWithinCooldown(nowNano, nextNano, intervalNano)
+}
+
 func (m *Memory) maybeSweepColdShard(now time.Time) {
-	if m.totalCount.Load() < 2 {
+	if m.nonEmptyShards.v.Load() < 2 {
 		return
 	}
 	nowNano := now.UnixNano()
-	if nowNano < m.coldSweepBlockedUntil.Load() {
+	intervalNano := int64(effectiveSweepInterval(m.period))
+	if isWithinCooldown(nowNano, m.coldSweepBlockedUntil.v.Load(), intervalNano) {
 		return
 	}
-	idx := m.sweepCursor.Add(1) & (memoryShardCount - 1)
-	c := &m.shards[idx]
+	if m.coldSweepActive.v.Load() != 0 || !m.coldSweepActive.v.CompareAndSwap(0, 1) {
+		return
+	}
+	defer m.coldSweepActive.v.Store(0)
 
-	c.mu.Lock()
-	if len(c.windows) == 0 || !c.shouldSweepLocked(now, m.period) {
+	if isWithinCooldown(nowNano, m.coldSweepBlockedUntil.v.Load(), intervalNano) {
+		return
+	}
+
+	start := m.sweepCursor.v.Load()
+	var (
+		checked       uint32
+		skippedLocked bool
+	)
+	for checked < memoryShardCount {
+		idx := (start + checked) & (memoryShardCount - 1)
+		checked++
+		c := &m.shards[idx]
+		next := c.nextSweepNano.Load()
+		if !isShardSweepDue(nowNano, next, intervalNano) {
+			continue
+		}
+		if !c.mu.TryLock() {
+			skippedLocked = true
+			continue
+		}
+		if len(c.windows) == 0 {
+			c.nextSweepNano.Store(emptySweepNano)
+			c.mu.Unlock()
+			continue
+		}
+		if !c.shouldSweepLocked(now, m.period) {
+			if c.nextSweepNano.Load() == next {
+				c.nextSweepNano.Store(nextSweepDueNano(now, m.period))
+			}
+			c.mu.Unlock()
+			continue
+		}
+		removed := c.sweepStepLocked(now, m.period)
+		if len(c.windows) == 0 {
+			m.nonEmptyShards.v.Add(-1)
+		}
 		c.mu.Unlock()
-		m.recordColdSweepDry(now)
+
+		m.sweepCursor.v.Store(idx + 1)
+		if removed > 0 {
+			m.coldSweepDryStreak.v.Store(0)
+			return
+		}
+		if m.coldSweepDryStreak.v.Add(1) >= memoryShardCount {
+			m.coldSweepBlockedUntil.v.Store(nextSweepDueNano(now, m.period))
+			m.coldSweepDryStreak.v.Store(0)
+		}
 		return
 	}
-	removed := c.sweepStepLocked(now, m.period)
-	c.mu.Unlock()
 
-	if removed > 0 {
-		m.totalCount.Add(-int64(removed))
-		m.coldSweepDryStreak.Store(0)
-		return
-	}
-	m.recordColdSweepDry(now)
-}
-
-func (m *Memory) recordColdSweepDry(now time.Time) {
-	if m.coldSweepDryStreak.Add(1) >= memoryShardCount {
-		m.coldSweepBlockedUntil.Store(now.Add(effectiveSweepInterval(m.period)).UnixNano())
-		m.coldSweepDryStreak.Store(0)
+	m.sweepCursor.v.Store(start + checked)
+	if !skippedLocked {
+		m.coldSweepBlockedUntil.v.Store(nextSweepDueNano(now, m.period))
+		m.coldSweepDryStreak.v.Store(0)
 	}
 }
 
 func (s *memoryShard) shouldSweepLocked(now time.Time, period time.Duration) bool {
 	interval := effectiveSweepInterval(period)
 	emergencyAt := max(s.emergencySweep, shardEmergencySweepThreshold)
+	if !s.lastSweep.IsZero() && now.Before(s.lastSweep) {
+		s.lastSweep = now
+		s.nextSweepNano.Store(nextSweepDueNano(now, period))
+		return len(s.windows) >= emergencyAt
+	}
 	return s.lastSweep.IsZero() || now.Sub(s.lastSweep) >= interval || len(s.windows) >= emergencyAt
 }
 
@@ -202,6 +323,12 @@ func (s *memoryShard) maybeSweepLocked(now time.Time, period time.Duration) int 
 
 func (s *memoryShard) sweepStepLocked(now time.Time, period time.Duration) int {
 	inspected, removed := s.sweepBoundedLocked(now, period, shardSweepBudget)
+	if len(s.windows) == 0 {
+		s.lastSweep = now
+		s.emergencySweep = shardEmergencySweepThreshold
+		s.nextSweepNano.Store(emptySweepNano)
+		return removed
+	}
 	if inspected < shardSweepBudget || removed < shardSweepContinueMinRemoved {
 		s.lastSweep = now
 		if len(s.windows) >= shardEmergencySweepThreshold {
@@ -209,6 +336,9 @@ func (s *memoryShard) sweepStepLocked(now time.Time, period time.Duration) int {
 		} else {
 			s.emergencySweep = shardEmergencySweepThreshold
 		}
+		s.nextSweepNano.Store(nextSweepDueNano(now, period))
+	} else {
+		s.nextSweepNano.Store(dueNowSweepNano(now))
 	}
 	return removed
 }

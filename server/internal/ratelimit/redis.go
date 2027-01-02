@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,12 @@ const (
 	redisWarnMinInterval      = 30 * time.Second
 	maxPendingResets          = 4096
 	pendingResetPruneLimit    = 64
+
+	cbStateClosed  uint64 = 0
+	cbStateOpen    uint64 = 1
+	cbStateProbing uint64 = 2
+	cbStateMask    uint64 = 3
+	cbClosedNano   int64  = math.MinInt64
 )
 
 var errResetOverflow = errors.New("ratelimit: pending reset table overflow")
@@ -143,17 +150,32 @@ type Shared struct {
 	failThreshold int
 	cooldown      time.Duration
 
+	_ [128]byte
+
+	stateGen          atomic.Uint64
+	openUntilNano     atomic.Int64
+	openedAtNano      atomic.Int64
+	consecutiveAtomic atomic.Int32
+
+	_ [128]byte
+
 	cbMu        sync.Mutex
 	gen         uint64
 	consecutive int
+	openedAt    time.Time
 	openUntil   time.Time
 	probing     bool
 
+	_ [128]byte
+
 	pendingResetCount atomic.Int32
 	overflowUntilNano atomic.Int64
-	resetMu           sync.Mutex
-	resetSeq          uint64
-	pendingResets     map[string]*pendingResetEntry
+
+	_ [128]byte
+
+	resetMu       sync.Mutex
+	resetSeq      uint64
+	pendingResets map[string]*pendingResetEntry
 
 	warnMu   sync.Mutex
 	lastWarn time.Time
@@ -176,7 +198,7 @@ func NewShared(
 	if strings.TrimSpace(prefix) == "" {
 		prefix = defaultKeyPrefix
 	}
-	return &Shared{
+	s := &Shared{
 		store:         store,
 		prefix:        prefix,
 		limit:         limit,
@@ -188,6 +210,9 @@ func NewShared(
 		failThreshold: redisCircuitFailThreshold,
 		cooldown:      redisCircuitCooldown,
 	}
+	s.openUntilNano.Store(cbClosedNano)
+	s.openedAtNano.Store(cbClosedNano)
+	return s
 }
 
 func (s *Shared) effectiveOpTimeout() time.Duration {
@@ -197,54 +222,118 @@ func (s *Shared) effectiveOpTimeout() time.Duration {
 	return redisOpTimeout
 }
 
+func (s *Shared) effectiveFailThreshold() int {
+	if s.failThreshold > 0 {
+		return s.failThreshold
+	}
+	return redisCircuitFailThreshold
+}
+
+func (s *Shared) effectiveCooldown() time.Duration {
+	if s.cooldown > 0 {
+		return s.cooldown
+	}
+	return redisCircuitCooldown
+}
+
+func (s *Shared) advanceStateLocked(state uint64) {
+	epoch := (s.gen >> 2) + 1
+	s.gen = (epoch << 2) | (state & cbStateMask)
+	s.stateGen.Store(s.gen)
+}
+
+func (s *Shared) setConsecutiveLocked(v int) {
+	s.consecutive = v
+	if v <= 0 {
+		s.consecutiveAtomic.Store(0)
+		return
+	}
+	if v > math.MaxInt32 {
+		s.consecutiveAtomic.Store(math.MaxInt32)
+		return
+	}
+	s.consecutiveAtomic.Store(int32(v))
+}
+
+func (s *Shared) setOpenUntilLocked(now, until time.Time) {
+	s.openedAt = now
+	s.openUntil = until
+	s.probing = false
+	if until.IsZero() {
+		s.openedAtNano.Store(cbClosedNano)
+		s.openUntilNano.Store(cbClosedNano)
+		s.advanceStateLocked(cbStateClosed)
+		return
+	}
+	s.openedAtNano.Store(encodeSweepNano(now.UnixNano()))
+	s.openUntilNano.Store(encodeSweepNano(until.UnixNano()))
+	s.advanceStateLocked(cbStateOpen)
+}
+
 func (s *Shared) beginRedisCall() (gen uint64, useRedis, isProbe bool) {
-	now := s.clock.Now()
+	g := s.stateGen.Load()
+	switch g & cbStateMask {
+	case cbStateClosed:
+		return g, true, false
+	case cbStateProbing:
+		return 0, false, false
+	}
+
+	nowNano := s.clock.Now().UnixNano()
+	untilNano := s.openUntilNano.Load()
+	openedNano := s.openedAtNano.Load()
+	if untilNano != cbClosedNano && nowNano < untilNano && (openedNano == cbClosedNano || nowNano >= openedNano) {
+		return 0, false, false
+	}
+
 	s.cbMu.Lock()
 	if s.openUntil.IsZero() {
 		gen = s.gen
 		s.cbMu.Unlock()
 		return gen, true, false
 	}
-	if now.Before(s.openUntil) || s.probing {
+	if s.probing {
 		s.cbMu.Unlock()
 		return 0, false, false
 	}
-	s.gen++
+	now := s.clock.Now()
+	if !s.openedAt.IsZero() && now.Before(s.openedAt) {
+		s.setOpenUntilLocked(now, now.Add(s.effectiveCooldown()))
+		s.cbMu.Unlock()
+		return 0, false, false
+	}
+	if now.Before(s.openUntil) {
+		s.cbMu.Unlock()
+		return 0, false, false
+	}
 	s.probing = true
+	s.advanceStateLocked(cbStateProbing)
 	gen = s.gen
 	s.cbMu.Unlock()
 	return gen, true, true
 }
 
 func (s *Shared) endRedisCall(callGen uint64, ok, isProbe bool) {
+	if ok && !isProbe && s.consecutiveAtomic.Load() == 0 && s.openUntilNano.Load() == cbClosedNano {
+		return
+	}
 	s.cbMu.Lock()
 	if callGen != s.gen {
 		s.cbMu.Unlock()
 		return
 	}
 	if ok {
+		s.setConsecutiveLocked(0)
 		if isProbe {
-			s.gen++
-			s.openUntil = time.Time{}
-			s.probing = false
+			s.setOpenUntilLocked(time.Time{}, time.Time{})
 		}
-		s.consecutive = 0
 		s.cbMu.Unlock()
 		return
 	}
-	s.consecutive++
-	threshold := s.failThreshold
-	if threshold <= 0 {
-		threshold = redisCircuitFailThreshold
-	}
-	cooldown := s.cooldown
-	if cooldown <= 0 {
-		cooldown = redisCircuitCooldown
-	}
-	if isProbe || s.consecutive >= threshold {
-		s.gen++
-		s.openUntil = s.clock.Now().Add(cooldown)
-		s.probing = false
+	s.setConsecutiveLocked(s.consecutive + 1)
+	if isProbe || s.consecutive >= s.effectiveFailThreshold() {
+		now := s.clock.Now()
+		s.setOpenUntilLocked(now, now.Add(s.effectiveCooldown()))
 	}
 	s.cbMu.Unlock()
 }
@@ -252,8 +341,8 @@ func (s *Shared) endRedisCall(callGen uint64, ok, isProbe bool) {
 func (s *Shared) releaseProbe(callGen uint64) {
 	s.cbMu.Lock()
 	if callGen == s.gen && s.probing {
-		s.gen++
 		s.probing = false
+		s.advanceStateLocked(cbStateOpen)
 	}
 	s.cbMu.Unlock()
 }
