@@ -19,12 +19,14 @@ import (
 )
 
 func TestClientKey(t *testing.T) {
+	t.Parallel()
 	if clientKey(0) != netip.MustParseAddr("127.77.0.0") || clientKey(258) != netip.MustParseAddr("127.77.1.2") {
 		t.Fatal(clientKey(258))
 	}
 }
 
 func TestHostEgressBlockLog(t *testing.T) {
+	t.Parallel()
 	h := NewHostEgress(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	before := time.Now()
 	h.Proxy.Report.Blocked(egress.BlockEvent{Client: egress.Client{InstanceID: "ins_1", TenantID: "tnt_1"}, Host: "example.org", Port: 443, Reason: egress.ReasonDomainNotAllow})
@@ -43,6 +45,7 @@ func TestHostEgressBlockLog(t *testing.T) {
 }
 
 func TestHostEgressPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T) {
+	t.Parallel()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +141,7 @@ func TestHostEgressPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T) {
 }
 
 func TestHostEgressConnLimiterAndDNSStreamDeadline(t *testing.T) {
+	t.Parallel()
 	lim := newConnLimiter(3, 2)
 	if !lim.acquire("ins_a") {
 		t.Fatal("expected first acquisition for ins_a to succeed")

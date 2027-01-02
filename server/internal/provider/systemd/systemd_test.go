@@ -15,6 +15,7 @@ import (
 )
 
 func TestDeletePreservesResourcesWhenStopFails(t *testing.T) {
+	t.Parallel()
 	for _, keepVolume := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delete_data", true: "keep_data"}[keepVolume], func(t *testing.T) {
 			base := t.TempDir()
@@ -191,6 +192,7 @@ func (h *fakeHost) count(prefix string) int {
 }
 
 func TestProviderLifecycle(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
 	if err := os.MkdirAll(filepath.Join(rootfs, "etc"), 0o700); err != nil {
@@ -307,6 +309,7 @@ func TestProviderLifecycle(t *testing.T) {
 }
 
 func TestEnsureRejectsAccountsOutsideRootfs(t *testing.T) {
+	t.Parallel()
 	for _, account := range []string{"passwd", "group"} {
 		t.Run(account, func(t *testing.T) {
 			base := t.TempDir()

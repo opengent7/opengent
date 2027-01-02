@@ -20,6 +20,7 @@ import (
 )
 
 func TestParseUnitStatesBoundaryMatrix(t *testing.T) {
+	t.Parallel()
 	longDesc := strings.Repeat("x", 128<<10)
 	tests := []struct {
 		name string
@@ -130,6 +131,7 @@ func TestParseUnitStatesBoundaryMatrix(t *testing.T) {
 }
 
 func TestParseInvocationBoundaryMatrixAndRunningInvocationParity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		activeState  string
@@ -256,6 +258,7 @@ func (f *listTestFixture) addInstance(t *testing.T, id string, slot int, dataPro
 }
 
 func TestListBatchedMixedFleetAndExactSpawnCounts(t *testing.T) {
+	t.Parallel()
 	f := newListTestFixture(t)
 	p := f.provider
 
@@ -553,6 +556,7 @@ func TestListBatchedMixedFleetAndExactSpawnCounts(t *testing.T) {
 }
 
 func TestListBatchedZeroNeedsTokenSkipsSecondBatch(t *testing.T) {
+	t.Parallel()
 	p, spawns := benchDataProtectedProvider(t, 300, false, false, 0)
 	spawns.Store(0)
 	list, err := p.List(t.Context())
@@ -573,6 +577,7 @@ func TestListBatchedZeroNeedsTokenSkipsSecondBatch(t *testing.T) {
 }
 
 func TestListBatchedTOCTOURestartRaceMatrix(t *testing.T) {
+	t.Parallel()
 	f := newListTestFixture(t)
 	p := f.provider
 
@@ -721,6 +726,7 @@ func TestListBatchedTOCTOURestartRaceMatrix(t *testing.T) {
 }
 
 func TestListBatchedCandidateChunkingOver256(t *testing.T) {
+	t.Parallel()
 	p, spawns := benchDataProtectedProvider(t, 600, true, false, 0)
 	restartedUnit := UnitName("ins_0300")
 	baseRun := p.o.Run
@@ -778,7 +784,9 @@ func TestListBatchedCandidateChunkingOver256(t *testing.T) {
 }
 
 func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
+	t.Parallel()
 	t.Run("batch1_error", func(t *testing.T) {
+		t.Parallel()
 		p, _ := benchDataProtectedProvider(t, 10, true, false, 0)
 		wantErr := errors.New("systemd bus failed")
 		p.o.Run = func(_ context.Context, _ string, _ ...string) ([]byte, error) {
@@ -790,6 +798,7 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 	})
 
 	t.Run("batch2_error_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		p, _ := benchDataProtectedProvider(t, 10, true, false, 0)
 		baseRun := p.o.Run
 		var calls atomic.Int32
@@ -814,6 +823,7 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 	})
 
 	t.Run("batch2_chunk2_error_preserves_chunk1_and_stops", func(t *testing.T) {
+		t.Parallel()
 		p, _ := benchDataProtectedProvider(t, 600, true, false, 0)
 		baseRun := p.o.Run
 		var calls atomic.Int32
@@ -843,6 +853,7 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 	})
 
 	t.Run("batch2_internal_timeout_fails_closed", func(t *testing.T) {
+		t.Parallel()
 		p, _ := benchDataProtectedProvider(t, 5, true, false, 0)
 		p.identityVerifyTimeout = 25 * time.Millisecond
 		baseRun := p.o.Run
@@ -871,27 +882,65 @@ func TestListBatchedErrorAndTimeoutHandling(t *testing.T) {
 	})
 
 	t.Run("parent_ctx_deadline_during_batch2_returns_error", func(t *testing.T) {
+		t.Parallel()
 		p, _ := benchDataProtectedProvider(t, 5, true, false, 0)
 		p.identityVerifyTimeout = 2 * time.Second
 		baseRun := p.o.Run
+		parentCtx := newControlledDeadlineContext(t.Context(), time.Now().Add(5*time.Second))
 		var calls atomic.Int32
 		p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if calls.Add(1) == 2 {
+				parentCtx.expire()
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
 			return baseRun(ctx, name, args...)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-		defer cancel()
-		if _, err := p.List(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := p.List(parentCtx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("List err = %v, want context.DeadlineExceeded", err)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2 (must reach batch 2)", calls.Load())
 		}
 	})
 }
 
+type controlledDeadlineContext struct {
+	context.Context
+	done     chan struct{}
+	once     sync.Once
+	deadline time.Time
+}
+
+func newControlledDeadlineContext(parent context.Context, deadline time.Time) *controlledDeadlineContext {
+	return &controlledDeadlineContext{
+		Context:  parent,
+		done:     make(chan struct{}),
+		deadline: deadline,
+	}
+}
+
+func (c *controlledDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *controlledDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *controlledDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return c.Context.Err()
+	}
+}
+
+func (c *controlledDeadlineContext) expire() {
+	c.once.Do(func() { close(c.done) })
+}
+
 func TestListBatchedContextCancellation(t *testing.T) {
+	t.Parallel()
 	t.Run("already_canceled_empty_provider", func(t *testing.T) {
+		t.Parallel()
 		var spawns atomic.Int32
 		p, err := New(Options{
 			DataDir: t.TempDir(),
@@ -915,6 +964,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_mid_batch1", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 600, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseRun := p.o.Run
@@ -933,6 +983,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_mid_local_identity_scan", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 300, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseOpen := p.openIdentity
@@ -956,6 +1007,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_final_non_candidate_local_scan", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 3, false, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseOpen := p.openIdentity
@@ -980,6 +1032,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_final_candidate_local_scan", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 3, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseOpen := p.openIdentity
@@ -1004,6 +1057,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_mid_batch2", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 600, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseRun := p.o.Run
@@ -1025,6 +1079,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 	})
 
 	t.Run("canceled_final_chunk_batch2", func(t *testing.T) {
+		t.Parallel()
 		p, spawns := benchDataProtectedProvider(t, 3, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
 		baseRun := p.o.Run
@@ -1048,6 +1103,7 @@ func TestListBatchedContextCancellation(t *testing.T) {
 }
 
 func TestListBatchedConcurrentCallsRaceFree(t *testing.T) {
+	t.Parallel()
 	f := newListTestFixture(t)
 	p := f.provider
 	meta := map[string]benchUnitMeta{}

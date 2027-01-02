@@ -12,6 +12,7 @@ import (
 )
 
 func TestBootstrapEnvIsolationAndDeleteVerification(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
 	for _, d := range []string{filepath.Join(rootfs, "etc"), filepath.Join(base, "units")} {
@@ -139,6 +140,7 @@ func TestBootstrapEnvIsolationAndDeleteVerification(t *testing.T) {
 }
 
 func TestWipeBootstrapEnvRejectsUnsafePaths(t *testing.T) {
+	t.Parallel()
 	for _, attack := range []string{"traversal", "parent symlink", "directory symlink", "file symlink", "hard link", "wrong mode"} {
 		t.Run(attack, func(t *testing.T) {
 			base := t.TempDir()

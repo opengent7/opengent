@@ -13,6 +13,7 @@ import (
 )
 
 func TestAgentPackageBinds(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
 	if err := os.MkdirAll(filepath.Join(rootfs, "etc"), 0o700); err != nil {
@@ -75,6 +76,7 @@ func TestAgentPackageBinds(t *testing.T) {
 }
 
 func TestAgentPackageBindsStayInRootfs(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	rootfs := filepath.Join(base, "rootfs")
 	outside := filepath.Join(base, "host-etc")
