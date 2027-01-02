@@ -29,9 +29,10 @@ func shouldBroadcastRouted(ev routedEvent) bool {
 }
 
 type eventHub struct {
-	bus               pubsub.Bus
-	logger            *slog.Logger
-	testAfterDispatch func(routedEvent)
+	bus                 pubsub.Bus
+	logger              *slog.Logger
+	testAfterDispatch   func(routedEvent)
+	testOnFlushRegister func(chan struct{})
 
 	mu  sync.RWMutex
 	gen *hubGeneration
@@ -57,11 +58,14 @@ func (s *hubSubscription) close() {
 }
 
 type hubGeneration struct {
-	cancel  context.CancelFunc
-	ready   chan struct{}
-	done    chan struct{}
-	barrier chan chan struct{}
-	err     error
+	cancel          context.CancelFunc
+	ready           chan struct{}
+	done            chan struct{}
+	flushMu         sync.Mutex
+	flushWait       chan struct{}
+	flushSignal     chan struct{}
+	onFlushRegister func(chan struct{})
+	err             error
 
 	mu      sync.RWMutex
 	closed  bool
@@ -70,19 +74,33 @@ type hubGeneration struct {
 }
 
 func (gen *hubGeneration) flush(ctx context.Context) {
-	if gen == nil {
+	if gen == nil || ctx.Err() != nil {
 		return
 	}
-	ack := make(chan struct{})
 	select {
-	case gen.barrier <- ack:
 	case <-gen.done:
 		return
-	case <-ctx.Done():
-		return
+	default:
 	}
+
+	gen.flushMu.Lock()
+	wait := gen.flushWait
+	if wait == nil {
+		wait = make(chan struct{})
+		gen.flushWait = wait
+		select {
+		case gen.flushSignal <- struct{}{}:
+		default:
+		}
+	}
+	onRegister := gen.onFlushRegister
+	gen.flushMu.Unlock()
+	if onRegister != nil {
+		onRegister(wait)
+	}
+
 	select {
-	case <-ack:
+	case <-wait:
 	case <-gen.done:
 	case <-ctx.Done():
 	}
@@ -137,11 +155,12 @@ func (h *eventHub) subscribe(ctx context.Context, tenantID string) (*hubSubscrip
 			var cancel context.CancelFunc
 			startCtx, cancel = context.WithCancel(context.Background())
 			gen = &hubGeneration{
-				cancel:  cancel,
-				ready:   make(chan struct{}),
-				done:    make(chan struct{}),
-				barrier: make(chan chan struct{}),
-				tenants: make(map[string]*tenantBucket),
+				cancel:          cancel,
+				ready:           make(chan struct{}),
+				done:            make(chan struct{}),
+				flushSignal:     make(chan struct{}, 1),
+				onFlushRegister: h.testOnFlushRegister,
+				tenants:         make(map[string]*tenantBucket),
 			}
 			h.gen = gen
 			h.addSubscriber(ctx, gen, sub)
@@ -226,11 +245,20 @@ func (h *eventHub) pump(ctx context.Context, gen *hubGeneration, ch <-chan []byt
 				return
 			}
 			h.dispatch(gen, raw, &broadcastScratch)
-		case ack := <-gen.barrier:
-			if !h.drainUpstream(ctx, gen, ch, &broadcastScratch) {
-				return
+		case <-gen.flushSignal:
+			for {
+				gen.flushMu.Lock()
+				wait := gen.flushWait
+				gen.flushWait = nil
+				gen.flushMu.Unlock()
+				if wait == nil {
+					break
+				}
+				if !h.drainUpstream(ctx, gen, ch, &broadcastScratch) {
+					return
+				}
+				close(wait)
 			}
-			close(ack)
 		case <-ctx.Done():
 			return
 		}

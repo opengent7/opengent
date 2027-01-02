@@ -39,6 +39,12 @@ const (
 	EventDirectoryResync   = "directory.resync"
 )
 
+var (
+	errStreamUserInactive     = errors.New("stream user is inactive")
+	errStreamAPITokenInactive = errors.New("stream API token is no longer active")
+	errStreamAPITokenScopes   = errors.New("stream API token scopes changed")
+)
+
 type Event struct {
 	Seq  int64
 	Type string
@@ -61,6 +67,7 @@ type EventService struct {
 	bus    pubsub.Bus
 	hub    *eventHub
 	logger *slog.Logger
+	now    func() time.Time
 }
 
 func NewEventService(s Store, bus pubsub.Bus, logger *slog.Logger) *EventService {
@@ -130,6 +137,8 @@ type EventStream struct {
 	scope                  string
 	identity               auth.Identity
 	hasIdentity            bool
+	identityExpiresAt      time.Time
+	backlogVerified        bool
 	lastAuthCheck          time.Time
 	now                    func() time.Time
 }
@@ -150,6 +159,9 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	if !ok || identity.UserID != p.UserID {
 		return nil, errs.New(errs.CodeUnauthenticated, "event stream identity is unavailable")
 	}
+	if identity.TokenID == "" && identity.SessionID == "" {
+		return nil, errs.New(errs.CodeUnauthenticated, "stream session identity is missing")
+	}
 	var last int64
 	if lastEventID != "" {
 		if last, err = strconv.ParseInt(lastEventID, 10, 64); err != nil || last < 0 {
@@ -169,12 +181,24 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	st := &EventStream{
 		routed: sub.ch, flushRouted: sub.flush, unsubscribe: sub.close,
 		filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
-		logger: s.logger, store: s.store, scope: scope,
+		logger: s.logger, store: s.store, scope: scope, now: s.now,
 	}
 	st.identity, st.hasIdentity = identity, true
-	st.lastAuthCheck = time.Now()
+	openNow := st.currentTime()
+	st.lastAuthCheck = openNow
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
-		st.filter, err = loadEventFilter(ctx, q, sc.TenantID, p.UserID, scope)
+		var user sqlc.User
+		var expiresAt time.Time
+		for _, step := range streamIdentityBatchStepsWithExpiry(ctx, identity, openNow, st.currentTime, &user, &expiresAt, true) {
+			if stepErr := step(q); stepErr != nil {
+				if isStreamIdentityRejected(stepErr) {
+					return errs.New(errs.CodeUnauthenticated, "event stream session is no longer active")
+				}
+				return stepErr
+			}
+		}
+		st.identityExpiresAt = expiresAt
+		st.filter, err = loadEventFilterForUser(ctx, q, sc.TenantID, p.UserID, user, scope)
 		if err != nil {
 			return err
 		}
@@ -288,6 +312,12 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		sub.close()
 		return nil, fmt.Errorf("open event stream in %s: %w", sc.TenantID, err)
 	}
+	doneNow := st.currentTime()
+	if !st.identityExpiresAt.IsZero() && !st.identityExpiresAt.After(doneNow) {
+		sub.close()
+		return nil, fmt.Errorf("open event stream in %s: %w", sc.TenantID, errs.New(errs.CodeUnauthenticated, "event stream session is no longer active"))
+	}
+	st.lastAuthCheck = doneNow
 	return st, nil
 }
 
@@ -310,7 +340,7 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		return e, ok
 	}
 	if st.pendingResync {
-		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, st.routed == nil); interrupted {
 			if !ok && ctx.Err() == nil {
 				st.closeSubscription()
 			}
@@ -319,7 +349,8 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 	}
 	if len(st.backlog) > 0 {
 		if st.backlog[0].Seq > 0 {
-			if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+			checkStore := st.routed == nil || !st.backlogVerified
+			if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, checkStore); interrupted {
 				if !ok && ctx.Err() == nil {
 					st.closeSubscription()
 				}
@@ -337,7 +368,7 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		}
 	}
 	if len(st.pendingLive) > 0 {
-		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, st.routed == nil); interrupted {
 			if !ok && ctx.Err() == nil {
 				st.closeSubscription()
 			}
@@ -432,6 +463,7 @@ func (st *EventStream) emitResync() Event {
 }
 
 func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, firstRaw []byte, hasFirst, checkStore bool) (Event, bool, bool) {
+	recheckedInDrain := false
 	ingestWire := func(w wireEvent) (Event, bool, bool) {
 		switch w.Type {
 		case EventEnvironmentResync:
@@ -443,6 +475,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 				}
 				return e, false, true
 			}
+			recheckedInDrain = true
 			if st.store != nil {
 				st.pruneBeforeResyncWatermark()
 				if !done && w.Seq > 0 && st.resyncSeq == prevResyncSeq && st.emittedResyncSeq >= w.Seq {
@@ -463,7 +496,10 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 						}
 						return e, false, true
 					}
+					recheckedInDrain = true
 					st.markPendingResync(false)
+				} else {
+					recheckedInDrain = true
 				}
 			}
 			return Event{}, false, false
@@ -476,13 +512,17 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 						}
 						return e, false, true
 					}
+					recheckedInDrain = true
 					if !st.filter.visible(w.TenantID, w.ProjectID, w.OwnerID) {
 						st.pruneForVisibility(w.InstanceID, w.ProjectID)
 					}
 					st.markPendingResync(false)
-				} else if !st.filter.visible(w.TenantID, w.ProjectID, w.OwnerID) {
-					st.pruneForVisibility(w.InstanceID, w.ProjectID)
-					st.markPendingResync(false)
+				} else {
+					recheckedInDrain = true
+					if !st.filter.visible(w.TenantID, w.ProjectID, w.OwnerID) {
+						st.pruneForVisibility(w.InstanceID, w.ProjectID)
+						st.markPendingResync(false)
+					}
 				}
 			}
 			return Event{}, false, false
@@ -516,6 +556,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 			}
 			return e, false, true
 		}
+		recheckedInDrain = true
 		st.backlog, st.pendingLive = nil, nil
 		st.markPendingResync(true)
 		return Event{}, false, false
@@ -591,7 +632,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		}
 	}
 drained:
-	if checkStore && st.store != nil {
+	if st.store != nil && ((checkStore && !recheckedInDrain) || st.identityExpired() || st.currentTime().Sub(st.lastAuthCheck) >= eventAuthorizationInterval) {
 		if e, ok, done := st.recheck(ctx); done {
 			return e, ok, true
 		}
@@ -694,8 +735,15 @@ func (st *EventStream) recheckInternal(ctx context.Context, emitNow bool) (e Eve
 	return Event{}, false, false
 }
 
+func (st *EventStream) identityExpired() bool {
+	return !st.identityExpiresAt.IsZero() && !st.identityExpiresAt.After(st.currentTime())
+}
+
 func (st *EventStream) recheckIfDue(ctx context.Context) (Event, bool, bool) {
-	if st.store == nil || time.Since(st.lastAuthCheck) < eventAuthorizationInterval {
+	if st.store == nil {
+		return Event{}, false, false
+	}
+	if !st.identityExpired() && st.currentTime().Sub(st.lastAuthCheck) < eventAuthorizationInterval {
 		return Event{}, false, false
 	}
 	return st.recheck(ctx)
@@ -713,6 +761,7 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	queryNow := st.currentTime()
 	var (
 		user         sqlc.User
+		expiresAt    time.Time
 		tenantRow    sqlc.Tenant
 		tenantFound  bool
 		memberRow    sqlc.Membership
@@ -721,7 +770,7 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 		rolloutState sqlc.GetEnvironmentIDRolloutStateRow
 	)
 	steps := make([]func(q *sqlc.Queries) error, 0, 6)
-	steps = append(steps, streamIdentityBatchSteps(checkCtx, st.identity, queryNow, st.currentTime, &user, true)...)
+	steps = append(steps, streamIdentityBatchStepsWithExpiry(checkCtx, st.identity, queryNow, st.currentTime, &user, &expiresAt, true)...)
 	steps = append(steps,
 		func(q *sqlc.Queries) error {
 			t, qErr := q.GetTenant(checkCtx, st.filter.tenantID)
@@ -766,8 +815,17 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	if err != nil {
 		return false, false, err
 	}
+	doneNow := st.currentTime()
+	if !expiresAt.IsZero() && !expiresAt.After(doneNow) {
+		if st.identity.TokenID != "" {
+			return false, false, errStreamAPITokenInactive
+		}
+		return false, false, pgx.ErrNoRows
+	}
 	next := buildEventFilter(st.filter.tenantID, st.filter.userID, st.scope, user, tenantRow, tenantFound, memberRow, memberFound, projectRoles)
-	st.lastAuthCheck = st.currentTime()
+	st.identityExpiresAt = expiresAt
+	st.backlogVerified = true
+	st.lastAuthCheck = doneNow
 	filterChanged = !st.filter.equal(next)
 	rolloutChanged = st.rollout != rolloutState.EnvironmentIDRollout || st.resyncSeq != rolloutState.EnvironmentIDResyncSeq
 	st.filter, st.rollout, st.resyncSeq = next, rolloutState.EnvironmentIDRollout, rolloutState.EnvironmentIDResyncSeq
@@ -798,12 +856,31 @@ func userFromActiveSessionExpiryRow(row sqlc.GetActiveSessionUserWithExpiryRow) 
 	}
 }
 
+func isStreamIdentityRejected(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows) ||
+		errors.Is(err, errStreamUserInactive) ||
+		errors.Is(err, errStreamAPITokenInactive) ||
+		errors.Is(err, errStreamAPITokenScopes)
+}
+
 func streamIdentityBatchSteps(
 	ctx context.Context,
 	identity auth.Identity,
 	queryNow time.Time,
 	nowFn func() time.Time,
 	outUser *sqlc.User,
+	withSessionExpiry bool,
+) []func(q *sqlc.Queries) error {
+	return streamIdentityBatchStepsWithExpiry(ctx, identity, queryNow, nowFn, outUser, nil, withSessionExpiry)
+}
+
+func streamIdentityBatchStepsWithExpiry(
+	ctx context.Context,
+	identity auth.Identity,
+	queryNow time.Time,
+	nowFn func() time.Time,
+	outUser *sqlc.User,
+	outExpiresAt *time.Time,
 	withSessionExpiry bool,
 ) []func(q *sqlc.Queries) error {
 	nowTS := ts(queryNow)
@@ -821,9 +898,12 @@ func streamIdentityBatchSteps(
 						return pgx.ErrNoRows
 					}
 					if row.Status != "active" {
-						return errors.New("stream user is inactive")
+						return errStreamUserInactive
 					}
 					*outUser = userFromActiveSessionExpiryRow(row)
+					if outExpiresAt != nil {
+						*outExpiresAt = row.SessionExpiresAt.Time
+					}
 					return nil
 				},
 			}
@@ -837,7 +917,7 @@ func streamIdentityBatchSteps(
 					return err
 				}
 				if user.Status != "active" {
-					return errors.New("stream user is inactive")
+					return errStreamUserInactive
 				}
 				*outUser = user
 				return nil
@@ -851,7 +931,7 @@ func streamIdentityBatchSteps(
 				return err
 			}
 			if user.Status != "active" {
-				return errors.New("stream user is inactive")
+				return errStreamUserInactive
 			}
 			*outUser = user
 			return nil
@@ -861,16 +941,23 @@ func streamIdentityBatchSteps(
 				ID: identity.TokenID, UserID: identity.UserID, Now: nowTS,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
-				return errors.New("stream API token is no longer active")
+				return errStreamAPITokenInactive
 			}
 			if err != nil {
 				return err
 			}
 			if token.ID != identity.TokenID || (token.ExpiresAt.Valid && !token.ExpiresAt.Time.After(nowFn())) {
-				return errors.New("stream API token is no longer active")
+				return errStreamAPITokenInactive
 			}
 			if !slices.Equal(token.Scopes, identity.Scopes) {
-				return errors.New("stream API token scopes changed")
+				return errStreamAPITokenScopes
+			}
+			if outExpiresAt != nil {
+				if token.ExpiresAt.Valid {
+					*outExpiresAt = token.ExpiresAt.Time
+				} else {
+					*outExpiresAt = time.Time{}
+				}
 			}
 			return nil
 		},
@@ -910,17 +997,6 @@ func sanitizeInstanceEventData(eventType string, raw json.RawMessage, seq int64,
 		return raw
 	}
 	return out
-}
-
-func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, scope string) (eventFilter, error) {
-	user, err := q.GetUser(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return eventFilter{tenantID: tenantID, userID: userID}, nil
-	}
-	if err != nil {
-		return eventFilter{tenantID: tenantID, userID: userID}, err
-	}
-	return loadEventFilterForUser(ctx, q, tenantID, userID, user, scope)
 }
 
 func loadEventFilterForUser(ctx context.Context, q *sqlc.Queries, tenantID, userID string, user sqlc.User, scope string) (eventFilter, error) {
