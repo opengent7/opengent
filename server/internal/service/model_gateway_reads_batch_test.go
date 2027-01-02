@@ -906,17 +906,19 @@ type mgReadBaseStore struct {
 	skipHistory bool
 	rttDelay    time.Duration
 
-	mu              sync.Mutex
-	withScopeScopes []store.Scope
-	batchScopes     []store.Scope
-	batchStepCounts []int
+	mu                 sync.Mutex
+	withScopeScopes    []store.Scope
+	batchScopes        []store.Scope
+	batchStepCounts    []int
+	batchDispatchedSQL []string
 
-	withScopeCalls atomic.Int64
-	batchCalls     atomic.Int64
-	txs            atomic.Int64
-	readOnlyTxs    atomic.Int64
-	readWriteTxs   atomic.Int64
-	rtts           atomic.Int64
+	withScopeCalls    atomic.Int64
+	batchCalls        atomic.Int64
+	txs               atomic.Int64
+	readOnlyTxs       atomic.Int64
+	readWriteTxs      atomic.Int64
+	rtts              atomic.Int64
+	dispatchedQueries atomic.Int64
 }
 
 func (s *mgReadBaseStore) addRTT(n int64) {
@@ -940,7 +942,10 @@ func (s *mgReadBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) err
 	s.txs.Add(1)
 	s.readWriteTxs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() {
+		s.dispatchedQueries.Add(1)
+		s.addRTT(1)
+	}}))
 	s.addRTT(1)
 	return err
 }
@@ -957,7 +962,10 @@ func (s *mgReadBaseStore) WithScope(_ context.Context, scope store.Scope, fn fun
 	}
 
 	s.addRTT(1)
-	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() {
+		s.dispatchedQueries.Add(1)
+		s.addRTT(1)
+	}}))
 	s.addRTT(1)
 	return err
 }
@@ -975,6 +983,12 @@ func (s *mgReadBaseStore) scopesUsed() []store.Scope {
 	out = append(out, s.batchScopes...)
 	out = append(out, s.withScopeScopes...)
 	return out
+}
+
+func (s *mgReadBaseStore) snapshotBatchDispatchedSQL() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.batchDispatchedSQL)
 }
 
 type mgReadFallbackStore struct {
@@ -999,9 +1013,17 @@ func (s *mgReadBatchStore) WithScopeReadBatch(_ context.Context, scope store.Sco
 		s.mu.Unlock()
 	}
 
-	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
 		s.txs.Add(1)
 		s.recordTxMode(scope)
+		s.dispatchedQueries.Add(int64(len(captured)))
+		if !s.skipHistory {
+			s.mu.Lock()
+			for _, q := range captured {
+				s.batchDispatchedSQL = append(s.batchDispatchedSQL, q.SQL)
+			}
+			s.mu.Unlock()
+		}
 		s.addRTT(1)
 		return nil
 	}, steps...)
@@ -3112,11 +3134,33 @@ func TestModelGatewayGetModelSyncReadBatchParity(t *testing.T) {
 					t.Fatalf("expected NotFound(model gateway provider) before catalog error, got %v", err)
 				}
 				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
-				if mode.isBatch && base.rtts.Load() != 1 {
-					t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
-				}
-				if !mode.isBatch && base.rtts.Load() != 3 {
-					t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+				if mode.isBatch {
+					if base.rtts.Load() != 1 {
+						t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 2 {
+						t.Fatalf("expected 2 dispatched SQL queries in batch mode, got %d", base.dispatchedQueries.Load())
+					}
+					if db.queries.Load() != 1 {
+						t.Fatalf("expected 1 replayed query before step-0 NotFound, got %d", db.queries.Load())
+					}
+					dispatched := base.snapshotBatchDispatchedSQL()
+					if len(dispatched) != 2 ||
+						!strings.Contains(dispatched[0], "name: GetModelGatewayProvider :one") ||
+						!strings.Contains(dispatched[1], "name: ListModelCatalogEntriesForSyncRead :many") {
+						t.Fatalf("unexpected dispatched batch SQL: %q", dispatched)
+					}
+				} else {
+					if base.rtts.Load() != 3 {
+						t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 1 || db.queries.Load() != 1 {
+						t.Fatalf("expected fallback short-circuit after 1 query, got dispatched=%d replayed=%d",
+							base.dispatchedQueries.Load(), db.queries.Load())
+					}
+					if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, []string{"GetModelGatewayProvider"}) {
+						t.Fatalf("expected fallback query order [GetModelGatewayProvider], got %v", gotOrder)
+					}
 				}
 			})
 
@@ -3309,11 +3353,33 @@ func TestModelGatewayProviderCapabilitiesReadBatchParity(t *testing.T) {
 					t.Fatalf("expected NotFound(model gateway provider) before plugin states error, got %v", err)
 				}
 				assertAllScopesReadOnlyRepeatableRead(t, base, "tnt_1", "usr_admin")
-				if mode.isBatch && base.rtts.Load() != 1 {
-					t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
-				}
-				if !mode.isBatch && base.rtts.Load() != 3 {
-					t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+				if mode.isBatch {
+					if base.rtts.Load() != 1 {
+						t.Fatalf("expected 1 RTT in batch mode, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 2 {
+						t.Fatalf("expected 2 dispatched SQL queries in batch mode, got %d", base.dispatchedQueries.Load())
+					}
+					if db.queries.Load() != 1 {
+						t.Fatalf("expected 1 replayed query before step-0 NotFound, got %d", db.queries.Load())
+					}
+					dispatched := base.snapshotBatchDispatchedSQL()
+					if len(dispatched) != 2 ||
+						!strings.Contains(dispatched[0], "name: GetModelGatewayProvider :one") ||
+						!strings.Contains(dispatched[1], "name: ListTenantModelGatewayPluginStates :many") {
+						t.Fatalf("unexpected dispatched batch SQL: %q", dispatched)
+					}
+				} else {
+					if base.rtts.Load() != 3 {
+						t.Fatalf("expected 3 RTTs in fallback mode on missing provider, got %d", base.rtts.Load())
+					}
+					if base.dispatchedQueries.Load() != 1 || db.queries.Load() != 1 {
+						t.Fatalf("expected fallback short-circuit after 1 query, got dispatched=%d replayed=%d",
+							base.dispatchedQueries.Load(), db.queries.Load())
+					}
+					if gotOrder := db.snapshotQueryOrder(); !slices.Equal(gotOrder, []string{"GetModelGatewayProvider"}) {
+						t.Fatalf("expected fallback query order [GetModelGatewayProvider], got %v", gotOrder)
+					}
 				}
 			})
 
@@ -3655,7 +3721,8 @@ func BenchmarkModelGatewayR3ReadsBatch(b *testing.B) {
 		b.ReportMetric(float64(base.rtts.Load())/float64(n), "rtts/op")
 		b.ReportMetric(float64(base.readWriteTxs.Load())/float64(n), "rw_tx/op")
 		b.ReportMetric(float64(base.readOnlyTxs.Load())/float64(n), "ro_tx/op")
-		b.ReportMetric(float64(db.queries.Load())/float64(n), "queries/op")
+		b.ReportMetric(float64(base.dispatchedQueries.Load())/float64(n), "queries/op")
+		b.ReportMetric(float64(db.queries.Load())/float64(n), "replayed_queries/op")
 	}
 
 	for _, rttDelay := range []time.Duration{0, time.Millisecond} {
@@ -3694,6 +3761,42 @@ func BenchmarkModelGatewayR3ReadsBatch(b *testing.B) {
 				n++
 				if _, err := svc.GetModelSync(adminCtx, "mgp_1"); err != nil {
 					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("GetModelSyncMissing/before-RW-WithScope-3rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadFallbackStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := legacyGetModelSync(adminCtx, svc, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
+				}
+			}
+			b.StopTimer()
+			reportMetrics(b, &st.mgReadBaseStore, db, n)
+		})
+
+		b.Run("GetModelSyncMissing/after-RO-ReadBatch-1rtt-"+suffix, func(b *testing.B) {
+			db := mgModelSyncFixture()
+			db.skipHistory = true
+			st := &mgReadBatchStore{mgReadBaseStore: mgReadBaseStore{db: db, skipHistory: true, rttDelay: rttDelay}}
+			svc := NewModelGatewayService(st, nil, nil)
+			b.ReportAllocs()
+			b.ResetTimer()
+			var n int64
+			for b.Loop() {
+				n++
+				if _, err := svc.GetModelSync(adminCtx, "mgp_missing"); !isNotFound(err) {
+					b.Fatalf("expected NotFound, got %v", err)
 				}
 			}
 			b.StopTimer()
