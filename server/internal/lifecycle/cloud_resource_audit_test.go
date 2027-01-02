@@ -152,7 +152,9 @@ type lifecycleAuditFakeDB struct {
 	mig        sqlc.InstanceTargetMigration
 	dbNow      time.Time
 
-	audits []capturedLifecycleAudit
+	audits      []capturedLifecycleAudit
+	execQueries []string
+	phaseWrites int
 }
 
 func (db *lifecycleAuditFakeDB) recordAudit(args []any) error {
@@ -201,12 +203,14 @@ func (db *lifecycleAuditFakeDB) Exec(_ context.Context, query string, args ...an
 		strings.Contains(query, "SetInstanceDesiredState"),
 		strings.Contains(query, "SetInstanceRebuildWarning"),
 		strings.Contains(query, "EmitInstanceEvent"),
-		strings.Contains(query, "CancelSnapshotRestoreGrant"),
-		strings.Contains(query, "UPDATE operations"),
+		strings.Contains(query, "CancelSnapshotRestoreGrant"):
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	case strings.Contains(query, "UPDATE operations"),
 		strings.Contains(query, "UPDATE agent_instances"),
 		strings.Contains(query, "UPDATE sandbox_instance_placements"),
 		strings.Contains(query, "UPDATE node_migration_leases"),
 		strings.Contains(query, "UPDATE instance_target_migrations"):
+		db.execQueries = append(db.execQueries, query)
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected exec: %s", query)
@@ -289,6 +293,7 @@ func (db *lifecycleAuditFakeDB) QueryRow(_ context.Context, query string, args .
 		out.ProviderHandle = fmt.Sprint(args[2])
 		return auditStructRow{val: out}
 	case strings.Contains(query, "UpdateInstanceTargetMigrationPhase"):
+		db.phaseWrites++
 		return auditStructRow{val: db.mig}
 	case strings.Contains(query, "RevokeInstanceTunnelTokensByIDs"):
 		return auditScalarRow{val: int64(len(db.tokens))}
@@ -918,6 +923,7 @@ func TestMigrationWorkerCloudResourceAuditPaths(t *testing.T) {
 		mig := sqlc.InstanceTargetMigration{
 			ID: "mig_act", TenantID: "tnt_1", InstanceID: "ins_act", OperationID: "op_act",
 			DestinationTargetID: "tgt_dst", CandidatePlacementID: pgtype.Text{String: "plm_dst", Valid: true},
+			Phase: string(domain.MigrationPhaseActivatingDestination),
 		}
 		db := &lifecycleAuditFakeDB{
 			mig:       mig,
@@ -927,12 +933,15 @@ func TestMigrationWorkerCloudResourceAuditPaths(t *testing.T) {
 		if err := c.completeMigrationSuccess(context.Background(), mig, domain.StateRunning, domain.CleanBootWatermark{}); err != nil {
 			t.Fatalf("completeMigrationSuccess running: %v", err)
 		}
+		db.mig.Phase = string(domain.MigrationPhaseParkingDestination)
 		if err := c.completeMigrationSuccess(context.Background(), mig, domain.StateStopped, domain.CleanBootWatermark{}); err != nil {
 			t.Fatalf("completeMigrationSuccess parked: %v", err)
 		}
+		db.mig.Phase = string(domain.MigrationPhaseActivatingDestination)
 		if err := c.markMigrationActivationFailed(context.Background(), mig, "ACTIVATION_FAILED", "boot failed"); err != nil {
 			t.Fatalf("markMigrationActivationFailed activation: %v", err)
 		}
+		db.mig.Phase = string(domain.MigrationPhaseParkingDestination)
 		if err := c.markMigrationActivationFailed(context.Background(), mig, "OFFLINE_PARK_FAILED", "park failed"); err != nil {
 			t.Fatalf("markMigrationActivationFailed park: %v", err)
 		}
@@ -954,6 +963,142 @@ func TestMigrationWorkerCloudResourceAuditPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("migration finalizers skip writes and audits when locked row already completed or changed phase", func(t *testing.T) {
+		completedAt := pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		baseMig := sqlc.InstanceTargetMigration{
+			ID: "mig_guard", TenantID: "tnt_1", InstanceID: "ins_guard", OperationID: "op_guard",
+			SourceTargetID: "tgt_src", DestinationTargetID: "tgt_dst",
+			CandidatePlacementID: pgtype.Text{String: "plm_cand", Valid: true},
+			SourcePriorState:     string(domain.StateRunning),
+		}
+		for _, tc := range []struct {
+			name        string
+			lockedPhase domain.MigrationPhase
+			completed   bool
+			run         func(*Controller, sqlc.InstanceTargetMigration) error
+		}{
+			{
+				name:        "completeMigrationSuccess running skips abandoned",
+				lockedPhase: domain.MigrationPhaseAbandonedToRebuild,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.completeMigrationSuccess(context.Background(), m, domain.StateRunning, domain.CleanBootWatermark{})
+				},
+			},
+			{
+				name:        "completeMigrationSuccess running skips parking phase",
+				lockedPhase: domain.MigrationPhaseParkingDestination,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.completeMigrationSuccess(context.Background(), m, domain.StateRunning, domain.CleanBootWatermark{})
+				},
+			},
+			{
+				name:        "completeMigrationSuccess running skips completed activating row",
+				lockedPhase: domain.MigrationPhaseActivatingDestination,
+				completed:   true,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.completeMigrationSuccess(context.Background(), m, domain.StateRunning, domain.CleanBootWatermark{})
+				},
+			},
+			{
+				name:        "completeMigrationSuccess stopped skips activating phase",
+				lockedPhase: domain.MigrationPhaseActivatingDestination,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.completeMigrationSuccess(context.Background(), m, domain.StateStopped, domain.CleanBootWatermark{})
+				},
+			},
+			{
+				name:        "markMigrationActivationFailed skips succeeded",
+				lockedPhase: domain.MigrationPhaseSucceeded,
+				completed:   true,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.markMigrationActivationFailed(context.Background(), m, "ACTIVATION_FAILED", "late fail")
+				},
+			},
+			{
+				name:        "markMigrationActivationFailed activation skips parking phase",
+				lockedPhase: domain.MigrationPhaseParkingDestination,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.markMigrationActivationFailed(context.Background(), m, "ACTIVATION_FAILED", "late fail")
+				},
+			},
+			{
+				name:        "markMigrationActivationFailed park skips activating phase",
+				lockedPhase: domain.MigrationPhaseActivatingDestination,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.markMigrationActivationFailed(context.Background(), m, "OFFLINE_PARK_FAILED", "late fail")
+				},
+			},
+			{
+				name:        "markMigrationActivationFailed skips completed activating row",
+				lockedPhase: domain.MigrationPhaseActivatingDestination,
+				completed:   true,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.markMigrationActivationFailed(context.Background(), m, "ACTIVATION_FAILED", "late fail")
+				},
+			},
+			{
+				name:        "stepMigrationRollbackSource skips already failed completed row",
+				lockedPhase: domain.MigrationPhaseFailed,
+				completed:   true,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.stepMigrationRollbackSource(context.Background(), noopRollbackMigrationDriver{}, m, false)
+				},
+			},
+			{
+				name:        "stepMigrationRollbackSource skips completed rollback row",
+				lockedPhase: domain.MigrationPhaseRollbackSource,
+				completed:   true,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.stepMigrationRollbackSource(context.Background(), noopRollbackMigrationDriver{}, m, false)
+				},
+			},
+			{
+				name:        "stepMigrationRollbackSource skips activating phase",
+				lockedPhase: domain.MigrationPhaseActivatingDestination,
+				run: func(c *Controller, m sqlc.InstanceTargetMigration) error {
+					return c.stepMigrationRollbackSource(context.Background(), noopRollbackMigrationDriver{}, m, false)
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				locked := baseMig
+				locked.Phase = string(tc.lockedPhase)
+				if tc.completed {
+					locked.CompletedAt = completedAt
+				}
+				db := &lifecycleAuditFakeDB{
+					mig:       locked,
+					targetRow: sqlc.GetExecutionTargetWithSandboxConfigRow{ID: "tgt_dst", TenantID: "tnt_1", SandboxDriver: domain.CloudVMDriverDigitalOcean},
+				}
+				c := newAuditTestController(db, &auditMockProvider{}, true)
+				if err := tc.run(c, baseMig); err != nil {
+					t.Fatalf("unexpected err: %v", err)
+				}
+				if len(db.execQueries) != 0 || db.phaseWrites != 0 || len(filterD149Audits(db.audits)) != 0 {
+					t.Fatalf("guarded finalizer mutated state: execs=%d phaseWrites=%d audits=%d",
+						len(db.execQueries), db.phaseWrites, len(filterD149Audits(db.audits)))
+				}
+			})
+		}
+
+		t.Run("stepMigrationRollbackSource succeeds when locked row is uncompleted rollback_source", func(t *testing.T) {
+			locked := baseMig
+			locked.Phase = string(domain.MigrationPhaseRollbackSource)
+			db := &lifecycleAuditFakeDB{
+				mig:       locked,
+				targetRow: sqlc.GetExecutionTargetWithSandboxConfigRow{ID: "tgt_dst", TenantID: "tnt_1", SandboxDriver: domain.CloudVMDriverDigitalOcean},
+			}
+			c := newAuditTestController(db, &auditMockProvider{}, true)
+			if err := c.stepMigrationRollbackSource(context.Background(), noopRollbackMigrationDriver{}, baseMig, false); err != nil {
+				t.Fatalf("stepMigrationRollbackSource: %v", err)
+			}
+			if len(db.execQueries) != 2 || db.phaseWrites != 1 || len(filterD149Audits(db.audits)) != 2 {
+				t.Fatalf("expected rollback finalization: execs=%d phaseWrites=%d audits=%d",
+					len(db.execQueries), db.phaseWrites, len(filterD149Audits(db.audits)))
+			}
+		})
+	})
+
 	t.Run("persistDiscoveredCandidateHandle emits reconcile_unknown reconciled_late_arrival", func(t *testing.T) {
 		mig := sqlc.InstanceTargetMigration{
 			ID: "mig_late", TenantID: "tnt_1", InstanceID: "ins_late", OperationID: "op_late",
@@ -971,4 +1116,16 @@ func TestMigrationWorkerCloudResourceAuditPaths(t *testing.T) {
 			t.Fatalf("late arrival audit = %+v", got)
 		}
 	})
+}
+
+type noopRollbackMigrationDriver struct {
+	MigrationDriver
+}
+
+func (noopRollbackMigrationDriver) CleanupCandidate(context.Context, sqlc.InstanceTargetMigration) error {
+	return nil
+}
+
+func (noopRollbackMigrationDriver) RestoreSourceAfterRollback(context.Context, sqlc.InstanceTargetMigration) (MigrationRollbackResult, error) {
+	return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
 }

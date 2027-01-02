@@ -3,6 +3,9 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -520,4 +523,188 @@ func TestGovernanceServicesRejectAPITokensDirectly(t *testing.T) {
 
 	_, err = (&MCPEndpointService{}).CreateConnection(ctx, "ins_1", MCPConnectionInput{})
 	assertSessionRequired(t, "MCPEndpointService.CreateConnection", err)
+}
+
+func TestExchangeNativeAuthorizationAccountLockMatrix(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	seed, err := auth.GenerateSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewTokenSigner(seed, 15*time.Minute, fixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := strings.Repeat("v", 43)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	for _, tc := range []struct {
+		name              string
+		userStatus        string
+		lockedUntil       pgtype.Timestamptz
+		expiresAt         time.Time
+		redirectURI       string
+		verifier          string
+		wantCode          errs.Code
+		wantAuditReason   string
+		wantLoginSuccess  bool
+		wantCodeMarkedUse bool
+	}{
+		{
+			name:              "locked active user is rejected without clearing lock",
+			userStatus:        "active",
+			lockedUntil:       pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			expiresAt:         now.Add(time.Minute),
+			redirectURI:       "opengent://auth/callback",
+			verifier:          verifier,
+			wantCode:          errs.CodeAccountLocked,
+			wantAuditReason:   "account_locked",
+			wantLoginSuccess:  false,
+			wantCodeMarkedUse: true,
+		},
+		{
+			name:              "expired lock allows token exchange",
+			userStatus:        "active",
+			lockedUntil:       pgtype.Timestamptz{Time: now.Add(-time.Second), Valid: true},
+			expiresAt:         now.Add(time.Minute),
+			redirectURI:       "opengent://auth/callback",
+			verifier:          verifier,
+			wantCode:          "",
+			wantLoginSuccess:  true,
+			wantCodeMarkedUse: true,
+		},
+		{
+			name:              "disabled takes precedence over lock",
+			userStatus:        "disabled",
+			lockedUntil:       pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			expiresAt:         now.Add(time.Minute),
+			redirectURI:       "opengent://auth/callback",
+			verifier:          verifier,
+			wantCode:          errs.CodeAccountDisabled,
+			wantAuditReason:   "disabled",
+			wantLoginSuccess:  false,
+			wantCodeMarkedUse: true,
+		},
+		{
+			name:              "pkce mismatch on locked user returns UNAUTHENTICATED without leaking lock",
+			userStatus:        "active",
+			lockedUntil:       pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			expiresAt:         now.Add(time.Minute),
+			redirectURI:       "opengent://auth/callback",
+			verifier:          strings.Repeat("x", 43),
+			wantCode:          errs.CodeUnauthenticated,
+			wantAuditReason:   "pkce_mismatch",
+			wantLoginSuccess:  false,
+			wantCodeMarkedUse: true,
+		},
+		{
+			name:              "expired code on locked user returns UNAUTHENTICATED without leaking lock",
+			userStatus:        "active",
+			lockedUntil:       pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			expiresAt:         now.Add(-time.Second),
+			redirectURI:       "opengent://auth/callback",
+			verifier:          verifier,
+			wantCode:          errs.CodeUnauthenticated,
+			wantAuditReason:   "expired",
+			wantLoginSuccess:  false,
+			wantCodeMarkedUse: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var markedUsed, loginSuccess bool
+			var auditResult, auditReason string
+			db := mockQueryDB{
+				queryRow: func(query string, _ ...any) pgx.Row {
+					switch {
+					case strings.Contains(query, "-- name: GetNativeAuthCodeForUpdate "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = auth.HashToken("ogn_testcode123")
+							*dest[1].(*string) = "usr_native"
+							*dest[2].(*string) = challenge
+							*dest[3].(*string) = "opengent://auth/callback"
+							*dest[4].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: tc.expiresAt, Valid: true}
+							return nil
+						}}
+					case strings.Contains(query, "-- name: GetUser "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = "usr_native"
+							*dest[1].(*string) = "native@example.com"
+							*dest[4].(*string) = tc.userStatus
+							*dest[15].(*pgtype.Timestamptz) = tc.lockedUntil
+							return nil
+						}}
+					case strings.Contains(query, "-- name: CreateAuthSession "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = "ses_1"
+							return nil
+						}}
+					}
+					t.Fatalf("unexpected queryRow: %s", query)
+					return nil
+				},
+				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+					switch {
+					case strings.Contains(query, "-- name: MarkNativeAuthCodeUsed "):
+						markedUsed = true
+						return pgconn.NewCommandTag("UPDATE 1"), nil
+					case strings.Contains(query, "-- name: RecordLoginSuccess "):
+						loginSuccess = true
+						return pgconn.NewCommandTag("UPDATE 1"), nil
+					case strings.Contains(query, "-- name: InsertAuditLog "):
+						if len(args) >= 12 {
+							auditResult = args[11].(string)
+							if raw, ok := args[10].([]byte); ok && len(raw) > 0 {
+								var params map[string]any
+								if err := json.Unmarshal(raw, &params); err == nil {
+									if r, ok := params["reason"].(string); ok {
+										auditReason = r
+									}
+								}
+							}
+						}
+						return pgconn.NewCommandTag("INSERT 1"), nil
+					}
+					t.Fatalf("unexpected exec: %s", query)
+					return pgconn.NewCommandTag(""), nil
+				},
+			}
+			svc := NewAuthService(
+				authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+				nil,
+				signer,
+				ratelimit.NewMemory(100, time.Minute, fixedClock(now)),
+				audit.NewRecorder(fixedClock(now)),
+				fixedClock(now),
+				AuthConfig{RefreshTokenTTL: 24 * time.Hour},
+			)
+			toks, err := svc.ExchangeNativeAuthorization(context.Background(), NativeTokenInput{
+				Code:         "ogn_testcode123",
+				CodeVerifier: tc.verifier,
+				RedirectURI:  tc.redirectURI,
+				Device:       "Desktop",
+			})
+			if tc.wantCode != "" {
+				if errs.From(err).Code != tc.wantCode {
+					t.Fatalf("err = %v (code=%q), want %q", err, errs.From(err).Code, tc.wantCode)
+				}
+				if auditResult != audit.ResultFailure || auditReason != tc.wantAuditReason {
+					t.Fatalf("audit = (%q, %q), want (failure, %q)", auditResult, auditReason, tc.wantAuditReason)
+				}
+			} else {
+				if err != nil || toks == nil || toks.AccessToken == "" || toks.RefreshToken == "" {
+					t.Fatalf("expected tokens, got toks=%+v err=%v", toks, err)
+				}
+				if auditResult != audit.ResultSuccess {
+					t.Fatalf("auditResult = %q, want success", auditResult)
+				}
+			}
+			if markedUsed != tc.wantCodeMarkedUse {
+				t.Fatalf("markedUsed = %v, want %v", markedUsed, tc.wantCodeMarkedUse)
+			}
+			if loginSuccess != tc.wantLoginSuccess {
+				t.Fatalf("loginSuccess = %v, want %v", loginSuccess, tc.wantLoginSuccess)
+			}
+		})
+	}
 }

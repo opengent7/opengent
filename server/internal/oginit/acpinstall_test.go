@@ -339,6 +339,42 @@ func TestUntarRejectsSymlinkChainEscape(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestUntarRejectsEscapingSymlinksMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		linkPath string
+		target   string
+		wantOK   bool
+	}{
+		{name: "trailing slash single level escape", linkPath: "link/", target: "../outside"},
+		{name: "dot slash and trailing slash escape", linkPath: "./link/", target: "../outside"},
+		{name: "nested trailing slash escape", linkPath: "a/b/", target: "../../outside"},
+		{name: "nested non-trailing escape", linkPath: "a/b", target: "../../outside"},
+		{name: "escape to stage root dot", linkPath: "a/link", target: ".."},
+		{name: "absolute target", linkPath: "link", target: "/etc/passwd"},
+		{name: "empty target", linkPath: "link", target: ""},
+		{name: "backslash traversal", linkPath: "link", target: `a\..\..\outside`},
+		{name: "dot slash nested trailing slash escape", linkPath: "./a/b/", target: "../../outside"},
+		{name: "valid intra-stage relative symlink", linkPath: "a/link", target: "../target", wantOK: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stage := filepath.Join(dir, "stage")
+			require.NoError(t, os.MkdirAll(stage, 0o700))
+			src := filepath.Join(dir, "archive.tgz")
+			archive := tarGz(t, map[string]string{"target": "ok"}, map[string]string{tc.linkPath: tc.target})
+			require.NoError(t, os.WriteFile(src, archive, 0o600))
+			err := untarGz(src, stage)
+			if tc.wantOK {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestInstallBinary(t *testing.T) {
 	good := tarGz(t, map[string]string{"dist/agent": "#!/bin/sh\n"}, nil)
 	traversal := tarGz(t, map[string]string{"../escape": "x"}, nil)

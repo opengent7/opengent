@@ -1043,3 +1043,195 @@ func TestEnsureWithTokenHoldsVerifiedDispatchForExternalMutation(t *testing.T) {
 		t.Fatalf("stale dispatch created %d sandboxes", created)
 	}
 }
+
+func TestDeleteByHandleEnforcesDataProtectionAndStateGuards(t *testing.T) {
+	ctx := context.Background()
+	tgt := sandbox.Target{ID: "tgt_os", TenantID: "tnt_1", Driver: "opensandbox", APIKey: "key"}
+
+	t.Run("matrix of storage ownership, keepData, rebuild, and states", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			dataClass   string
+			storageTag  string
+			state       string
+			rebuild     bool
+			keepData    bool
+			missing     bool
+			wantErr     error
+			wantErrSub  string
+			wantDeletes int
+			wantPaused  bool
+		}{
+			{
+				name:       "keepData rejects legacy sandbox without retained storage tag",
+				storageTag: "",
+				state:      "Running",
+				rebuild:    true,
+				keepData:   true,
+				wantErr:    provider.ErrDataNotProtected,
+			},
+			{
+				name:       "keepData rejects ephemeral sandbox",
+				storageTag: ephemeralStorage,
+				state:      "Running",
+				rebuild:    true,
+				keepData:   true,
+				wantErr:    provider.ErrDataNotProtected,
+			},
+			{
+				name:        "keepData allows retained sandbox in Running state",
+				storageTag:  retainedStorage,
+				state:       "Running",
+				rebuild:     true,
+				keepData:    true,
+				wantDeletes: 1,
+			},
+			{
+				name:       "rebuild rejects storage ownership mismatch for retained instance",
+				storageTag: ephemeralStorage,
+				state:      "Running",
+				rebuild:    true,
+				wantErr:    ErrDataCleanupRequired,
+			},
+			{
+				name:       "rebuild rejects storage ownership mismatch for ephemeral instance",
+				dataClass:  "ephemeral",
+				storageTag: retainedStorage,
+				state:      "Running",
+				rebuild:    true,
+				wantErr:    ErrDataCleanupRequired,
+			},
+			{
+				name:       "non-rebuild retained sandbox pauses and returns ErrDataCleanupRequired",
+				storageTag: retainedStorage,
+				state:      "Running",
+				rebuild:    false,
+				wantErr:    ErrDataCleanupRequired,
+				wantPaused: true,
+			},
+			{
+				name:       "non-rebuild missing retained sandbox returns ErrDataCleanupRequired",
+				storageTag: retainedStorage,
+				missing:    true,
+				rebuild:    false,
+				wantErr:    ErrDataCleanupRequired,
+			},
+			{
+				name:       "unsafe Pending state refused before delete",
+				storageTag: retainedStorage,
+				state:      "Pending",
+				rebuild:    true,
+				wantErrSub: "cannot delete sandbox in state Pending",
+			},
+			{
+				name:       "unsafe Pausing state refused before delete",
+				storageTag: retainedStorage,
+				state:      "Pausing",
+				rebuild:    true,
+				wantErrSub: "cannot delete sandbox in state Pausing",
+			},
+			{
+				name:       "unsafe Resuming state refused before delete",
+				storageTag: retainedStorage,
+				state:      "Resuming",
+				rebuild:    true,
+				wantErrSub: "cannot delete sandbox in state Resuming",
+			},
+			{
+				name:        "non-rebuild ephemeral deletes compute and verifies absence",
+				dataClass:   "ephemeral",
+				storageTag:  ephemeralStorage,
+				state:       "Running",
+				rebuild:     false,
+				wantDeletes: 1,
+			},
+			{
+				name:       "non-rebuild ephemeral while Deleting returns ErrDataCleanupRequired",
+				dataClass:  "ephemeral",
+				storageTag: ephemeralStorage,
+				state:      "Deleting",
+				rebuild:    false,
+				wantErr:    ErrDataCleanupRequired,
+			},
+			{
+				name:        "rebuild while Deleting returns nil without re-sending delete",
+				storageTag:  retainedStorage,
+				state:       "Deleting",
+				rebuild:     true,
+				wantDeletes: 0,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				inst := provider.Instance{ID: "ins_h1", TenantID: "tnt_1", TargetID: "tgt_os", DataClass: tc.dataClass}
+				f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+				if !tc.missing {
+					meta := map[string]string{metaInstance: inst.ID, metaTenant: inst.TenantID, metaTarget: inst.TargetID}
+					if tc.storageTag != "" {
+						meta[metaStorage] = tc.storageTag
+					}
+					f.sandboxes["sb_h1"] = &fakeSandbox{id: "sb_h1", instance: inst.ID, state: tc.state, metadata: meta}
+				}
+				srv := httptest.NewServer(f)
+				defer srv.Close()
+				localTgt := tgt
+				localTgt.Endpoint = srv.URL
+				d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond}
+				err := d.Delete(ctx, localTgt, provider.DeleteRequest{
+					Instance:       inst,
+					ProviderHandle: "sb_h1",
+					Rebuild:        tc.rebuild,
+					KeepData:       tc.keepData,
+				})
+				if tc.wantErr != nil {
+					if !errors.Is(err, tc.wantErr) {
+						t.Fatalf("err = %v, want errors.Is(%v)", err, tc.wantErr)
+					}
+				} else if tc.wantErrSub != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+						t.Fatalf("err = %v, want substring %q", err, tc.wantErrSub)
+					}
+				} else if err != nil {
+					t.Fatalf("unexpected err = %v", err)
+				}
+				f.mu.Lock()
+				gotDeletes := len(f.deleted)
+				gotState := ""
+				if s := f.sandboxes["sb_h1"]; s != nil {
+					gotState = s.state
+				}
+				f.mu.Unlock()
+				if gotDeletes != tc.wantDeletes {
+					t.Fatalf("deletes = %d, want %d", gotDeletes, tc.wantDeletes)
+				}
+				if tc.wantPaused && gotState != "Paused" {
+					t.Fatalf("sandbox state = %q, want Paused", gotState)
+				}
+			})
+		}
+	})
+
+	t.Run("non-rebuild ephemeral handle 404 still detects stray sandbox via VerifyEphemeralAbsent", func(t *testing.T) {
+		inst := provider.Instance{ID: "ins_h2", TenantID: "tnt_1", TargetID: "tgt_os", DataClass: "ephemeral"}
+		f := &fakeServer{sandboxes: map[string]*fakeSandbox{
+			"sb_stray": {
+				id:       "sb_stray",
+				instance: inst.ID,
+				state:    "Running",
+				metadata: map[string]string{metaInstance: inst.ID, metaTenant: inst.TenantID, metaTarget: inst.TargetID, metaStorage: ephemeralStorage},
+			},
+		}}
+		srv := httptest.NewServer(f)
+		defer srv.Close()
+		localTgt := tgt
+		localTgt.Endpoint = srv.URL
+		d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond}
+		err := d.Delete(ctx, localTgt, provider.DeleteRequest{
+			Instance:       inst,
+			ProviderHandle: "sb_gone",
+			Rebuild:        false,
+		})
+		if !errors.Is(err, ErrDataCleanupRequired) {
+			t.Fatalf("err = %v, want ErrDataCleanupRequired", err)
+		}
+	})
+}

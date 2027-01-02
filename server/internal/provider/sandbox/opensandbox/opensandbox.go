@@ -965,34 +965,86 @@ func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, r provider.De
 	return d.wait(ctx, t, r.Instance, s, "Paused")
 }
 
+func (d *Driver) deleteByHandle(ctx context.Context, t sandbox.Target, r provider.DeleteRequest, handle string) error {
+	if err := validPlacement(t, r.Instance); err != nil {
+		return err
+	}
+	s, err := d.readOwned(ctx, t, r.Instance, handle)
+	if notFound(err) || (err == nil && s.Status.State == "Terminated") {
+		if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
+			absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, handle)
+			if verr != nil {
+				return fmt.Errorf("%w: %w", ErrDataCleanupRequired, verr)
+			}
+			if !absent {
+				return fmt.Errorf("%w: ephemeral sandbox or volume still present for %s", ErrDataCleanupRequired, r.Instance.ID)
+			}
+			return nil
+		}
+		if !r.Rebuild && !r.KeepData {
+			return ErrDataCleanupRequired
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if r.KeepData {
+		if s.Metadata[metaStorage] != retainedStorage {
+			return fmt.Errorf("%w: legacy sandbox %s may delete its volumes with it", provider.ErrDataNotProtected, s.ID)
+		}
+	} else {
+		if s.Metadata[metaStorage] != storageFor(r.Instance) {
+			return fmt.Errorf("%w: sandbox %s storage ownership mismatch", ErrDataCleanupRequired, s.ID)
+		}
+		if !r.Rebuild && s.Metadata[metaStorage] == retainedStorage {
+			if s.Status.State != "Deleting" && s.Status.State != "Terminating" {
+				if err := d.pauseKnown(ctx, t, r, s); err != nil {
+					return err
+				}
+			}
+			return ErrDataCleanupRequired
+		}
+	}
+	if s.Status.State == "Deleting" || s.Status.State == "Terminating" {
+		if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
+			return fmt.Errorf("%w: ephemeral sandbox %s is still %s", ErrDataCleanupRequired, s.ID, s.Status.State)
+		}
+		return nil
+	}
+	switch s.Status.State {
+	case "Running", "Paused", "Failed":
+	default:
+		return fmt.Errorf("opensandbox: cannot delete sandbox in state %s", s.Status.State)
+	}
+	if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
+		if err := d.deleteCompute(ctx, t, s, r.Instance, r.AttemptID, r.FenceSeq); err != nil {
+			return err
+		}
+		absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, s.ID)
+		if verr != nil {
+			return fmt.Errorf("%w: %w", ErrDataCleanupRequired, verr)
+		}
+		if !absent {
+			return fmt.Errorf("%w: ephemeral sandbox or volume still present for %s", ErrDataCleanupRequired, r.Instance.ID)
+		}
+		return nil
+	}
+	if err := d.verifyState(ctx, t, r.Instance, s); err != nil {
+		return err
+	}
+	if err := d.dispatch(ctx, t, r.Instance, r.AttemptID, r.FenceSeq, func(ctx context.Context) error {
+		return d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.ID), nil, nil)
+	}); err != nil && !notFound(err) {
+		return err
+	}
+	return nil
+}
+
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	ctx = withDispatchAttempt(ctx, r.Instance, r.AttemptID, r.FenceSeq)
 	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
-		if err := validPlacement(t, r.Instance); err != nil {
-			return err
-		}
-		s, err := d.readOwned(ctx, t, r.Instance, handle)
-		if notFound(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if s.Status.State == "Terminated" {
-			return nil
-		}
-		if s.Status.State == "Deleting" || s.Status.State == "Terminating" {
-			return nil
-		}
-		if err := d.verifyState(ctx, t, r.Instance, s); err != nil {
-			return err
-		}
-		if err := d.dispatch(ctx, t, r.Instance, r.AttemptID, r.FenceSeq, func(ctx context.Context) error {
-			return d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.ID), nil, nil)
-		}); err != nil && !notFound(err) {
-			return err
-		}
-		return nil
+		return d.deleteByHandle(ctx, t, r, handle)
 	}
 	s, err := d.findOwned(ctx, t, r.Instance)
 	if err != nil {

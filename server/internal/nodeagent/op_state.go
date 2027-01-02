@@ -545,7 +545,7 @@ type recordMutation struct {
 	hadInstTomb       bool
 	prevInstTomb      deletedTombstone
 	instTombRemoved   bool
-	instTombPrev      *opOrderNode
+	instTombPrevID    string
 	insertedEvictTomb bool
 	poppedTombID      string
 	poppedTomb        deletedTombstone
@@ -594,12 +594,6 @@ func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *ins
 		t.orderList.removeNode(&t.order, n)
 	}
 	delete(t.instances, instanceID)
-	if mut.hadInstTomb {
-		t.deletedTombstones[instanceID] = mut.prevInstTomb
-		if mut.instTombRemoved {
-			t.tombList.insertAfter(&t.tombstoneOrder, instanceID, mut.instTombPrev)
-		}
-	}
 	if mut.evictedID != "" {
 		if mut.evictedRec != nil {
 			t.instances[mut.evictedID] = mut.evictedRec
@@ -620,6 +614,16 @@ func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *ins
 		}
 		t.orderList.insertAfter(&t.order, mut.evictedID, mut.evictedPrev)
 	}
+	if mut.hadInstTomb {
+		t.deletedTombstones[instanceID] = mut.prevInstTomb
+		if mut.instTombRemoved {
+			var prev *opOrderNode
+			if mut.instTombPrevID != "" {
+				prev = t.tombList.nodes[mut.instTombPrevID]
+			}
+			t.tombList.insertAfter(&t.tombstoneOrder, instanceID, prev)
+		}
+	}
 	t.orderList.materialize(&t.order)
 	t.tombList.materialize(&t.tombstoneOrder)
 }
@@ -636,17 +640,19 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 	if cur, ok := t.instances[instanceID]; ok && cur != nil {
 		return cur, recordMutation{touch: t.orderList.touchWithUndo(&t.order, instanceID)}, nil
 	}
-	var mut recordMutation
+	var (
+		mut          recordMutation
+		evictTomb    deletedTombstone
+		hasEvictTomb bool
+	)
 	if len(t.orderList.nodes) >= t.instanceCap() {
 		var (
-			evictNode    *opOrderNode
-			evictRec     *instanceOpRecord
-			evictTomb    deletedTombstone
-			hasEvictTomb bool
-			tier1Node    *opOrderNode
-			tier1Rec     *instanceOpRecord
-			tier2Node    *opOrderNode
-			tier2Rec     *instanceOpRecord
+			evictNode *opOrderNode
+			evictRec  *instanceOpRecord
+			tier1Node *opOrderNode
+			tier1Rec  *instanceOpRecord
+			tier2Node *opOrderNode
+			tier2Rec  *instanceOpRecord
 		)
 		for cur := t.orderList.head; cur != nil; cur = cur.next {
 			r := t.instances[cur.id]
@@ -690,32 +696,13 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		mut.evictedPrev = evictNode.prev
 		t.orderList.removeNode(&t.order, evictNode)
 		delete(t.instances, mut.evictedID)
-		if hasEvictTomb {
-			if prev, exists := t.deletedTombstones[mut.evictedID]; exists {
-				mut.prevEvictedTomb = prev
-				mut.hadEvictedTomb = true
-			} else {
-				if len(t.deletedTombstones) >= t.tombstoneCap() {
-					if len(t.tombList.nodes) != len(t.deletedTombstones) {
-						t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
-						t.tombList.rebuildFromSlice(&t.tombstoneOrder)
-					}
-					if oldestNode := t.tombList.head; oldestNode != nil {
-						oldestID := oldestNode.id
-						t.tombList.removeNode(&t.tombstoneOrder, oldestNode)
-						mut.poppedTombID = oldestID
-						mut.poppedTomb = t.deletedTombstones[oldestID]
-						delete(t.deletedTombstones, oldestID)
-					}
-				}
-				t.tombList.appendID(&t.tombstoneOrder, mut.evictedID)
-			}
-			t.deletedTombstones[mut.evictedID] = evictTomb
-			mut.insertedEvictTomb = true
-		}
 	}
 	rec := &instanceOpRecord{}
 	if tomb, ok := t.deletedTombstones[instanceID]; ok {
+		if len(t.tombList.nodes) != len(t.deletedTombstones) {
+			t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
+			t.tombList.rebuildFromSlice(&t.tombstoneOrder)
+		}
 		mut.prevInstTomb = tomb
 		mut.hadInstTomb = true
 		rec.MaxFenceSeq = tomb.MaxFenceSeq
@@ -731,9 +718,34 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		delete(t.deletedTombstones, instanceID)
 		if tn := t.tombList.nodes[instanceID]; tn != nil {
 			mut.instTombRemoved = true
-			mut.instTombPrev = tn.prev
+			if tn.prev != nil {
+				mut.instTombPrevID = tn.prev.id
+			}
 			t.tombList.removeNode(&t.tombstoneOrder, tn)
 		}
+	}
+	if hasEvictTomb {
+		if prev, exists := t.deletedTombstones[mut.evictedID]; exists {
+			mut.prevEvictedTomb = prev
+			mut.hadEvictedTomb = true
+		} else {
+			if len(t.deletedTombstones) >= t.tombstoneCap() {
+				if len(t.tombList.nodes) != len(t.deletedTombstones) {
+					t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
+					t.tombList.rebuildFromSlice(&t.tombstoneOrder)
+				}
+				if oldestNode := t.tombList.head; oldestNode != nil {
+					oldestID := oldestNode.id
+					t.tombList.removeNode(&t.tombstoneOrder, oldestNode)
+					mut.poppedTombID = oldestID
+					mut.poppedTomb = t.deletedTombstones[oldestID]
+					delete(t.deletedTombstones, oldestID)
+				}
+			}
+			t.tombList.appendID(&t.tombstoneOrder, mut.evictedID)
+		}
+		t.deletedTombstones[mut.evictedID] = evictTomb
+		mut.insertedEvictTomb = true
 	}
 	t.instances[instanceID] = rec
 	t.orderList.appendID(&t.order, instanceID)

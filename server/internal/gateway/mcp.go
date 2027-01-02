@@ -47,7 +47,7 @@ func classifyMCPPath(p string) mcpPathKind {
 		}
 		decoded, err := url.PathUnescape(alias)
 		if err != nil {
-			return kind
+			return mcpBlocked
 		}
 		alias = runtimePathAliases.Replace(decoded)
 	}

@@ -39,6 +39,18 @@ func TestClassifyMCPPath(t *testing.T) {
 		{"/oauth/token", mcpNone},
 		{"/.well-known/oauth-protected-resource", mcpNone},
 		{"/api/rpc", mcpNone},
+		{"/files/hello%20world.txt", mcpNone},
+		{"/mcp/v1%20test", mcpEndpoint},
+		{"/%6fauth/mcp/%ZZ", mcpBlocked},
+		{"/%256fauth/mcp/%25ZZ", mcpBlocked},
+		{"/%61pi/opengent/secret/%ZZ", mcpBlocked},
+		{"/%2561pi/opengent/secret/%25ZZ", mcpBlocked},
+		{"/mcp/%ZZ", mcpBlocked},
+		{"/api/opengent/mcp-client-session/%ZZ", mcpBlocked},
+		{"/%", mcpBlocked},
+		{"/files/100%.txt", mcpBlocked},
+		{"/a/b/%2", mcpBlocked},
+		{"/%252525256fauth/mcp", mcpBlocked},
 	} {
 		if got := classifyMCPPath(tt.path); got != tt.want {
 			t.Errorf("classifyMCPPath(%q) = %v, want %v", tt.path, got, tt.want)
@@ -131,6 +143,7 @@ func TestManagedProjectionIsInternal(t *testing.T) {
 		"/api/opengent/managed-projection", "/API/OpenGent/MANAGED-PROJECTION/", "/api//opengent/./managed-projection",
 		"/x/../api/%6fpengent/managed-projection", "/api%2Fopengent%2Fmanaged-projection", "/api%5Copengent%5Cmanaged-projection",
 		"/api%252Fopengent%252Fmanaged-projection", "/api%09/opengent/managed-projection",
+		"/%256fauth/mcp/%25ZZ", "/%2561pi/opengent/secret/%25ZZ",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			r := httptest.NewRequest(method, "https://"+host+alias, nil)
