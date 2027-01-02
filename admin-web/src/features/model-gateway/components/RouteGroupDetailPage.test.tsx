@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -212,4 +212,31 @@ it("shows which member blocks publishing", async () => {
       "第 2 个成员不能发布。请检查：连接已启用并覆盖路由组的可用项目，模型已启用并支持所选协议。",
     ),
   ).toBeVisible();
+});
+
+it("virtualizes RouteMemberTable when a route group has more than 50 members", async () => {
+  group = {
+    ...group,
+    members: Array.from({ length: 120 }, (_, i) =>
+      member(
+        `mrm_${i}`,
+        i % 2 === 0 ? "mgw_a" : "mgw_b",
+        `member-model-${String(i).padStart(3, "0")}`,
+        i,
+      ),
+    ),
+  };
+  setup();
+  const table = await screen.findByRole("table");
+  expect(table).toHaveAttribute("aria-rowcount", "121");
+  expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+  expect(within(table).getByText("member-model-000")).toBeInTheDocument();
+  expect(within(table).queryByText("member-model-119")).toBeNull();
+
+  const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+  scroller.scrollTop = 100 * 52;
+  fireEvent.scroll(scroller);
+
+  await waitFor(() => expect(within(table).getByText("member-model-100")).toBeInTheDocument());
+  expect(within(table).queryByText("member-model-000")).toBeNull();
 });

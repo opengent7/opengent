@@ -3,7 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { CatalogEntry, GatewayProvider, UpstreamModel } from "~/features/model-gateway/api";
+import {
+  type CatalogEntry,
+  type GatewayProvider,
+  modelGatewayKeys,
+  type UpstreamModel,
+} from "~/features/model-gateway/api";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { fillInput, renderWithQueryClient } from "~/test/render";
@@ -226,4 +231,49 @@ it("preselects chat when a legacy anthropic provider explicitly sets base_api=ch
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   expect(create.mock.calls[0]![0].body.protocols).toEqual(["chat"]);
+});
+
+it("scopes route-group invalidations via catalogRouteFilters and preserves immutable revision details", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.modelGateway, "updateModelCatalogEntry").mockResolvedValue(ENTRY as never);
+  const { queryClient } = renderWithQueryClient(
+    <CatalogDialog tenant="acme" provider={PROVIDER} initial={ENTRY} onClose={vi.fn()} />,
+  );
+
+  queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_hit"), {
+    id: "mrg_hit",
+    managed_mode: "manual",
+    members: [{ provider_id: PROVIDER.id }],
+  });
+  queryClient.setQueryData(modelGatewayKeys.routeGroup("acme", "mrg_other"), {
+    id: "mrg_other",
+    managed_mode: "manual",
+    members: [{ provider_id: "mgw_other" }],
+  });
+  queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""], {
+    items: [],
+  });
+  queryClient.setQueryData([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"], {
+    id: "rev_1",
+  });
+
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_hit"))?.isInvalidated,
+    ).toBe(true),
+  );
+  expect(
+    queryClient.getQueryState(modelGatewayKeys.routeGroup("acme", "mrg_other"))?.isInvalidated,
+  ).toBe(false);
+  expect(
+    queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "page", ""])
+      ?.isInvalidated,
+  ).toBe(true);
+  expect(
+    queryClient.getQueryState([...modelGatewayKeys.revisions("acme", "mrg_hit"), "detail", "rev_1"])
+      ?.isInvalidated,
+  ).toBe(false);
 });

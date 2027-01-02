@@ -28,6 +28,7 @@ import { llmBackendCostsQuery } from "~/features/usage/api";
 import { formatCurrency, formatRequestTime } from "~/features/usage/format";
 import type { UsageSearch } from "~/features/usage/search";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { formatNumber } from "~/lib/format";
 
 type BackendCost = components["schemas"]["LlmBackendCost"];
@@ -37,6 +38,10 @@ type Unit = BackendCost["unit"];
 const DAY_MS = 86_400_000;
 const RETENTION_DAYS = 30;
 const ALL = "__all__";
+const TOTALS_VIRTUAL_THRESHOLD = 50;
+const TOTALS_ROW_HEIGHT = 44;
+const TOTALS_VIEWPORT_HEIGHT = 360;
+const EMPTY_TOTALS: readonly BackendCostTotal[] = [];
 
 export function backendCostRange(from: string, to: string, now = new Date()) {
   const oldest = new Date(now.getTime() - (RETENTION_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
@@ -192,6 +197,20 @@ export function LlmBackendCostsView({
   ];
 
   const clamped = !range.outOfRange && (range.from !== from || range.to !== to);
+  const totals = costs.data?.totals ?? EMPTY_TOTALS;
+  const {
+    range: totalsRange,
+    ref: totalsScrollerRef,
+    enabled: totalsVirtualEnabled,
+  } = useRowWindow<HTMLDivElement>(
+    totals.length,
+    TOTALS_ROW_HEIGHT,
+    TOTALS_VIEWPORT_HEIGHT,
+    TOTALS_VIRTUAL_THRESHOLD,
+  );
+  const visibleTotals = totalsVirtualEnabled
+    ? totals.slice(totalsRange.startIndex, totalsRange.endIndex)
+    : totals;
 
   return (
     <div className="flex flex-col gap-4">
@@ -230,12 +249,22 @@ export function LlmBackendCostsView({
           <CardContent>
             {costs.isPending ? (
               <Skeleton className="h-16" aria-busy="true" />
-            ) : costs.data.totals.length === 0 ? (
+            ) : totals.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("backendCosts.emptyTotals")}</p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
+              <Table
+                containerRef={totalsVirtualEnabled ? totalsScrollerRef : undefined}
+                containerClassName={totalsVirtualEnabled ? "max-h-96 overflow-y-auto" : undefined}
+                aria-rowcount={totalsVirtualEnabled ? totals.length + 1 : undefined}
+              >
+                <TableHeader
+                  className={
+                    totalsVirtualEnabled
+                      ? "sticky top-0 z-10 bg-muted in-surface:bg-card"
+                      : undefined
+                  }
+                >
+                  <TableRow aria-rowindex={totalsVirtualEnabled ? 1 : undefined}>
                     <TableHead>{t("backendCosts.columns.provider")}</TableHead>
                     <TableHead>{t("backendCosts.columns.unit")}</TableHead>
                     <TableHead className="text-right">
@@ -254,8 +283,22 @@ export function LlmBackendCostsView({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {costs.data.totals.map((row: BackendCostTotal) => (
-                    <TableRow key={`${row.provider_id}-${row.unit}`}>
+                  {totalsVirtualEnabled && totalsRange.topSpacer > 0 ? (
+                    <tr aria-hidden="true" data-slot="table-spacer">
+                      <td
+                        colSpan={7}
+                        style={{ height: totalsRange.topSpacer, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  ) : null}
+                  {visibleTotals.map((row: BackendCostTotal, idx) => (
+                    <TableRow
+                      key={`${row.provider_id}-${row.unit}`}
+                      aria-rowindex={
+                        totalsVirtualEnabled ? totalsRange.startIndex + idx + 2 : undefined
+                      }
+                      style={totalsVirtualEnabled ? { height: TOTALS_ROW_HEIGHT } : undefined}
+                    >
                       <TableCell>{row.provider_name}</TableCell>
                       <TableCell>{t(`backendCosts.units.${row.unit}`)}</TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -275,6 +318,14 @@ export function LlmBackendCostsView({
                       </TableCell>
                     </TableRow>
                   ))}
+                  {totalsVirtualEnabled && totalsRange.bottomSpacer > 0 ? (
+                    <tr aria-hidden="true" data-slot="table-spacer">
+                      <td
+                        colSpan={7}
+                        style={{ height: totalsRange.bottomSpacer, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  ) : null}
                 </TableBody>
               </Table>
             )}

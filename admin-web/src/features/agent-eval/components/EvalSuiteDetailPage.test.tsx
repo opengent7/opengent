@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -142,45 +142,89 @@ describe("EvalSuiteDetailPage", () => {
     await waitFor(() => expect(within(table).getByText("Fixture 0800")).toBeInTheDocument());
   });
 
-  it("does not snap scrollTop upward at sticky-header bottom and tracks taller wrapped arm rows", async () => {
+  it("does not snap scrollTop upward at sticky-header bottom and tracks taller wrapped arm rows via ResizeObserver", async () => {
     const total = 120;
-    vi.spyOn(api.agentEval, "getEvalSuite").mockResolvedValue(SUITE);
-    vi.spyOn(api.agentEval, "listEvalRuns").mockResolvedValue({
-      items: Array.from({ length: total }, (_, i) => makeRun(i)),
-    });
-    vi.spyOn(api.agentEval, "listEvalRecordedFixtures").mockResolvedValue({ items: [] });
-
-    renderWithQueryClient(<EvalSuiteDetailPage tenant="acme" suiteId="evs_1" tab="runs" />);
-
-    const table = await screen.findByRole("table");
-    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
-    const thead = table.querySelector("thead") as HTMLElement;
-    const headerHeight = 42;
-    const viewportHeight = 360;
-
-    Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
-    vi.spyOn(thead, "getBoundingClientRect").mockReturnValue({
-      height: headerHeight,
-    } as DOMRect);
-
-    const initialRows = table.querySelectorAll<HTMLElement>("[data-virtual-index]");
-    const initialCount = initialRows.length;
-    for (const row of initialRows) {
-      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 112 } as DOMRect);
+    const origRO = globalThis.ResizeObserver;
+    const observers: { cb: ResizeObserverCallback; targets: Set<Element> }[] = [];
+    class ControllableRO {
+      private readonly entry: { cb: ResizeObserverCallback; targets: Set<Element> };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.targets.add(el);
+      }
+      unobserve(el: Element) {
+        this.entry.targets.delete(el);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
     }
-    fireEvent.scroll(scroller);
+    vi.stubGlobal("ResizeObserver", ControllableRO);
+    try {
+      vi.spyOn(api.agentEval, "getEvalSuite").mockResolvedValue(SUITE);
+      vi.spyOn(api.agentEval, "listEvalRuns").mockResolvedValue({
+        items: Array.from({ length: total }, (_, i) => makeRun(i)),
+      });
+      vi.spyOn(api.agentEval, "listEvalRecordedFixtures").mockResolvedValue({ items: [] });
 
-    await waitFor(() =>
-      expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
-    );
+      renderWithQueryClient(<EvalSuiteDetailPage tenant="acme" suiteId="evs_1" tab="runs" />);
 
-    const totalBodyHeight = initialCount * 112 + (total - initialCount) * 52;
-    const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
-    scroller.scrollTop = physicalBottom;
-    fireEvent.scroll(scroller);
+      const table = await screen.findByRole("table");
+      const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+      const thead = table.querySelector("thead") as HTMLElement;
+      const headerHeight = 42;
+      const viewportHeight = 360;
+      const getBcrSpy = vi.spyOn(Element.prototype, "getBoundingClientRect");
 
-    await waitFor(() => expect(within(table).getByText("evr_0119")).toBeInTheDocument());
-    expect(scroller.scrollTop).toBe(physicalBottom);
-    expect(table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child')).toBeNull();
+      const initialRows = Array.from(table.querySelectorAll<HTMLElement>("[data-virtual-index]"));
+      const initialCount = initialRows.length;
+      const entries = [
+        {
+          target: scroller,
+          contentBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+          borderBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+          contentRect: { height: viewportHeight },
+        } as unknown as ResizeObserverEntry,
+        {
+          target: thead,
+          borderBoxSize: [{ blockSize: headerHeight, inlineSize: 800 }],
+          contentRect: { height: headerHeight },
+        } as unknown as ResizeObserverEntry,
+        ...initialRows.map(
+          (row) =>
+            ({
+              target: row,
+              borderBoxSize: [{ blockSize: 112, inlineSize: 800 }],
+              contentRect: { height: 112 },
+            }) as unknown as ResizeObserverEntry,
+        ),
+      ];
+
+      act(() => {
+        for (const obs of observers) {
+          const matched = entries.filter((e) => obs.targets.has(e.target));
+          if (matched.length > 0) obs.cb(matched, {} as ResizeObserver);
+        }
+      });
+
+      await waitFor(() =>
+        expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
+      );
+
+      const totalBodyHeight = initialCount * 112 + (total - initialCount) * 52;
+      const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
+      scroller.scrollTop = physicalBottom;
+      fireEvent.scroll(scroller);
+
+      await waitFor(() => expect(within(table).getByText("evr_0119")).toBeInTheDocument());
+      expect(scroller.scrollTop).toBe(physicalBottom);
+      expect(table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child')).toBeNull();
+      expect(getBcrSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
   });
 });

@@ -1,11 +1,12 @@
 import type { components } from "@opengent/sdk";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
@@ -45,13 +46,30 @@ import {
 import { ImageQuotaSection } from "~/features/custom-images/components/ImageQuotaCard";
 import { availablePlansQuery } from "~/features/settings/api";
 import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
-import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
+import { tenantKeys, tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { membersPageQuery } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 const QUOTA_PAGE_SIZE = 10;
+
+function projectsPageQuery(tenant: string, cursor?: string, pageSize = QUOTA_PAGE_SIZE) {
+  return queryOptions({
+    queryKey: [...tenantKeys.projects(tenant), "page", pageSize, cursor ?? ""] as const,
+    placeholderData: keepPreviousPage(tenantKeys.projects(tenant)),
+    gcTime: LIST_QUERY_GC_TIME_MS,
+    queryFn: ({ signal }) =>
+      api.projects.list({
+        headers: { "X-OpenGent-Tenant": tenant },
+        query: {
+          page_size: pageSize,
+          ...(cursor ? { page_token: cursor } : {}),
+        },
+        signal,
+      }),
+  });
+}
 
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
@@ -151,6 +169,7 @@ type Row = {
   email?: string;
   limits?: QuotaLimits;
   usage?: Usage;
+  override?: QuotaLimits;
 };
 
 function usageColumns(
@@ -171,21 +190,46 @@ function usageColumns(
 
 function ProjectQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
+  const [cursor, setCursor] = useState<string | undefined>();
+  const [subPage, setSubPage] = useState(0);
   const [qText, setQText] = useState("");
-  const [page, setPage] = useState(0);
   const debouncedQ = useDebouncedValue(qText.trim(), 250);
   const needle = debouncedQ.toLowerCase();
   const filtered = Boolean(qText.trim() || debouncedQ);
-  const projects = useQuery(tenantProjectsQuery(tenant));
-  const active = (projects.data ?? []).filter((p) => p.status === "active");
+
+  const projectsPage = useQuery(projectsPageQuery(tenant, cursor, QUOTA_PAGE_SIZE));
+  const serverPagination = useCursorPage(
+    cursor,
+    (next) => {
+      setCursor(next);
+      setSubPage(0);
+    },
+    projectsPage.data?.next_page_token,
+    projectsPage.isPlaceholderData,
+    { list: "project_quotas", tenant },
+  );
+  const hasServerMore = Boolean(projectsPage.data?.next_page_token) || Boolean(cursor);
+  const needsFullSearch = Boolean(needle) && hasServerMore;
+  const allProjects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: needsFullSearch,
+  });
+
+  const sourceItems = needsFullSearch
+    ? (allProjects.data ?? projectsPage.data?.items ?? [])
+    : (projectsPage.data?.items ?? []);
+  const active = sourceItems.filter((p) => p.status === "active");
   const visible = needle
     ? active.filter(
         (p) => p.name.toLowerCase().includes(needle) || p.slug.toLowerCase().includes(needle),
       )
     : active;
-  const maxPage = Math.max(0, Math.ceil(visible.length / QUOTA_PAGE_SIZE) - 1);
-  const safePage = Math.min(page, maxPage);
-  const pageItems = visible.slice(safePage * QUOTA_PAGE_SIZE, (safePage + 1) * QUOTA_PAGE_SIZE);
+  const maxSubPage = Math.max(0, Math.ceil(visible.length / QUOTA_PAGE_SIZE) - 1);
+  const safeSubPage = Math.min(subPage, maxSubPage);
+  const pageItems = visible.slice(
+    safeSubPage * QUOTA_PAGE_SIZE,
+    (safeSubPage + 1) * QUOTA_PAGE_SIZE,
+  );
   const quotas = useQueries({ queries: pageItems.map((p) => projectQuotaQuery(tenant, p.id)) });
   const [editing, setEditing] = useState<Row | null>(null);
   const rows: Row[] = pageItems.map((p, i) => ({
@@ -194,18 +238,35 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
     limits: quotas[i]?.data?.limits,
     usage: quotas[i]?.data?.usage,
   }));
-  const pagination =
-    visible.length > QUOTA_PAGE_SIZE
+  const hasLocalPrev = safeSubPage > 0;
+  const hasLocalNext = (safeSubPage + 1) * QUOTA_PAGE_SIZE < visible.length;
+  const pagination = needsFullSearch
+    ? visible.length > QUOTA_PAGE_SIZE
       ? {
-          hasPrev: safePage > 0,
-          hasNext: (safePage + 1) * QUOTA_PAGE_SIZE < visible.length,
-          onPrev: () => setPage(Math.max(0, safePage - 1)),
-          onNext: () => setPage(Math.min(maxPage, safePage + 1)),
+          hasPrev: hasLocalPrev,
+          hasNext: hasLocalNext,
+          onPrev: () => setSubPage(Math.max(0, safeSubPage - 1)),
+          onNext: () => setSubPage(Math.min(maxSubPage, safeSubPage + 1)),
+        }
+      : undefined
+    : hasLocalPrev || hasLocalNext || serverPagination.hasPrev || serverPagination.hasNext
+      ? {
+          hasPrev: hasLocalPrev || serverPagination.hasPrev,
+          hasNext: hasLocalNext || serverPagination.hasNext,
+          onPrev: () => {
+            if (hasLocalPrev) setSubPage(safeSubPage - 1);
+            else serverPagination.onPrev();
+          },
+          onNext: () => {
+            if (hasLocalNext) setSubPage(safeSubPage + 1);
+            else serverPagination.onNext();
+          },
         }
       : undefined;
   const reset = () => {
     setQText("");
-    setPage(0);
+    setCursor(undefined);
+    setSubPage(0);
   };
   const columns: ColumnDef<Row>[] = [
     {
@@ -227,9 +288,17 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
       <CardContent>
         <DataTable
           columns={columns}
-          data={projects.data ? rows : undefined}
-          isPending={projects.isPending}
-          error={projects.error ?? quotas.find((q) => q.error)?.error}
+          data={projectsPage.data ? rows : undefined}
+          isPending={projectsPage.isPending}
+          isRefreshing={
+            (projectsPage.isFetching && !projectsPage.isPending) ||
+            (needsFullSearch && allProjects.isFetching)
+          }
+          error={
+            projectsPage.error ??
+            (needsFullSearch ? allProjects.error : null) ??
+            quotas.find((q) => q.error)?.error
+          }
           getRowId={(r) => r.id}
           pagination={pagination}
           toolbar={
@@ -241,7 +310,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                   value={qText}
                   onChange={(e) => {
                     setQText(e.target.value);
-                    setPage(0);
+                    setSubPage(0);
                   }}
                 />
                 <InputGroupAddon>
@@ -329,8 +398,8 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
     (safeSubPage + 1) * QUOTA_PAGE_SIZE,
   );
   const quotas = useQueries({ queries: pageItems.map((m) => memberQuotaQuery(tenant, m.user_id)) });
-  const [editing, setEditing] = useState<(Row & { override?: QuotaLimits }) | null>(null);
-  const rows = pageItems.map((m, i) => ({
+  const [editing, setEditing] = useState<Row | null>(null);
+  const rows: Row[] = pageItems.map((m, i) => ({
     id: m.user_id,
     name: m.name || m.email,
     email: m.email,
@@ -364,9 +433,7 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
       ),
     },
     ...usageColumns(Object.fromEntries(QUOTA_KEYS.map((k) => [k, t(`config:quotas.keys.${k}`)]))),
-    editColumn({ actions: t("common:table.actions"), edit: t("common:actions.edit") }, (r) =>
-      setEditing(rows.find((x) => x.id === r.id) ?? null),
-    ),
+    editColumn({ actions: t("common:table.actions"), edit: t("common:actions.edit") }, setEditing),
   ];
   const filtered = Boolean(qText.trim() || q);
   const reset = () => {

@@ -23,6 +23,7 @@ import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import {
   API_KEY_RE,
+  catalogRouteFilters,
   type GatewayAccount,
   type GatewayAccountLimits,
   MAX_ACCOUNT_CONCURRENCY,
@@ -229,12 +230,8 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         })
         .then((updated) => ({ account: updated, count: 1 }));
     },
-    invalidate: [
-      modelGatewayKeys.accounts(tenant, providerId),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.accounts(tenant, providerId)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, providerId),
     success: (result) =>
       mode === "edit"
         ? t("modelGateway:accounts.updated")

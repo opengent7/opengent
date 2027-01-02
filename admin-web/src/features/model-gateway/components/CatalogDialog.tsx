@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { SearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -35,6 +36,7 @@ import { Switch } from "~/components/ui/switch";
 import {
   BACKEND_MODEL_RE,
   type CatalogEntry,
+  catalogRouteFilters,
   type GatewayProvider,
   MODEL_SLUG_RE,
   modelGatewayKeys,
@@ -176,6 +178,7 @@ async function runLookupModelsDev(args: {
 
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupNote, setLookupNote] = useState<string | null>(null);
@@ -327,13 +330,8 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         },
       });
     },
-    invalidate: [
-      modelGatewayKeys.models(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, provider.id),
     success: initial ? t("modelGateway:models.updated") : t("modelGateway:models.created"),
     toastError: false,
     onSuccess: onClose,

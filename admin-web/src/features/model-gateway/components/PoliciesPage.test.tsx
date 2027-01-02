@@ -412,15 +412,83 @@ describe("PoliciesPage", () => {
     );
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
     expect(listPolicies).toHaveBeenCalledTimes(1);
-    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(listProjects).not.toHaveBeenCalled();
     expect(listProviders).not.toHaveBeenCalled();
     expect(listRouteGroups).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "新建策略" }));
     await waitFor(() => {
+      expect(listProjects).toHaveBeenCalledTimes(1);
       expect(listProviders).toHaveBeenCalledTimes(1);
       expect(listRouteGroups).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("loads projects only when visible policies have project_ids and skips providers for simulator", async () => {
+    const projectScopedPolicy: GatewayPolicy = {
+      ...POLICY,
+      conditions: { ...POLICY.conditions, project_ids: ["prj_1"] },
+    };
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: [projectScopedPolicy] });
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Alpha", slug: "alpha", status: "active" } as never],
+    });
+    const listProviders = vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({
+      items: [],
+    });
+    const listRouteGroups = vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [],
+    });
+    mocks.access.mockReturnValue(ADMIN);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="rules" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+    expect(listProviders).not.toHaveBeenCalled();
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "模拟运行" }));
+    expect(await screen.findByText("策略模拟器")).toBeVisible();
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+    expect(listProviders).not.toHaveBeenCalled();
+  });
+
+  it("virtualizes 200 policy rows and updates the visible slice on scroll", async () => {
+    const policies = Array.from({ length: 200 }, (_, i) => ({
+      ...POLICY,
+      id: `mgpol_${String(i).padStart(4, "0")}`,
+      name: `Policy ${String(i).padStart(4, "0")}`,
+      priority: i + 1,
+    }));
+    mocks.access.mockReturnValue(ADMIN);
+    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({ items: policies });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    const table = await screen.findByRole("table");
+    expect(table).toHaveAttribute("aria-rowcount", "201");
+    expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(30);
+    expect(screen.getByText("Policy 0000")).toBeInTheDocument();
+    expect(screen.queryByText("Policy 0199")).toBeNull();
+
+    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+    scroller.scrollTop = 150 * 64;
+    fireEvent.scroll(scroller);
+
+    await waitFor(() => expect(screen.getByText("Policy 0150")).toBeInTheDocument());
+    expect(screen.queryByText("Policy 0000")).toBeNull();
   });
 
   it("guards switching away from PII tab when there are unsaved changes", async () => {

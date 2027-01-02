@@ -89,8 +89,22 @@ const memberOptionsCache = new WeakMap<
   readonly RouteMemberInput[],
   WeakMap<Map<string, string>, SelectOption[]>
 >();
+const memberIndexByIdCache = new WeakMap<readonly RouteMemberInput[], Map<string, number>>();
 const effortOptionsCache = new Map<string, SelectOption[]>();
 const EMPTY_PROVIDERS: readonly GatewayProvider[] = [];
+const RULES_PAGE_SIZE = 20;
+
+function getMemberIndexById(members: readonly RouteMemberInput[]): Map<string, number> {
+  const cached = memberIndexByIdCache.get(members);
+  if (cached) return cached;
+  const map = new Map<string, number>();
+  for (let i = 0; i < members.length; i++) {
+    const id = members[i]!.id;
+    if (id && !map.has(id)) map.set(id, i);
+  }
+  memberIndexByIdCache.set(members, map);
+  return map;
+}
 
 function getNativeProviders(
   providers: readonly GatewayProvider[] | undefined,
@@ -741,6 +755,7 @@ export function ContentRoutingEditor({
   const rules = value?.rules ?? [];
   const decisionModel = value?.decision_model;
   const [ruleIds, setRuleIds] = useState<string[]>(() => rules.map(() => nextRuleKey()));
+  const [visibleRuleLimit, setVisibleRuleLimit] = useState(RULES_PAGE_SIZE);
 
   const stableKeys = ruleIds.slice(0, rules.length);
   while (stableKeys.length < rules.length) {
@@ -826,12 +841,13 @@ export function ContentRoutingEditor({
   });
 
   const memberOptions = getMemberOptions(members, providerNames);
+  const memberIndexById = getMemberIndexById(members);
   const effortOptions = getEffortOptions(i18n.language, t as unknown as (key: never) => string);
 
   const resolveRuleMemberIdx = (r: RouteContentRule): number => {
     if (r.target_member_ref) {
-      const found = members.findIndex((m) => m.id === r.target_member_ref);
-      if (found >= 0) return found;
+      const found = memberIndexById.get(r.target_member_ref);
+      if (found !== undefined) return found;
     }
     return Math.min(Math.max(r.target_member_index, 0), Math.max(members.length - 1, 0));
   };
@@ -839,6 +855,9 @@ export function ContentRoutingEditor({
   const addRule = () => {
     const first = members[0];
     setRuleIds((prev) => [...prev.slice(0, rules.length), nextRuleKey()]);
+    if (rules.length + 1 > visibleRuleLimit) {
+      setVisibleRuleLimit(rules.length + 1);
+    }
     emit(
       [
         ...rules,
@@ -852,6 +871,8 @@ export function ContentRoutingEditor({
       decisionModel,
     );
   };
+
+  const visibleRules = rules.length > visibleRuleLimit ? rules.slice(0, visibleRuleLimit) : rules;
 
   return (
     <div className="flex flex-col gap-4">
@@ -886,7 +907,7 @@ export function ContentRoutingEditor({
           </p>
         ) : (
           <div className="flex flex-col gap-2">
-            {rules.map((rule, idx) => (
+            {visibleRules.map((rule, idx) => (
               <ContentRuleCard
                 key={stableKeys[idx]!}
                 idx={idx}
@@ -899,6 +920,27 @@ export function ContentRoutingEditor({
                 actionsRef={ruleActionsRef}
               />
             ))}
+            {rules.length > visibleRules.length ? (
+              <div
+                data-testid="content-routing-rules-more"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+              >
+                <span className="tabular-nums">
+                  {t("common:table.showingOf", {
+                    shown: visibleRules.length,
+                    total: rules.length,
+                  })}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setVisibleRuleLimit((n) => n + RULES_PAGE_SIZE)}
+                >
+                  {t("common:actions.showMore")}
+                </Button>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

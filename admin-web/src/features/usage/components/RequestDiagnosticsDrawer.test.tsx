@@ -273,4 +273,45 @@ describe("RequestDiagnosticsDrawer", () => {
     fireEvent.scroll(piiScroller);
     await waitFor(() => expect(within(piiScroller).getByText("[EMAIL_119]")).toBeInTheDocument());
   });
+
+  it("renders large upstream_error_detail through progressive PayloadBodyPreview and copies full text", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const hugeError = `ERR:${"z".repeat(50_000)}`;
+    vi.spyOn(api.llmUsage, "listRequestAttempts").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.llmUsage, "getRequestPayload").mockResolvedValue({
+      request_body_preview: "",
+      response_body_preview: "",
+      request_truncated: false,
+      response_truncated: false,
+      upstream_error_detail: hugeError,
+      pii_records: [],
+    } as never);
+
+    renderDrawer();
+    await user.click(await screen.findByRole("button", { name: /查看请求内容/ }));
+    const errPreview = await screen.findByTestId("upstream-error-detail-preview");
+    const pre = errPreview.querySelector("pre");
+    expect(pre?.textContent?.length).toBe(8192);
+    expect(within(errPreview).getByRole("button", { name: "显示更多" })).toBeInTheDocument();
+
+    await user.click(within(errPreview).getByRole("button", { name: /复制/ }));
+    expect(writeText).toHaveBeenCalledWith(hugeError);
+
+    await user.click(within(errPreview).getByRole("button", { name: "显示全部" }));
+    expect(errPreview.querySelector("pre")?.textContent?.length).toBe(hugeError.length);
+  });
+
+  it("computes exact UTF-8 byte lengths for empty, ASCII, multi-byte, and emoji strings", () => {
+    expect(utf8ByteLength("")).toBe(0);
+    expect(utf8ByteLength("hello")).toBe(5);
+    expect(utf8ByteLength("é")).toBe(2);
+    expect(utf8ByteLength("中文")).toBe(6);
+    expect(utf8ByteLength("😀🚀")).toBe(8);
+    expect(utf8ByteLength("aé文😀")).toBe(10);
+  });
 });

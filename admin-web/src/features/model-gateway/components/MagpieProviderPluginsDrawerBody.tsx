@@ -1,4 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import {
+  type InvalidateQueryFilters,
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   BlocksIcon,
   CircleAlertIcon,
@@ -53,14 +58,91 @@ import { Switch } from "~/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { useCan } from "~/features/access/useCan";
 import {
+  catalogRouteFilters,
+  type GatewayProvider,
   modelGatewayKeys,
   providerPluginCatalogQuery,
   providerPluginsQuery,
   type ProviderPlugin,
+  type RouteGroup,
 } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { safeHttpsUrl } from "~/lib/safeUrl";
+
+function pluginUninstallRouteFilters(
+  client: QueryClient,
+  tenant: string,
+  pluginId: string,
+): InvalidateQueryFilters[] {
+  const matchedProviderIds = new Set<string>();
+  let hasCompleteProviderList = false;
+
+  const allProviders = client.getQueryData<readonly GatewayProvider[]>([
+    ...modelGatewayKeys.providers(tenant),
+    "all",
+  ]);
+  if (allProviders) {
+    hasCompleteProviderList = true;
+    for (const p of allProviders) {
+      if (p.upstream_config?.plugin_id === pluginId) matchedProviderIds.add(p.id);
+    }
+  } else {
+    const pageQueries = client.getQueriesData<{
+      items?: readonly GatewayProvider[];
+      next_page_token?: string;
+    }>({ queryKey: [...modelGatewayKeys.providers(tenant), "page"] });
+    for (const [key, data] of pageQueries) {
+      if (!data?.items) continue;
+      if (key[5] === "" && !data.next_page_token) hasCompleteProviderList = true;
+      for (const p of data.items) {
+        if (p.upstream_config?.plugin_id === pluginId) matchedProviderIds.add(p.id);
+      }
+    }
+    const detailQueries = client.getQueriesData<GatewayProvider>({
+      queryKey: [...modelGatewayKeys.all(tenant), "provider"],
+    });
+    for (const [key, data] of detailQueries) {
+      if (key.length === 5 && data?.upstream_config?.plugin_id === pluginId) {
+        matchedProviderIds.add(data.id);
+      }
+    }
+  }
+
+  if (hasCompleteProviderList && matchedProviderIds.size === 1) {
+    const [singleProviderId] = matchedProviderIds;
+    return catalogRouteFilters(client, tenant, singleProviderId!);
+  }
+  if (hasCompleteProviderList && matchedProviderIds.size === 0) {
+    return catalogRouteFilters(client, tenant, "");
+  }
+
+  const affected = (id: string) => {
+    if (!hasCompleteProviderList) return true;
+    const group = client.getQueryData<RouteGroup>(modelGatewayKeys.routeGroup(tenant, id));
+    return (
+      !group ||
+      group.managed_mode === "auto" ||
+      group.members?.some((member) => matchedProviderIds.has(member.provider_id)) ||
+      (group.content_routing?.decision_model?.provider_id
+        ? matchedProviderIds.has(group.content_routing.decision_model.provider_id)
+        : false)
+    );
+  };
+
+  return [
+    { queryKey: modelGatewayKeys.routeGroups(tenant) },
+    { queryKey: modelGatewayKeys.globalHealth(tenant) },
+    {
+      queryKey: modelGatewayKeys.routeGroupDetails(tenant),
+      predicate: ({ queryKey }) => affected(String(queryKey[4])),
+    },
+    {
+      queryKey: modelGatewayKeys.allRevisions(tenant),
+      predicate: ({ queryKey }) => queryKey[5] === "page" && affected(String(queryKey[4])),
+    },
+  ];
+}
 
 export type MagpieProviderPluginsPanelProps = {
   tenant: string;
@@ -76,6 +158,7 @@ export function MagpieProviderPluginsPanel({
   onOpenSettings,
 }: MagpieProviderPluginsPanelProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const canManage = useCan("model_gateway.manage");
   const [tab, setTab] = useState<"installed" | "catalog">("installed");
   const [customSpec, setCustomSpec] = useState("");
@@ -165,12 +248,8 @@ export function MagpieProviderPluginsPanel({
         path: { plugin: plugin.id },
         body: {},
       }),
-    invalidate: [
-      modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-    ],
+    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidateFilters: (_plugin, created) => catalogRouteFilters(queryClient, tenant, created.id),
     success: (p) =>
       t("modelGateway:magpiePlugins.installed.providerCreated", {
         name: p.name,
@@ -188,12 +267,9 @@ export function MagpieProviderPluginsPanel({
       modelGatewayKeys.providerPlugins(tenant),
       modelGatewayKeys.providerPluginCatalogAll(tenant),
       modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
       modelGatewayKeys.policies(tenant),
-      modelGatewayKeys.globalHealth(tenant),
     ],
+    invalidateFilters: (plugin) => pluginUninstallRouteFilters(queryClient, tenant, plugin.id),
     success: (_, plugin) =>
       t("modelGateway:magpiePlugins.installed.uninstalled", {
         name: plugin.display_name || plugin.provider_id || plugin.spec,

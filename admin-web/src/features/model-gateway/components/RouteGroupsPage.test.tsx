@@ -63,4 +63,35 @@ describe("RouteGroupsPage", () => {
     await user.click(simBtn);
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
   });
+
+  it("lazy-loads RouteGroupEditorSheet on create and GatewayHealthOverviewBody on health tab", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelRouteGroups, "listHealth").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      security_policy: {},
+      model_gateway_auto_group: { enabled: false },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouteGroupsPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    const createButtons = await screen.findAllByRole("button", { name: "新建路由组" });
+    await user.click(createButtons[0]!);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("tab", { name: "实时健康与冷却" }));
+    expect(await screen.findByRole("link", { name: "请求明细" })).toBeVisible();
+  });
 });

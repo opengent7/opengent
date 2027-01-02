@@ -1,6 +1,6 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "~/components/icons";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -36,211 +36,14 @@ import {
   providerCapabilitiesQuery,
   type UsageRequest,
 } from "~/features/model-gateway/api";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
-import type { VirtualWindow } from "~/lib/virtualWindow";
 
 const EXTERNAL_TABLE_VIRTUAL_THRESHOLD = 50;
 const EXTERNAL_TABLE_OVERSCAN = 6;
 const ROUTES_MODELS_PAGE_SIZE = 60;
 const EMPTY_PRICING_MODELS: readonly ModelPricing[] = [];
-const EMPTY_HEIGHTS: ReadonlyMap<number, number> = new Map();
-
-function computeMeasuredWindow(
-  scrollTop: number,
-  viewportHeight: number,
-  headerHeight: number,
-  totalCount: number,
-  estimatedRowHeight: number,
-  overscan: number,
-  measuredHeights: ReadonlyMap<number, number>,
-): VirtualWindow {
-  if (totalCount <= 0) {
-    return { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 };
-  }
-  const safeViewport = viewportHeight > 0 ? viewportHeight : 320;
-  const bodyViewport = Math.max(estimatedRowHeight, safeViewport - Math.max(0, headerHeight));
-
-  if (measuredHeights.size === 0) {
-    const totalHeight = totalCount * estimatedRowHeight;
-    const maxScroll = Math.max(0, totalHeight - bodyViewport);
-    const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-    const rawStart = Math.floor(clampedTop / estimatedRowHeight);
-    const visibleCount = Math.ceil(bodyViewport / estimatedRowHeight);
-    const startIndex = Math.max(0, rawStart - overscan);
-    const endIndex = Math.min(totalCount, rawStart + visibleCount + overscan);
-    return {
-      startIndex,
-      endIndex,
-      topSpacer: startIndex * estimatedRowHeight,
-      bottomSpacer: Math.max(0, (totalCount - endIndex) * estimatedRowHeight),
-    };
-  }
-
-  let totalHeight = totalCount * estimatedRowHeight;
-  for (const [idx, h] of measuredHeights) {
-    if (idx >= 0 && idx < totalCount) {
-      totalHeight += h - estimatedRowHeight;
-    }
-  }
-  const maxScroll = Math.max(0, totalHeight - bodyViewport);
-  const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-  const visibleBottom = clampedTop + bodyViewport;
-
-  let rawStart = totalCount;
-  let rawEnd = totalCount;
-  let offset = 0;
-  for (let i = 0; i < totalCount; i++) {
-    const h = measuredHeights.get(i) ?? estimatedRowHeight;
-    const nextOffset = offset + h;
-    if (rawStart === totalCount && nextOffset > clampedTop) {
-      rawStart = i;
-    }
-    if (rawStart !== totalCount && offset >= visibleBottom) {
-      rawEnd = i;
-      break;
-    }
-    offset = nextOffset;
-  }
-  if (rawStart === totalCount) {
-    rawStart = Math.max(0, totalCount - 1);
-  }
-  const startIndex = Math.max(0, rawStart - overscan);
-  const endIndex = Math.min(totalCount, Math.max(rawStart + 1, rawEnd) + overscan);
-
-  let topSpacer = startIndex * estimatedRowHeight;
-  let bottomSpacer = Math.max(0, (totalCount - endIndex) * estimatedRowHeight);
-  for (const [idx, h] of measuredHeights) {
-    if (idx < 0 || idx >= totalCount) continue;
-    const delta = h - estimatedRowHeight;
-    if (idx < startIndex) topSpacer += delta;
-    else if (idx >= endIndex) bottomSpacer += delta;
-  }
-  return {
-    startIndex,
-    endIndex,
-    topSpacer: Math.max(0, topSpacer),
-    bottomSpacer: Math.max(0, bottomSpacer),
-  };
-}
-
-function useVirtualTableWindow(
-  items: readonly unknown[],
-  rowHeight: number,
-  defaultViewportHeight: number,
-) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
-  const lastItemsRef = useRef<readonly unknown[] | null>(null);
-  const lastWindowRef = useRef<VirtualWindow | null>(null);
-  const scheduleSyncRef = useRef<(() => void) | null>(null);
-  const [windowState, setWindowState] = useState<{
-    items: readonly unknown[];
-    window: VirtualWindow;
-  } | null>(null);
-  const totalCount = items.length;
-  const isVirtualized = totalCount > EXTERNAL_TABLE_VIRTUAL_THRESHOLD;
-
-  const virtualWindow = isVirtualized
-    ? windowState?.items === items
-      ? windowState.window
-      : computeMeasuredWindow(
-          0,
-          defaultViewportHeight,
-          0,
-          totalCount,
-          rowHeight,
-          EXTERNAL_TABLE_OVERSCAN,
-          EMPTY_HEIGHTS,
-        )
-    : null;
-
-  useEffect(() => {
-    if (!isVirtualized) {
-      scheduleSyncRef.current = null;
-      return;
-    }
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    if (lastItemsRef.current !== items) {
-      lastItemsRef.current = items;
-      measuredHeightsRef.current.clear();
-      lastWindowRef.current = null;
-    }
-    let rafId: number | null = null;
-    const sync = () => {
-      const viewportHeight = scroller.clientHeight || defaultViewportHeight;
-      const thead = scroller.querySelector<HTMLElement>("thead");
-      const headerHeight = thead
-        ? Math.round(thead.getBoundingClientRect().height || thead.offsetHeight)
-        : 0;
-      const rowEls = scroller.querySelectorAll<HTMLElement>("[data-virtual-index]");
-      for (const el of rowEls) {
-        const idx = Number(el.dataset.virtualIndex);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
-        const measured = Math.round(el.getBoundingClientRect().height || el.offsetHeight);
-        if (measured > 0 && measuredHeightsRef.current.get(idx) !== measured) {
-          measuredHeightsRef.current.set(idx, measured);
-        }
-      }
-      const next = computeMeasuredWindow(
-        scroller.scrollTop,
-        viewportHeight,
-        headerHeight,
-        totalCount,
-        rowHeight,
-        EXTERNAL_TABLE_OVERSCAN,
-        measuredHeightsRef.current,
-      );
-      const prev = lastWindowRef.current;
-      if (
-        !prev ||
-        next.startIndex !== prev.startIndex ||
-        next.endIndex !== prev.endIndex ||
-        next.topSpacer !== prev.topSpacer ||
-        next.bottomSpacer !== prev.bottomSpacer
-      ) {
-        lastWindowRef.current = next;
-        setWindowState({ items, window: next });
-      }
-    };
-    const scheduleSync = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        sync();
-      });
-    };
-    scheduleSyncRef.current = scheduleSync;
-    scheduleSync();
-    scroller.addEventListener("scroll", scheduleSync, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
-    observer?.observe(scroller);
-    const thead = scroller.querySelector<HTMLElement>("thead");
-    if (thead) observer?.observe(thead);
-    return () => {
-      scheduleSyncRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      scroller.removeEventListener("scroll", scheduleSync);
-      observer?.disconnect();
-    };
-  }, [isVirtualized, totalCount, items, rowHeight, defaultViewportHeight]);
-
-  const startOffset = virtualWindow?.startIndex ?? 0;
-  const endOffset = virtualWindow?.endIndex ?? totalCount;
-
-  useEffect(() => {
-    if (!isVirtualized || startOffset >= endOffset) return;
-    scheduleSyncRef.current?.();
-  }, [isVirtualized, startOffset, endOffset]);
-
-  const resetScroll = () => {
-    if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-    lastWindowRef.current = null;
-    setWindowState(null);
-  };
-  return { scrollerRef, isVirtualized, virtualWindow, resetScroll };
-}
 
 const MANAGEMENT_CAPABILITIES = [
   "quota.read",
@@ -518,7 +321,15 @@ function QuotaView({ result }: { result: ExternalQuota }) {
 
 function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; truncated: boolean }) {
   const { t } = useTranslation("modelGateway");
-  const { scrollerRef, isVirtualized, virtualWindow } = useVirtualTableWindow(accounts, 52, 320);
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: accounts.length,
+      estimatedRowHeight: 52,
+      defaultViewportHeight: 320,
+      threshold: EXTERNAL_TABLE_VIRTUAL_THRESHOLD,
+      overscan: EXTERNAL_TABLE_OVERSCAN,
+      resetKey: accounts,
+    });
   const renderedAccounts = virtualWindow
     ? accounts.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : accounts;
@@ -558,6 +369,7 @@ function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; trun
             {renderedAccounts.map((a, i) => (
               <TableRow
                 key={a.account_id}
+                ref={isVirtualized ? measureRow : undefined}
                 data-virtual-index={isVirtualized ? startOffset + i : undefined}
                 aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
               >
@@ -637,16 +449,7 @@ function UsageView({ result, requestId, onFilter, reconcile }: UsageViewProps) {
           <p className="text-xs text-muted-foreground">
             {t("external.usage.models", { from: u.from, to: u.to })}
           </p>
-          <Rows
-            rows={u.models.map((m) => [
-              m.model,
-              t("external.usage.figures", {
-                requests: formatNumber(m.requests),
-                tokens: formatNumber(m.total_tokens),
-                cost: costText(m.costs, unit, tt),
-              }),
-            ])}
-          />
+          <UsageModelsList models={u.models} unit={unit} />
         </div>
       ) : (
         <p className="text-muted-foreground">{t("external.usage.noModels")}</p>
@@ -675,6 +478,83 @@ function UsageView({ result, requestId, onFilter, reconcile }: UsageViewProps) {
   );
 }
 
+type UsageModelItem = NonNullable<ExternalUsage["usage"]>["models"][number];
+
+function UsageModelsList({ models, unit }: { models: readonly UsageModelItem[]; unit: string }) {
+  const { t } = useTranslation("modelGateway");
+  const tt = (b: BackendCost["cost_basis"]) => t(`external.costBasis.${b}`);
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLUListElement>({
+      totalCount: models.length,
+      estimatedRowHeight: 28,
+      defaultViewportHeight: 320,
+      threshold: EXTERNAL_TABLE_VIRTUAL_THRESHOLD,
+      overscan: EXTERNAL_TABLE_OVERSCAN,
+      resetKey: models,
+      hasHeader: false,
+    });
+
+  if (!isVirtualized) {
+    return (
+      <Rows
+        rows={models.map((m) => [
+          m.model,
+          t("external.usage.figures", {
+            requests: formatNumber(m.requests),
+            tokens: formatNumber(m.total_tokens),
+            cost: costText(m.costs, unit, tt),
+          }),
+        ])}
+      />
+    );
+  }
+
+  const startOffset = virtualWindow?.startIndex ?? 0;
+  const visibleModels = virtualWindow
+    ? models.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : models;
+
+  return (
+    <ul
+      ref={scrollerRef}
+      data-testid="external-usage-models-list"
+      className="flex max-h-80 flex-col gap-1.5 overflow-y-auto"
+    >
+      {virtualWindow && virtualWindow.topSpacer > 0 ? (
+        <li
+          aria-hidden="true"
+          data-slot="list-spacer"
+          style={{ height: virtualWindow.topSpacer }}
+        />
+      ) : null}
+      {visibleModels.map((m, i) => (
+        <li
+          key={m.model}
+          ref={measureRow}
+          data-virtual-index={startOffset + i}
+          className="grid grid-cols-1 gap-x-6 sm:grid-cols-[max-content_1fr]"
+        >
+          <span className="text-muted-foreground">{m.model}</span>
+          <span className="min-w-0 tabular-nums">
+            {t("external.usage.figures", {
+              requests: formatNumber(m.requests),
+              tokens: formatNumber(m.total_tokens),
+              cost: costText(m.costs, unit, tt),
+            })}
+          </span>
+        </li>
+      ))}
+      {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+        <li
+          aria-hidden="true"
+          data-slot="list-spacer"
+          style={{ height: virtualWindow.bottomSpacer }}
+        />
+      ) : null}
+    </ul>
+  );
+}
+
 type RequestsViewProps = {
   requests: UsageRequest[];
   truncated: boolean;
@@ -687,11 +567,15 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
   const { t } = useTranslation("modelGateway");
   const { formatDateTime } = useTimeZoneFormats();
   const [draft, setDraft] = useState(requestId);
-  const { scrollerRef, isVirtualized, virtualWindow, resetScroll } = useVirtualTableWindow(
-    requests,
-    56,
-    384,
-  );
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow, resetScroll } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: requests.length,
+      estimatedRowHeight: 56,
+      defaultViewportHeight: 384,
+      threshold: EXTERNAL_TABLE_VIRTUAL_THRESHOLD,
+      overscan: EXTERNAL_TABLE_OVERSCAN,
+      resetKey: requests,
+    });
   const renderedRequests = virtualWindow
     ? requests.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : requests;
@@ -767,6 +651,7 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
             {renderedRequests.map((r, i) => (
               <TableRow
                 key={r.request_id}
+                ref={isVirtualized ? measureRow : undefined}
                 data-virtual-index={isVirtualized ? startOffset + i : undefined}
                 aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
               >
@@ -836,7 +721,15 @@ function PricingView({ result }: { result: ExternalPricing }) {
   const { t } = useTranslation("modelGateway");
   const p = result.pricing;
   const models = p?.models ?? EMPTY_PRICING_MODELS;
-  const { scrollerRef, isVirtualized, virtualWindow } = useVirtualTableWindow(models, 48, 320);
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount: models.length,
+      estimatedRowHeight: 48,
+      defaultViewportHeight: 320,
+      threshold: EXTERNAL_TABLE_VIRTUAL_THRESHOLD,
+      overscan: EXTERNAL_TABLE_OVERSCAN,
+      resetKey: models,
+    });
   if (!p) return null;
   const rows: [string, ReactNode][] = p.multipliers.map((m) => [
     m.group
@@ -886,6 +779,7 @@ function PricingView({ result }: { result: ExternalPricing }) {
             {renderedModels.map((m, i) => (
               <TableRow
                 key={m.model}
+                ref={isVirtualized ? measureRow : undefined}
                 data-virtual-index={isVirtualized ? startOffset + i : undefined}
                 aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
               >

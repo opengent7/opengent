@@ -131,4 +131,71 @@ describe("QuotasPage ProjectQuotas debounced search", () => {
     expect(section).toHaveTextContent("3 / 20");
     expect(section).toHaveTextContent("15 / 300");
   });
+
+  it("cursor-paginates ProjectQuotas with page_size 10 instead of draining all project pages on mount", async () => {
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      plan_id: "pln_default",
+    } as never);
+    vi.spyOn(api.tenants, "listAvailablePlans").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.quotas, "getTenant").mockResolvedValue({
+      tenant: { limits: {}, usage: { cpu_millis: 0, memory_bytes: 0, storage_bytes: 0 } },
+      admin_member_defaults: {},
+      member_defaults: {},
+    } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.quotas, "getProject").mockResolvedValue({
+      limits: {},
+      usage: { cpu_millis: 0, memory_bytes: 0, storage_bytes: 0 },
+    } as never);
+
+    const listProjects = vi.spyOn(api.projects, "list").mockImplementation(async (args) => {
+      if (args?.query?.page_token === "cur_2") {
+        return {
+          items: Array.from({ length: 10 }, (_, i) => ({
+            id: `prj_p2_${i}`,
+            name: `Page2 Project ${i}`,
+            slug: `p2-${i}`,
+            status: "active",
+          })),
+        } as never;
+      }
+      return {
+        items: Array.from({ length: 10 }, (_, i) => ({
+          id: `prj_p1_${i}`,
+          name: `Page1 Project ${i}`,
+          slug: `p1-${i}`,
+          status: "active",
+        })),
+        next_page_token: "cur_2",
+      } as never;
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <QuotasPage tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Page1 Project 0")).toBeVisible();
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(listProjects).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: { page_size: 10, page_token: undefined },
+      }),
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "下一页" })[0]!);
+    expect(await screen.findByText("Page2 Project 0")).toBeVisible();
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listProjects).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: { page_size: 10, page_token: "cur_2" },
+      }),
+    );
+  });
 });

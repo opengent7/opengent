@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheckIcon, FileSearchIcon, RefreshCwIcon } from "~/components/icons";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -46,96 +46,11 @@ import {
 import { tenantQuery } from "~/features/tenants/api";
 import { llmUsageKeys } from "~/features/usage/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useMeasuredVirtualWindow } from "~/hooks/useMeasuredVirtualWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
-import {
-  DEFAULT_OVERSCAN,
-  DEFAULT_VIEWPORT_HEIGHT,
-  DEFAULT_VIRTUAL_THRESHOLD,
-  type VirtualWindow,
-} from "~/lib/virtualWindow";
 
 const DIFF_ROW_HEIGHT = 72;
-
-function computeMeasuredWindow(
-  scrollTop: number,
-  viewportHeight: number,
-  headerHeight: number,
-  totalCount: number,
-  estimatedRowHeight: number,
-  overscan: number,
-  measuredHeights: ReadonlyMap<number, number>,
-): VirtualWindow {
-  if (totalCount <= 0) {
-    return { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 };
-  }
-  const safeViewport = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const bodyViewport = Math.max(estimatedRowHeight, safeViewport - Math.max(0, headerHeight));
-
-  if (measuredHeights.size === 0) {
-    const totalHeight = totalCount * estimatedRowHeight;
-    const maxScroll = Math.max(0, totalHeight - bodyViewport);
-    const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-    const rawStart = Math.floor(clampedTop / estimatedRowHeight);
-    const visibleCount = Math.ceil(bodyViewport / estimatedRowHeight);
-    const startIndex = Math.max(0, rawStart - overscan);
-    const endIndex = Math.min(totalCount, rawStart + visibleCount + overscan);
-    return {
-      startIndex,
-      endIndex,
-      topSpacer: startIndex * estimatedRowHeight,
-      bottomSpacer: Math.max(0, (totalCount - endIndex) * estimatedRowHeight),
-    };
-  }
-
-  let totalHeight = totalCount * estimatedRowHeight;
-  for (const [idx, h] of measuredHeights) {
-    if (idx >= 0 && idx < totalCount) {
-      totalHeight += h - estimatedRowHeight;
-    }
-  }
-  const maxScroll = Math.max(0, totalHeight - bodyViewport);
-  const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
-  const visibleBottom = clampedTop + bodyViewport;
-
-  let rawStart = totalCount;
-  let rawEnd = totalCount;
-  let offset = 0;
-  for (let i = 0; i < totalCount; i++) {
-    const h = measuredHeights.get(i) ?? estimatedRowHeight;
-    const nextOffset = offset + h;
-    if (rawStart === totalCount && nextOffset > clampedTop) {
-      rawStart = i;
-    }
-    if (rawStart !== totalCount && offset >= visibleBottom) {
-      rawEnd = i;
-      break;
-    }
-    offset = nextOffset;
-  }
-  if (rawStart === totalCount) {
-    rawStart = Math.max(0, totalCount - 1);
-  }
-  const startIndex = Math.max(0, rawStart - overscan);
-  const endIndex = Math.min(totalCount, Math.max(rawStart + 1, rawEnd) + overscan);
-
-  let topSpacer = startIndex * estimatedRowHeight;
-  let bottomSpacer = Math.max(0, (totalCount - endIndex) * estimatedRowHeight);
-  for (const [idx, h] of measuredHeights) {
-    if (idx < 0 || idx >= totalCount) continue;
-    const delta = h - estimatedRowHeight;
-    if (idx < startIndex) topSpacer += delta;
-    else if (idx >= endIndex) bottomSpacer += delta;
-  }
-  return {
-    startIndex,
-    endIndex,
-    topSpacer: Math.max(0, topSpacer),
-    bottomSpacer: Math.max(0, bottomSpacer),
-  };
-}
-
-const EMPTY_HEIGHTS: ReadonlyMap<number, number> = new Map();
 
 const MAX_DAYS = 7;
 const RETENTION_DAYS = 30;
@@ -453,118 +368,19 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
   const { t } = useTranslation(["modelGateway", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [kind, setKind] = useState<string>("all");
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
-  const lastResetRef = useRef<{
-    differences: ReconciliationReport["differences"];
-    kind: string;
-  } | null>(null);
-  const lastWindowRef = useRef<VirtualWindow | null>(null);
-  const scheduleSyncRef = useRef<(() => void) | null>(null);
 
   const differences = r.differences;
   const rows = kind === "all" ? differences : differences.filter((d) => d.kind === kind);
   const totalCount = rows.length;
-  const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
-
-  const [windowState, setWindowState] = useState<{
-    differences: ReconciliationReport["differences"];
-    kind: string;
-    window: VirtualWindow;
-  } | null>(null);
-
-  const virtualWindow = isVirtualized
-    ? windowState?.differences === differences && windowState.kind === kind
-      ? windowState.window
-      : computeMeasuredWindow(
-          0,
-          DEFAULT_VIEWPORT_HEIGHT,
-          0,
-          totalCount,
-          DIFF_ROW_HEIGHT,
-          DEFAULT_OVERSCAN,
-          EMPTY_HEIGHTS,
-        )
-    : null;
-
-  useEffect(() => {
-    if (!isVirtualized) {
-      scheduleSyncRef.current = null;
-      return;
-    }
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    if (lastResetRef.current?.differences !== differences || lastResetRef.current?.kind !== kind) {
-      lastResetRef.current = { differences, kind };
-      measuredHeightsRef.current.clear();
-      lastWindowRef.current = null;
-    }
-    let rafId: number | null = null;
-    const sync = () => {
-      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-      const thead = scroller.querySelector<HTMLElement>("thead");
-      const headerHeight = thead
-        ? Math.round(thead.getBoundingClientRect().height || thead.offsetHeight)
-        : 0;
-      const rowEls = scroller.querySelectorAll<HTMLElement>("[data-virtual-index]");
-      for (const el of rowEls) {
-        const idx = Number(el.dataset.virtualIndex);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
-        const measured = Math.round(el.getBoundingClientRect().height || el.offsetHeight);
-        if (measured > 0 && measuredHeightsRef.current.get(idx) !== measured) {
-          measuredHeightsRef.current.set(idx, measured);
-        }
-      }
-      const next = computeMeasuredWindow(
-        scroller.scrollTop,
-        viewportHeight,
-        headerHeight,
-        totalCount,
-        DIFF_ROW_HEIGHT,
-        DEFAULT_OVERSCAN,
-        measuredHeightsRef.current,
-      );
-      const prev = lastWindowRef.current;
-      if (
-        !prev ||
-        next.startIndex !== prev.startIndex ||
-        next.endIndex !== prev.endIndex ||
-        next.topSpacer !== prev.topSpacer ||
-        next.bottomSpacer !== prev.bottomSpacer
-      ) {
-        lastWindowRef.current = next;
-        setWindowState({ differences, kind, window: next });
-      }
-    };
-    const scheduleSync = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        sync();
-      });
-    };
-    scheduleSyncRef.current = scheduleSync;
-    scheduleSync();
-    scroller.addEventListener("scroll", scheduleSync, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
-    observer?.observe(scroller);
-    const thead = scroller.querySelector<HTMLElement>("thead");
-    if (thead) observer?.observe(thead);
-    return () => {
-      scheduleSyncRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      scroller.removeEventListener("scroll", scheduleSync);
-      observer?.disconnect();
-    };
-  }, [isVirtualized, totalCount, differences, kind]);
+  const { scrollerRef, measureRow, isVirtualized, virtualWindow, resetScroll } =
+    useMeasuredVirtualWindow<HTMLDivElement>({
+      totalCount,
+      estimatedRowHeight: DIFF_ROW_HEIGHT,
+      resetKey: differences,
+      subKey: kind,
+    });
 
   const startOffset = virtualWindow?.startIndex ?? 0;
-  const endOffset = virtualWindow?.endIndex ?? totalCount;
-
-  useEffect(() => {
-    if (!isVirtualized || startOffset >= endOffset) return;
-    scheduleSyncRef.current?.();
-  }, [isVirtualized, startOffset, endOffset]);
 
   if (r.differences.length === 0) {
     return (
@@ -596,9 +412,7 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
           value={kind}
           onChange={(nextKind) => {
             setKind(nextKind);
-            if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-            lastWindowRef.current = null;
-            setWindowState(null);
+            resetScroll();
           }}
           options={[
             { value: "all", label: t("modelGateway:external.reconcile.allKinds") },
@@ -640,6 +454,7 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
             {renderedRows.map((d, i) => (
               <TableRow
                 key={`${d.kind}:${d.backend_request_id}:${d.attempt_id ?? ""}`}
+                ref={isVirtualized ? measureRow : undefined}
                 data-virtual-index={isVirtualized ? startOffset + i : undefined}
                 aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
               >

@@ -190,6 +190,62 @@ describe("CreateModelKeyDialog", () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
     expect(onCreate.mock.calls[0]?.[0]?.route_group_ids).toHaveLength(MAX_ROUTE_GROUPS);
   });
+
+  it("defers projects and instances fetches until their pickers open and avoids cold meQuery double-fetch", async () => {
+    const user = userEvent.setup();
+    let resolveMe!: (val: unknown) => void;
+    vi.spyOn(api.me, "get").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveMe = resolve;
+        }) as never,
+    );
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Project Alpha", status: "active" }],
+    } as never);
+    const listModels = vi.spyOn(api.modelVirtualKeys, "listMyModelKeyModels").mockResolvedValue({
+      items: makeModels(2),
+    } as never);
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [{ id: "ins_123456", name: "dev-box", state: "running" }],
+    } as never);
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <CreateModelKeyDialog
+          tenant="acme"
+          defaultTTLDays={30}
+          maxTTLDays={90}
+          onCreate={vi.fn()}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const projectCombobox = await screen.findByRole("combobox", { name: "项目" });
+    expect(listProjects).not.toHaveBeenCalled();
+    expect(listModels).not.toHaveBeenCalled();
+    expect(listInstances).not.toHaveBeenCalled();
+
+    await user.click(projectCombobox);
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("option", { name: "Project Alpha" }));
+
+    expect(listModels).not.toHaveBeenCalled();
+    expect(listInstances).not.toHaveBeenCalled();
+
+    resolveMe({ user: { id: "usr_1" } });
+    await waitFor(() => expect(listModels).toHaveBeenCalledTimes(1));
+    expect(listInstances).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("combobox", { name: "绑定实例" }));
+    await waitFor(() => expect(listInstances).toHaveBeenCalledTimes(1));
+    expect(listInstances).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ project_id: "prj_1", scope: "mine" }),
+      }),
+    );
+  });
 });
 
 describe("EditModelKeyDialog", () => {
@@ -244,6 +300,83 @@ describe("EditModelKeyDialog", () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0]?.[0]?.instance_id).toBe("ins_123456");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("avoids cold meQuery double-fetch and lazy-loads instances and tenant route groups only on interaction", async () => {
+    const user = userEvent.setup();
+    let resolveMe!: (val: unknown) => void;
+    vi.spyOn(api.me, "get").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveMe = resolve;
+        }) as never,
+    );
+    const listModels = vi.spyOn(api.modelVirtualKeys, "listMyModelKeyModels").mockResolvedValue({
+      items: makeModels(2),
+    } as never);
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [{ id: "ins_123456", name: "dev-box", state: "running" }],
+    } as never);
+    const listRouteGroups = vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [
+        {
+          id: "mrg_1",
+          name: "Claude Sonnet",
+          model_slug: "claude-sonnet",
+          status: "published",
+          allowed_project_ids: [],
+        },
+      ],
+    } as never);
+
+    const { unmount } = render(
+      <QueryClientProvider client={makeClient()}>
+        <EditModelKeyDialog
+          tenant="acme"
+          modelKey={makeModelKey({ instance_id: "ins_existing" })}
+          allowInstancePicker
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const instanceBox = await screen.findByRole("combobox", { name: "绑定实例" });
+    expect(instanceBox).toHaveTextContent("ins_existing");
+    expect(listModels).not.toHaveBeenCalled();
+    expect(listInstances).not.toHaveBeenCalled();
+
+    resolveMe({ user: { id: "usr_1" } });
+    await waitFor(() => expect(listModels).toHaveBeenCalledTimes(1));
+    expect(listInstances).not.toHaveBeenCalled();
+
+    await user.click(instanceBox);
+    await waitFor(() => expect(listInstances).toHaveBeenCalledTimes(1));
+    expect(listInstances).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ project_id: "prj_1", scope: "mine" }),
+      }),
+    );
+    unmount();
+
+    render(
+      <QueryClientProvider client={makeClient()}>
+        <EditModelKeyDialog
+          tenant="acme"
+          scope="tenant"
+          modelKey={makeModelKey({ route_group_ids: ["mrg_legacy"] })}
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect((await screen.findAllByText("mrg_legacy")).length).toBeGreaterThan(0);
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "路由组限制" }));
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("mrg_1")).toBeInTheDocument();
   });
 });
 

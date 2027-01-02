@@ -350,164 +350,227 @@ it("keeps 80 differences unvirtualized at threshold and virtualizes 1,500 differ
   expect(scroller.scrollTop).toBe(0);
 });
 
-it("preserves physical bottom scroll with sticky thead and adapts spacer offsets for variable-height rows", async () => {
+it("preserves physical bottom scroll with sticky thead and adapts spacer offsets for variable-height rows via ResizeObserver", async () => {
   const user = userEvent.setup();
   const total = 120;
-  const diffs = Array.from({ length: total }, (_, i) => ({
-    kind: "token_mismatch" as const,
-    backend_request_id: `LONG_REQ_${String(i).padStart(4, "0")}_${"x".repeat(32)}`,
-    request_id: `og_${i}`,
-    attempt_id: `att_${i}`,
-    at: "2026-10-25T07:00:00Z",
-    model: "gpt-5",
-    ledger: { input_tokens: 100 + i, output_tokens: 50, cost: "0.01" },
-    backend: { input_tokens: 100 + i, output_tokens: 55, actual_cost: "10" },
-  }));
-
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
-  vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValue(
-    ok(report({ differences: diffs })) as never,
-  );
-
-  renderCard();
-  await user.click(await screen.findByRole("button", { name: "生成报告" }));
-  const table = await screen.findByRole("table", { name: "差异" });
-  const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
-  const thead = table.querySelector("thead") as HTMLElement;
-  const headerHeight = 44;
-  const viewportHeight = 400;
-
-  Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
-  vi.spyOn(thead, "getBoundingClientRect").mockReturnValue({
-    height: headerHeight,
-  } as DOMRect);
-
-  const rowHeightFor = (idx: number) => (idx < 20 ? 150 : 72);
-  const mockVisibleRowHeights = () => {
-    for (const row of table.querySelectorAll<HTMLElement>("[data-virtual-index]")) {
-      const idx = Number(row.dataset.virtualIndex);
-      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
-        height: rowHeightFor(idx),
-      } as DOMRect);
+  const origRO = globalThis.ResizeObserver;
+  let roCallback: ResizeObserverCallback | null = null;
+  class ControllableRO {
+    constructor(cb: ResizeObserverCallback) {
+      roCallback = cb;
     }
-  };
-
-  mockVisibleRowHeights();
-  fireEvent.scroll(scroller);
-
-  await vi.waitFor(() => {
-    const spacers = table.querySelectorAll<HTMLElement>('tr[data-slot="table-spacer"] td');
-    expect(spacers.length).toBeGreaterThan(0);
-    const renderedCount = table.querySelectorAll("[data-virtual-index]").length;
-    expect(renderedCount).toBeLessThan(20);
-  });
-
-  const scrollPastTallRows = 12 * 150;
-  scroller.scrollTop = scrollPastTallRows;
-  fireEvent.scroll(scroller);
-  await vi.waitFor(() => expect(within(table).getByText(/LONG_REQ_0012_/)).toBeInTheDocument());
-  mockVisibleRowHeights();
-  fireEvent.scroll(scroller);
-
-  await vi.waitFor(() => {
-    const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
-    const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
-    expect(startIdx).toBeGreaterThan(0);
-    const topSpacerTd = table.querySelector<HTMLElement>(
-      'tbody > tr[data-slot="table-spacer"]:first-child td',
-    );
-    expect(topSpacerTd?.style.height).toBe(`${startIdx * 150}px`);
-  });
-
-  const totalBodyHeight = 20 * 150 + (total - 20) * 72;
-  const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
-  scroller.scrollTop = physicalBottom;
-  fireEvent.scroll(scroller);
-
-  await vi.waitFor(() => expect(within(table).getByText(/LONG_REQ_0119_/)).toBeInTheDocument());
-  expect(scroller.scrollTop).toBe(physicalBottom);
-  const bottomSpacer = table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child');
-  expect(bottomSpacer).toBeNull();
-});
-
-it("clears cached row heights when report.differences is replaced in place with identical metadata and count", async () => {
-  const user = userEvent.setup();
-  const total = 120;
-  const makeDiffs = (prefix: string) =>
-    Array.from({ length: total }, (_, i) => ({
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", ControllableRO);
+  try {
+    const diffs = Array.from({ length: total }, (_, i) => ({
       kind: "token_mismatch" as const,
-      backend_request_id: `${prefix}_${String(i).padStart(4, "0")}`,
-      request_id: `og_${prefix}_${i}`,
-      attempt_id: `att_${prefix}_${i}`,
+      backend_request_id: `LONG_REQ_${String(i).padStart(4, "0")}_${"x".repeat(32)}`,
+      request_id: `og_${i}`,
+      attempt_id: `att_${i}`,
       at: "2026-10-25T07:00:00Z",
       model: "gpt-5",
       ledger: { input_tokens: 100 + i, output_tokens: 50, cost: "0.01" },
       backend: { input_tokens: 100 + i, output_tokens: 55, actual_cost: "10" },
     }));
 
-  const sharedMeta = {
-    observed_at: "2026-10-25T08:00:00Z",
-    compared_since: "2026-10-25T00:00:00Z",
-    compared_until: "2026-10-25T07:58:00Z",
-  };
+    vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
+    vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValue(
+      ok(report({ differences: diffs })) as never,
+    );
 
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
-  vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValueOnce(
-    ok(report({ ...sharedMeta, differences: makeDiffs("FIRST") })) as never,
-  );
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "生成报告" }));
+    const table = await screen.findByRole("table", { name: "差异" });
+    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+    const thead = table.querySelector("thead") as HTMLElement;
+    const headerHeight = 44;
+    const viewportHeight = 400;
+    const getBcrSpy = vi.spyOn(Element.prototype, "getBoundingClientRect");
 
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={qc}>
-      <ReconciliationCard tenant="acme" provider={PROVIDER} />
-    </QueryClientProvider>,
-  );
+    const rowHeightFor = (idx: number) => (idx < 20 ? 150 : 72);
+    const emitVisibleRowHeights = () => {
+      const rows = Array.from(table.querySelectorAll<HTMLElement>("[data-virtual-index]"));
+      act(() => {
+        roCallback?.(
+          [
+            {
+              target: scroller,
+              contentBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+              borderBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+              contentRect: { height: viewportHeight },
+            } as unknown as ResizeObserverEntry,
+            {
+              target: thead,
+              borderBoxSize: [{ blockSize: headerHeight, inlineSize: 800 }],
+              contentRect: { height: headerHeight },
+            } as unknown as ResizeObserverEntry,
+            ...rows.map((row) => {
+              const h = rowHeightFor(Number(row.dataset.virtualIndex));
+              return {
+                target: row,
+                borderBoxSize: [{ blockSize: h, inlineSize: 800 }],
+                contentRect: { height: h },
+              } as unknown as ResizeObserverEntry;
+            }),
+          ],
+          {} as ResizeObserver,
+        );
+      });
+    };
 
-  await user.click(await screen.findByRole("button", { name: "生成报告" }));
-  const table = await screen.findByRole("table", { name: "差异" });
-  const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
-  const viewportHeight = 400;
-  Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
+    emitVisibleRowHeights();
 
-  for (const row of table.querySelectorAll<HTMLElement>("[data-virtual-index]")) {
-    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 180 } as DOMRect);
+    await vi.waitFor(() => {
+      const spacers = table.querySelectorAll<HTMLElement>('tr[data-slot="table-spacer"] td');
+      expect(spacers.length).toBeGreaterThan(0);
+      const renderedCount = table.querySelectorAll("[data-virtual-index]").length;
+      expect(renderedCount).toBeLessThan(20);
+    });
+
+    const scrollPastTallRows = 12 * 150;
+    scroller.scrollTop = scrollPastTallRows;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => expect(within(table).getByText(/LONG_REQ_0012_/)).toBeInTheDocument());
+    emitVisibleRowHeights();
+
+    await vi.waitFor(() => {
+      const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
+      const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
+      expect(startIdx).toBeGreaterThan(0);
+      const topSpacerTd = table.querySelector<HTMLElement>(
+        'tbody > tr[data-slot="table-spacer"]:first-child td',
+      );
+      expect(topSpacerTd?.style.height).toBe(`${startIdx * 150}px`);
+    });
+
+    const totalBodyHeight = 20 * 150 + (total - 20) * 72;
+    const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
+    scroller.scrollTop = physicalBottom;
+    fireEvent.scroll(scroller);
+
+    await vi.waitFor(() => expect(within(table).getByText(/LONG_REQ_0119_/)).toBeInTheDocument());
+    expect(scroller.scrollTop).toBe(physicalBottom);
+    const bottomSpacer = table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child');
+    expect(bottomSpacer).toBeNull();
+    expect(getBcrSpy).not.toHaveBeenCalled();
+  } finally {
+    vi.stubGlobal("ResizeObserver", origRO);
   }
-  fireEvent.scroll(scroller);
+});
 
-  scroller.scrollTop = 12 * 180;
-  fireEvent.scroll(scroller);
-  await vi.waitFor(() => {
-    const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
-    const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
-    expect(startIdx).toBeGreaterThan(0);
-    const topSpacerTd = table.querySelector<HTMLElement>(
-      'tbody > tr[data-slot="table-spacer"]:first-child td',
-    );
-    expect(topSpacerTd?.style.height).toBe(`${startIdx * 180}px`);
-  });
+it("clears cached row heights when report.differences is replaced in place with identical metadata and count", async () => {
+  const user = userEvent.setup();
+  const total = 120;
+  const origRO = globalThis.ResizeObserver;
+  let roCallback: ResizeObserverCallback | null = null;
+  class ControllableRO {
+    constructor(cb: ResizeObserverCallback) {
+      roCallback = cb;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", ControllableRO);
+  try {
+    const makeDiffs = (prefix: string) =>
+      Array.from({ length: total }, (_, i) => ({
+        kind: "token_mismatch" as const,
+        backend_request_id: `${prefix}_${String(i).padStart(4, "0")}`,
+        request_id: `og_${prefix}_${i}`,
+        attempt_id: `att_${prefix}_${i}`,
+        at: "2026-10-25T07:00:00Z",
+        model: "gpt-5",
+        ledger: { input_tokens: 100 + i, output_tokens: 50, cost: "0.01" },
+        backend: { input_tokens: 100 + i, output_tokens: 55, actual_cost: "10" },
+      }));
 
-  scroller.scrollTop = 0;
-  act(() => {
-    qc.setQueryData(
-      reconciliationQuery("acme", PROVIDER.id, "2026-10-25", "2026-10-25").queryKey,
-      ok(report({ ...sharedMeta, differences: makeDiffs("SECOND") })),
-    );
-  });
-  await vi.waitFor(() => expect(within(table).getByText("SECOND_0000")).toBeInTheDocument());
-  expect(screen.getByRole("table", { name: "差异" })).toBe(table);
+    const sharedMeta = {
+      observed_at: "2026-10-25T08:00:00Z",
+      compared_since: "2026-10-25T00:00:00Z",
+      compared_until: "2026-10-25T07:58:00Z",
+    };
 
-  scroller.scrollTop = 20 * 72;
-  fireEvent.scroll(scroller);
-  await vi.waitFor(() => {
-    expect(within(table).getByText("SECOND_0020")).toBeInTheDocument();
-    const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
-    const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
-    expect(startIdx).toBeGreaterThan(0);
-    const topSpacerTd = table.querySelector<HTMLElement>(
-      'tbody > tr[data-slot="table-spacer"]:first-child td',
+    vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
+    vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValueOnce(
+      ok(report({ ...sharedMeta, differences: makeDiffs("FIRST") })) as never,
     );
-    expect(topSpacerTd?.style.height).toBe(`${startIdx * 72}px`);
-  });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ReconciliationCard tenant="acme" provider={PROVIDER} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "生成报告" }));
+    const table = await screen.findByRole("table", { name: "差异" });
+    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+    const viewportHeight = 400;
+
+    const rows = Array.from(table.querySelectorAll<HTMLElement>("[data-virtual-index]"));
+    act(() => {
+      roCallback?.(
+        [
+          {
+            target: scroller,
+            contentBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+            borderBoxSize: [{ blockSize: viewportHeight, inlineSize: 800 }],
+            contentRect: { height: viewportHeight },
+          } as unknown as ResizeObserverEntry,
+          ...rows.map(
+            (row) =>
+              ({
+                target: row,
+                borderBoxSize: [{ blockSize: 180, inlineSize: 800 }],
+                contentRect: { height: 180 },
+              }) as unknown as ResizeObserverEntry,
+          ),
+        ],
+        {} as ResizeObserver,
+      );
+    });
+
+    scroller.scrollTop = 12 * 180;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => {
+      const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
+      const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
+      expect(startIdx).toBeGreaterThan(0);
+      const topSpacerTd = table.querySelector<HTMLElement>(
+        'tbody > tr[data-slot="table-spacer"]:first-child td',
+      );
+      expect(topSpacerTd?.style.height).toBe(`${startIdx * 180}px`);
+    });
+
+    scroller.scrollTop = 0;
+    act(() => {
+      qc.setQueryData(
+        reconciliationQuery("acme", PROVIDER.id, "2026-10-25", "2026-10-25").queryKey,
+        ok(report({ ...sharedMeta, differences: makeDiffs("SECOND") })),
+      );
+    });
+    await vi.waitFor(() => expect(within(table).getByText("SECOND_0000")).toBeInTheDocument());
+    expect(screen.getByRole("table", { name: "差异" })).toBe(table);
+
+    scroller.scrollTop = 20 * 72;
+    fireEvent.scroll(scroller);
+    await vi.waitFor(() => {
+      expect(within(table).getByText("SECOND_0020")).toBeInTheDocument();
+      const firstRendered = table.querySelector<HTMLElement>("[data-virtual-index]");
+      const startIdx = Number(firstRendered?.dataset.virtualIndex ?? 0);
+      expect(startIdx).toBeGreaterThan(0);
+      const topSpacerTd = table.querySelector<HTMLElement>(
+        'tbody > tr[data-slot="table-spacer"]:first-child td',
+      );
+      expect(topSpacerTd?.style.height).toBe(`${startIdx * 72}px`);
+    });
+  } finally {
+    vi.stubGlobal("ResizeObserver", origRO);
+  }
 });

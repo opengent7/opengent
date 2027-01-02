@@ -140,57 +140,95 @@ export function bucketTrendSeries<T extends TrendSeriesPoint>(
   return bucketed;
 }
 
-function buildLlmTrendSeries(
+type RawTrendItem = {
+  metrics: components["schemas"]["LlmUsageMetrics"];
+  cost?: LlmCost;
+};
+
+function bucketRawTrendItems<TItem extends RawTrendItem>(
+  items: readonly TItem[],
+  formatLabel: (item: TItem) => string,
+): LlmTrendPoint[] {
+  const total = items.length;
+  if (total === 0) return [];
+
+  if (total <= MAX_CHART_BUCKETS) {
+    const out = new Array<LlmTrendPoint>(total);
+    for (let i = 0; i < total; i++) {
+      const item = items[i]!;
+      const label = formatLabel(item);
+      const inputTokens = safeFiniteNumber(item.metrics.input_tokens);
+      const outputTokens = safeFiniteNumber(item.metrics.output_tokens);
+      const cacheReadTokens = safeFiniteNumber(item.metrics.cache_read_tokens);
+      const cacheWriteTokens = safeFiniteNumber(item.metrics.cache_write_tokens);
+      out[i] = {
+        idx: i,
+        date: label,
+        tooltipLabel: label,
+        bucketCount: 1,
+        requests: safeFiniteNumber(item.metrics.request_count),
+        tokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        cache_read_tokens: cacheReadTokens,
+        cache_write_tokens: cacheWriteTokens,
+        cost: safeFiniteNumber(Number(estimatedUSD(item.cost)?.amount ?? 0)),
+      };
+    }
+    return out;
+  }
+
+  const out = new Array<LlmTrendPoint>(MAX_CHART_BUCKETS);
+  for (let b = 0; b < MAX_CHART_BUCKETS; b++) {
+    const start = Math.floor((b * total) / MAX_CHART_BUCKETS);
+    const end = Math.floor(((b + 1) * total) / MAX_CHART_BUCKETS);
+    const count = end - start;
+    let requests = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let cost = 0;
+    for (let i = start; i < end; i++) {
+      const item = items[i]!;
+      requests += safeFiniteNumber(item.metrics.request_count);
+      inputTokens += safeFiniteNumber(item.metrics.input_tokens);
+      outputTokens += safeFiniteNumber(item.metrics.output_tokens);
+      cacheReadTokens += safeFiniteNumber(item.metrics.cache_read_tokens);
+      cacheWriteTokens += safeFiniteNumber(item.metrics.cache_write_tokens);
+      cost += safeFiniteNumber(Number(estimatedUSD(item.cost)?.amount ?? 0));
+    }
+    const startLabel = formatLabel(items[start]!);
+    const endLabel = end - 1 === start ? startLabel : formatLabel(items[end - 1]!);
+    out[b] = {
+      idx: b,
+      date: formatTrendBucketShort(startLabel, endLabel, b === MAX_CHART_BUCKETS - 1),
+      tooltipLabel: formatTrendBucketLabel(startLabel, endLabel, count),
+      bucketCount: count,
+      requests,
+      tokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      cache_read_tokens: cacheReadTokens,
+      cache_write_tokens: cacheWriteTokens,
+      cost,
+    };
+  }
+  return out;
+}
+
+export function buildLlmTrendSeries(
   daily: LlmOverview["daily"] | undefined,
   hourly: LlmOverview["hourly"] | undefined,
   useHourlySeries: boolean,
   locale: string,
   tz: string,
 ): LlmTrendPoint[] {
-  const raw: LlmTrendPoint[] = useHourlySeries
-    ? (hourly ?? []).map((bucket, idx) => {
-        const label = formatHourBucket(bucket.hour, locale, tz);
-        const inputTokens = safeFiniteNumber(bucket.metrics.input_tokens);
-        const outputTokens = safeFiniteNumber(bucket.metrics.output_tokens);
-        const cacheReadTokens = safeFiniteNumber(bucket.metrics.cache_read_tokens);
-        const cacheWriteTokens = safeFiniteNumber(bucket.metrics.cache_write_tokens);
-        const costUsd = safeFiniteNumber(Number(estimatedUSD(bucket.cost)?.amount ?? 0));
-        return {
-          idx,
-          date: label,
-          tooltipLabel: label,
-          bucketCount: 1,
-          requests: safeFiniteNumber(bucket.metrics.request_count),
-          tokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          cache_read_tokens: cacheReadTokens,
-          cache_write_tokens: cacheWriteTokens,
-          cost: costUsd,
-        };
-      })
-    : (daily ?? []).map((day, idx) => {
-        const label = formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC");
-        const inputTokens = safeFiniteNumber(day.metrics.input_tokens);
-        const outputTokens = safeFiniteNumber(day.metrics.output_tokens);
-        const cacheReadTokens = safeFiniteNumber(day.metrics.cache_read_tokens);
-        const cacheWriteTokens = safeFiniteNumber(day.metrics.cache_write_tokens);
-        const costUsd = safeFiniteNumber(Number(estimatedUSD(day.cost)?.amount ?? 0));
-        return {
-          idx,
-          date: label,
-          tooltipLabel: label,
-          bucketCount: 1,
-          requests: safeFiniteNumber(day.metrics.request_count),
-          tokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          cache_read_tokens: cacheReadTokens,
-          cache_write_tokens: cacheWriteTokens,
-          cost: costUsd,
-        };
-      });
-  return bucketTrendSeries(raw, MAX_CHART_BUCKETS) as LlmTrendPoint[];
+  return useHourlySeries
+    ? bucketRawTrendItems(hourly ?? [], (bucket) => formatHourBucket(bucket.hour, locale, tz))
+    : bucketRawTrendItems(daily ?? [], (day) =>
+        formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC"),
+      );
 }
 
 function formatTrendTooltipLabel(_value: unknown, payload?: readonly { payload?: unknown }[]) {

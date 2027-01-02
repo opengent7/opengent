@@ -17,6 +17,7 @@ import { api } from "~/api/client";
 import { CopyButton } from "~/components/CopyButton";
 import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDeferredDialog, LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -42,20 +43,14 @@ import {
   globalRouteHealthQuery,
   modelGatewayKeys,
   type RouteGroup,
+  type RouteGroupHealth,
   type RouteStrategy,
   routeGroupsPageQuery,
 } from "~/features/model-gateway/api";
 import { AutoGroupsAndDefaultsCard } from "~/features/model-gateway/components/AutoGroupsAndDefaultsCard";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
-import {
-  GatewayHealthOverviewBody,
-  summarizeGroupHealth,
-  type SummaryStatus,
-} from "~/features/model-gateway/components/GatewayHealthOverviewPage";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
-import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
-import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ROUTE_GROUPS_VIEWS, type RouteGroupsView } from "~/features/model-gateway/search";
@@ -64,6 +59,45 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
+
+type SummaryStatus = "healthy" | "degraded" | "cooling" | "offline" | "unknown";
+
+function summarizeRouteGroupHealthStatus(health: RouteGroupHealth | undefined): SummaryStatus {
+  if (!health) return "unknown";
+  if (!health.gateway_reachable) return "offline";
+  let coolingAccounts = 0;
+  let healthyMembers = 0;
+  let degradedMembers = 0;
+  for (const m of health.members) {
+    if (m.status === "healthy") healthyMembers++;
+    else if (m.status === "degraded") degradedMembers++;
+    for (const ac of m.accounts) {
+      if (ac.cooldown) coolingAccounts++;
+    }
+  }
+  if (health.members.length === 0) return "unknown";
+  if (healthyMembers === 0 && coolingAccounts > 0) return "cooling";
+  if (healthyMembers === 0 && degradedMembers === 0) return "unknown";
+  if (coolingAccounts > 0 || degradedMembers > 0 || healthyMembers < health.members.length) {
+    return "degraded";
+  }
+  return "healthy";
+}
+
+const loadGatewayHealthOverviewBody = () =>
+  import("~/features/model-gateway/components/GatewayHealthOverviewPage").then((m) => ({
+    default: m.GatewayHealthOverviewBody,
+  }));
+
+const loadRouteGroupEditorSheet = () =>
+  import("~/features/model-gateway/components/RouteGroupEditorSheet").then((m) => ({
+    default: m.RouteGroupEditorSheet,
+  }));
+
+const loadPolicySimulatorSheet = () =>
+  import("~/features/model-gateway/components/PolicySimulatorSheet").then((m) => ({
+    default: m.PolicySimulatorSheet,
+  }));
 
 type RouteGroupsPageProps = {
   tenant: string;
@@ -132,7 +166,9 @@ export function RouteGroupsPage({
             <RouteGroupsBoard tenant={tenant} cursor={cursor} q={q} onQueryChange={onQueryChange} />
           </TabsContent>
           <TabsContent value="health" className="pt-4">
-            <GatewayHealthOverviewBody tenant={tenant} />
+            {activeView === "health" ? (
+              <LazyPanelBoundary load={loadGatewayHealthOverviewBody} componentProps={{ tenant }} />
+            ) : null}
           </TabsContent>
         </Tabs>
       </ModelGatewayGate>
@@ -160,7 +196,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   const healthStatusByGroup = new Map<string, SummaryStatus>(
     (globalHealthQuery.data?.items ?? []).map((it) => [
       it.route_group_id,
-      summarizeGroupHealth(it.health).status,
+      summarizeRouteGroupHealthStatus(it.health),
     ]),
   );
   const pagination = useCursorPage(
@@ -324,18 +360,26 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
       ) : null}
 
       {editorTarget !== null ? (
-        <RouteGroupEditorSheet
-          tenant={tenant}
-          initial={editorTarget === "create" ? null : editorTarget}
+        <LazyDeferredDialog
+          load={loadRouteGroupEditorSheet}
+          componentProps={{
+            tenant,
+            initial: editorTarget === "create" ? null : editorTarget,
+            onClose: () => setEditorTarget(null),
+          }}
           onClose={() => setEditorTarget(null)}
         />
       ) : null}
       {simOpen ? (
-        <PolicySimulatorSheet
-          tenant={tenant}
-          canManage
-          projects={projectsQuery.data ?? []}
-          routeGroups={allGroupsQuery.data ?? items}
+        <LazyDeferredDialog
+          load={loadPolicySimulatorSheet}
+          componentProps={{
+            tenant,
+            canManage: true,
+            projects: projectsQuery.data ?? [],
+            routeGroups: allGroupsQuery.data ?? items,
+            onClose: () => setSimOpen(false),
+          }}
           onClose={() => setSimOpen(false)}
         />
       ) : null}
