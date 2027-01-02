@@ -1070,6 +1070,98 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	return op, inst, s.queue.SchedulePurge(ctx, tx, inst.TenantID, inst.ID, deleteAfter)
 }
 
+func (s *InstanceService) deleteImmediateEphemeralsBatch(
+	ctx context.Context,
+	tx pgx.Tx,
+	tenantID string,
+	targets []ephemeralLockRow,
+) (int, bool, error) {
+	if len(targets) == 0 {
+		return 0, false, nil
+	}
+	var now time.Time
+	if s.clock != nil {
+		now = s.clock.Now().UTC()
+	} else {
+		now = time.Now().UTC()
+	}
+	n := len(targets)
+	opIDs := make([]string, n)
+	projectIDs := make([]string, n)
+	instanceIDs := make([]string, n)
+	for i, target := range targets {
+		opIDs[i] = ids.New(ids.Operation)
+		projectIDs[i] = target.projectID
+		instanceIDs[i] = target.id
+	}
+
+	rows, err := tx.Query(ctx, `
+INSERT INTO operations (
+	id, tenant_id, project_id, instance_id, type, status, phase,
+	actor_type, requested_by, idempotency_key, started_at, finished_at,
+	target_id, worker_version, created_at, phase_started_at, updated_at
+)
+SELECT u.id, $1, u.project_id, u.instance_id, $2, $3, '',
+       'system', NULL, NULL, NULL, NULL,
+       NULL, 2, statement_timestamp(), statement_timestamp(), statement_timestamp()
+FROM unnest($4::text[], $5::text[], $6::text[])
+     AS u(id, project_id, instance_id)
+ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
+RETURNING id, instance_id`,
+		tenantID, lifecycle.OpPurge, lifecycle.OpStatusPending,
+		opIDs, projectIDs, instanceIDs,
+	)
+	if err != nil {
+		return 0, false, err
+	}
+	insertedInst := make(map[string]struct{}, n)
+	insertedOpIDs := make([]string, 0, n)
+	for rows.Next() {
+		var opID, instID string
+		if scanErr := rows.Scan(&opID, &instID); scanErr != nil {
+			rows.Close()
+			return 0, false, scanErr
+		}
+		insertedInst[instID] = struct{}{}
+		insertedOpIDs = append(insertedOpIDs, opID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, false, err
+	}
+	rows.Close()
+
+	transitioned := make([]bool, n)
+	for i, instID := range instanceIDs {
+		_, transitioned[i] = insertedInst[instID]
+	}
+	tag, err := tx.Exec(ctx, `
+UPDATE agent_instances AS a
+SET desired_state = 'stopped',
+    session_revoke_version = a.session_revoke_version + 1,
+    delete_after = $2,
+    state = CASE WHEN u.transitioned THEN 'deleting' ELSE a.state END,
+    status_reason = CASE WHEN u.transitioned THEN '' ELSE a.status_reason END,
+    status_message = CASE WHEN u.transitioned THEN '' ELSE a.status_message END,
+    state_changed_at = CASE WHEN u.transitioned THEN now() ELSE a.state_changed_at END,
+    updated_at = now()
+FROM unnest($3::text[], $4::boolean[]) AS u(id, transitioned)
+WHERE a.tenant_id = $1 AND a.id = u.id AND a.state <> 'purged'`,
+		tenantID, ts(now), instanceIDs, transitioned,
+	)
+	if err != nil {
+		return 0, false, err
+	}
+	mutated := tag.RowsAffected() > 0
+
+	if len(insertedOpIDs) > 0 {
+		if err := s.queue.EnqueueOperationsTx(ctx, tx, tenantID, insertedOpIDs); err != nil {
+			return 0, false, err
+		}
+	}
+	return len(insertedOpIDs), mutated, nil
+}
+
 func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID, userID, key, fingerprint string) (*InstanceOp, error) {
 	if key == "" {
 		return nil, nil
