@@ -2,12 +2,17 @@ package nodeagent
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
@@ -29,6 +34,10 @@ type walFS interface {
 	SyncDir(dir string) error
 }
 
+type walDirWriteChecker interface {
+	CheckDirWritable(dir string) error
+}
+
 type osWalFS struct{}
 
 func (osWalFS) ReadFile(name string) ([]byte, error) {
@@ -44,12 +53,321 @@ func (osWalFS) Remove(name string) error                     { return os.Remove(
 func (osWalFS) Truncate(name string, size int64) error       { return os.Truncate(name, size) }
 func (osWalFS) MkdirAll(path string, perm os.FileMode) error { return os.MkdirAll(path, perm) }
 func (osWalFS) SyncDir(dir string) error                     { return syncDirectory(dir) }
+func (osWalFS) CheckDirWritable(dir string) error            { return unix.Access(dir, unix.W_OK) }
+
+var walFrameMagic = [4]byte{'O', 'G', 'W', '1'}
+
+func walLogPath(statePath string) string {
+	if statePath == "" {
+		return ""
+	}
+	dir, base := filepath.Split(statePath)
+	if base == opStateFileName {
+		return filepath.Join(dir, opStateWALFileName)
+	}
+	ext := filepath.Ext(base)
+	if ext != "" {
+		return filepath.Join(dir, strings.TrimSuffix(base, ext)+".wal")
+	}
+	return statePath + ".wal"
+}
+
+func walFrameCRC(headerPrefix, payload []byte) uint32 {
+	h := crc32.NewIEEE()
+	_, _ = h.Write(headerPrefix)
+	_, _ = h.Write(payload)
+	return h.Sum32()
+}
+
+func encodeWALFrame(frame walDeltaFrame) ([]byte, error) {
+	payload, err := json.Marshal(frame)
+	if err != nil {
+		return nil, fmt.Errorf("encode node op wal delta: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxWALFramePayloadBytes {
+		return nil, fmt.Errorf("node op wal delta size %d out of bounds", len(payload))
+	}
+	buf := make([]byte, walFrameHeaderSize+len(payload))
+	copy(buf[0:4], walFrameMagic[:])
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(payload))) //nolint:gosec // bounded by maxWALFramePayloadBytes
+	crc := walFrameCRC(buf[0:8], payload)
+	binary.LittleEndian.PutUint32(buf[8:12], crc)
+	copy(buf[walFrameHeaderSize:], payload)
+	return buf, nil
+}
+
+func isAllZeros(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func isPartialWALHeader(b []byte) bool {
+	if len(b) == 0 || len(b) >= walFrameHeaderSize {
+		return false
+	}
+	if isAllZeros(b) {
+		return true
+	}
+	if len(b) < len(walFrameMagic) {
+		return bytes.Equal(b, walFrameMagic[:len(b)])
+	}
+	if !bytes.Equal(b[:len(walFrameMagic)], walFrameMagic[:]) {
+		return false
+	}
+	if len(b) >= 8 {
+		n := binary.LittleEndian.Uint32(b[4:8])
+		if n == 0 || n > maxWALFramePayloadBytes {
+			return false
+		}
+	}
+	return true
+}
 
 func (t *opTracker) getFS() walFS {
 	if t.fs != nil {
 		return t.fs
 	}
 	return osWalFS{}
+}
+
+func (t *opTracker) compactMaxBytes() int64 {
+	if t.walCompactMaxBytes > 0 {
+		return t.walCompactMaxBytes
+	}
+	return defaultWALCompactMaxBytes
+}
+
+func (t *opTracker) compactMaxRecords() int {
+	if t.walCompactMaxRecords > 0 {
+		return t.walCompactMaxRecords
+	}
+	return defaultWALCompactMaxRecords
+}
+
+type walReplaySummary struct {
+	appliedRecords int
+	lastSeq        uint64
+	validBytes     int64
+	staleOnly      bool
+	needTruncate   bool
+}
+
+func replayWALBytes(raw []byte, st *persistedOpState, orderList, tombList *opOrderList, baseEpoch, baseSeq uint64, instCap, tombCap int) (walReplaySummary, error) {
+	var (
+		off             int
+		sawCurrentEpoch bool
+		staleOnly       bool
+		expectedSeq     = baseSeq + 1
+		appliedRecords  int
+		needTruncate    bool
+	)
+	for off < len(raw) {
+		rem := len(raw) - off
+		if rem < walFrameHeaderSize {
+			if isPartialWALHeader(raw[off:]) {
+				needTruncate = true
+				break
+			}
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal trailing header at offset %d", off)
+		}
+		if !bytes.Equal(raw[off:off+4], walFrameMagic[:]) {
+			if isAllZeros(raw[off:]) {
+				needTruncate = true
+				break
+			}
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal magic at offset %d", off)
+		}
+		payloadLen := binary.LittleEndian.Uint32(raw[off+4 : off+8])
+		if payloadLen == 0 || payloadLen > maxWALFramePayloadBytes {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame length %d at offset %d", payloadLen, off)
+		}
+		frameSize := walFrameHeaderSize + int(payloadLen)
+		if rem < frameSize {
+			needTruncate = true
+			break
+		}
+		wantCRC := binary.LittleEndian.Uint32(raw[off+8 : off+12])
+		payload := raw[off+walFrameHeaderSize : off+frameSize]
+		gotCRC := walFrameCRC(raw[off:off+8], payload)
+		if gotCRC != wantCRC {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame crc mismatch at offset %d", off)
+		}
+		trimmed := bytes.TrimSpace(payload)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal frame json at offset %d", off)
+		}
+		var frame walDeltaFrame
+		if err := json.Unmarshal(trimmed, &frame); err != nil {
+			return walReplaySummary{}, fmt.Errorf("decode node op wal frame at offset %d: %w", off, err)
+		}
+		if frame.Epoch < baseEpoch {
+			if sawCurrentEpoch {
+				return walReplaySummary{}, fmt.Errorf("corrupted node op wal epoch regressed from %d to %d at offset %d", baseEpoch, frame.Epoch, off)
+			}
+			staleOnly = true
+			off += frameSize
+			continue
+		}
+		if frame.Epoch > baseEpoch {
+			return walReplaySummary{}, fmt.Errorf("node op wal frame epoch %d exceeds checkpoint epoch %d at offset %d", frame.Epoch, baseEpoch, off)
+		}
+		if staleOnly {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal mixed epochs at offset %d", off)
+		}
+		if frame.Seq != expectedSeq {
+			return walReplaySummary{}, fmt.Errorf("corrupted node op wal sequence %d != expected %d at offset %d", frame.Seq, expectedSeq, off)
+		}
+		if err := applyWALDeltaFrame(st, orderList, tombList, &frame, instCap, tombCap); err != nil {
+			return walReplaySummary{}, fmt.Errorf("apply node op wal frame seq=%d at offset %d: %w", frame.Seq, off, err)
+		}
+		sawCurrentEpoch = true
+		expectedSeq++
+		appliedRecords++
+		off += frameSize
+	}
+	if staleOnly && !sawCurrentEpoch {
+		return walReplaySummary{
+			lastSeq:   baseSeq,
+			staleOnly: true,
+		}, nil
+	}
+	return walReplaySummary{
+		appliedRecords: appliedRecords,
+		lastSeq:        expectedSeq - 1,
+		validBytes:     int64(off),
+		needTruncate:   needTruncate,
+	}, nil
+}
+
+func validateDeltaFrame(frame *walDeltaFrame) error {
+	if frame == nil || (len(frame.Ops) == 0 && len(frame.ClearPendingIDs) == 0) {
+		return errors.New("empty wal delta frame")
+	}
+	for i := range frame.Ops {
+		op := &frame.Ops[i]
+		if op.InstanceID == "" {
+			return errors.New("wal delta op has empty instance id")
+		}
+		if op.Record != nil {
+			if err := validateInstanceOpRecord(op.InstanceID, op.Record); err != nil {
+				return err
+			}
+		} else if !op.ClearPendingResult && op.SetRuntimeToken == "" && op.SetRuntimeTokenOp == "" {
+			return fmt.Errorf("wal delta op for %q has no mutation", op.InstanceID)
+		}
+		if op.EvictedTomb != nil {
+			if op.EvictedID == "" {
+				return errors.New("wal delta op has evicted_tomb without evict_id")
+			}
+			if err := validateDeletedTombstone(op.EvictedID, *op.EvictedTomb); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range frame.ClearPendingIDs {
+		if id == "" {
+			return errors.New("wal delta clear_pending_ids contains empty instance id")
+		}
+	}
+	return nil
+}
+
+func applyWALDeltaFrame(st *persistedOpState, orderList, tombList *opOrderList, frame *walDeltaFrame, instCap, tombCap int) error {
+	if err := validateDeltaFrame(frame); err != nil {
+		return err
+	}
+	if st.Instances == nil {
+		st.Instances = map[string]*instanceOpRecord{}
+	}
+	if st.DeletedTombstones == nil {
+		st.DeletedTombstones = map[string]deletedTombstone{}
+	}
+	for i := range frame.Ops {
+		op := &frame.Ops[i]
+		if op.EvictedID != "" {
+			if op.EvictedID == op.InstanceID {
+				return fmt.Errorf("wal delta evict_id %q matches instance id", op.EvictedID)
+			}
+			if _, exists := st.Instances[op.EvictedID]; !exists {
+				return fmt.Errorf("wal delta evict_id %q missing from instances", op.EvictedID)
+			}
+			if n := orderList.nodes[op.EvictedID]; n != nil {
+				orderList.removeNode(&st.Order, n)
+			}
+			delete(st.Instances, op.EvictedID)
+		}
+		if op.RemoveInstTomb {
+			if _, exists := st.DeletedTombstones[op.InstanceID]; !exists {
+				return fmt.Errorf("wal delta rm_tomb %q missing from deleted_tombstones", op.InstanceID)
+			}
+			if tn := tombList.nodes[op.InstanceID]; tn != nil {
+				tombList.removeNode(&st.TombstoneOrder, tn)
+			}
+			delete(st.DeletedTombstones, op.InstanceID)
+		}
+		if op.PoppedTombID != "" {
+			if _, exists := st.DeletedTombstones[op.PoppedTombID]; !exists {
+				return fmt.Errorf("wal delta pop_tomb_id %q missing from deleted_tombstones", op.PoppedTombID)
+			}
+			if tn := tombList.nodes[op.PoppedTombID]; tn != nil {
+				tombList.removeNode(&st.TombstoneOrder, tn)
+			}
+			delete(st.DeletedTombstones, op.PoppedTombID)
+		}
+		if op.EvictedTomb != nil {
+			if _, exists := st.Instances[op.EvictedID]; exists {
+				return fmt.Errorf("wal delta evicted tombstone %q still in instances", op.EvictedID)
+			}
+			if _, exists := st.DeletedTombstones[op.EvictedID]; !exists {
+				if len(st.DeletedTombstones) >= tombCap {
+					return fmt.Errorf("wal delta tombstones exceed limit %d", tombCap)
+				}
+				tombList.appendID(&st.TombstoneOrder, op.EvictedID)
+			}
+			st.DeletedTombstones[op.EvictedID] = *op.EvictedTomb
+		}
+		if op.Record != nil {
+			if _, hasTomb := st.DeletedTombstones[op.InstanceID]; hasTomb {
+				return fmt.Errorf("wal delta instance %q still in deleted_tombstones", op.InstanceID)
+			}
+			if _, exists := st.Instances[op.InstanceID]; !exists {
+				if len(st.Instances) >= instCap {
+					return fmt.Errorf("wal delta instances exceed limit %d", instCap)
+				}
+				st.Instances[op.InstanceID] = op.Record
+				orderList.appendID(&st.Order, op.InstanceID)
+			} else {
+				st.Instances[op.InstanceID] = op.Record
+				if op.TouchOrder {
+					orderList.touchWithUndo(&st.Order, op.InstanceID)
+				}
+			}
+			continue
+		}
+		rec := st.Instances[op.InstanceID]
+		if rec == nil {
+			return fmt.Errorf("wal delta update references missing instance %q", op.InstanceID)
+		}
+		if op.SetRuntimeToken != "" || op.SetRuntimeTokenOp != "" {
+			rec.LastContainerToken = op.SetRuntimeToken
+			rec.LastContainerTokenOp = op.SetRuntimeTokenOp
+		}
+		if op.ClearPendingResult {
+			rec.PendingResult = nil
+		}
+	}
+	for _, id := range frame.ClearPendingIDs {
+		rec := st.Instances[id]
+		if rec == nil {
+			return fmt.Errorf("wal delta clear_pending_ids references missing instance %q", id)
+		}
+		rec.PendingResult = nil
+	}
+	return nil
 }
 
 func (t *opTracker) loadFromDir(dir string) error {
@@ -69,60 +387,158 @@ func (t *opTracker) loadFromDir(dir string) error {
 		return err
 	}
 
-	raw, err := t.getFS().ReadFile(p)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
+	fs := t.getFS()
+	var (
+		st               persistedOpState
+		checkpointExists bool
+	)
+	raw, err := fs.ReadFile(p)
+	if err == nil {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("validate node op state %s: top-level JSON value must be an object", p)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		if err := json.Unmarshal(trimmed, &st); err != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("decode node op state %s: %w", p, err)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
+			st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
+		}
+		if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+		checkpointExists = true
+	} else if !os.IsNotExist(err) {
 		t.mu.Lock()
 		t.corrupted = true
 		t.corruptErr = fmt.Errorf("read node op state %s: %w", p, err)
 		t.mu.Unlock()
 		return t.corruptErr
 	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("validate node op state %s: top-level JSON value must be an object", p)
-		t.mu.Unlock()
-		return t.corruptErr
-	}
-	var st persistedOpState
-	if err := json.Unmarshal(trimmed, &st); err != nil {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("decode node op state %s: %w", p, err)
-		t.mu.Unlock()
-		return t.corruptErr
-	}
-	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
-		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
-	}
-	if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
-		t.mu.Lock()
-		t.corrupted = true
-		t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
-		t.mu.Unlock()
-		return t.corruptErr
-	}
-	normalized := normalizeLegacyRejectedStops(&st)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.corrupted = false
-	t.corruptErr = nil
+
 	if st.Instances == nil {
 		st.Instances = map[string]*instanceOpRecord{}
 	}
 	if st.DeletedTombstones == nil {
 		st.DeletedTombstones = map[string]deletedTombstone{}
 	}
+	var orderList, tombList opOrderList
+	orderList.rebuildFromSlice(&st.Order)
+	tombList.rebuildFromSlice(&st.TombstoneOrder)
+
+	walPath := walLogPath(p)
+	var (
+		replayRes        walReplaySummary
+		walNeedsReset    bool
+		walHasPendTrunc  bool
+		walPendTruncTo   int64
+		walReplayedValid bool
+	)
+	walRaw, walErr := fs.ReadFile(walPath)
+	if walErr == nil {
+		if len(walRaw) > 0 {
+			var rerr error
+			replayRes, rerr = replayWALBytes(walRaw, &st, &orderList, &tombList, st.WALEpoch, st.WALSeq, t.instanceCap(), t.tombstoneCap())
+			if rerr != nil {
+				t.mu.Lock()
+				t.corrupted = true
+				t.corruptErr = fmt.Errorf("replay node op wal %s: %w", walPath, rerr)
+				t.mu.Unlock()
+				return t.corruptErr
+			}
+			if replayRes.staleOnly {
+				if remErr := fs.Remove(walPath); remErr != nil && !os.IsNotExist(remErr) {
+					walNeedsReset = true
+				}
+			} else {
+				if replayRes.appliedRecords > 0 {
+					walReplayedValid = true
+				}
+				if replayRes.needTruncate {
+					if terr := truncateAndSyncWAL(fs, walPath, replayRes.validBytes); terr != nil {
+						walHasPendTrunc = true
+						walPendTruncTo = replayRes.validBytes
+					}
+				}
+			}
+		}
+	} else if !os.IsNotExist(walErr) {
+		t.mu.Lock()
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("read node op wal %s: %w", walPath, walErr)
+		t.mu.Unlock()
+		return t.corruptErr
+	}
+
+	if !checkpointExists && !walReplayedValid {
+		t.mu.Lock()
+		t.corrupted = false
+		t.corruptErr = nil
+		t.walEpoch = 0
+		t.walSeq = 0
+		t.walBytes = 0
+		t.walRecords = 0
+		t.walBaseSynced = false
+		t.walBasePath = ""
+		t.walFileSyncedDir = false
+		t.walNeedsReset = walNeedsReset
+		t.walHasPendingTrunc = walHasPendTrunc
+		t.walPendingTruncTo = walPendTruncTo
+		t.walNextCompactAt = 0
+		t.mu.Unlock()
+		return nil
+	}
+
+	orderList.materialize(&st.Order)
+	tombList.materialize(&st.TombstoneOrder)
+	if walReplayedValid {
+		if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
+			t.mu.Lock()
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("validate replayed node op state %s: %w", p, err)
+			t.mu.Unlock()
+			return t.corruptErr
+		}
+	}
+
+	normalized := normalizeLegacyRejectedStops(&st)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.corrupted = false
+	t.corruptErr = nil
 	t.instances = st.Instances
 	t.order = st.Order
 	t.orderList.rebuildFromSlice(&t.order)
 	t.deletedTombstones = st.DeletedTombstones
 	t.tombstoneOrder = st.TombstoneOrder
 	t.tombList.rebuildFromSlice(&t.tombstoneOrder)
+	t.walEpoch = st.WALEpoch
+	if replayRes.appliedRecords > 0 {
+		t.walSeq = replayRes.lastSeq
+	} else {
+		t.walSeq = st.WALSeq
+	}
+	t.walBytes = replayRes.validBytes
+	t.walRecords = replayRes.appliedRecords
+	t.walBaseSynced = true
+	t.walBasePath = p
+	t.walFileSyncedDir = false
+	t.walNeedsReset = walNeedsReset
+	t.walHasPendingTrunc = walHasPendTrunc
+	t.walPendingTruncTo = walPendTruncTo
+	t.walNextCompactAt = 0
 	if normalized {
 		if perr := t.persistLocked(); perr != nil {
 			t.corrupted = true
@@ -131,6 +547,19 @@ func (t *opTracker) loadFromDir(dir string) error {
 		}
 	}
 	return nil
+}
+
+func truncateAndSyncWAL(fs walFS, walPath string, size int64) error {
+	if err := fs.Truncate(walPath, size); err != nil {
+		return err
+	}
+	f, err := fs.OpenFile(walPath, os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	serr := f.Sync()
+	_ = f.Close()
+	return serr
 }
 
 func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
@@ -272,6 +701,23 @@ func sortTombstoneKeysOldestFirst(tombs map[string]deletedTombstone) []string {
 	return keys
 }
 
+func validateDeletedTombstone(id string, tomb deletedTombstone) error {
+	if id == "" {
+		return errors.New("deleted_tombstones contains empty instance id")
+	}
+	if tomb.DataGeneration < 0 || (tomb.DataOwnerOpID != "" && (!ids.Valid(ids.Operation, tomb.DataOwnerOpID) || tomb.DataTenantID == "" || tomb.MaxFenceSeq == 0)) ||
+		(tomb.DataOwnerOpID == "" && (tomb.DataGeneration != 0 || tomb.DataTenantID != "")) {
+		return fmt.Errorf("deleted tombstone %q has inconsistent data authorization", id)
+	}
+	if tomb.LastAttempt < 0 {
+		return fmt.Errorf("deleted tombstone %q has negative last_attempt %d", id, tomb.LastAttempt)
+	}
+	if tomb.MaxFenceSeq == 0 && tomb.LastOpBase == "" {
+		return fmt.Errorf("deleted tombstone %q has neither max_fence_seq nor last_op_base", id)
+	}
+	return nil
+}
+
 func validatePersistedOpStateWithCaps(st *persistedOpState, instCap, tombCap int) error {
 	if st == nil {
 		return errors.New("nil persisted op state")
@@ -296,24 +742,14 @@ func validatePersistedOpStateWithCaps(st *persistedOpState, instCap, tombCap int
 		}
 	}
 	for id, tomb := range st.DeletedTombstones {
-		if id == "" {
-			return errors.New("deleted_tombstones contains empty instance id")
+		if err := validateDeletedTombstone(id, tomb); err != nil {
+			return err
 		}
 		if _, dup := st.Instances[id]; dup {
 			return fmt.Errorf("instance %q appears in both instances and deleted_tombstones", id)
 		}
 		if _, inOrder := seenTombs[id]; !inOrder {
 			return fmt.Errorf("deleted tombstone %q missing from tombstone_order", id)
-		}
-		if tomb.DataGeneration < 0 || (tomb.DataOwnerOpID != "" && (!ids.Valid(ids.Operation, tomb.DataOwnerOpID) || tomb.DataTenantID == "" || tomb.MaxFenceSeq == 0)) ||
-			(tomb.DataOwnerOpID == "" && (tomb.DataGeneration != 0 || tomb.DataTenantID != "")) {
-			return fmt.Errorf("deleted tombstone %q has inconsistent data authorization", id)
-		}
-		if tomb.LastAttempt < 0 {
-			return fmt.Errorf("deleted tombstone %q has negative last_attempt %d", id, tomb.LastAttempt)
-		}
-		if tomb.MaxFenceSeq == 0 && tomb.LastOpBase == "" {
-			return fmt.Errorf("deleted tombstone %q has neither max_fence_seq nor last_op_base", id)
 		}
 	}
 	if len(st.Instances) > instCap {
@@ -448,11 +884,219 @@ func validateInstanceOpRecord(id string, rec *instanceOpRecord) error {
 	return nil
 }
 
+func (t *opTracker) persistDeltaLocked(frame walDeltaFrame, transactional bool) (bool, error) {
+	if t.statePath == "" {
+		return false, nil
+	}
+	if t.syncDirFn != nil || t.commitTxFn != nil || !t.walBaseSynced || t.walBasePath != t.statePath {
+		if transactional {
+			return t.persistTransactionalLocked()
+		}
+		if err := t.persistLocked(); err != nil {
+			return !errors.Is(err, errUncertainPersist), err
+		}
+		return false, nil
+	}
+	return t.appendDeltaLocked(frame)
+}
+
+func (t *opTracker) appendDeltaLocked(frame walDeltaFrame) (bool, error) {
+	if err := validateDeltaFrame(&frame); err != nil {
+		return true, fmt.Errorf("validate node op wal delta before write: %w", err)
+	}
+	frame.Epoch = t.walEpoch
+	frame.Seq = t.walSeq + 1
+	raw, err := encodeWALFrame(frame)
+	if err != nil {
+		return true, err
+	}
+	fs := t.getFS()
+	dir := filepath.Dir(t.statePath)
+	walPath := walLogPath(t.statePath)
+
+	if t.walNeedsReset {
+		if rerr := fs.Remove(walPath); rerr != nil && !os.IsNotExist(rerr) {
+			if terr := truncateAndSyncWAL(fs, walPath, 0); terr != nil {
+				return true, fmt.Errorf("reset stale node op wal %s: %w", walPath, terr)
+			}
+		}
+		t.walNeedsReset = false
+		t.walFileSyncedDir = false
+		t.walBytes = 0
+		t.walRecords = 0
+	}
+	if t.walHasPendingTrunc {
+		if terr := truncateAndSyncWAL(fs, walPath, t.walPendingTruncTo); terr != nil {
+			return true, fmt.Errorf("truncate partial tail of node op wal %s: %w", walPath, terr)
+		}
+		t.walHasPendingTrunc = false
+	}
+	if !t.walFileSyncedDir {
+		if err := fs.MkdirAll(dir, 0o700); err != nil {
+			return true, fmt.Errorf("mkdir node op state dir: %w", err)
+		}
+	}
+	if checker, ok := fs.(walDirWriteChecker); ok {
+		if err := checker.CheckDirWritable(dir); err != nil {
+			if errors.Is(err, unix.ENOENT) {
+				if mkErr := fs.MkdirAll(dir, 0o700); mkErr != nil {
+					return true, fmt.Errorf("mkdir node op state dir: %w", mkErr)
+				}
+				if err = checker.CheckDirWritable(dir); err != nil {
+					return true, fmt.Errorf("node op state dir not writable: %w", err)
+				}
+			} else {
+				return true, fmt.Errorf("node op state dir not writable: %w", err)
+			}
+		}
+	}
+
+	f, err := fs.OpenFile(walPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return true, fmt.Errorf("open node op wal %s: %w", walPath, err)
+	}
+	prevSize := t.walBytes
+	needDirSync := !t.walFileSyncedDir
+	n, werr := f.Write(raw)
+	if werr != nil || n != len(raw) {
+		_ = f.Close()
+		if werr == nil {
+			werr = fmt.Errorf("short write to node op wal: %d < %d", n, len(raw))
+		}
+		if t.revertDeltaAppendLocked(fs, walPath, prevSize) {
+			return true, fmt.Errorf("write node op wal %s: %w", walPath, werr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: write node op wal %s: %v", errUncertainPersist, walPath, werr)
+		return false, t.corruptErr
+	}
+	if serr := f.Sync(); serr != nil {
+		_ = f.Close()
+		if t.revertDeltaAppendLocked(fs, walPath, prevSize) {
+			return true, fmt.Errorf("sync node op wal %s: %w", walPath, serr)
+		}
+		t.corrupted = true
+		t.corruptErr = fmt.Errorf("%w: sync node op wal %s: %v", errUncertainPersist, walPath, serr)
+		return false, t.corruptErr
+	}
+	_ = f.Close()
+	if needDirSync {
+		if derr := t.syncDir(dir); derr != nil {
+			if t.revertDeltaAppendLocked(fs, walPath, prevSize) {
+				if prevSize == 0 {
+					_ = fs.Remove(walPath)
+				}
+				return true, fmt.Errorf("sync node op wal dir %s: %w", dir, derr)
+			}
+			t.corrupted = true
+			t.corruptErr = fmt.Errorf("%w: sync node op wal dir %s: %v", errUncertainPersist, dir, derr)
+			return false, t.corruptErr
+		}
+		t.walFileSyncedDir = true
+	}
+
+	t.walSeq = frame.Seq
+	t.walBytes = prevSize + int64(len(raw))
+	t.walRecords++
+	t.orderList.materialize(&t.order)
+	t.tombList.materialize(&t.tombstoneOrder)
+
+	if t.shouldCompactLocked() {
+		if cerr := t.compactLocked(); cerr != nil {
+			t.walNextCompactAt = t.walRecords + 256
+		}
+	}
+	return false, nil
+}
+
+func (t *opTracker) revertDeltaAppendLocked(fs walFS, walPath string, prevSize int64) bool {
+	if err := truncateAndSyncWAL(fs, walPath, prevSize); err == nil {
+		return true
+	}
+	if err := truncateAndSyncWAL(fs, walPath, prevSize); err == nil {
+		return true
+	}
+	if f, err := fs.OpenFile(walPath, os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteAt([]byte{0xff, 0xff, 0xff, 0xff}, prevSize)
+		_ = f.Sync()
+		_ = f.Close()
+	}
+	return false
+}
+
+func (t *opTracker) shouldCompactLocked() bool {
+	if t.walNextCompactAt > 0 && t.walRecords < t.walNextCompactAt {
+		return false
+	}
+	return t.walBytes >= t.compactMaxBytes() || t.walRecords >= t.compactMaxRecords()
+}
+
+func (t *opTracker) compactLocked() error {
+	if t.statePath == "" {
+		return nil
+	}
+	nextEpoch := t.walEpoch + 1
+	raw, dir, err := t.encodeAndPrepareWALWithEpoch(nextEpoch)
+	if err != nil {
+		return err
+	}
+	if err := t.writeAndRenameWAL(t.statePath, raw); err != nil {
+		return err
+	}
+	if err := t.syncDir(dir); err != nil {
+		return err
+	}
+	t.walEpoch = nextEpoch
+	t.walSeq = 0
+	t.walBytes = 0
+	t.walRecords = 0
+	t.walBaseSynced = true
+	t.walBasePath = t.statePath
+	t.walFileSyncedDir = false
+	t.walNextCompactAt = 0
+	t.walHasPendingTrunc = false
+
+	fs := t.getFS()
+	walPath := walLogPath(t.statePath)
+	if rerr := fs.Remove(walPath); rerr != nil && !os.IsNotExist(rerr) {
+		if terr := truncateAndSyncWAL(fs, walPath, 0); terr != nil {
+			t.walNeedsReset = true
+			return nil
+		}
+		t.walNeedsReset = false
+		return nil
+	}
+	t.walNeedsReset = false
+	_ = t.syncDir(dir)
+	return nil
+}
+
+func (t *opTracker) resetWALAfterCheckpointLocked(nextEpoch uint64) {
+	hadWAL := t.walRecords > 0 || t.walBytes > 0 || t.walNeedsReset || t.walHasPendingTrunc
+	t.walEpoch = nextEpoch
+	t.walSeq = 0
+	t.walBytes = 0
+	t.walRecords = 0
+	t.walBaseSynced = true
+	t.walBasePath = t.statePath
+	t.walFileSyncedDir = false
+	t.walNextCompactAt = 0
+	t.walHasPendingTrunc = false
+	t.walNeedsReset = false
+	if hadWAL {
+		walPath := walLogPath(t.statePath)
+		if rerr := t.getFS().Remove(walPath); rerr != nil && !os.IsNotExist(rerr) {
+			t.walNeedsReset = true
+		}
+	}
+}
+
 func (t *opTracker) persistLocked() error {
 	if t.statePath == "" {
 		return nil
 	}
-	raw, dir, err := t.encodeAndPrepareWAL()
+	nextEpoch := t.walEpoch + 1
+	raw, dir, err := t.encodeAndPrepareWALWithEpoch(nextEpoch)
 	if err != nil {
 		return err
 	}
@@ -462,6 +1106,7 @@ func (t *opTracker) persistLocked() error {
 	if err := t.syncDir(dir); err != nil {
 		return fmt.Errorf("%w: sync node op state dir: %v", errUncertainPersist, err)
 	}
+	t.resetWALAfterCheckpointLocked(nextEpoch)
 	return nil
 }
 
@@ -475,7 +1120,8 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return true, fmt.Errorf("snapshot previous node op state: %w", readErr)
 	}
-	raw, dir, err := t.encodeAndPrepareWAL()
+	nextEpoch := t.walEpoch + 1
+	raw, dir, err := t.encodeAndPrepareWALWithEpoch(nextEpoch)
 	if err != nil {
 		return true, err
 	}
@@ -547,6 +1193,7 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		t.corruptErr = fmt.Errorf("%w: commit tx: %v; restore previous WAL: %v", errUncertainPersist, cerr, restoreErr)
 		return restoredPath, t.corruptErr
 	}
+	t.resetWALAfterCheckpointLocked(nextEpoch)
 	return false, nil
 }
 
@@ -656,7 +1303,7 @@ func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadP
 	return true, true, true, nil
 }
 
-func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
+func (t *opTracker) encodeAndPrepareWALWithEpoch(epoch uint64) ([]byte, string, error) {
 	t.orderList.materialize(&t.order)
 	t.tombList.materialize(&t.tombstoneOrder)
 	st := persistedOpState{
@@ -664,6 +1311,7 @@ func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
 		Order:             t.order,
 		DeletedTombstones: t.deletedTombstones,
 		TombstoneOrder:    t.tombstoneOrder,
+		WALEpoch:          epoch,
 	}
 	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
 		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
